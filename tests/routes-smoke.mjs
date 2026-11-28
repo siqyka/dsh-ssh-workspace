@@ -13,8 +13,10 @@
  * Run: node tests/routes-smoke.mjs
  */
 
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { routeSource } from './support/route-source.mjs'
+import { reaches } from './support/module-graph.mjs'
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
 import os from 'node:os'
@@ -85,6 +87,30 @@ console.log('\n=== routes smoke ===\n')
 // peer packages; the suite needs the assembled tree even though it never opens
 // a connection.
 // ---------------------------------------------------------------------------
+// Dependency direction: the route layer does not reach the engine module
+//
+// `lib/routes/routes.js` used to take `shellQuote` from `../engine/engine.js`,
+// where it was only re-exported; the function is defined in `core/shared.js`.
+// The cost was invisible in the routes' own source: importing the engine
+// evaluates `requirePeer('ssh2')`, opens the host store and schedules
+// reconnects, so every suite that merely wanted the routes needed an ssh2 stub.
+// The claim proved here is transitive, because the bug was transitive.
+// ---------------------------------------------------------------------------
+{
+  const routeDir = path.join(pluginRoot, 'lib', 'routes')
+  const entries = readdirSync(routeDir).filter(name => name.endsWith('.js')).map(name => path.join(routeDir, name))
+  check('there is a route family to walk', entries.length >= 5, String(entries.length))
+  const result = reaches(entries, path.join(pluginRoot, 'lib', 'engine', 'engine.js'))
+  check('the route layer does not reach lib/engine/engine.js',
+    !result.reachable,
+    result.chain === null ? '' : result.chain.map(file => path.relative(pluginRoot, file)).join(' -> '))
+  // A walk that skipped an unresolvable edge could "prove" anything; an
+  // internal specifier that no longer resolves is itself a finding.
+  check('...and every internal import it walked resolved to a file',
+    result.missing.length === 0, JSON.stringify(result.missing.slice(0, 4)))
+}
+
+// ---------------------------------------------------------------------------
 // Provenance travels with the status payload
 // ---------------------------------------------------------------------------
 // Asserted against the SOURCE rather than a live route: this suite needs the
@@ -115,6 +141,57 @@ if (!coreRoot) {
   process.exit(failures === 0 ? 0 : 1)
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
+
+// ---------------------------------------------------------------------------
+// The dynamic half of the dependency-direction claim: the routes load with
+// `ssh2` unresolvable.
+//
+// The static walk above proves no import path reaches the engine module. This
+// proves the consequence in a real child process: a resolve hook REFUSES
+// `ssh2`, then the route family is imported. Before the fix this probe failed
+// inside `requirePeer('ssh2')` — which is exactly the reason those suites had to
+// ship a peer stub tree.
+//
+// `module.registerHooks` is the synchronous hook API (Node >= 22.15 / 23.5).
+// CI also runs Node 20, where the API does not exist; there the probe reports
+// that it did not run rather than pretending to have proved anything.
+// ---------------------------------------------------------------------------
+{
+  const probeDir = mkdtempSync(path.join(os.tmpdir(), 'sshwsp-routes-'))
+  try {
+    const script = path.join(probeDir, 'probe.mjs')
+    writeFileSync(script, `
+import module from 'node:module'
+if (typeof module.registerHooks !== 'function') {
+  console.log('dynamic: skipped (module.registerHooks is unavailable on this Node)')
+  process.exit(0)
+}
+module.registerHooks({
+  resolve (specifier, context, nextResolve) {
+    if (specifier === 'ssh2') throw new Error('ssh2 must not be loaded while importing the route layer')
+    return nextResolve(specifier, context)
+  },
+})
+const { makeRoutes } = await import(process.env.SSHWSP_ROUTES_URL)
+console.log('routes loaded with ssh2 unresolvable:', typeof makeRoutes)
+`, 'utf8')
+    const run = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: { ...process.env, SSHWSP_ROUTES_URL: pathToFileURL(path.join(pluginRoot, 'lib/routes/routes.js')).href },
+    })
+    const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
+    const reason = output.split('\n').find(line => /ssh2|ERR_|Error:/u.test(line)) ?? output.trim().split('\n').slice(-2).join(' | ')
+    if (output.includes('dynamic: skipped')) {
+      console.log('  NOTE  the dynamic no-ssh2 probe did not run (Node without module.registerHooks)')
+    } else {
+      check('the route family imports in a process where ssh2 refuses to resolve',
+        run.status === 0 && output.includes('routes loaded with ssh2 unresolvable: function'),
+        reason)
+    }
+  } finally {
+    rmSync(probeDir, { recursive: true, force: true })
+  }
+}
 
 const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'lib/routes/routes.js')).href)
 

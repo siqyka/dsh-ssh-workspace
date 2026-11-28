@@ -20,6 +20,8 @@ import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
+import { HOST_SHAPES } from '../lib/core/host-shapes.js'
+
 const require = createRequire(import.meta.url)
 
 /** Write a CommonJS module at `file` exporting `source`. */
@@ -32,6 +34,38 @@ function writeCjs (file, source) {
 function writePackage (dir, name) {
   mkdirSync(dir, { recursive: true })
   writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version: '0.0.0-stub', main: 'index.cjs' }, null, 2), 'utf8')
+}
+
+/**
+ * The stand-in method signatures for one exported class, generated from the
+ * HOST SHAPE TABLE rather than written by hand.
+ *
+ * A hand-written stub can describe a Host that no longer exists: the real
+ * `writeText` gains its 5th argument, the stub keeps four, and every suite that
+ * drives `installRemoteFileSystem` against the stub then tests a shape the
+ * plugin already refuses in production. Deriving the arity from
+ * `lib/core/host-shapes.js` makes the stub and the claim the same fact, so a
+ * shape added there appears here without another edit — and the smoke suite
+ * probes the generated class through the same table.
+ *
+ * @param {string} packageName - e.g. `@deepseek-ai/dsh-fs`.
+ * @param {string} exportName - e.g. `FileSystem`.
+ * @returns {Map<string, number>} method name → declared parameter count.
+ */
+export function stubMethods (packageName, exportName) {
+  const methods = new Map()
+  for (const shape of Object.values(HOST_SHAPES)) {
+    const stub = shape.stub
+    if (stub === undefined || stub.package !== packageName || stub.export !== exportName) continue
+    methods.set(stub.method, Math.max(methods.get(stub.method) ?? 0, stub.arity))
+  }
+  return methods
+}
+
+/** Render a stub method that parses but refuses to be called. */
+function refuseMethod (method, arity) {
+  const parameters = Array.from({ length: arity }, (_, index) => `p${index}`).join(', ')
+  return `  ${method} (${parameters}) { throw new Error('dsh-fs stub: ${method}() needs the real @deepseek-ai/dsh-fs') }`
 }
 
 /**
@@ -60,6 +94,10 @@ export function installPeerStubs (base) {
   // string is enough to keep the plugin's comparisons and round-trips honest.
   const fsDir = path.join(root, '@deepseek-ai', 'dsh-fs')
   writePackage(fsDir, '@deepseek-ai/dsh-fs')
+  // The method signatures come from the shape table; see stubMethods() above.
+  const fsMethodSource = [...stubMethods('@deepseek-ai/dsh-fs', 'FileSystem')]
+    .map(([method, arity]) => refuseMethod(method, arity))
+    .join('\n')
   writeCjs(path.join(fsDir, 'index.cjs'), `
 class FsError extends Error {
   constructor (message, code, options) {
@@ -72,6 +110,7 @@ function FsTargetKey (value) { return String(value) }
 function FsVersion (value) { return String(value) }
 class FileSystem {
   constructor (ctx, name) { this.ctx = ctx; this.name = name }
+${fsMethodSource}
 }
 module.exports = { FsError, FsTargetKey, FsVersion, FileSystem, __dshStub: true }
 `)

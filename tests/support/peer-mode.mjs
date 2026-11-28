@@ -39,6 +39,8 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
+import { SHAPE_KEYS, probeShape } from '../../lib/core/host-shapes.js'
+
 /** The host packages every generated stub root stands in for. */
 export const HOST_PEERS = Object.freeze([
   '@deepseek-ai/cordis',
@@ -206,7 +208,6 @@ export function skipWithoutRealPeers (suiteName, needs, options = {}) {
   const requirements = options.requires ?? HOST_PEERS
   const tree = describeTree(process.env.DSH_CORE_ROOT, requirements)
   if (tree.mode === TREE_MODE.REAL) return
-
   const broken = tree.packages.filter(entry => entry.state === PACKAGE_STATE.BROKEN)
   if (broken.length > 0) {
     console.log(`\n=== ${suiteName} ===\n`)
@@ -224,4 +225,47 @@ export function skipWithoutRealPeers (suiteName, needs, options = {}) {
   console.log(`  SKIP  needs ${needs} (${tree.reason})`)
   console.log('\n=== 0 passed, 0 failed, 1 suite skipped ===')
   process.exit(0)
+}
+
+/**
+ * Probe the Host-shape table against a LIVE composition.
+ *
+ * `peerMode()` answers "are the peer packages the host's own". It cannot answer
+ * the question the seams actually depend on: does `ctx.fs.writeText` still take
+ * its sandbox policy as the 5th argument? That depends on the service instance
+ * the deployment mounted, so it can only be asked of a running composition —
+ * and only a real tree can produce one.
+ *
+ * Call this BEFORE the plugin's `apply()`: the patch replaces the very methods
+ * the table describes, and after that every probe reads our own `function
+ * (...args)` wrapper and can no longer see the Host's shape.
+ *
+ * A suite passes its own `check` so the verdicts land in its pass/fail counts;
+ * without one the results are printed and returned for the caller to judge.
+ *
+ * @param {string} suiteName - for the printed header.
+ * @param {(service: string) => any} resolve - the composition's `ctx.get`.
+ * @param {{shapes?: string[], check?: (label: string, ok: boolean, detail?: string) => void, quiet?: boolean}} [options]
+ * @returns {{ok: boolean, verdicts: Array<object>}}
+ */
+export function assertHostShapes (suiteName, resolve, options = {}) {
+  const shapes = options.shapes ?? SHAPE_KEYS
+  const verdicts = shapes.map(key => probeShape(key, resolve))
+  const broken = verdicts.filter(verdict => verdict.state !== 'ok')
+  if (typeof options.check === 'function') {
+    for (const verdict of verdicts) {
+      options.check(
+        `host shape ${verdict.key} is what the seam was written against`,
+        verdict.state === 'ok',
+        verdict.state === 'ok' ? undefined : verdict.detail,
+      )
+    }
+  } else if (options.quiet !== true) {
+    console.log(`\n=== ${suiteName} ===\n`)
+    for (const verdict of verdicts) {
+      console.log(`  ${verdict.state === 'ok' ? 'PASS' : 'FAIL'}  host shape ${verdict.key} — ${verdict.state}`)
+      if (verdict.state !== 'ok') console.log(`        ${verdict.detail}`)
+    }
+  }
+  return { ok: broken.length === 0, verdicts }
 }

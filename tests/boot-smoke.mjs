@@ -79,7 +79,10 @@ class StubLocalFileSystem extends FileSystem {
     Object.defineProperty(this, 'sandboxMode', { value: 'workspace-write', enumerable: true, configurable: true })
   }
 
-  async resolve (p) {
+  // Signatures mirror `lib/core/host-shapes.js` — the seam probes them before
+  // installing, so a double that declares fewer parameters than the Host would
+  // make the plugin report `failed` for a reason that exists only in this file.
+  async resolve (p, options) {
     this.calls.push(['resolve', p])
     return { targetKey: `local:${p}`, displayPath: String(p) }
   }
@@ -88,15 +91,19 @@ class StubLocalFileSystem extends FileSystem {
   processPathFromHostPath (p) { return p }
   fileUrl (target) { return `file:///${this.processPath(target)}` }
   contains () { return true }
-  async stat () { this.calls.push(['stat']); return { version: 'v1', type: 'file', size: 3 } }
-  async lstat () { return { version: 'v1', type: 'file' } }
-  async readText () { return 'local contents' }
+  async stat (target, signal) { this.calls.push(['stat']); return { version: 'v1', type: 'file', size: 3 } }
+  async lstat (target, options) { return { version: 'v1', type: 'file' } }
+  async readText (target, signal) { return 'local contents' }
   async streamText () { return (async function * () { yield 'local' })() }
   async readBytes () { return new Uint8Array([1, 2, 3]) }
   async readByteRange () { return new Uint8Array([1]) }
-  async listDir () { return [] }
-  async writeText () { this.calls.push(['writeText']); return { operation: 'update', version: 'v2', before: 'a', after: 'b' } }
-  async editText () { return { version: 'v2', before: 'a', after: 'b' } }
+  async listDir (target, signal) { return [] }
+  async writeText (target, content, expected, signal, sandboxPolicy) {
+    this.calls.push(['writeText'])
+    return { operation: 'update', version: 'v2', before: 'a', after: 'b' }
+  }
+
+  async editText (target, edit, expected, signal, sandboxPolicy) { return { version: 'v2', before: 'a', after: 'b' } }
   watch () { return Promise.reject(new Error('unsupported')) }
 }
 
@@ -192,6 +199,23 @@ const statusResult = await statusTool.execute({}, {})
 check('ssh_workspace_status reports no mounts initially',
   Array.isArray(statusResult.mounted) && statusResult.mounted.length === 0 && statusResult.fsPatched === true,
   JSON.stringify(statusResult))
+
+// The seam record is where a shape probe's verdict lands. In this composition
+// `ctx.fs` arrived AFTER `apply()`, so `installSeam()` probed the Host's own
+// instance before wrapping it — the detail therefore names the exact shapes the
+// plugin was written against. A `failed` here is a real finding: the overlay
+// below can only exist if the seam installed.
+{
+  const seams = Array.isArray(statusResult.seams) ? statusResult.seams : []
+  const fsSeam = seams.find(entry => entry.id === 'PATCH-fs')
+  check('the filesystem seam reports the shapes it verified',
+    fsSeam?.state === 'installed' && typeof fsSeam.detail === 'string' &&
+      fsSeam.detail.includes('shape ok:') && fsSeam.detail.includes('fs.writeText.sandboxPolicy'),
+    JSON.stringify(fsSeam))
+  check('no seam reported a shape failure',
+    seams.every(entry => entry.state !== 'failed'),
+    JSON.stringify(seams.filter(entry => entry.state === 'failed')))
+}
 
 // --- remote host section (needs DSH_WS_TEST_ALIAS) ---------------------------
 if (alias === undefined) {

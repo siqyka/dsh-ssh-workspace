@@ -1150,10 +1150,19 @@ console.log('\n[source contract]')
   // evaluation time is the stand-in `() => {}`. A lazy chunk that destructures
   // them keeps that stand-in, and its call is a silent no-op: the sidebar never
   // greys a workspace detached from the panel, never clears one it enabled.
+  //
+  // The fix used to be a hand-written `republishBootNames()` list. It is now
+  // mechanical: every boot batch is published wholesale as it arrives
+  // (`Object.assign(module.exports, modules[index])`), so a name exists because
+  // the chunk exports it — not because someone remembered a line.
   const marksHost = readFileSync(path.join(marksRoot, 'lib', 'client', 'client.js'), 'utf8')
-  markCheck('the real marks entry points are republished once their chunk lands',
-    /function republishBootNames[\s\S]{0,2600}?installRemoteWorkspaceMarks,/u.test(marksHost) &&
-      /function republishBootNames[\s\S]{0,2600}?syncRemoteWorkspaceMarks,/u.test(marksHost))
+  markCheck('the boot loader publishes each chunk\'s exports as the chunk lands',
+    /level\.forEach\(\(name, index\) => \{[\s\S]{0,200}Object\.assign\(module\.exports, modules\[index\]\)/u.test(marksHost),
+    'the loader no longer republishes what a boot chunk exports')
+  markCheck('...and the marks chunk exports both entry points the bundle needs',
+    /installRemoteWorkspaceMarks,\s*refreshRemoteWorkspaceMarks,/u.test(marks) &&
+      /syncRemoteWorkspaceMarks,/u.test(marks),
+    'the marks exports block no longer carries them, so publishing cannot put them on the exports')
   markCheck('...and every one of them is a declared local, never an implicit global',
     /let installRemoteWorkspaceMarks = \(\) => \{\}/u.test(marksHost) &&
       /let refreshRemoteWorkspaceMarks = async \(\) => \{\}/u.test(marksHost) &&

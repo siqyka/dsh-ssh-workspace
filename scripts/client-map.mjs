@@ -24,6 +24,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { checkClientDeps } from './client-deps.mjs'
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** A section banner is a line between two `// ====` borders, indented 4 spaces. */
@@ -173,6 +175,7 @@ export function compareClientMap () {
 }
 
 if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const checkDeps = process.argv.includes('--check-deps')
   const verdict = compareClientMap()
   if (verdict.ok) {
     const described = verdict.parts.filter(part => part.entries.length > 0)
@@ -188,5 +191,18 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLTo
       if (part.emptySections.length > 0) console.error(`  empty sections: ${JSON.stringify(part.emptySections)}`)
     }
     process.exitCode = 1
+  }
+  if (checkDeps) {
+    const deps = checkClientDeps()
+    if (deps.ok) {
+      console.log(`client-deps: ${deps.boot.length} boot chunk(s) in ${deps.levels.length} batch(es), ${deps.lazy.length} lazy`)
+      for (const [index, level] of deps.levels.entries()) {
+        console.log(`  batch ${index + 1}: ${level.join(', ')}`)
+      }
+      if (deps.lazy.length > 0) console.log(`  lazy: ${deps.lazy.join(', ')}`)
+    } else {
+      for (const problem of deps.problems) console.error(`client-deps: ${problem.file}: ${problem.message}`)
+      process.exitCode = 1
+    }
   }
 }

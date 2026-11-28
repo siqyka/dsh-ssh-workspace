@@ -2481,7 +2481,13 @@ console.log('\n[the scheme rules are published, not duplicated]')
 // repository this package actually lives in — and that the star row is not one of
 // the settings, which is a layout fact the markup has to keep.
 {
-  const client = clientSource(packageRoot)
+  // The footer is in the panel CHUNK, and its neighbours moved twice: the
+  // port-forward area is `client.forwards.js` now, and the audit tab is
+  // `client.panel-audit.js`. Reading the concatenation and slicing to
+  // `function forwardUrlOf` used to bound this block; both markers now live in
+  // chunks that sort BEFORE the panel, so the slice must be taken from the panel
+  // itself and ended at a marker the panel still owns.
+  const panel = clientPartSource(packageRoot, 'client.panel.js')
   const pkg = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'))
   const githubOf = (value) => String(value ?? '')
     .replace(/^git\+/u, '')
@@ -2489,9 +2495,8 @@ console.log('\n[the scheme rules are published, not duplicated]')
     .replace(/\.git$/u, '')
     .replace(/[#?].*$/u, '')
     .replace(/\/$/u, '')
-
-  const start = client.indexOf('const REPOSITORY_URL = ')
-  const about = start >= 0 ? client.slice(start, client.indexOf('function forwardUrlOf', start)) : ''
+  const start = panel.indexOf('const REPOSITORY_URL = ')
+  const about = start >= 0 ? panel.slice(start, panel.indexOf('How many rows a section shows', start)) : ''
   check('the footer names the repository once', /const REPOSITORY_URL = 'https:\/\/[^']+'/u.test(about))
   const declared = /const REPOSITORY_URL = '([^']+)'/u.exec(about)?.[1] ?? ''
   check('...and it is the repository package.json names',
@@ -2499,9 +2504,9 @@ console.log('\n[the scheme rules are published, not duplicated]')
   check('...with docs and changelog inside that repository',
     about.includes('${REPOSITORY_URL}/tree/main/docs') && about.includes('${REPOSITORY_URL}/blob/main/CHANGELOG.md'))
 
-  const strip = client.indexOf('className: \'sshwsp-about\'')
-  const stripEnd = strip >= 0 ? client.indexOf('const auditWorkspaceBySession', strip) : -1
-  const markup = strip >= 0 && stripEnd > strip ? client.slice(strip, stripEnd) : ''
+  const strip = panel.indexOf('className: \'sshwsp-about\'')
+  const stripEnd = strip >= 0 ? panel.indexOf('const panes = {', strip) : -1
+  const markup = strip >= 0 && stripEnd > strip ? panel.slice(strip, stripEnd) : ''
   check('the footer renders an ask and a link row', strip > 0 && markup.length > 0, 'about strip missing')
   check('...as anchors the Host can open, never window.open',
     !/window\.open\(/u.test(markup) &&

@@ -207,6 +207,10 @@ const routesSource = fs.readFileSync(path.join(ROOT, 'lib/routes/workspaces.js')
 const routesTable = fs.readFileSync(path.join(ROOT, 'lib/routes/routes.js'), 'utf8')
 const indexSource = fs.readFileSync(path.join(ROOT, 'lib/index.js'), 'utf8')
 const panelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel.js'), 'utf8')
+// The table itself moved to its own chunk; the panel keeps the state, the route
+// call and the tab. Both files are the audit tab, so the assertions below split
+// along exactly that line rather than pretending one file holds it all.
+const auditPaneSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel-audit.js'), 'utf8')
 const kernelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.kernel.js'), 'utf8')
 const localeSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.locale.js'), 'utf8')
 
@@ -241,13 +245,13 @@ console.log('\n[the audit is readable, and the retention writable]')
 console.log('\n[the panel has a tab for it]')
 {
   check('the tab list carries the audit', /const PANEL_TABS = \['hosts', 'workspaces', 'audit', 'settings'\]/u.test(panelSource))
-  check('the pane renders the rows', /className: 'sshwsp-audit sshwsp-audit-full'/u.test(panelSource))
+  check('the pane renders the rows', /className: 'sshwsp-audit sshwsp-audit-full'/u.test(auditPaneSource))
   check('the panel asks the audit route', /fetchJson\(API\.audit\)/u.test(panelSource))
 check('the tab opens a fifteen-row window, not a fifteen-row log',
-  /const AUDIT_LIST_CAP = 15/u.test(panelSource) &&
-    /auditVisible\.slice\(\)\.reverse\(\)/u.test(panelSource) &&
-    /cap: AUDIT_LIST_CAP,/u.test(panelSource) &&
-    !/AUDIT_ROWS_SHOWN/u.test(panelSource),
+  /const AUDIT_LIST_CAP = 15/u.test(auditPaneSource) &&
+    /auditVisible\.slice\(\)\.reverse\(\)/u.test(auditPaneSource) &&
+    /cap: AUDIT_LIST_CAP,/u.test(auditPaneSource) &&
+    !/AUDIT_ROWS_SHOWN/u.test(auditPaneSource),
   'every recorded row stays reachable by scrolling; the window is the only thing that got taller')
   check('the retention is saved through the route', /fetchJson\(API\.auditSettings/u.test(panelSource))
   check('the kernel names both routes', /audit: '\/api\/dsh-ssh-workspace\/audit'/u.test(kernelSource) && /auditSettings: '\/api\/dsh-ssh-workspace\/audit\/settings'/u.test(kernelSource))

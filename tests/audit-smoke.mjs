@@ -252,12 +252,22 @@ console.log('\n[the engine records every command it runs]')
   // compact row. That was a second, worse copy of a table the audit tab already
   // owns: the tail is where a reader goes to find the whole story, and two
   // renderings of one ring drift the moment one of them is updated.
+  //
+  // The tab is its own chunk now (`client.panel-audit.js`), so the assertions
+  // below read THAT file — and one of them checks the panel no longer holds the
+  // table, so a merge that put it back would be caught rather than quietly make
+  // the other checks pass in two places.
   const panelSource = readFileSync(path.join(pluginRoot, 'lib/client/client.panel.js'), 'utf8')
+  const auditSource = readFileSync(path.join(pluginRoot, 'lib/client/client.panel-audit.js'), 'utf8')
   const stylesSource = readFileSync(path.join(pluginRoot, 'lib/client/client.styles.js'), 'utf8')
   check('the settings page no longer lists the log a second time',
     !panelSource.includes('sshwsp-cmdrow') && !stylesSource.includes('.sshwsp-cmdrow') && !panelSource.includes("audit.title"),
     'one ring, one table: the audit tab is where commands are read')
-  check('...and the audit table is still rendered', panelSource.includes("className: 'sshwsp-audit sshwsp-audit-full'"), 'the tab itself must survive the cleanup')
+  check('...and the audit table is still rendered',
+    auditSource.includes("className: 'sshwsp-audit sshwsp-audit-full'"), 'the tab itself must survive the cleanup')
+  check('...in its own chunk, not back in the panel',
+    !panelSource.includes('sshwsp-audit-full') && panelSource.includes("require.async('./client.panel-audit.js')"),
+    'the table is fetched with the tab; a copy in the panel would draw twice')
 
   // The prototype's audit tab filters by WORKSPACE, and the panel can answer
   // that honestly: `/status` ships each remote workspace with its `sessionIds`,
@@ -266,15 +276,15 @@ console.log('\n[the engine records every command it runs]')
   // (never from the workspace list, which also holds workspaces with no rows),
   // and a row with no session resolves to no workspace rather than to a guess.
   check('the audit filter is built from the workspaces the rows actually have',
-    /auditWorkspaces = \[\.\.\.new Set\(auditRows\.map\(workspacePathOfRow\)/u.test(panelSource),
+    /auditWorkspaces = \[\.\.\.new Set\(auditRows\.map\(workspacePathOfRow\)/u.test(auditSource),
     'options must come from the rows, not from /status workspaces')
   check('...and resolves a row through the session that made the call',
-    /auditWorkspaceBySession\.set\(String\(sessionId\)/u.test(panelSource) &&
-      /row\.sessionId/u.test(panelSource) &&
-      /workspacePathOfRow\(row\) === auditWorkspace/u.test(panelSource),
+    /auditWorkspaceBySession\.set\(String\(sessionId\)/u.test(auditSource) &&
+      /row\.sessionId/u.test(auditSource) &&
+      /workspacePathOfRow\(row\) === auditWorkspace/u.test(auditSource),
     'rows no longer resolve to a workspace through their session')
   check('...and a row without a session says so instead of borrowing a workspace',
-    /audit\.noWorkspace/u.test(panelSource) && /children: path === '' \? '—'/u.test(panelSource),
+    /audit\.noWorkspace/u.test(auditSource) && /children: path === '' \? '—'/u.test(auditSource),
     'a probe row would be filed under whichever workspace came first')
 
   const engine = new SshWorkspaceEngine({})

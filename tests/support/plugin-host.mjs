@@ -109,12 +109,12 @@ export class LocalBackend {
     return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
   }
 
-  stat (target) {
+  stat (target, _signal) {
     const stats = fs.statSync(spellingOf(target))
     return { version: versionOf(stats), type: stats.isDirectory() ? 'directory' : 'file', size: stats.size }
   }
 
-  lstat (target) {
+  lstat (target, _options) {
     const stats = fs.lstatSync(spellingOf(target))
     const type = stats.isSymbolicLink() ? 'symlink' : stats.isDirectory() ? 'directory' : 'file'
     return { version: versionOf(stats), type, size: stats.size }
@@ -150,7 +150,10 @@ export class LocalBackend {
     })
   }
 
-  writeText (target, content, expected) {
+  // The policy argument is declared even though this double runs unsandboxed:
+  // `lib/core/host-shapes.js` probes the position before installing the seam,
+  // and a shorter signature would report `failed` for a fact about this file.
+  writeText (target, content, expected, _signal, _sandboxPolicy) {
     const file = spellingOf(target)
     const before = fs.existsSync(file) ? versionOf(fs.statSync(file)) : null
     if (expected?.kind === 'createIfAbsent' && before !== null) {
@@ -174,7 +177,7 @@ export class LocalBackend {
     return { operation: before === null ? 'create' : 'update', version: after, before, after }
   }
 
-  editText (target, edit, expected) {
+  editText (target, edit, expected, _signal, _sandboxPolicy) {
     const file = spellingOf(target)
     const text = fs.readFileSync(file, 'utf8')
     const before = versionOf(fs.statSync(file))

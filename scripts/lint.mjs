@@ -19,7 +19,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -106,4 +106,113 @@ if (broken.length > 0) {
   process.exit(1)
 }
 
-console.log(`all ${files.length} modules parse (${DIRECTORIES.join(', ')})`)
+/**
+ * Dependency-direction rules, checked against the source text.
+ *
+ * `node --check` proves a file parses; it cannot see WHERE a name comes from.
+ * The route layer once imported `shellQuote` from `lib/engine/engine.js` — a
+ * function that lives in `core/shared.js` — so every suite that only wanted the
+ * routes had to satisfy the engine's `requirePeer('ssh2')` at module load. The
+ * import type-checked, the routes worked, and the coupling was invisible until
+ * a test tree without ssh2 could not import the routes at all.
+ *
+ * The rule is about direction, not about the specific symbol: `routes/` may
+ * depend on `core/`, the surfaces and the kits, but never on the engine module
+ * (whose evaluation opens the SSH layer). `lib/engine/git-history.js` and
+ * friends are separate modules and stay allowed.
+ */
+const FORBIDDEN_IMPORTS = [
+  {
+    from: 'lib/routes/',
+    specifier: /(?:^|\/)engine\/engine\.js$/u,
+    why: 'importing the engine makes the whole SSH layer (including requirePeer(\'ssh2\')) part of the route module graph; take the helper from its defining module instead',
+  },
+]
+
+/**
+ * The character ranges of a module's comments.
+ *
+ * The dependency-direction rule must not fire on documentation: a JSDoc
+ * `@property {import('../engine/engine.js').SshWorkspaceEngine}` is a TYPE
+ * reference that erases at runtime, and the rule is about what the module
+ * actually loads. This is a small scanner rather than a regex because `//` also
+ * appears inside string literals (URLs), and a comment stripper that mangles a
+ * string can hide the very import it is looking for.
+ *
+ * @param {string} source - one module.
+ * @returns {Array<[number, number]>} half-open ranges.
+ */
+function commentRanges (source) {
+  const ranges = []
+  let index = 0
+  let quote = null
+  while (index < source.length) {
+    const character = source[index]
+    const next = source[index + 1]
+    if (quote !== null) {
+      if (character === '\\') { index += 2; continue }
+      if (character === quote) quote = null
+      index += 1
+      continue
+    }
+    if (character === "'" || character === '"' || character === '`') { quote = character; index += 1; continue }
+    if (character === '/' && next === '/') {
+      const start = index
+      const end = source.indexOf('\n', index)
+      index = end < 0 ? source.length : end
+      ranges.push([start, index])
+      continue
+    }
+    if (character === '/' && next === '*') {
+      const start = index
+      const end = source.indexOf('*/', index + 2)
+      index = end < 0 ? source.length : end + 2
+      ranges.push([start, index])
+      continue
+    }
+    index += 1
+  }
+  return ranges
+}
+
+/** Every runtime `from '<specifier>'` in a module's source, with its line. */
+function importSpecifiers (source) {
+  const ranges = commentRanges(source)
+  const inComment = (index) => ranges.some(([start, end]) => index >= start && index < end)
+  const found = []
+  const pattern = /(?:^|\n)([ \t]*)(?:import|export)\b[\s\S]*?\bfrom\s*'([^']+)'/gu
+  for (const match of source.matchAll(pattern)) {
+    if (inComment(match.index)) continue
+    found.push({ line: source.slice(0, match.index).split('\n').length, specifier: match[2] })
+  }
+  // `import('./x.js')` and `require('./x.js')` are the same edge.
+  for (const match of source.matchAll(/(?:import\s*\(|require\s*\()\s*'([^']+)'\s*\)/gu)) {
+    if (inComment(match.index)) continue
+    found.push({ line: source.slice(0, match.index).split('\n').length, specifier: match[1] })
+  }
+  return found
+}
+
+const violations = []
+for (const rule of FORBIDDEN_IMPORTS) {
+  for (const file of files) {
+    if (!file.startsWith(rule.from)) continue
+    const source = readFileSync(path.join(root, file), 'utf8')
+    for (const { line, specifier } of importSpecifiers(source)) {
+      if (!specifier.startsWith('.')) continue
+      const resolved = path.relative(root, path.resolve(path.dirname(path.join(root, file)), specifier)).split(path.sep).join('/')
+      if (rule.specifier.test(resolved)) violations.push({ file, line, specifier, why: rule.why })
+    }
+  }
+}
+
+if (violations.length > 0) {
+  for (const violation of violations) {
+    console.log(`FAIL ${violation.file}:${violation.line} imports ${violation.specifier}`)
+    console.log(`  ${violation.why}`)
+  }
+  console.log(`\n${violations.length} import(s) break a dependency-direction rule`)
+  process.exit(1)
+}
+
+console.log(`all ${files.length} modules parse (${DIRECTORIES.join(', ')}), dependency direction ok`)

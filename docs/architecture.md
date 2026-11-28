@@ -18,7 +18,7 @@
   用 `ctx.inject(['fs', 'workspaceRegistry'], …)` 恢复重启前登记的远端工作区；
   用 `ctx.inject(['fs', 'webServer'], …)` 注册浏览器半边的 HTTP 路由。
   这些注入都可以晚于本插件出现，安装顺序无关。
-- **客户端半边**（`lib/client/client.js` 加 15 个手写 chunk：7 个启动期、8 个按需；另有 1 个构建产物 `client.editor-engine.js`）：由 DSH 客户端的模块加载器
+- **客户端半边**（`lib/client/client.js` 加 18 个手写 chunk：1 份启动清单、7 个启动期、1 个 `apply` 期、9 个按需；另有 1 个构建产物 `client.editor-engine.js`）：由 DSH 客户端的模块加载器
   （`window.__ModuleLoader__.load({ id, factory })`）直接执行，通过 `slots`
   服务挂载「远程工作区」面板与「添加工作区」菜单，并做工作区标记的 DOM 装饰。
   文件树右键菜单是**模型 + 一个渲染器**：`rowMenuModel` / `blankMenuModel` 先产出一份
@@ -31,7 +31,17 @@
   就地 `disabled` 并把理由写进 `title`（`node.disabled` / `node.title`），失败的那次查询不降级成拒绝。
   策略答案按「会话 + 根」缓存 30 秒，同一个 key 的在途请求只发一次（缓存要等答案落地才写，否则连点两次就是两个请求），缓存上限 32 条。
   策略查询是 fire-and-forget：菜单先开，答案后到——让打开动作等一次往返，就是让「右键」在慢链路上卡一秒。
-  `apply` 是 `async`，开头 `await loadBootChunks()` 拿回来再注册任何 slot——而且**分三批**：kernel 单独、图标单独、其余并发。分批不是洁癖：chunk 在**自己的 factory 执行期间**就会 destructure 借来的名字，所以「谁先到」是契约的一部分。
+  `apply` 是 `async`，开头 `await loadBootChunks()` 拿回来再注册任何 slot。**启动集与它们的顺序是一份可检查的声明，不是写死的三段**：
+  页面最先 fetch 的是 `lib/client/client.chunks.js`，它只有数据与两个纯函数——`CHUNKS`（每个 chunk 的 `borrows` 与 `after`）、
+  `bootLevels()`（把 `after` 折成批次，未知依赖与环都抛错）、`unmetBorrows()`（每批取回前问「借的名字真的到了吗」）。
+  七个启动期 chunk 声明为 `boot: true`；面板里「打开才画」的两个区域声明为 `boot: false`（懒加载，因此不许声明顺序）。
+  `loadBootChunks()` 按批次并发取回，**每批到货就整块 `Object.assign` 到 `module.exports`**，于是不再有手写的重发布名单：
+  一个名字在导出里，是因为拥有它的 chunk 导出了它，而不是因为谁记得在清单里添一行。
+  声明不是注释，是被校验的契约：每个手写 chunk 在自己的 `CHUNK` 常量里写同一份 `borrows`，
+  `node scripts/client-map.mjs --check-deps`（`npm run check` 的一环）把两份对齐、把 `borrows` 与源码里真实的读名**双向**比对，
+  并拒绝未知依赖、环、以及给懒加载 chunk 声明顺序。给 `client.marks.js` 的 `borrows` 塞一个不存在的名字，报错会点名 chunk 与名字；
+  把 kernel 挪到 marks 后面，报的是「boot order has a cycle」。分批不是洁癖：chunk 在**自己的 factory 执行期间**就会
+  destructure 借来的名字，所以「谁先到」是契约的一部分；`unmetBorrows()` 把「还没到」记成一条诊断而不是静默发一个 `undefined` 下去。
   最先取回的是**无状态底层**（`lib/client/client.kernel.js`，手写 chunk 里最大的一个）：
   API 表、fetch、选择模型的接线、分块上传、选择器入口、菜单的 DOM 读取、forge 页的反射。
   它是按**层**切的——从每个声明出发遍历它引用到的一切，只要走到任何模块级 `let` 就留下，
@@ -42,11 +52,18 @@
   （`lib/client/client.selection.js`——同一个理由，而用它的文件树接线留在主包），
   以及整块工作区装饰（`lib/client/client.marks.js`——状态全在自己手里，`apply` 之后立刻
   开始观察）。kernel 必须**先单独**取回：`client.marks.js` 在自己的 factory 执行期间就解构
-  `API`、`fetchJson`、`TREE_ROW_SELECTOR`、`rowReferenceKind`，而这四个现在都在 kernel 里。五份
-  **交互界面**按需懒加载：三个对话框、主面板、添加工作区流程、转移队列浮层，分别是
+  `API`、`fetchJson`、`TREE_ROW_SELECTOR`、`rowReferenceKind`，而这四个现在都在 kernel 里——这条
+  依赖就是清单里 kernel 与 marks 之间那条 `after` 边的来历，而不是「向来如此」的惯例。
+  交互界面按需懒加载：三个对话框、主面板、添加工作区流程、转移队列浮层，分别是
   `lib/client/client.dialogs.js`、`lib/client/client.panel.js`、
   `lib/client/client.add-workspace.js`、`lib/client/client.transfer-queue.js`；更改请求页脚是
-  `lib/client/client.history.js`。
+  `lib/client/client.history.js`。面板内部还有两个区域各占一个 chunk，在**对应界面第一次渲染时**
+  取回：`lib/client/client.forwards.js`（端口转发区：新建表单 + 已存映射的每一行）与
+  `lib/client/client.panel-audit.js`（命令审计 tab：保留条数、工作区筛选、表格与事件环）。
+  这两个 chunk 只负责画：草稿、busy 标志、toast 与路由调用都留在面板里，因为它们要打 `/status`
+  轮询和同一个通知通道；列表的高度上限组件也留在面板（宿主、挂载、转发三处共用一个实现），以
+  prop 传入。这样拆完面板从 3,093 行降到 2,685 行，两个区域加起来 548 行，只在用户真的打开那个
+  tab / 设置页时才付下载与解析的代价。
 
 一次远端读取的路径：模型 read 工具 → `ctx.fs.readText(target)`
 （`target.targetKey` 形如 `ssh://alias/abs/path`）→ 被接管的 `ctx.fs`
@@ -480,14 +497,33 @@ const directorySchema = z.string().min(1).refine(isAbsolute).nullable()
 
 | 状态 | 含义 | 是否算问题 |
 | --- | --- | --- |
-| `installed` | 服务在，包装已装 | 否 |
+| `installed` | 服务在，包装已装；`detail` 记着这次验证通过的形状键 | 否 |
 | `absent` | 这个组装根本没有挂载该服务（例如无沙箱部署没有 `ctx.sandbox`） | 否 |
-| `failed` | 服务在，但**形状变了**——要包的方法不存在，安装抛错 | 是（`seam:` finding + `seam` 事件） |
+| `failed` | 服务在，但**形状不对**——要包的方法不存在、参数位置移了、或容器不再是 `Map`；`detail` 以 `shape mismatch:` / `shape unprobeable:` 开头 | 是（`seam:` finding + `seam` 事件） |
 
 `failed` 为什么必须是一个显式状态：`installRemoteSandbox` 等在服务形状不对时是 `throw` 的，
 而它跑在 `ctx.inject` 的回调里——不接住就是**插件激活异常**，一个上游改名会让整个插件下线，
 而不是只丢掉它支撑的那一个功能。`installSeam()` 把抛出改为记录 + 退化成 `undefined`（与
 「服务不存在」同一条降级路径），于是代价被限制在受影响的那项能力上，并且是可读的。
+
+**「形状」是第三件事，不能从「装上了」推出来。** 方法名还在、`typeof` 还是 `function`，
+不代表它还在读这个插件传的那个参数：`ctx.fs.writeText` 的第 5 个参数是 `sandboxPolicy`，
+`ctx.sandbox.confine` 的第 2 个是 policy，`ctx.sessionProjections.registrations` 必须是 `Map`。
+这些依赖在 `lib/core/host-shapes.js` 里成表（键形如 `fs.writeText.sandboxPolicy`，
+每项带 `service` / `probe` / `expect` / `detail`），由 `lib/core/seams.js` 的 `installSeam()` 在
+**安装之前**逐条探测：
+
+- 探测是**纯读**——只读函数对象的参数个数（`parameterCount()` 解析源码文本，因此
+  带默认值的参数照样计数，rest 参数则诚实回答「探不动」），绝不为了探测调用一次真实方法；
+- 在安装前探测，是因为包装本身就是 `function (...args)`：装完再探，读到的是我们自己的
+  rest 参数，形状检查会变成自证。代价是形状不符时**什么都没装**——这正是想要的，
+  半装的接缝比没装更难查；
+- `unprobeable`（服务没挂载、rest 参数、原生方法）与 `mismatch` 一样按 `failed` 处理：
+  「我没能验证」和「它是对的」是两个结论，只有后者能当作健康发布。
+
+同一张表还生成测试替身：`tests/peer-stubs.mjs` 的 `FileSystem` 方法签名来自
+`HOST_SHAPES[...].stub`，所以替身不可能描述一个插件在真实宿主上会拒绝的参数个数；
+`tests/host-shapes-smoke.mjs` 再把每个键的 `ok` / `mismatch` / `unprobeable` 三态各驱动一遍。
 
 ## 工作区登记
 
@@ -812,9 +848,9 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
 
 ## 客户端半边
 
-`lib/client/client.js` 是手写的主包（无构建步骤），由 DSH 客户端加载器执行；十五个
-`client.<name>.js` chunk 与它同目录（七个启动期取回，其余按需 `require.async`，
-另有一个构建产物 `client.editor-engine.js`）：
+`lib/client/client.js` 是手写的主包（无构建步骤），由 DSH 客户端加载器执行；十八个
+`client.<name>.js` chunk 与它同目录（1 份启动清单 `client.chunks.js`、七个启动期取回、
+一个在 `apply` 里取回、九个按需 `require.async`，另有一个构建产物 `client.editor-engine.js`）：
 
 - 通过 `slots` 挂「远程工作区」面板、「添加工作区」锚定菜单（以
   `priority: -100` 遮蔽原生 `directoryFlow` 双入口）与远端目录对话框；

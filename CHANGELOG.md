@@ -4,6 +4,13 @@
 
 ## [未发布]
 
+- **启动 chunk 的顺序改成一份可检查的声明，两个面板区域拆成按需 chunk**（`docs/FX/02-client-module-system-prompt.md`）：
+  - 页面最先取回的是 `client.chunks.js`：只有数据（`CHUNKS`——每个 chunk 的 `borrows` 与 `after`）和两个纯函数（`bootLevels()` 把 `after` 折成批次，未知依赖与环都抛错；`unmetBorrows()` 在每批取回前问「借的名字真的到了吗」）。每个手写 chunk 在自己的 `CHUNK` 常量里写同一份 `borrows`，`loadBootChunks()` 按声明折出的批次并发取回、**每批到货就整块 `Object.assign` 到 `module.exports`**，手写的 `republishBootNames()` 名单整个删除——过去三次「加载不报错、用到才炸」都是那张表漏了一行（`refreshRemoteWorkspaceMarks`、空 `viewBox`、`fetchJson`）。
+  - `node scripts/client-map.mjs --check-deps` 把 manifest 与 `CHUNK` 常量对齐、把 `borrows` 与源码里真实的读名**双向**比对，并拒绝未知依赖、环、以及给懒加载 chunk 声明顺序；它现在是 `npm run check` 的一环。反向验证：给 `client.marks.js` 的 `borrows` 塞一个不存在的名字，报错点名 chunk 与名字；把 kernel 挪到 marks 后面，报的是环。
+  - 拆分：端口转发区与命令审计 tab 各成一个按需 chunk，在对应界面第一次渲染时取回。`client.panel.js` **3,093 → 2,685 行**，`client.forwards.js` 248 行、`client.panel-audit.js` 300 行；`client.js` 反而长了 39 行（声明式加载器与一条「借名未到」的诊断），两边的数字都记在这里，不四舍五入成一个「下降」。
+  - 新增 `client-deps-smoke`（194 项）：声明=真实读名、每个 borrow 有提供者、boot 图可解且坏表必须抛错、懒加载 chunk 不许声明顺序且必须真被取回、bundle 里不再有手写重发布名单。`client-chunk-smoke` 的静态段迁进这个不需要宿主的套件，宿主侧只留「按声明取回并发布」的真跑断言。最后一组把两个拆出去的界面真的调一遍（假 jsx 运行时 + 有行/有事件/有草稿的 props）：静态声明说不出「用了一个既没定义也没借的名字」，而拆分第一版正是这样漏掉了 `forwardUrlOf`。
+  - 文档：`docs/architecture.md` 的「分三批」改写成声明 + 拓扑排序（含两个新区块与它们为什么只负责画），`CONTRIBUTING.md` 的代码约定加了「新 chunk 必须声明 borrows」，`docs/development.md` 补了套件行。
+
 - **插件图标换成远程工作区的标记**（用户：「新增 icon7.svg，使用远程工作区的标识，替换现在插件上的图标」）：`docs/assets/icon7.svg` 只有标记、没有底板（图标槽就是底板）：同一组两个对向 chevron（几何取自 `client.icons.js` 的 `REMOTE_MARK_VIEWBOX`，等比放大到 22.5 单位高居中），用插件蓝描边而不是 `currentColor`——图标是当图片读的、不继承页面颜色，`currentColor` 会在深色主题里解析成黑色而消失；`package.json` 的 `icon` 与打包清单都指向它，旧的终端窗口图标随之删除。
 
 - **侧栏远程标记不再把 viewBox 抄在 factory 里**（用户：「远程工作区的标识又坏了」）：`client.marks.js` 是 boot chunk，可能先于图标块被 materialize；在 factory 期解构 `REMOTE_MARK_VIEWBOX` 会把那一刻的空字符串冻结下来，而空 viewBox 的 svg 不缩放，两条 path 全落在 16 单位盒子外——侧栏于是只剩一小截斜线。

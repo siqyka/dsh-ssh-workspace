@@ -25,13 +25,11 @@
  * Skips when `DSH_CORE_ROOT` does not hold `@deepseek-ai/dsh-client-modules`.
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
-import { bundleBorrows, bundleNames, exportedNames, seamNames, unboundBorrows, unexportedBorrows } from './support/free-names.mjs'
-import { clientChunkNames } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -261,213 +259,50 @@ check('a chunk that never registers is an error, not a silent success',
 check('require.async needs a "./" prefix for a sibling chunk',
   typeof system.makeRequire(BUNDLE_ID, new Set()).async === 'function')
 
+// The [5] section that lived here ("every chunk carries across every bundle
+// name it borrows") moved to `tests/client-deps-smoke.mjs` [7]: it reads source
+// only, so it has no reason to be skipped when no DSH tree is installed.
+
 // ---------------------------------------------------------------------------
-// [5] every chunk carries across every bundle name it borrows
+// [6] the boot set, its order, and the values a chunk reads through the seam
 // ---------------------------------------------------------------------------
-// The bug this exists for, twice over: `client.dialogs.js` called `fetchJson`
-// three times without destructuring it, and then reached for
-// `BROWSE_LIST_LIMIT` — a constant that was not even exported yet. Both were
-// invisible until a user opened the directory picker, because an undeclared
-// identifier is a load-time nothing and a run-time ReferenceError.
+// The boot set and its order are DECLARED in `client.chunks.js`; the bundle
+// fetches that chunk first and then one batch at a time. Two facts can only be
+// checked against the real Host module system, and this is the section that does
+// it: that `apply` fetches exactly the declared chunks (no more, no fewer, none
+// twice, manifest first), and that the values a chunk reads through the seam are
+// REAL by the time its factory runs.
 //
-// The question is narrow on purpose: does a chunk name something the main
-// bundle declares, without either destructuring it from the bundle or declaring
-// it locally? That is exactly the bug, and it needs no scope analysis to answer
-// — the tokenizer in `tests/support/free-names.mjs` removes comments, strings
-// and regexes (and keeps the code inside `${…}`), so what is left is real
-// mentions of real names.
-//
-// Deliberately NOT asked: whether a use is reachable from a declaration in a
-// nested scope. Over-approximating there can only hide a bug, and a check that
-// cries wolf on correct code is a check that gets deleted.
-console.log('\n[5] every chunk carries what it borrows')
+// The static half of the declaration check lives in `tests/client-deps-smoke.mjs`
+// and runs without a Host: `client-map --check-deps` compares every declaration
+// with the code, so the order cannot drift silently while this suite is skipped.
+console.log('\n[6] the boot chunks load by declaration, with real values')
 {
+  const { readManifest } = await import('../scripts/client-deps.mjs')
   const bundleSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')
-  const available = bundleNames(bundleSource)
-  const exported = exportedNames(bundleSource)
-  check('the bundle makes names available to its chunks', available.size > 0, String(available.size))
-  check('the exports block is smaller than "everything declared"', exported.size > 0 && exported.size < available.size,
-    `${exported.size} exported of ${available.size} declared — equal would mean the check below cannot fail`)
+  const bootManifest = readManifest()
+  check('the boot manifest materializes outside the page too', bootManifest !== null,
+    'client.chunks.js registered no factory')
+  // The manifest also declares the LAZY areas (`boot: false`); `apply` must not
+  // fetch those, so the expected boot list is the `boot: true` subset.
+  const bootChunks = bootManifest === null
+    ? []
+    : Object.keys(bootManifest.CHUNKS).filter((name) => bootManifest.CHUNKS[name].boot !== false)
+  const levels = bootManifest === null ? [] : bootManifest.bootLevels(bootManifest.CHUNKS)
+  check('the manifest declares the boot set', bootChunks.length >= 7, bootChunks.join(', '))
+  check('...and more than one batch, so the ordering is exercised', levels.length >= 2,
+    levels.map((level) => `[${level.join()}]`).join(' '))
 
-  const chunkFiles = readdirSync(path.join(pluginRoot, 'lib', 'client'))
-    .filter(name => /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/u.test(name))
-    .sort()
-  check('there is at least one chunk to check', chunkFiles.length > 0, chunkFiles.join(', '))
-
-  for (const file of chunkFiles) {
-    const source = readFileSync(path.join(pluginRoot, 'lib', 'client', file), 'utf8')
-    // A chunk that borrows nothing is a leaf (`client.styles.js` is CSS text,
-    // `client.icons.js` is glyph factories, `client.locale.js` is tables). It
-    // has nothing to carry across, so demanding a seam of it would push an
-    // empty destructuring into a file that does not need one. The rule is
-    // about borrowers only.
-    const borrowed = bundleBorrows(source, available)
-    if (borrowed.size === 0) {
-      check(`${file}: is a leaf, so it needs no seam`, seamNames(source).size === 0,
-        `borrows nothing but destructures ${[...seamNames(source)].join(', ')}`)
-      continue
-    }
-    check(`${file}: reaches the bundle through the documented seam`,
-      seamNames(source).size > 0, `borrows ${borrowed.size} name(s) with no destructuring from the package id`)
-    const unbound = unboundBorrows(source, available)
-    check(`${file}: carries every bundle name it borrows`, unbound.length === 0,
-      `used but neither destructured nor declared: ${unbound.join(', ')}`)
-    // The question above is "did the chunk carry the name across"; this one is
-    // "does the bundle actually hand it over". They are different, and the
-    // weaker one passed while `refreshRemoteWorkspaceMarks` was destructured by
-    // the add-workspace chunk and absent from the exports block — `undefined`,
-    // not a ReferenceError, thrown only after a workspace had been created.
-    const unexported = unexportedBorrows(source, exported)
-    check(`${file}: every name it destructures is really exported`, unexported.length === 0,
-      `destructured but the bundle's exports block does not list: ${unexported.join(', ')}`)
-  }
-}
-
-
-// ---------------------------------------------------------------------------
-// [6] the names the boot chunks own are republished, not frozen as stand-ins
-// ---------------------------------------------------------------------------
-// `Object.assign(exports, …)` copies VALUES, and it runs while the module is
-// being evaluated — long before `apply`. Every name that lives in a boot chunk
-// is a stand-in at that moment: `() => null` for a glyph, `() => undefined` for
-// the provenance line. A chunk that destructured the exports before `apply`
-// ran would hold those stand-ins forever and draw nothing, with no error
-// anywhere. `republishBootNames()` exists for exactly that, and this asserts
-// both halves: that it covers every name it has to, and that after a real
-// `apply` the exported glyph is the real one.
-console.log('\n[6] the boot chunks\' names are republished')
-{
-  const bundleSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')
-  const bootBody = /async function loadBootChunks \(\) \{([\s\S]*?)\n {4}\}/u.exec(bundleSource)?.[1] ?? ''
-  const republishBody = /function republishBootNames \(\) \{([\s\S]*?)\n {4}\}/u.exec(bundleSource)?.[1] ?? ''
-  check('loadBootChunks and republishBootNames both exist',
-    bootBody !== '' && republishBody !== '', `boot=${bootBody.length} republish=${republishBody.length}`)
-
-  /** The names in one `{ a, b, c }` destructuring assignment of the boot body. */
-  const filled = new Set()
-  for (const match of bootBody.matchAll(/\(\{([\s\S]*?)\} = (?:kernel|locale|styles|icons)\)/gu)) {
-    for (const piece of match[1].split(',')) {
-      const name = piece.trim().split(':').pop()?.trim() ?? ''
-      if (/^[A-Za-z_$][\w$]*$/u.test(name)) filled.add(name)
-    }
-  }
-  const listed = (body) => {
-    const names = new Set()
-    const block = /Object\.assign\(exports, \{([\s\S]*?)\n\s*\}\)/u.exec(body)?.[1] ?? ''
-    for (const line of block.split('\n')) {
-      const name = line.replace(/\/\/.*$/u, '').trim().replace(/,$/u, '')
-      if (/^[A-Za-z_$][\w$]*$/u.test(name)) names.add(name)
-    }
-    return names
-  }
-  const exportedNamesHere = listed(bundleSource)
-  const republished = listed(republishBody)
-  check('the boot load fills in some names', filled.size > 0, String(filled.size))
-  check('republishBootNames lists some names', republished.size > 0, String(republished.size))
-
-  // The kernel destructuring is the widest one, and a name missing from the
-  // kernel's own exports block silently arrives as `undefined` — the dialogs
-  // then call it and the user sees "sortPickerEntries is not a function" from a
-  // directory listing that has nothing to do with the name. Static and loud.
-  const kernelSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.kernel.js'), 'utf8')
-  const kernelExports = listed(kernelSource)
-  const kernelFilled = new Set()
-  for (const match of bootBody.matchAll(/\(\{([\s\S]*?)\} = kernel\)/gu)) {
-    for (const piece of match[1].split(',')) {
-      const name = piece.trim().split(':').pop()?.trim() ?? ''
-      if (/^[A-Za-z_$][\w$]*$/u.test(name)) kernelFilled.add(name)
-    }
-  }
-  check('the boot load takes names from the kernel', kernelFilled.size > 0, String(kernelFilled.size))
-  const kernelMissing = [...kernelFilled].filter(name => !kernelExports.has(name))
-  check('every name the boot load takes from the kernel is exported by it',
-    kernelMissing.length === 0,
-    `destructured from the kernel but absent from its exports block: ${kernelMissing.join(', ')}`)
-
-  // Only the ones a chunk can actually reach matter: a boot name that is not
-  // exported is invisible to chunks and needs no republishing.
-  const mustRepublish = [...filled].filter(name => exportedNamesHere.has(name))
-  const missing = mustRepublish.filter(name => !republished.has(name))
-  check('every exported boot name is republished after it is filled in',
-    missing.length === 0,
-    `exported and filled in by loadBootChunks but never republished: ${missing.join(', ')}`)
-  // Declaring the function is not the fix; calling it is. The dynamic check
-  // below catches a missing call too, but this one names the reason.
-  check('...and loadBootChunks actually calls it',
-    /republishBootNames\(\)/u.test(bootBody), 'the call is gone, so the exports keep the stand-ins')
-
-  // A boot chunk can read a name that ANOTHER boot chunk owns, and when it does
-  // the order in `loadBootChunks` is part of the contract — not a detail. A
-  // component-shaped stand-in survives being read early (`lazyDialog(...)` really
-  // is the component); a VALUE does not. `client.marks.js` destructures
-  // `REMOTE_MARK_VIEWBOX` while its own factory runs, so it read `''` and built
-  // every mark with an empty viewBox — a squashed glyph in the sidebar, and no
-  // error anywhere. This asserts the general rule, so the next such read is
-  // caught by the suite rather than by a screenshot.
-  // Concurrency groups, not a flat order. Two chunks inside one `Promise.all`
-  // are fetched TOGETHER, so neither may read a name the other owns: whichever
-  // factory runs first would see the bundle's stand-in. That was exactly the
-  // reported bug — `marks` read `REMOTE_MARK_VIEWBOX` from `icons` while both sat
-  // in the same `Promise.all`, so it built every mark with an empty viewBox.
-  const bootGroups = []
-  for (const statement of bootBody.split(/^\s{6}const |^\s{6}await /mu)) {
-    const loaders = [...statement.matchAll(/(\w+Module)\(\)/gu)].map(match => match[1])
-    if (loaders.length > 0) bootGroups.push(loaders)
-  }
-  const bootOrder = bootGroups.flat()
-  const chunkOfLoader = new Map()
-  for (const match of bundleSource.matchAll(/const (\w+Module) = \(\) => require\.async\('\.\/(client\.[\w.-]+\.js)'\)/gu)) {
-    chunkOfLoader.set(match[1], match[2])
-  }
-  /** Which group a chunk is fetched in; -1 means "not a boot chunk". */
-  const bootGroupOf = chunk => {
-    const loader = [...chunkOfLoader].find(([, name]) => name === chunk)?.[0]
-    if (loader === undefined) return -1
-    return bootGroups.findIndex(group => group.includes(loader))
-  }
-  check('the boot load order is readable', bootGroups.length >= 2, bootGroups.map(group => `[${group.join()}]`).join(' '))
-
-  /** Which chunk declares each top-level name. */
-  const declaredBy = new Map()
-  for (const name of clientChunkNames(pluginRoot).concat('client.js')) {
-    const text = readFileSync(path.join(pluginRoot, 'lib', 'client', name), 'utf8')
-    for (const match of text.matchAll(/^ {4}(?:async )?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gmu)) {
-      if (!declaredBy.has(match[1])) declaredBy.set(match[1], name)
-    }
-  }
-  const earlyReads = []
-  for (const name of clientChunkNames(pluginRoot)) {
-    if (bootGroupOf(name) < 0) continue // lazy: fetched after apply, everything is in by then
-    const text = readFileSync(path.join(pluginRoot, 'lib', 'client', name), 'utf8')
-    const seam = /const \{([\s\S]*?)\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u.exec(text)
-    if (seam === null) continue
-    for (const piece of seam[1].split(',')) {
-      const borrowed = piece.trim().split(':').pop()?.trim() ?? ''
-      const owned = declaredBy.get(borrowed)
-      if (owned === undefined || owned === name || owned === 'client.js') continue
-      const ownerAt = bootGroupOf(owned)
-      if (ownerAt < 0) continue // the bundle holds it; republishBootNames covers it
-      const mine = bootGroupOf(name)
-      if (ownerAt >= mine) {
-        earlyReads.push(ownerAt === mine
-          ? `${name} reads ${borrowed} from ${owned}, which is fetched in the SAME group (unordered)`
-          : `${name} reads ${borrowed} but ${owned} is fetched later`)
-      }
-    }
-  }
-  check('every boot chunk is loaded before the chunk that reads its names',
-    earlyReads.length === 0, earlyReads.join('; '))
-
-  // ...and the dynamic half, on the real loader: after `apply`, the exported
-  // glyph draws something. `document` is absent here, so the apply-time
-  // installers take their headless branch; `setTimeout` is a no-op so the
-  // session catch-up does not schedule work, and the check can exit.
+  // The dynamic half, on the real loader: after `apply`, the exported glyph draws
+  // something. `document` is absent here, so the apply-time installers take their
+  // headless branch; `setTimeout` is a no-op so the session catch-up does not
+  // schedule work, and the check can exit.
   const live = makeFacade()
   live.facade.mode = 'queue'
   const loadedChunks = []
-  // The same `module.exports` object the chunk's `require(…)` returns. A chunk
-  // destructures it ONCE, in its factory, and keeps the values forever — so
-  // "the export is right after apply" says nothing about what it captured.
+  // The same `module.exports` object the chunk's `require(…)` returns. Sampled at
+  // factory time because that is when a chunk's destructuring copies values; a
+  // later sample would only show the post-publication state.
   let bundleExports = null
   const seamSeenAtFactory = new Map()
   const applySystem = new host.ClientModuleSystem({
@@ -486,8 +321,6 @@ console.log('\n[6] the boot chunks\' names are republished')
       // The chunk context needs the same headless globals the bundle gets: a
       // chunk is not just data, it holds code that schedules and reads timers
       // while its factory runs (the kernel's polling helpers do).
-      // Sampled here and not after `apply`: this runs between the chunk being
-      // fetched and its factory executing, which is exactly when it destructures.
       if (name === 'client.marks.js' && bundleExports !== null) {
         seamSeenAtFactory.set(name, {
           REMOTE_MARK_VIEWBOX: bundleExports.REMOTE_MARK_VIEWBOX,
@@ -529,21 +362,29 @@ console.log('\n[6] the boot chunks\' names are republished')
   }
   check('apply completes against the real loader and the real chunks',
     applyError === undefined, applyError?.message)
-  // Derived from the bundle rather than hard-coded: the point of the check is
-  // that `apply` fetches the boot set and nothing else, so the expected list has
-  // to come from `loadBootChunks` itself. Each boot module is declared as
-  // `const xModule = () => require.async('./client.x.js')`; the ones the boot
-  // body calls are the ones that must arrive.
-  const bootModules = new Map()
-  for (const [, loader, chunk] of bundleSource.matchAll(/const (\w+Module) = \(\) => require\.async\('\.\/(client\.[\w.-]+\.js)'\)/gu)) {
-    bootModules.set(loader, chunk)
-  }
-  const expectedBoot = [...bootModules].filter(([loader]) => bootBody.includes(`${loader}()`)).map(([, chunk]) => chunk).sort()
-  check('the bundle declares the boot chunks it loads',
-    expectedBoot.length >= 3, expectedBoot.join(', '))
-  check('...after fetching exactly the boot chunks',
+
+  // The manifest is data, so it is fetched before anything else can be ordered.
+  check('the manifest chunk is fetched first',
+    loadedChunks[0] === 'client.chunks.js', loadedChunks[0])
+  // Derived from the manifest, not hard-coded: the point is that `apply` fetches
+  // the DECLARED boot set and nothing else.
+  const expectedBoot = ['client.chunks.js', ...bootChunks].sort()
+  check('...after fetching exactly the declared boot set',
     loadedChunks.slice().sort().join(',') === expectedBoot.join(','),
     `expected ${expectedBoot.join(',')} / got ${loadedChunks.slice().sort().join(',')}`)
+  check('...with no chunk fetched twice',
+    new Set(loadedChunks).size === loadedChunks.length, loadedChunks.join(', '))
+  // Batch order, not just membership: every chunk of batch i must arrive before
+  // any chunk of batch i+1, because a later batch may read an earlier one's names.
+  const positionOf = (name) => loadedChunks.indexOf(name)
+  const misordered = levels.slice(1).map((level, index) => {
+    const previous = levels[index]
+    const lastOfPrevious = Math.max(...previous.map(positionOf))
+    const firstOfLevel = Math.min(...level.map(positionOf))
+    return firstOfLevel <= lastOfPrevious ? `batch ${index + 2} arrived before batch ${index + 1}` : ''
+  }).filter(Boolean)
+  check('the batches arrive in the declared order', misordered.length === 0, misordered.join('; '))
+
   const glyph = applyError === undefined ? applied.CloseIcon({}) : undefined
   check('...and the exported glyph is the real one, not the module-scope stand-in',
     glyph !== null && glyph !== undefined && glyph.type === 'svg',
@@ -552,15 +393,12 @@ console.log('\n[6] the boot chunks\' names are republished')
     typeof applied.CloseIcon === 'function' && String(applied.CloseIcon).includes('size'),
     String(applied.CloseIcon).slice(0, 60))
   // The mark's viewBox is a plain string owned by the icons chunk, and it is the
-  // value that was actually wrong: `client.marks.js` built every remote mark with
-  // an empty viewBox, so the symptom was a squashed glyph with no error anywhere.
-  // A stand-in cannot cover a value, so both the order and the republish matter.
-  // The one that matters, and the one that was missing: what the marks chunk
-  // ACTUALLY read. It destructures at factory time, so a correct export later is
-  // irrelevant — this is the value that decided whether every mark got a real
-  // viewBox or `''` (and rendered as a squashed glyph, with no error anywhere).
+  // value that was actually wrong once: `client.marks.js` built every remote mark
+  // with an empty viewBox, so the symptom was a squashed glyph and no error
+  // anywhere. A stand-in cannot cover a value, so both the order and the
+  // publication matter.
   const marksSeam = seamSeenAtFactory.get('client.marks.js')
-  check('the marks chunk was fetched, so its factory-time seam is observable',
+  check('the marks chunk was fetched, so its seam-time publication is observable',
     marksSeam !== undefined, String(marksSeam))
   if (marksSeam !== undefined) {
     check('...and it read a REAL viewBox, not the stand-in published at evaluation',
@@ -574,7 +412,6 @@ console.log('\n[6] the boot chunks\' names are republished')
     typeof applied.REMOTE_MARK_VIEWBOX === 'string' && applied.REMOTE_MARK_VIEWBOX.split(' ').length === 4,
     JSON.stringify(applied.REMOTE_MARK_VIEWBOX))
 }
-
 
 if (failures > 0) {
   console.log('\nfailures:')

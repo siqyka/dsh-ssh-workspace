@@ -72,20 +72,21 @@ class LocalStub extends FileSystem {
     Object.defineProperty(this, 'sandboxMode', { value: 'workspace-write', enumerable: true, configurable: true })
   }
 
-  async resolve (p) { return { targetKey: `local:${p}`, displayPath: String(p) } }
+  // Signatures mirror `lib/core/host-shapes.js`; `installSeam()` probes them.
+  async resolve (p, options) { return { targetKey: `local:${p}`, displayPath: String(p) } }
   processPath (t) { return String(t?.targetKey ?? '') }
   processPathFromHostPath (p) { return p }
   fileUrl (t) { return `file:///${this.processPath(t)}` }
   contains () { return true }
-  async stat () { return { version: 'v1', type: 'file', size: 2 } }
-  async lstat () { return { version: 'v1', type: 'file' } }
-  async readText () { this.reads.push('readText'); return 'local' }
+  async stat (target, signal) { return { version: 'v1', type: 'file', size: 2 } }
+  async lstat (target, options) { return { version: 'v1', type: 'file' } }
+  async readText (target, signal) { this.reads.push('readText'); return 'local' }
   async streamText () { return (async function * () { yield 'local' })() }
   async readBytes () { return new Uint8Array([1, 2]) }
   async readByteRange () { return new Uint8Array([1]) }
-  async listDir () { return [] }
-  async writeText () { return { operation: 'update', version: 'v2', before: 'a', after: 'b' } }
-  async editText () { return { version: 'v2', before: 'a', after: 'b' } }
+  async listDir (target, signal) { return [] }
+  async writeText (target, content, expected, signal, sandboxPolicy) { return { operation: 'update', version: 'v2', before: 'a', after: 'b' } }
+  async editText (target, edit, expected, signal, sandboxPolicy) { return { version: 'v2', before: 'a', after: 'b' } }
   watch () { return Promise.reject(new Error('unsupported')) }
 }
 

@@ -383,6 +383,26 @@ console.log('[4] every vocabulary key is reachable')
   check('a hyphenated spelling is not even an entry', entries.length === 0, JSON.stringify(entries))
 }
 
+{
+  // A RemoteForward line in the FILE is still not applied (`lost`), but the
+  // capability itself exists: reverse tunnels are opened from the panel or the
+  // ssh_workspace_reverse_forward tool. The old sentence — "reverse tunnels are
+  // not supported" — told the user a shipped feature was missing, which is a
+  // different and false claim. Verdict unchanged; only the detail was wrong.
+  const entry = verdictFor('remoteforward')
+  check('RemoteForward is still reported as lost', entry.verdict === 'lost', JSON.stringify(entry))
+  check('...without claiming the capability does not exist',
+    !/not supported/iu.test(entry.detail), entry.detail)
+  check('...and pointing at the tool that does support it',
+    entry.detail.includes('ssh_workspace_reverse_forward'), entry.detail)
+  // Same shape as LocalForward: name the file line as the lost part, then the
+  // live way to get the tunnel. A future edit should keep both halves.
+  check('LocalForward and RemoteForward read the same way',
+    verdictFor('localforward').detail.includes('ssh_workspace_forward') &&
+      entry.detail.includes('ssh_workspace_reverse_forward'),
+    `${verdictFor('localforward').detail} / ${entry.detail}`)
+}
+
 // ---------------------------------------------------------------------------
 console.log('[5] one section rule, every consumer')
 

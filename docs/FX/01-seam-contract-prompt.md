@@ -1,6 +1,6 @@
 # FX/01 · 接缝契约探测 + CI 宿主形状信号（P2 + P10）
 
-> 状态：待实施。优先级 P1（中期第一批）。复杂度：中（约 3 天）。前置：无。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 P1（中期第一批）。复杂度：中（约 3 天）。前置：无。
 
 ## 问题
 
@@ -64,3 +64,40 @@
 
 - 宿主方法若用 rest 参数或默认值，`.length` 不可靠——此时 `probe` 改为读 `Function.prototype.toString()` 的参数文本，或改为「调用一次带哨兵参数的 dry-run」。优先前者，后者只在必要时。
 - stub 按 arity 生成后，`tests/` 里依赖 stub 具体行为的套件可能变红；那是预期的，逐个修。
+
+## 实施记录（2026-11-28）
+
+**落点。** `lib/core/host-shapes.js`（表 + `parameterCount()` + `probeShape()/probeShapes()`）、
+`lib/core/seams.js`（`installSeam()` 本体，从 `lib/index.js` 抽出以便单测）、
+`lib/index.js`（7 个接缝各自传 `resolve` 与 `onFailedInstall`）、
+`lib/patch/patch-projection.js`（`probeUpstream` 从表里读 `registrations` 形状）、
+`tests/peer-stubs.mjs`（`FileSystem` 方法签名按表生成）、`tests/host-shapes-smoke.mjs`（新套件，34 项）。
+
+**与任务书不同的一点（有意）。** 任务书写的是「已装 → 逐条跑形状 → 不符则卸载刚装的包装」。
+实现改成**安装前探测**：包装本身就是 `function (...args)`，装完再探读到的是我们自己的 rest
+参数，形状检查会变成自证。安装前探测还有一个更好的结果——形状不符时**什么都没装**，
+不存在「半装」。`onFailedInstall` 仍保留，用于「安装过程中抛错」这条真正可能半装的路径。
+
+**覆盖的形状（11 条）。** `fs.writeText/editText` 的第 5 参数、`fs.resolve/lstat` 的第 2 参数、
+`sandbox.confine` 的第 2 参数、`shell.execute` / `subprocess.spawn` / `subprocess.spawnTerminal` /
+`ptcRuntime.resolve` / `terminalController.shells` 的第 1 参数、`sessionProjections.registrations` 是 `Map`。
+任务书表里另外三条**没有**进表，原因记在这里：`spec.env.DSH_SESSION_ID` 是**我们自己写**的环境变量
+（不是宿主形状）；`argv[0]` 运行器形状由 `unwrapSandboxArgv` 在运行期按白名单判定并带文案；
+`confine()` 的**返回字段**要调用一次真实方法才能看，违反「探测必须是纯读」。
+
+**反向验证（实测）。**
+- 删掉 `fs.writeText.sandboxPolicy` 一项 → `host-shapes-smoke` **7 项红**（任务书要求 ≥3）。
+- 把 `lib/routes/routes.js` 的 `shellQuote` 改回从引擎导入 → `routes-smoke` 的静态传递断言与
+  动态「ssh2 不可解析仍能 import」断言同时变红。**注意**：`host-shapes.js` 当时还是未跟踪文件，
+  `git checkout --` 恢复不了它；反向验证的变异必须用脚本按标记改回，别用 git。
+
+**CI 信号。** `tests/support/peer-mode.mjs` 新增 `assertHostShapes(suiteName, resolve, {check})`：
+给一个**运行中的组装**（`ctx.get`）就逐条打印/断言形状。它必须在 `apply()` **之前**调用——
+之后服务上的方法已经是我们的包装。因此真实装配树里的形状证据表现为另一种形态：
+`boot-smoke` 断言 `ssh_workspace_status` 的 `seams` 里 `PATCH-fs` 为 `installed` 且
+`detail` 含 `shape ok:` 与 `fs.writeText.sandboxPolicy`，并且没有任何接缝是 `failed`。
+
+**未验的一条（环境所限）。** 本机没有可用的真实 DSH 装配树（`app.asar` 不能被普通 Node 读取），
+所以「用真实 `DSH_CORE_ROOT` 跑一遍、在输出里看到每条形状判定」这一条只在替身树与合成服务上验过；
+`lifecycle` / `boot` 两个套件在本机是 SKIP。真实树上第一次运行时，先看 `ssh_workspace_status`
+的 `seams`：出现 `shape mismatch:` 说明宿主形状真的变了，不是本机环境问题。

@@ -24,9 +24,14 @@ npm test
 
 | 层 | 需要 | 覆盖 |
 | --- | --- | --- |
-| **纯逻辑** | 无 | 路径协议、客户端形状、围栏判定、传输、端口转发、存储锁 |
+| **纯逻辑** | 无 | 路径协议、客户端形状、围栏判定、传输、端口转发、存储锁、宿主形状表 |
 | **peer 依赖** | `@deepseek-ai/dsh-fs` 等 | 工具 schema、`ctx.fs` 接管、生命周期 |
 | **真实主机** | `DSH_WS_TEST_ALIAS` | 远端 SFTP 全量契约、原子写、符号链接、终端 |
+
+「宿主形状表」指 `lib/core/host-shapes.js`：每个补丁声明它依赖的宿主形状（参数位置、参数个数、
+容器类型），`tests/host-shapes-smoke.mjs` 把每一条的「符合 / 不符合 / 探不动」三态各驱动一遍，
+并由 `tests/peer-stubs.mjs` 用同一张表生成替身的方法签名。改一个接缝却不在表里声明形状，
+等于又回到「装上了就算成功」——那正是 `failed` 这个状态存在的理由。
 
 缺省情况下，后两层用一个自动生成的最小 stub 树跑（`tests/peer-stubs.mjs`），所以「裸检出也能跑大部分测试」。但 **stub 不验证宿主的强制 schema 子集**，这类断言只有真树能证明：
 
@@ -44,7 +49,7 @@ DSH_WS_TEST_ALIAS=myserver npm test          # 再加真实主机
 ## 常用命令
 
 ```bash
-npm run lint         # 语法检查 lib/ + scripts/ + tests/（只解析，不执行）
+npm run lint         # 语法检查 lib/ + scripts/ + tests/，并检查依赖方向规则
 npm run check:docs   # 校验文档链接与锚点
 npm test             # 全部套件
 npm test routes boot # 只跑指定套件
@@ -60,6 +65,9 @@ npm run check        # lint + 文档 + 测试 + tarball 校验，提交前跑这
 - **`catch {}` 要么有注释，要么有日志。** 静默失败是这个插件最容易犯的错——远端与本机之间隔着网络，出错时不声不响会让人完全无法定位。
 - **新增诊断信息走 `lib/core/diagnostics.js`，不要用 `ctx.logger.debug()`。** 宿主没有 console exporter，`debug` 级别低于所有 exporter 的默认级别，写进去等于没写。真正能被用户看到的是 `ssh_workspace_status` 工具和面板的 status 路由。
 - **新增上游 workaround 必须登记。** 见 [docs/upstream-workarounds.md](./docs/upstream-workarounds.md)：可 grep 的稳定 id、自动退役、测试信号，三样缺一不可。
+- **新增或改一个接缝，必须在 `lib/core/host-shapes.js` 里声明它依赖的宿主形状。** 名字对、方法在、`typeof` 是函数，都不代表参数还在原来那个位置上；形状不符或探不动都记 `failed`，而不是 `installed`。
+- **新 chunk 必须在 `client.chunks.js` 里声明，并在自己的 `CHUNK` 常量里写同一份 `borrows`。** 启动期加 `boot: true` 与 `after`（只有真的借了另一个启动 chunk 的名字才加边）；按需取回的写 `boot: false` 且不许声明顺序。`node scripts/client-map.mjs --check-deps`（`npm run check` 的一环）会把声明与源码里真实的读名双向比对、拒绝未知依赖与环——名字在导出里应当是因为拥有它的 chunk 导出了它，而不是因为谁记得手写一行。
+- **依赖方向是 lint 规则，不是约定。** `lib/routes/**` 不得 import `lib/engine/engine.js`（它一加载就 `requirePeer('ssh2')` 并调度重连），公用小函数去 `lib/core/shared.js` 拿；`scripts/lint.mjs` 会在提交前变红。
 
 ## 改完之后
 

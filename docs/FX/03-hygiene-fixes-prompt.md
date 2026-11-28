@@ -1,6 +1,6 @@
 # FX/03 · 两处小修：能力表文案 + 路由层依赖方向（P5 + P9）
 
-> 状态：待实施。优先级 P2（近期顺手做）。复杂度：低（合计约半天）。前置：无。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 P2（近期顺手做）。复杂度：低（合计约半天）。前置：无。
 > 两件事互不相关，各一个提交。
 
 ## P5 — `KNOWN_UNSUPPORTED.remoteforward` 文案已过时
@@ -42,3 +42,34 @@ import { shellQuote } from '../engine/engine.js'
 - CHANGELOG「修复」两条（各自一句话：原来坏在哪、现在怎么样）。
 - `docs/development.md` 若列了 lint 规则清单，加一行新规则。
 - `npm run check` 全绿。
+
+## 实施记录（2026-11-28）
+
+**P5。** `lib/report/report.js` 的 `remoteforward` 保持 `verdict: 'lost'`（文件里这一行确实不生效），
+文案改为「the RemoteForward line in this file is not applied; open reverse tunnels from the panel or
+the ssh_workspace_reverse_forward tool」。`tests/ssh-config-smoke.mjs` 新增四条断言：仍是 `lost`、
+detail 不含 `not supported`、点名 `ssh_workspace_reverse_forward`、与 `LocalForward` 的写法对称。
+
+**P9。** `shellQuote` 改为从 `lib/core/shared.js` 取：`lib/routes/routes.js`、`lib/routes/entries.js`，
+并顺手改掉同一条转引的其余五处（`lib/transfer/transfer-rules.js` 是路由→引擎**真正剩下的那条边**，
+另有 `lib/fs/fs-shim.js`、`lib/fs/remote-watch.js`，以及两个补丁里拆开的
+`channelExecOptions`（仍在引擎）+ `shellQuote`（去 shared））。`engine.js` 的 re-export 保留，
+现有 live 套件仍从那里 import。
+
+**守卫。** `scripts/lint.mjs` 新增依赖方向规则：`lib/routes/**` 不得 import `lib/engine/engine.js`。
+规则按**解析后的相对路径**判定，且扫描前先做一遍注释/字符串感知的 `commentRanges()`——
+JSDoc 里的 `{import('../engine/engine.js').SshWorkspaceEngine}` 是类型引用，不是运行期边。
+反向验证：临时加 `lib/routes/zz-probe.js` → `npm run lint` 红并指出文件与行号。
+
+**验收里那条「用一个 SKIP 条件的放宽数来证明」的做法改了。** 本仓库的 `node_modules` 里有 `ssh2`，
+`requirePeer()` 会先走本地解析，所以「最小 peer 树里跑 routes」证明不了什么。改成两条**更强**的断言
+（都在 `routes-smoke`，跑在 `npm test` 里）：
+
+1. 静态：从 `lib/routes/*.js` 出发走完整 import 图，不得到达 `lib/engine/engine.js`
+   （`tests/support/module-graph.mjs`，能走出具体链条）；
+2. 动态：子进程里用 `module.registerHooks` 让 `ssh2` **解析即抛**，再 import 路由族，
+   必须成功。Node 20（CI）没有这个 API，此时打印 `NOTE` 说明动态那半没跑，
+   而不是假装验过。
+
+**真实收益。** 路由层的 import 图从 38 个模块、含引擎初始化，降到不含引擎：不再有人为了测路由
+去满足 `ssh2`。

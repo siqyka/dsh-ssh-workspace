@@ -110,22 +110,26 @@ function webServerPlugin () {
 }
 
 function fsPlugin () {
+  // Signatures mirror `lib/core/host-shapes.js`: `installSeam()` probes them
+  // before installing, and a double with fewer parameters than the Host it
+  // stands in for would make the plugin report `failed` here for a reason that
+  // exists only in this file.
   return class StubFs extends FileSystem {
     constructor (ctx, config) { super(ctx, 'fs'); this.config = config ?? {} }
-    async resolve (p) { return { targetKey: `local:${p}`, displayPath: String(p) } }
+    async resolve (p, options) { return { targetKey: `local:${p}`, displayPath: String(p) } }
     processPath (t) { return String(t?.targetKey ?? '') }
     processPathFromHostPath (p) { return p }
     fileUrl (t) { return `file:///${this.processPath(t)}` }
     contains () { return true }
-    async stat () { return { version: 'v1', type: 'file', size: 3 } }
-    async lstat () { return { version: 'v1', type: 'file' } }
-    async readText () { return 'local contents' }
+    async stat (target, signal) { return { version: 'v1', type: 'file', size: 3 } }
+    async lstat (target, options) { return { version: 'v1', type: 'file' } }
+    async readText (target, signal) { return 'local contents' }
     async streamText () { return (async function * () { yield 'local' })() }
     async readBytes () { return new Uint8Array([1]) }
     async readByteRange () { return new Uint8Array([1]) }
-    async listDir () { return [] }
-    async writeText () { return { operation: 'update', version: 'v2', before: 'a', after: 'b' } }
-    async editText () { return { version: 'v2', before: 'a', after: 'b' } }
+    async listDir (target, signal) { return [] }
+    async writeText (target, content, expected, signal, sandboxPolicy) { return { operation: 'update', version: 'v2', before: 'a', after: 'b' } }
+    async editText (target, edit, expected, signal, sandboxPolicy) { return { version: 'v2', before: 'a', after: 'b' } }
     watch () { return Promise.reject(new Error('unsupported')) }
   }
 }

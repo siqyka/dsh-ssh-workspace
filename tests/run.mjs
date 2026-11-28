@@ -83,6 +83,7 @@ const SUITES = [
   'remote-mark',
   'presentation-tokens',
   'client-chunk',
+  'client-deps',
   'panel-ctx',
   'selection',
   'tree-gestures',

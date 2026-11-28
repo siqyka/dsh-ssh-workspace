@@ -49,6 +49,27 @@ Windows 把它当驱动器相对路径拼到进程 cwd 上，自然 ENOENT。这
 临时绕过：把会话切到 `danger-full-access`（该模式下 `confine()` 直接返回原 argv，
 不碰 realpath），或改用 `ssh_workspace_exec`（它不经过本机沙箱）。
 
+### 状态里出现 `SEAM NOT INSTALLED: PATCH-…`
+
+`ssh_workspace_status`（以及面板 status、诊断报告）里有一条
+`SEAM NOT INSTALLED: PATCH-fs — shape mismatch: …`，意思是**这一项能力被主动放弃了**，
+插件其余部分照常工作。这不是「没找到服务」——那种情况记的是 `absent`，不报问题。
+
+看 `detail` 的两种开头：
+
+- `shape mismatch:` —— 服务在、方法也在，但它读的参数不再是插件传的那个位置
+  （例如 `ctx.fs.writeText` 的第 5 个参数不再是 sandbox policy）。这是**宿主形状变了**，
+  插件的写入 / 沙箱 / 终端围栏会失去依据，所以宁可不上也不假装上了。升级插件（或把
+  `@deepseek-ai/*` 降到 `peerDependencies` 支持的范围）才是修复；改配置没有用。
+- `shape unprobeable:` —— 我没能读到形状：服务没挂载、方法用了 rest 参数、或宿主方法是
+  原生实现。它同样按失败处理，因为「没能验证」不能当健康发布。若是服务没挂载，
+  说明这个部署本来就没有那项能力（例如无沙箱部署没有 `ctx.sandbox`），可以忽略。
+
+降级范围与每一项 `PATCH-*` 一一对应：`PATCH-fs` 掉了 = 远端文件不走 `ctx.fs`；
+`PATCH-sandbox` 掉了 = 远端会话里本机命令会被沙箱当成本机路径拒绝；
+`PATCH-subprocess` / `PATCH-shell` / `PATCH-terminal` 掉了 = 那些入口仍按本机路径处理。
+`ssh_workspace_exec` 与持久 shell 不经这些接缝，通常仍可用。
+
 ### 一整个工作区都在报错？先看它是不是被停用了
 
 `ssh_workspace_unmount`（以及面板里的卸载）默认是 **`detach` 模式**：工作区记录和会话都保留，

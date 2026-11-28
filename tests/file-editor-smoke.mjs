@@ -52,9 +52,14 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
 // ---------------------------------------------------------------------------
 {
   check('the editor lives in its own chunk', chunks.includes('client.editor.js'), chunks.join(','))
+  // The window is the FUNCTION, not 4,000 characters after its name: the boot
+  // loader grew a manifest loop, and a fixed-width slice started reaching the
+  // lazy loader's own comment further down the file.
+  const bootBody = /async function loadBootChunks \(\) \{([\s\S]*?)\n    \}/u.exec(client)?.[1] ?? ''
   check('the bundle loads it lazily, not at boot',
     client.includes("require.async('./client.editor.js')") &&
-      !/loadBootChunks[\s\S]{0,4000}client\.editor\.js/u.test(client))
+      bootBody !== '' && !/client\.editor\.js/u.test(bootBody),
+    bootBody === '' ? 'loadBootChunks not found' : 'the boot loader names the editor chunk')
   check('a chunk that fails to arrive costs the button, not the panel',
     /const FileEditAction = React\.lazy\(async \(\) => \{[\s\S]{0,200}client\.editor\.js/u.test(client))
 }

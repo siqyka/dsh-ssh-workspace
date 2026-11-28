@@ -261,11 +261,18 @@ export function mentionedNames (source) {
  * @returns {Set<string>} bound names.
  */
 export function seamNames (source) {
-  const match = /const \{([\s\S]*?)\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u.exec(source)
+  // `[^{}]*` keeps the match inside the seam's own braces. A `[\s\S]*?` scan
+  // starts at the FIRST `const {` in the file — for a chunk whose seam is a
+  // single line that is the React destructuring above it, and the whole span
+  // (seam included) was then read as one opaque blob: the chunk looked like a
+  // leaf that destructured nothing.
+  const match = /const \{([^{}]*)\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u.exec(source)
   const bound = new Set()
   if (match === null) return bound
-  for (const line of match[1].split('\n')) {
-    const name = line.replace(/\/\/.*$/u, '').trim().replace(/,$/u, '')
+  // Split on commas, not lines: a short seam is written on ONE line
+  // (`const { API, requestJson } = …`), and a line-based scan dropped both names.
+  for (const piece of match[1].replace(/\/\/[^\n]*/gu, '\n').split(',')) {
+    const name = piece.trim()
     if (/^[A-Za-z_$][\w$]*$/u.test(name)) bound.add(name)
   }
   return bound
@@ -379,7 +386,7 @@ export function unexportedBorrows (chunkSource, exported) {
   return [...seamNames(chunkSource)].filter(name => !exported.has(name)).sort()
 }
 
-const SEAM_RE = /const \{[\s\S]*?\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u
+const SEAM_RE = /const \{[^{}]*\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u
 
 /**
  * The names a chunk uses from the main bundle OUTSIDE its own seam statement.

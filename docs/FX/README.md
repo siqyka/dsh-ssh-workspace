@@ -11,15 +11,15 @@
 | # | 问题 | 证据 | 处置 | 落点 |
 | --- | --- | --- | --- | --- |
 | P1 | 逐文件变更捕获是远端盲区（`captureFile()` 走 `node:fs` 拿裸远端路径，两次 `ENOENT` 后整条记录丢弃） | `docs/features.md`「三、远端执行」的「逐文件文本对比是远端盲区」一行；`lib/fs/fs-shim.js` 的 `open` 只认 `ssh://` 拼写 | 功能：FF/13 | [13-capture-file-before-after](../FF/13-capture-file-before-after-prompt.md) |
-| P2 | 对宿主内部形状依赖面宽：7 个接缝 + 内建桥 + 投影 schema 补丁依赖未公开的方法名、参数位、环境变量、注册表内部结构；`installSeam` 只能识别「方法不存在」，识别不了「方法在但签名变了」 | `lib/index.js` 的 `apply()`（各 `ctx.inject` 块）；`lib/core/upstream-contract.js` 只登记了 1 条 | 修复：FX/01 | [01-seam-contract](./01-seam-contract-prompt.md) |
-| P3 | 客户端是手写的类模块系统：`republishBootNames()` 依赖「哪个 chunk 在 factory 期解构了哪个名字」的加载顺序，注释里记录了三次「静默 no-op」事故 | `lib/client/client.js` 的 `republishBootNames()` 及其上方注释；[FF/README.md](../FF/README.md)「客户端 chunk 的宿主事实」 | 修复：FX/02（与 P4 同一份） | [02-client-module-system](./02-client-module-system-prompt.md) |
-| P4 | 客户端巨石：`client.js` 5471 行、`client.editor.js` 3112 行、`client.panel.js` 2609 行；chunk 边界由「是否碰到模块级 `let`」决定而非领域；渲染层无单测 | 文件行数；`CONTRIBUTING.md`「改完之后」承认客户端只能手点 | 修复：FX/02（与 P3 同一份） | 同上 |
-| P5 | 能力表与实现漂移：`KNOWN_UNSUPPORTED.remoteforward` 仍写 "reverse tunnels are not supported"，但 0.4.0 已有 `ssh_workspace_reverse_forward`（只是不解析 ssh_config 里的 `RemoteForward`） | `lib/report/report.js` 的 `KNOWN_UNSUPPORTED`；`lib/surface/tools.js` 的 `reverse_forward` 工具 | 修复：FX/03（与 P9 同一份） | [03-hygiene-fixes](./03-hygiene-fixes-prompt.md) |
+| P2 | 对宿主内部形状依赖面宽：7 个接缝 + 内建桥 + 投影 schema 补丁依赖未公开的方法名、参数位、环境变量、注册表内部结构；`installSeam` 只能识别「方法不存在」，识别不了「方法在但签名变了」 | `lib/index.js` 的 `apply()`（各 `ctx.inject` 块）；`lib/core/upstream-contract.js` 只登记了 1 条 | 已完成（2026-11-28） | `lib/core/host-shapes.js`、`lib/core/seams.js`、`tests/host-shapes-smoke.mjs` |
+| P3 | 客户端是手写的类模块系统：`republishBootNames()` 依赖「哪个 chunk 在 factory 期解构了哪个名字」的加载顺序，注释里记录了三次「静默 no-op」事故 | `lib/client/client.js` 的 `republishBootNames()` 及其上方注释；[FF/README.md](../FF/README.md)「客户端 chunk 的宿主事实」 | 已完成（2026-11-28） | `lib/client/client.chunks.js`、`scripts/client-deps.mjs`、`tests/client-deps-smoke.mjs` |
+| P4 | 客户端巨石：`client.js` 5471 行、`client.editor.js` 3112 行、`client.panel.js` 2609 行；chunk 边界由「是否碰到模块级 `let`」决定而非领域；渲染层无单测 | 文件行数；`CONTRIBUTING.md`「改完之后」承认客户端只能手点 | 已完成（2026-11-28） | `lib/client/client.forwards.js`、`lib/client/client.panel-audit.js` |
+| P5 | 能力表与实现漂移：`KNOWN_UNSUPPORTED.remoteforward` 仍写 "reverse tunnels are not supported"，但 0.4.0 已有 `ssh_workspace_reverse_forward`（只是不解析 ssh_config 里的 `RemoteForward`） | `lib/report/report.js` 的 `KNOWN_UNSUPPORTED`；`lib/surface/tools.js` 的 `reverse_forward` 工具 | 已完成（2026-11-28） | `lib/report/report.js` |
 | P6 | 目录传输逐文件 SFTP，`rsync` / `tar` 明确「任何层级都未实现」；大目录在 WAN 上成本高 | `lib/report/capabilities.js` 的 `UNPROBED_CAPABILITIES`；`lib/transfer/transfer.js` 的 `uploadTree` | 功能：FF/15 | [15-packed-tree-transfer](../FF/15-packed-tree-transfer-prompt.md) |
 | P7 | 变更监视只认 `inotifywait`，macOS / BSD 主机一律退化为 2–10 s 轮询 | `lib/fs/remote-watch.js` 的 `inotifywait === true ? startPushWatch : poll` 分叉 | 功能：FF/18 | [18-watch-backends](../FF/18-watch-backends-prompt.md) |
 | P8 | 终端「不选 shell 直接开」不认远端默认登录 shell，按本机家族匹配 | `docs/architecture.md`「接管 `ctx.terminalController.shells()`」一节末尾的「已知残留」 | 功能：FF/20 | [20-default-login-shell](../FF/20-default-login-shell-prompt.md) |
-| P9 | `lib/routes/routes.js` 从 `lib/engine/engine.js` 导入 `shellQuote`，而该函数实际在 `lib/core/shared.js`；路由层因此依赖引擎模块初始化（含 `requirePeer('ssh2')`） | `lib/routes/routes.js` 的 import；`lib/engine/engine.js` 顶部从 `../core/shared.js` 转发 | 修复：FX/03（与 P5 同一份） | [03-hygiene-fixes](./03-hygiene-fixes-prompt.md) |
-| P10 | 测试分层导致「绿但坏」：裸检出下 peer 层与真实主机层 SKIP；仓库自述两次事故 | `CONTRIBUTING.md`「三种测试」的历史陷阱段 | 修复：FX/01（与 P2 同一份） | [01-seam-contract](./01-seam-contract-prompt.md) |
+| P9 | `lib/routes/routes.js` 从 `lib/engine/engine.js` 导入 `shellQuote`，而该函数实际在 `lib/core/shared.js`；路由层因此依赖引擎模块初始化（含 `requirePeer('ssh2')`） | `lib/routes/routes.js` 的 import；`lib/engine/engine.js` 顶部从 `../core/shared.js` 转发 | 已完成（2026-11-28） | `lib/routes/routes.js`、`scripts/lint.mjs`、`tests/routes-smoke.mjs` |
+| P10 | 测试分层导致「绿但坏」：裸检出下 peer 层与真实主机层 SKIP；仓库自述两次事故 | `CONTRIBUTING.md`「三种测试」的历史陷阱段 | 已完成（2026-11-28） | `tests/host-shapes-smoke.mjs`、`tests/boot-smoke.mjs`、`tests/support/peer-mode.mjs` |
 | P11 | 命令确认策略是浅匹配：子串 + 不锚定正则，易误报/漏报；文档承认 "shallow in what they promise" | `lib/surface/tools.js` 的 `RULE_SETS` 与其注释 | 功能：FF/16 | [16-command-allowlist](../FF/16-command-allowlist-prompt.md) |
 
 ## 为什么这样分组
@@ -32,9 +32,9 @@
 ## 依赖关系
 
 ```
-FX/01  接缝契约 + CI 信号          （无前置；越早越好，后面每个 FF 都受益）
-FX/03  小修                       （无前置；随时可做）
-FX/02  客户端模块系统               （无前置，但应在 FF/17 之前——它会新增一个 chunk）
+FX/01  接缝契约 + CI 信号          （已完成 2026-11-28；无前置）
+FX/03  小修                       （已完成 2026-11-28；无前置）
+FX/02  客户端模块系统               （已完成 2026-11-28；无前置，FF/17 依赖它的 chunk 规范）
 FF/20  默认登录 shell              （无前置）
 FF/13  逐文件变更捕获               （无前置）
 FF/14  Git 操作闭环                 （无前置；建议在 FF/13 之后，两者都动「变更请求」面板）
