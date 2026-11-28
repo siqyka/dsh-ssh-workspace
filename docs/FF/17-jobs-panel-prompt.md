@@ -1,6 +1,6 @@
 # FF/17 · 远端后台任务面板
 
-> 状态：待实施。优先级 **P1**。复杂度：中（约 3 天）。前置：[FF/15](./15-packed-tree-transfer-prompt.md)（`engine.execStream`）、[FX/02](../FX/02-client-module-system-prompt.md)（新 chunk 的声明规范）。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 **P1**。复杂度：中（约 3 天）。前置：[FF/15](./15-packed-tree-transfer-prompt.md)（`engine.execStream`）、[FX/02](../FX/02-client-module-system-prompt.md)（新 chunk 的声明规范）。
 
 ## 背景
 
@@ -55,3 +55,41 @@
 
 - 持久 shell 里的 `&` 作业没有独立退出通道，状态只能靠标记行近似——与 `ShellManager` 取退出码同一局限，文案要标「近似」。
 - 注册表若忘记清理会泄漏；用「连接代次」作为清理边界，与 shell 发现缓存同一思路。
+
+---
+
+## 实施记录（2026-11-28）
+
+**落点**
+
+- `lib/engine/jobs.js`（新）：`RemoteJobRegistry` 与 `tailWith()`。`register` / `noteOutput` / `finish` / `listFor` / `get` / `terminate` / `abortAlias` / `clearAlias`；`now` 与 `retentionMs` 可注入，时间相关的用例不睡真实时钟。
+- `lib/engine/engine.js`：`this.jobs`；`#beginHostOperation` 的返回值多一个 `abort(reason)`；`abortHost` 与 `forget` 各自清扫一次；`exec` 在 `channel === 'background'` 时登记并在 `operation.end()` 之后结案。
+- `lib/surface/shell.js`：`RemoteShells.run` 里以 `/(^|[^&])&([^&]|$)/u` 判断「这条命令里有 `&`」，登记为 `shell-job`，`abort` 写 `\u0003`。
+- `lib/routes/routes.js` + `lib/routes/workspaces.js`：`jobs` / `jobs/terminate` 两条描述符。
+- 客户端：`lib/client/client.jobs.js`（新按需 chunk）、`client.chunks.js` 的 lazy 项、`client.panel.js` 的挂载与轮询、`client.kernel.js` 的两个 API 常量、`client.locale.js` 的 `jobs.*`、`client.styles.js` 的 `.sshwsp-job*`。
+- `tests/jobs-registry-smoke.mjs`（新，76 项）+ `tests/run.mjs` 注册 + `tests/lifecycle-smoke.mjs` 的路由数 39 → 41。
+
+**有意偏差**
+
+- **只记插件自己开的通道，宿主 jobs 不合并**：宿主自己的 jobs 注册表里那批进程，插件既读不到状态也没有终止句柄；混进同一张表会让「能停的」和「只能看的」长得一样。任务书的「不合并宿主 jobs」因此不是省略，而是这条表能否被信任的前提。
+- **终态由「谁关的」决定**：用户点终止 → `aborted`；硬停用主机 → `aborted`；断线与 `forget` → `unknown`。断线时进程可能还在远端跑，写成 `aborted` 就是在替用户下结论。
+- **`shell-job` 的终止是写 Ctrl-C，不是 kill**：PTY 通道里没有进程表，只能把中断字符送进去；终态 detail 因此注明「命令已返回，子进程可能仍在跑」。
+- **60 秒保留窗、running 永不清理**：已结束的行留一分钟，够面板刷新到一次；running 行不留就会被轮询「复活」成一条新任务。
+- **命令脱敏 + 截断 400 字符**：与审计环同一套 `redactCommand`。这条表会一直被轮询、出现在浏览器里，命令里的 token 不该跟着走。
+- **轮询只在「主机」tab 且页面可见时进行**：任务面板回答的是「现在替我跑着什么」，切走之后继续问只是浪费往返。
+- **`unknown` 行不给终止按钮**：连接已经断了，按钮最好也就是点不动，却会让人以为停掉了一个可能还在跑的东西。
+- **`client.jobs.js` 的 `borrows` 为空**：它只用 `require('react/jsx-runtime')`，不借主包任何名字；相对时间由面板传入的 `now` 计算，组件里不读时钟。
+
+**反向验证**
+
+| 改动 | 结果 |
+| --- | --- |
+| `tailWith` 不再裁字节窗口（直接拼接） | 2 红（尾窗长度与多字节边界） |
+| `forget` 把断线写成 `aborted` | 1 红（`abortAlias` 的两种 reason） |
+| 面板的轮询 effect 不看 `panelTab` | 4 红（轮询段的四个断言） |
+
+**未做的部分（诚实记录）**
+
+- 没有在真实浏览器里点过这两个新按钮（本机没有可用的 DSH Web 实例跑远端主机）；`jobs-registry-smoke` 的 `[7]` 用 `node:vm` 按加载器契约执行 `client.jobs.js` 并渲染，但那只证明「给定 props 会画出什么」，不证明「面板把 props 传对了」。后者靠 `client.panel.js` 的源码断言与 `client-deps` 的借用检查兜底。
+- 宿主事件名 `session/deleted` 在本机也无法核实（FF/16 的同类限制），所以那条 `ctx.on` 包了 try/catch：注册失败只让「会话销毁即忘规则」这条优化失效，不影响确认流程。
+- `shell-job` 只看命令行里有没有 `&`，不解析它是后台化还是字符串里的一个字符（`echo "a & b"` 会登记一条实际不存在的任务）。任务书要求「近似即可，但文案要标」，面板与文档都写了「命令已返回，子进程可能仍在跑」。

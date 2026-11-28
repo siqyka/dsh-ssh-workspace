@@ -216,6 +216,11 @@ const FAMILIES = {
   // suffix IS the recorded kind, so `remote-skills` keeps its hyphen.
   'audit.kind.': ['connect', 'disconnect', 'reconnect', 'degraded', 'forward', 'upstream', 'seam', 'ownership', 'remote-skills', 'write'],
   'connections.': ['connected', 'broken'],
+  // The jobs section names a state and a kind through `t(\`jobs.state.\${s}\`)` /
+  // `t(\`jobs.kind.\${k}\`)`, so both families are real even though their ids come
+  // from the registry's enums rather than from the call site.
+  'jobs.state.': ['running', 'done', 'aborted', 'unknown'],
+  'jobs.kind.': ['exec', 'background', 'shell-job'],
   'hosts.auth.': ['key', 'password', 'agent'],
   'hosts.source.': ['store', 'sshConfig'],
   'toast.': ['details', 'copy', 'retry'],

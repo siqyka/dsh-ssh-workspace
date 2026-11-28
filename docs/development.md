@@ -11,11 +11,11 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 43 | `lib/routes/` |
+| HTTP routes | 45 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 83 | recursive listing |
-| test suites | 91 | `tests/run.mjs` |
+| modules under `lib/` | 85 | recursive listing |
+| test suites | 92 | `tests/run.mjs` |
 | passing assertions (sampled) | 6190 | measured 2026-11-27 |
 
 <!-- doc-numbers:end -->
@@ -321,6 +321,7 @@ fail。`partial` 不计入 `passed`，也不计入 `failed`，退出码仍为 0�
 | `forwarding-smoke` | 无（真实 ssh2 可解析） | 180 | 无真实 ssh2 时反向监听段跳过 | 端口转发的三面：正向隧道的真实字节往返、重复 open 复用、ephemeral 端口回报、close 释放端口；反向转发的远端监听、双向字节、本地目标下线时关闭远端通道；以及已存映射的持久化不变量（钉住本地端口、无固定端口不恢复、不扰动其它 section）。 |
 | `watch-smoke` | `DSH_CORE_ROOT` | 84 | 无 core 树时整组跳过 | 远端变更监视的三条独立性质：降级（push→轮询）后仍可关闭且不泄漏句柄；同一 host+path 只有一个底层 watcher、按消费者各扇出一次；断链必须重启、真实拒绝不得重启。每组都数活句柄而不是相信 close。 |
 | `command-approval-smoke` | 无 | 97 | 无 | 命令确认的规则与网关：策略匹配是字面量（只抓人真正敲的那条，不假装是沙箱）、无人可问时的失败语义；网关对审批服务的每一种返回都真的拒绝，并且两个命令工具都确实经过它——通过调用验证，不靠 grep。 |
+| `jobs-registry-smoke` | 无 | 76 | 无 | 后台任务注册表：`register` 记脱敏且截断 400 的命令、`noteOutput` 的 8 KiB 字节尾窗（含被切开的代理对回退一格）、`finish` 的三种终态（`done` 带退出码 / `aborted` 由用户 / `unknown` 由断线）、`terminate` 只对 running 生效且调用 owner 的回调、`abortAlias` 的「硬停用=aborted、断开=unknown」区分、60 s 保留窗（注入时钟，running 永不清理）；源码断言三个登记点（`engine.exec` 的后台通道、`forget`/`abortHost` 的两次清扫、`ShellManager.run` 的 `&` 任务与 Ctrl-C 终止）；`GET /jobs` / `POST /jobs/terminate` 的状态码与审计行；`client.jobs.js` 在 `node:vm` 里按加载器契约执行并渲染（空列表、running 行可终止、`unknown` 不写成「已停止」、展开输出尾窗、相对时间由传入的 `now` 算）。 |
 | `status-provenance-smoke` | 无 | 24 | 无 | 状态来源标注：三种 kind 且第四种会抛（不是默默变成没人渲染的类型）、时钟偏移下年龄夹到 0、「从未探测」不当成 stale（那会让人去找一场没发生的失败）、**缓存探测可以是 cached 或 stale 但绝不 live**、整份 payload 每一节都有标注、探测刷新失败只剩最后一次成功的值、没有任何一节是未标注的 |
 | `transfer-rules-smoke` | 无 | 101 | 无 | 搬字节前的三个纯判定：续传计划（源身份、staging 名、sidecar、`planResume` 的每一个拒绝理由）、摘要校验（缺失值不得判为相同、三种 hasher 输出解析）与冲突策略（overwrite/skip/refuse/rename，skip 是结果不是错误，rename 有界终止）。 |
 | `store-secrets-smoke` | 无 | 67 | 无 | 主机存储：跨进程写锁（互斥/降级/死锁接管/并发不丢条目）、凭据加密与明文迁移、最近使用排序（100 上限、只存在于 ssh-config 的主机也能进、损坏降级） |

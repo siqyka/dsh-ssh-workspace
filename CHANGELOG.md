@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+- **后台任务面板：插件自己开的通道，看得见也停得掉**（`docs/FF/17-jobs-panel-prompt.md`）：
+  - 新增 `lib/engine/jobs.js`：`RemoteJobRegistry` 只记**插件自己开的通道**（`kind` 闭集 `exec` / `background` / `shell-job`，不与宿主 jobs 合并），每行留 **8 KiB 字节**尾窗（切开代理对时回退一个字符，不会写出半个字符），命令经 `redactCommand` 脱敏后截断到 400 字符；`finish` 只接受 `done` / `aborted` / `unknown` 三种终态，`terminate` 只对 running 生效；行保留 60 秒（running 永不清理，`now` 可注入以便测试）。
+  - 登记点三处：`engine.exec` 的 `channel: 'background'`（终止即 abort 该次操作）、`engine.abortHost` 与 `forget` 的全量清扫（硬停用记 `aborted`，断线与刻意断开记 `unknown`）、`ShellManager.run` 里命令带 `&` 时（`shell-job`，终止写 Ctrl-C，终态注明「命令已返回，子进程可能仍在跑」）。
+  - 新路由 `GET /api/dsh-ssh-workspace/jobs`（可按 `alias` 过滤，默认全部）与 `POST /api/dsh-ssh-workspace/jobs/terminate`（成功记一条 `terminated: true` 的审计行；未知或已结束的 id 404、缺 id 400）。
+  - 新 chunk `client.jobs.js`：「主机」tab 底部的任务行，2 秒轮询、页面隐藏即停；`unknown` 行写「连接已断，结果未知」而不是「已停止」，running 行可终止、可展开输出尾窗，命令全文放 `title` 而不撑宽表格。
+  - 新套件 `jobs-registry-smoke`（76 项：注册与脱敏、尾窗、终态、保留窗、三处登记点、两条路由、面板轮询的两个闸门、chunk 在 `node:vm` 里按加载器契约渲染）。
 - **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
   - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
   - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。

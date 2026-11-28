@@ -221,8 +221,10 @@ console.log('\n[the audit reaches every channel]')
   check('the terminal records channel "terminal"', /channel: 'terminal'/u.test(terminalSource))
   check('...with the session id from the spec env', /spec\.env\.DSH_SESSION_ID/u.test(terminalSource))
   check('the shell manager records its own runs', /channel: 'shell'/u.test(shellSource))
-  check('...after a real run, not on a refusal', /const result = await shell\.run[\s\S]{0,1600}?this\.engine\?\.audit\?\.record/u.test(shellSource))
-  check('the exec tool passes its channel and session', /channel: 'exec',\s*\n\s*sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
+  // `result` is declared before the try so a failed send can still close the job
+  // row; the audit must stay on the success path after the run returns.
+  check('...after a real run, not on a refusal', /result = await shell\.run[\s\S]{0,1600}?this\.engine\?\.audit\?\.record/u.test(shellSource))
+  check('the exec tool passes its channel and session', /channel: 'exec',[\s\S]{0,240}?sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
   check('background runs get their own channel', /channel: 'background'/u.test(toolsSource))
   check('the refusal rows carry the session too', /refused: true,[\s\S]{0,200}?sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
   check('engine.exec forwards the session to the ring', /sessionId: options\.sessionId/u.test(engineSource))

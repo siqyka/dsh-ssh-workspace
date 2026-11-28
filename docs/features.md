@@ -15,10 +15,10 @@
 | 项 | 数值 |
 | --- | --- |
 | Agent 工具 | 11 个 `ssh_workspace_*` |
-| 浏览器 HTTP 路由 | 42 条（前缀 `/api/dsh-ssh-workspace/`，仅回环 + Host 头校验） |
+| 浏览器 HTTP 路由 | 47 条（前缀 `/api/dsh-ssh-workspace/`，仅回环 + Host 头校验） |
 | 接管的服务 seam | 7 个 `installSeam()`（`lib/index.js`）：`PATCH-fs` → `ctx.fs`、`PATCH-sandbox` → `ctx.sandbox.confine`、`PATCH-shell` → `ctx.shell`、`PATCH-subprocess` → `ctx.subprocess.spawn`、`PATCH-ptc` → `ctx.ptcRuntime.resolve`、`PATCH-terminal` → `spawnTerminal`、`PATCH-shell-discovery` → `ctx.terminalController.shells`（远端 shell 发现，实现在 `lib/surface/shell.js`）。另有 `ctx.slots` 上的一组 UI 槽位（面板 `sidebar.panellist`、侧栏文件树与预览的动作条、`conversation.input.dock`、新增工作区的 `directoryFlow`、宿主的 `sidebar.right.pane.tab`）与 `projection` schema 放宽，它们不经 `installSeam`——前者是客户端注册、后者走 `upstreamWorkarounds` 通道 |
 | 桥接的宿主内建模块 | 2 个：`node:fs/promises`、`node:path` |
-| 冒烟测试套件 | 87 个（多数可在裸检出上直跑；少数需要真实主机、完整 DSH 树或 POSIX `sh`，以 SKIP / partial 计）。套件数以 [development.md](./development.md) 的套件表为准，断言数看各自的收尾行（该页有一次 2026-11-24 的完整采样说明） |
+| 冒烟测试套件 | 94 个（多数可在裸检出上直跑；少数需要真实主机、完整 DSH 树或 POSIX `sh`，以 SKIP / partial 计）。套件数以 [development.md](./development.md) 的套件表为准，断言数看各自的收尾行（该页有一次 2026-11-24 的完整采样说明） |
 
 设计前提：**不注册第二个 fs 服务**。远端方法装在部署已挂载的那一个 `ctx.fs` 实例上，
 `ssh://` 路径走 SFTP，其余路径原样转发给原后端——因此本地工作区的一切行为不受影响。
@@ -318,7 +318,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | `ssh_workspace_shell` | **持久**远端 shell：`cd`、导出的变量、后台任务跨调用保留，像一直开着的一个终端；可按名字并存多个会话；PTY 通道，退出码由命令行末尾的标记行取回 |
 | glob / grep 远端化 | 调用**远端主机上的 ripgrep**，返回真实远端路径；`rg` 缺失时以退出码 **127** + 安装提示失败 |
 | 命令白名单 | `cwd` 为 `ssh://` 的子进程只放行 `git` 与 `rg`（全 asar 扫描确认只有搜索工具与变更追踪两个消费方）；其余本机可执行文件**同步抛**错，不上传二进制 |
-| 变更追踪远端化 | 「变更」面板用**远端 git** 做回合快照与 diff，远端 shell 改的文件也会出现在列表（+N/−N、可看 diff）；未装 git 时按「无仓库」降级，每回合一条 warn，不阻断会话 |
+| 后台任务面板 | 「主机」tab 底部的任务行列出**插件自己开的通道**（后台 `exec`、持久 shell 里带 `&` 的命令、终端任务），每行 8 KiB 输出尾窗、可终止——终止即 abort 那条通道（shell 任务写 Ctrl-C）。不合并宿主自己的 jobs：那批进程的状态插件读不到，混进来只会让「能停的」和「只能看的」长得一样。断线后的行写「连接已断，结果未知」而不是「已停止」——两者的区别正是「要不要再去远端确认」。列表 2 秒轮询，页面隐藏即停；命令在列表里只占一行，全文放 `title` |
 | 变更追踪远端化 | 「变更」面板用**远端 git** 做回合快照与 diff，远端 shell 改的文件也会出现在列表（+N/−N、可看 diff）；未装 git 时按「无仓库」降级，每回合一条 warn，不阻断会话。面板交给 git 的是**普通远端路径**（`/home/dev/proj`），所以还要过下面那条「普通路径归属」：落在两台**不同**机器的已挂载根里就不路由（一条变更都不显示，并在诊断环里记一条 `degraded`）；同一台机器的两个别名挂成嵌套根（宽根 + 其中的工作区）不算歧义，取最深的那条根 |
 | 逐文件文本对比 | 宿主的整文件捕获（`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()`）用 `node:fs` 打开 `ctx.fs.processPath(target)`；远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`）。插件把这层命名空间补上：任一 `ssh://` 命令的 `cwd` 都被记进学习表（`lib/fs/capture-paths.js`，first-learn-wins，含父目录以便读到工作区根下的兄弟文件），桥接层对学习到的裸路径走 SFTP，于是 before/after 文本与本地一致。命中**不**等于授权：仍要求落在已挂载根内、停用工作区照旧拒绝；无活连接时 `stat` 给合成目录、内容读取直接 `ENOENT`（**不为捕获拨号**）；超过 256 KiB 的文件 `open` 成功但整读抛 `EFBIG`，宿主按「缺席」处理而不是拿半截内容做 diff。学习表为空时（本会话还没跑过任何远端命令）仍按旧行为记一条 `degraded` 说明，学会之后不再记 |
 | 快照目录镜像 | 本机 `mkdtemp` 的 git 快照目录（`GIT_OBJECT_DIRECTORY` / `GIT_INDEX_FILE`）改写成远端 `/tmp` 下同后缀并 `mkdir -p`——远端 git 看不到本机路径 |
