@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+- **普通路径归属：同一台机器的嵌套挂载不再算歧义**（用户：「我在远程 git 目录新增了一个文件，没有变更请求」）：官方面板算变更靠 `git`（`ctx.subprocess`），cwd 是普通远端路径；同一台机器挂了宽根 `ssh://qiyk/home/qiyk/test` 和嵌在里面的工作区 `ssh://test/home/qiyk/test/dsh-ssh-workspace`（两个别名都指向 `qiyk@192.168.3.41:2277`），两个根都包含这条路径，于是按「多根歧义」保留本地 spawn，`git` 对着 POSIX 路径跑不出仓库，面板上下两半全空——`ssh_workspace_status` 里那条 `not routing plain path … more than one mounted root` 就是它。
+  - `resolvePlainRemoteRoute` 现在收一个 `hostIdentity` 探针（路由器从宿主 store 的 `resolve()` 取 `user@host:port`）：候选根全部解析且地址一致时按**最长前缀**取最深那条根，命令进远端；地址不同、或任何一条解析不出来、探针抛错，仍旧留本地——放宽的只是「同一台机器的两种写法」，不是「随便挑一个」。
+  - `local-changes-remote-smoke` 76 → 88 项：新增「同一台机器的嵌套根走最深根」「不同机器同名路径仍歧义」「探针返回 undefined / 抛错仍歧义」「同一目录两个别名不算歧义」，以及桥层两条（一条进远端、一条留本地并记诊断）。
+  - 文档：`docs/features.md` 的「变更追踪远端化」补上这条前提，`docs/troubleshooting.md` 新增「远端工作区里改了文件，变更请求面板一条都没有」（含 `degraded` 原文与自查三步）。
+
 - **历史条上方的 git 工具条：暂存 / 取消暂存 / 丢弃 / 提交**（`docs/FF/14-git-ops-prompt.md`）：
   - 新增 `lib/engine/git-ops.js`：四个操作各映射**一条固定 argv**（`git --no-pager add -- <paths>`、`restore --staged -- <paths>`、`restore -- <paths>`、`commit -m <单个说明>`），请求文本永远进不了 option 槽；路径先拼到会话工作目录再词法折叠，`..` 爬不出去、绝对路径与以 `-` 开头的拼写直接拒，之后过 `workspaceWriteScopeRefusal`（`workspace-write` 只允许会话工作区与该主机的 `/tmp`）。
   - 三道闸：`read-only` 一律拒（文案与文件写入同一句）、`discard` 另需 `confirm: true`（`git restore` 已经把字节覆盖掉，本插件无法撤销），`commit` 的说明去空白、允许多行、拒空与以 `-` 开头。
@@ -12,7 +17,6 @@
   - 审计通道是闭集，`engine.js` 的 `record()` 与 `restore()` 都加上 `'git'`（否则整条记录会被折叠成 `exec`），被拒的那次也记（`refused: true`）。
   - 客户端 `client.history.js` 在标题行下加工具条：按钮按 `/mutation-policy` 的只读答案置灰并带 `title`，提交说明一个输入框，`discard` 两次点击（第一次在 5 秒内变成「确认丢弃？」，不弹模态）；成功后就地刷新历史条，`notRepository` / `nothingToCommit` 各一句灰字。
   - 新增 `git-ops-smoke`（96 项）：argv 形状、说明归一化、路径围栏（含 `..` 逃逸与 `/tmp` 例外）、**被拒时 spawn 次数为 0**、spawn 环境无 `GIT_CONFIG_COUNT`、四路结果分类、审计与路由状态码；反向验证删掉确认闸 / 模式闸 / 绝对路径闸 / 加回 `GIT_CONFIG_COUNT` 分别变红 4 / 10 / 1 / 1 条。
-
 
 - **逐文件变更捕获补全：远端工作区的 before / after 文本回来了**（`docs/FF/13-capture-file-before-after-prompt.md`，对应 FX P1）：
   - 真因是**命名空间**，不是读取能力：`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()` 用 `node:fs` 打开 `ctx.fs.processPath(target)`，远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`，git 的执行世界），而 `fs-shim.js` 只认 `ssh://` 拼写与已学习的 scratch 镜像——两次捕获都 `ENOENT` → `{kind:'absent'}` → `sameCapture()` 判等 → **整条记录被丢弃**。

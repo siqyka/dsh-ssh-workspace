@@ -240,8 +240,77 @@ const ROOT = 'ssh://testhost/mnt/data/proj'
     roots: ['ssh://testhost/mnt/data/proj', 'ssh://testhost/mnt/data/proj/nested'],
     existsLocally: () => false,
   })
-  check('nested roots on one host are still two roots and stay ambiguous',
+  check('nested roots with no machine probe stay ambiguous (fail closed)',
     decision.kind === 'local' && decision.reason === PLAIN_ROUTE_REASONS.AMBIGUOUS_ROOT, JSON.stringify(decision))
+}
+
+{
+  // Two aliases to the SAME machine: a broad root and a workspace nested inside
+  // it are one world, and the deeper root names the directory the caller means.
+  // This is the `qiyk` + `test` layout (same user@host:port, two aliases).
+  const decision = resolvePlainRemoteRoute('/srv/app/sub/file.txt', {
+    roots: ['ssh://broad/srv', 'ssh://narrow/srv/app'],
+    existsLocally: () => false,
+    hostIdentity: (alias) => (alias === 'broad' || alias === 'narrow' ? 'dev@10.0.0.5:22' : undefined),
+  })
+  check('nested roots on one machine route through the deeper root',
+    decision.kind === 'remote' && decision.alias === 'narrow' && decision.remotePath === '/srv/app/sub/file.txt',
+    JSON.stringify(decision))
+  check('...and the verdict keeps the root that admitted it',
+    decision.root === 'ssh://narrow/srv/app', String(decision.root))
+}
+
+{
+  // The same machine does not make an unrelated nested root a match: a path the
+  // deeper root does not contain is still the broad root's business.
+  const decision = resolvePlainRemoteRoute('/srv/other/x', {
+    roots: ['ssh://broad/srv', 'ssh://narrow/srv/app'],
+    existsLocally: () => false,
+    hostIdentity: () => 'dev@10.0.0.5:22',
+  })
+  check('a path outside the nested root still routes through the broad one',
+    decision.kind === 'remote' && decision.alias === 'broad', JSON.stringify(decision))
+}
+
+{
+  const decision = resolvePlainRemoteRoute('/srv/app/sub/x', {
+    roots: ['ssh://broad/srv', 'ssh://narrow/srv/app'],
+    existsLocally: () => false,
+    hostIdentity: (alias) => (alias === 'broad' ? 'dev@10.0.0.5:22' : 'dev@10.0.0.6:22'),
+  })
+  check('two DIFFERENT machines sharing a path spelling stay ambiguous',
+    decision.kind === 'local' && decision.reason === PLAIN_ROUTE_REASONS.AMBIGUOUS_ROOT, JSON.stringify(decision))
+}
+
+{
+  const decision = resolvePlainRemoteRoute('/srv/app/sub/x', {
+    roots: ['ssh://broad/srv', 'ssh://narrow/srv/app'],
+    existsLocally: () => false,
+    hostIdentity: () => undefined,
+  })
+  check('a machine probe that cannot name an alias keeps the ambiguity',
+    decision.kind === 'local' && decision.reason === PLAIN_ROUTE_REASONS.AMBIGUOUS_ROOT, JSON.stringify(decision))
+}
+
+{
+  const decision = resolvePlainRemoteRoute('/srv/app/sub/x', {
+    roots: ['ssh://broad/srv', 'ssh://narrow/srv/app'],
+    existsLocally: () => false,
+    hostIdentity: () => { throw new Error('host store unreadable') },
+  })
+  check('a machine probe that throws is an ambiguity, not a preference',
+    decision.kind === 'local' && decision.reason === PLAIN_ROUTE_REASONS.AMBIGUOUS_ROOT, JSON.stringify(decision))
+}
+
+{
+  // Same machine, same directory, two spellings: nothing to choose between.
+  const decision = resolvePlainRemoteRoute('/srv/app/x', {
+    roots: ['ssh://broad/srv/app', 'ssh://narrow/srv/app'],
+    existsLocally: () => false,
+    hostIdentity: () => 'dev@10.0.0.5:22',
+  })
+  check('the same directory under two aliases of one machine is not an ambiguity',
+    decision.kind === 'remote' && decision.remotePath === '/srv/app/x', JSON.stringify(decision))
 }
 
 {
@@ -601,6 +670,49 @@ console.log('\n[path options]')
   } finally {
     rmSync(localDir, { recursive: true, force: true })
   }
+}
+
+{
+  // The `qiyk` + `test` shape: one machine, two aliases, a workspace nested in a
+  // broad root. The host store is the machine probe, so the bridge must route
+  // through the deeper root instead of keeping the local spawn.
+  const store = {
+    resolve: (alias) => {
+      if (alias === 'broad' || alias === 'narrow') {
+        return { alias, user: 'dev', host: '10.0.0.5', port: 22, auth: { kind: 'agent' } }
+      }
+      throw new Error(`unknown SSH host ${JSON.stringify(alias)}`)
+    },
+  }
+  const h = harness({ store, roots: ['ssh://broad/srv', 'ssh://narrow/srv/app'] })
+  const handle = h.service.spawn(gitSpec('/srv/app/sub', ['status', '--porcelain']))
+  await handle.done
+  check('a nested pair of aliases to one machine reaches the host, not the local spawn',
+    h.localCalls.length === 0 && h.scripts.length === 1, `local=${h.localCalls.length} remote=${h.scripts.length}`)
+  check('...and the command runs in the deeper root\'s world',
+    (h.scripts[0] ?? '').includes("cd '/srv/app/sub'"), h.scripts[0] ?? '')
+  check('...with no ambiguity recorded', ![...h.router.plainRoutes.values()].some(decision => decision.kind === 'local'),
+    JSON.stringify([...h.router.plainRoutes.values()]))
+}
+
+{
+  // The same bridge, two different machines: still the local spawn, still a
+  // diagnostic. The relaxation is about identity, not about preference.
+  const store = {
+    resolve: (alias) => ({
+      alias,
+      user: 'dev',
+      host: alias === 'a' ? '10.0.0.5' : '10.0.0.6',
+      port: 22,
+      auth: { kind: 'agent' },
+    }),
+  }
+  const h = harness({ store, roots: ['ssh://a/srv', 'ssh://b/srv/app'], localResult: 'local' })
+  const result = h.service.spawn(gitSpec('/srv/app/sub', ['status']))
+  check('two machines still keep the local behavior', result === 'local' && h.scripts.length === 0,
+    `result=${String(result)} remote=${h.scripts.length}`)
+  check('...and still say why', h.diagnostics.some(entry => /more than one mounted root/u.test(entry.message)),
+    JSON.stringify(h.diagnostics))
 }
 
 {
