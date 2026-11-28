@@ -251,13 +251,18 @@ check(
 // written against the first shape must still find them.
 check('rg, git and inotifywait are still probed', ['rg', 'git', 'inotifywait'].every(tool => probedTools().includes(tool)), probedTools().join(','))
 check(
-  'the three STILL-fictional capabilities are NOT probed',
-  ['tar', 'rsync', 'tput'].every(tool => !probedTools().includes(tool)),
+  'tar is probed now that a packed transfer drives it',
+  probedTools().includes('tar'),
   probedTools().join(','),
 )
 check(
-  'those three are documented as unprobed instead of silently dropped',
-  ['tar', 'rsync', 'tput'].every(tool => UNPROBED_CAPABILITIES.some(spec => spec.tool === tool)),
+  'the two STILL-fictional capabilities are NOT probed',
+  ['rsync', 'tput'].every(tool => !probedTools().includes(tool)),
+  probedTools().join(','),
+)
+check(
+  'those two are documented as unprobed instead of silently dropped',
+  ['rsync', 'tput'].every(tool => UNPROBED_CAPABILITIES.some(spec => spec.tool === tool)),
   JSON.stringify(UNPROBED_CAPABILITIES.map(spec => spec.tool)),
 )
 // `sha256sum` was one of the four and is now REAL: `lib/transfer/transfer-rules.js` hashes both
@@ -496,16 +501,56 @@ console.log('\n[the probe asks for every capability the table names]')
   const seen = []
   engine.exec = async (_alias, command) => {
     seen.push(command)
-    // Answer as a host that has every tool.
+    // Answer as a host that has every tool — including a tar the packed path
+    // can actually drive, since `command -v tar` alone is not that.
     const lines = probedTools().map(tool => `dsh-tool:${tool}`).join('\n')
-    return { success: true, exitCode: 0, timedOut: false, stdout: `${lines}\ndsh-probe-done\n`, stderr: '', truncated: false, durationMs: 1 }
+    return { success: true, exitCode: 0, timedOut: false, stdout: `${lines}\ndsh-env:tar:GNU tar 1.35\ndsh-probe-done\n`, stderr: '', truncated: false, durationMs: 1 }
   }
   const result = await engine.probeCapabilities('every')
   check('one round trip serves the whole sweep', seen.length === 1, String(seen.length))
   check('the sweep asks for every table tool', probedTools().every(tool => seen[0].includes(`command -v ${tool}`)), seen[0])
-  check('the sweep asks for the environment facts too', ['dsh-env:shell', 'dsh-env:locale', 'dsh-env:disk', 'dsh-env:watch'].every(token => seen[0].includes(token)), seen[0])
+  check('the sweep asks for the environment facts too', ['dsh-env:shell', 'dsh-env:locale', 'dsh-env:disk', 'dsh-env:watch', 'dsh-env:tar'].every(token => seen[0].includes(token)), seen[0])
   check('a fully answered sweep reports every tool present', probedTools().every(tool => result[tool] === true), JSON.stringify(result))
   engine.dispose()
+}
+
+{
+  // tar's verdict is `command -v` AND a family the packed path can drive.
+  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+
+  // Self-contained on purpose: this half of the file is its own async closure.
+  const sweep = (version, names = ['tar']) => ({
+    success: true,
+    exitCode: 0,
+    timedOut: false,
+    stdout: `${names.map(name => `dsh-tool:${name}\n`).join('')}${version === undefined ? '' : `dsh-env:tar:${version}\n`}dsh-probe-done\n`,
+    stderr: '',
+    truncated: false,
+    durationMs: 1,
+  })
+
+  const tarVerdict = async (version) => {
+    const engine = new SshWorkspaceEngine({})
+    engine.exec = async () => sweep(version)
+    const result = await engine.probeCapabilities(`tar:${String(version)}`)
+    engine.dispose()
+    return result.tar
+  }
+
+  check('GNU tar is a usable tar', (await tarVerdict('GNU tar 1.35')) === true, String(await tarVerdict('GNU tar 1.35')))
+  check('bsdtar is a usable tar', (await tarVerdict('bsdtar 3.5.3 - libarchive 3.5.3')) === true, String(await tarVerdict('bsdtar 3.5.3 - libarchive 3.5.3')))
+  // The trap this rule exists for: BusyBox answers the probe and then rejects
+  // the GNU argument shapes, so reporting it present would send a transfer
+  // down a path that fails halfway.
+  check('a BusyBox tar does not count', (await tarVerdict('BusyBox v1.36.1 (2023-02-17 20:54:28 UTC) multi-call binary.')) === false, String(await tarVerdict('BusyBox v1.36.1')))
+  check('an unreadable version line does not count', (await tarVerdict(undefined)) === false, String(await tarVerdict(undefined)))
+  check('a host with no tar reports it absent', (await (async () => {
+    const engine = new SshWorkspaceEngine({})
+    engine.exec = async () => ({ success: true, exitCode: 0, timedOut: false, stdout: 'dsh-probe-done\n', stderr: '', truncated: false, durationMs: 1 })
+    const result = await engine.probeCapabilities('no-tar')
+    engine.dispose()
+    return result.tar
+  })()) === false, 'expected false')
 }
 
 {

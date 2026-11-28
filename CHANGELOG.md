@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+- **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
+  - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
+  - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。
+  - 新增 `engine.execStream()`：一个命令一个通道，stdout 是真 `Readable`（背压 pause/resume 生效）、stderr 只留 16 KiB 尾窗、非零退出是结果而不是异常、没有退出状态必须 reject、settle 只释放一次。
+  - 能力探测把 `tar` 移回 `TOOL_CAPABILITIES`，并多验一条 `tar --version`：BusyBox 的 `tar` 应答 `command -v` 却吃不下 GNU 参数形状，因此判成不可用、回退 incremental。
+  - 新套件 `transfer-packed-smoke`（70 项）、`transfer-incremental-smoke`（38 项）、`exec-stream-smoke`（26 项）；共享替身 `tests/support/packed-host.mjs` 用本插件自己的归档读写实现做宿主，所以「树到了」是按发出的字节断言。
 - **历史条上方的 git 工具条：暂存 / 取消暂存 / 丢弃 / 提交**（`docs/FF/14-git-ops-prompt.md`）：
   - 新增 `lib/engine/git-ops.js`：四个操作各映射**一条固定 argv**（`git --no-pager add -- <paths>`、`restore --staged -- <paths>`、`restore -- <paths>`、`commit -m <单个说明>`），请求文本永远进不了 option 槽；路径先拼到会话工作目录再词法折叠，`..` 爬不出去、绝对路径与以 `-` 开头的拼写直接拒，之后过 `workspaceWriteScopeRefusal`（`workspace-write` 只允许会话工作区与该主机的 `/tmp`）。
   - 三道闸：`read-only` 一律拒（文案与文件写入同一句）、`discard` 另需 `confirm: true`（`git restore` 已经把字节覆盖掉，本插件无法撤销），`commit` 的说明去空白、允许多行、拒空与以 `-` 开头。

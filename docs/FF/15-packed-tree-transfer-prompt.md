@@ -1,6 +1,6 @@
 # FF/15 · 目录传输加速：打包流式 + 增量跳过
 
-> 状态：待实施。优先级 **P1**。复杂度：高（约 1 周）。前置：无。**它是 [FF/17](./17-jobs-panel-prompt.md) 的前置**（产出 `engine.execStream`）。对应问题：[FX P6](../FX/README.md)。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 **P1**。复杂度：高（约 1 周）。前置：无。**它是 [FF/17](./17-jobs-panel-prompt.md) 的前置**（产出 `engine.execStream`）。对应问题：[FX P6](../FX/README.md)。
 
 ## 背景
 
@@ -62,3 +62,28 @@
 
 - tar 炸弹（成员数 / 解包字节双上限）；busybox `tar` 的 `printf` 不支持 → 探测时同时验 `tar --version`，不符就退 incremental。
 - 流式中途断线：暂存文件必须清理；续传（`resume`）在 packed 模式下**不支持**，结果里明说，不要假装支持。
+
+## 实施记录
+
+落点：
+
+- `lib/engine/engine.js`：新增 `execStream(alias, {command, cwd, signal, timeoutMs, audit, channel})` → `{stdout, stderrTail(), result(), terminate()}`。stdout 是真 `Readable`（背压时 pause，drain 后 resume）；stderr 只留 16 KiB 尾窗；**非零退出是有效结果**、通道没报退出状态时 reject（半条流不是一条流）；settle 只释放一次。`tests/exec-stream-smoke.mjs`（26 项）在假通道上钉住这些，反向验证 4 处分别红 4/3/1/2 条。
+- `lib/transfer/tar-entries.js`（新）：`parseTarHeader` / `tarEntries` / `assertMemberPath` / `TarImportError`（code `EIMPORT`）。支持 ustar prefix、GNU `L`、pax `x`/`g`、目录与普通文件；绝对路径、`..`、NUL 成员名整体中止。文件成员的 `chunks` 必须在取下一个成员之前消费完（文档里写明，下载路径按此用）。
+- `lib/transfer/packed.js`（新）：`chooseTreeMode`（tar → packed；否则 incremental；显式 packed 但无 tar → incremental）、`packedUpload`、`packedDownload`、`incrementalUpload`、`incrementalDownload`、`parseFindListing`、`findListingCommand`、`transferTree` 前门。上传边打包边哈希，暂存写成功后一条 `tar -xf` 解开；下载 `execStream` 边收边哈希、`tarEntries` 解到本地暂存、再逐成员按冲突策略落位。`verify: true` 比对**整个归档**并在结果里写 `{ mode: 'archive', matches, detail }`；`resume` 在 packed 下不支持，结果带 `resumeSupported: false`。
+- `lib/surface/tools.js`：`recursive` 分支改走 `transferTree`，结果带 `mode` / `skipped`；output schema 增加 `mode` 枚举。
+- `lib/report/capabilities.js` + `engine.probeCapabilities`：`tar` 移回 `TOOL_CAPABILITIES`，探测多打一行 `dsh-env:tar:%s`（`tar --version | head -n 1`），只有 `GNU tar` / `bsdtar` 才算可用——BusyBox 的 `tar` 应答 `command -v` 却吃不下 GNU 参数形状。`tar` 从 `UNPROBED_CAPABILITIES` 删除，注释段落改写。
+- `lib/fs/remote-fs.js`：新增并导出 `sftpUnlinkOrNull` 原语（暂存清理用；「文件本来就不在」按成功处理，否则 refused 的传输会在 finally 里覆盖真正的失败原因）。
+- 测试：`tests/support/packed-host.mjs`（宿主替身：假 SFTP 树 + 只认四种命令的 shell，用本插件自己的 `tarStream` 造包、`tarEntries` 解包，所以「树到了」是对发送字节的断言）；`tests/transfer-packed-smoke.mjs`（70 项）、`tests/transfer-incremental-smoke.mjs`（38 项）；两个套件都进了 `tests/run.mjs`。
+
+有意偏差（与任务书的差别）：
+
+1. **快路由宿主能力决定，不由调用方指定**：任务书没写 `mode` 参数，实现里 `mode` 是可选覆盖（`packed` / `incremental` / `per-file`），默认自动选。显式请求 `packed` 而宿主无 `tar` 时诚实退到 incremental，不抛错——「宿主没有这个工具」不是用户的错误。
+2. **incremental 的身份是 `大小:mtime 毫秒`（不是大小）**：任务书写「与本地比对跳过相同文件」没说口径。只比大小会跳过原地改短又改回原长的文件；比 mtime 才是「内容可能变了」的保守答案。
+3. **`find` 形状不符时返回 `{mode:'per-file'}` 而不是猜**：`-printf` 是 GNU 专有，拿别的 `find` 输出去比 mtime 会跳过错文件。
+4. **packed 上传不预先读整棵树进内存**：成员清单只记 `rel/size/mode/mtime`，字节在打包时逐文件流式读。
+5. **下载的冲突判定在解包之后**：先在暂存目录里解到完整树，再逐成员决定，所以 `refuse` 仍能在目标目录落第一个文件之前失败；代价是一次额外的本地 rename（跨文件系统时退化为 copyFile）。
+6. **`packedUpload` 在 `verify` 失败时抛错而不是返回 `matches:false`**：字节不同就是传输失败，不是「成功但没校验」。
+
+反向验证：把 incremental 的身份比较改成恒真 → 3 条红；把 packed 的 `refuse` 预判改成恒假 → 4 条红（含「宿主写入计数为 0」）；`tar` 探测门（GNU/BSD）由 capabilities-smoke 的 GNU / bsdtar / BusyBox / 无版本行四个用例钉住。
+
+未验证的部分：本机没有 1000 文件、≥ 100 ms 的真实链路，任务书里「packed ≤ per-file 的 1/5」这条性能验收没有测量记录；也没有在真实 BusyBox 宿主上跑过，BusyBox 行为由探测门与假答案覆盖。

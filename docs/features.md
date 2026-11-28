@@ -344,6 +344,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | `ssh_workspace_transfer` | 经 SFTP 双向拷贝，字节**不经过对话内容**；适合推构建产物、拉日志 |
 | 目录树传输 | `recursive: true`，**两个方向都支持**；下载时树内的 symlink 只列出不跟随（跟一个指向 `/` 的链接会把"下载这个目录"变成无界遍历）。冲突策略按**每个文件**判定，不是整棵树 |
 | 树传输的排除规则 | `exclude: string[]`，**两个方向共用同一份匹配**（`lib/transfer/transfer-rules.js` 的 `treeFilter`）；两侧各自解释一遍规则必然漂移——上传跳过 `node_modules` 而下载保留它，这种不对称在有人对比两棵树之前看不见。语法刻意不是 `.gitignore`：按路径段（`node_modules`）、通配（`*.log`）、从根锚定（`build/output`）、目录限定（`tmp/`）、`!` 反选，**最后匹配的一条说了算**。被排除的目录**不创建**，`refuse` 的预检也跳过它们 |
+| 目录树的快路（`mode`） | `recursive: true` 不再只有「一个文件一趟往返」。**packed**：宿主有可用的 `tar` 时，本机整棵树打成**一条 tar 流**写进目标旁的暂存文件、再由宿主自己的 `tar` 解开（下载反过来：`tar -cf -` 一条流到本机再解包）——一条流换掉每文件四次往返，300 ms 的链路上一个几千文件的目录从几十分钟降到分钟级。**incremental**：没有 `tar` 时先跑一次 `find -printf '%s %T@ %p\n'` 取远端每个文件的 `大小 + mtime`，与本地身份相同的文件**不传**，所以「同步过的树再传一次」是一次命令而不是一次遍历。**per-file**：两条快路都不成立时的原路径，行为与之前逐字节相同。结果里的 `mode` 说明这次到底走了哪条，`skipped` 数出跳过多少成员；`resume` 在 packed 下不支持，结果用 `resumeSupported: false` 直说而不是默默忽略。两条快路都保留原来的承诺：冲突策略仍按**每个文件**判定且 `refuse` 在**第一个字节之前**失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 4 GiB 都是转移前拒绝、暂存无论成败都清掉。`verify: true` 在 packed 下比对的是**整个归档的 SHA-256**，结果写明 `mode: 'archive'`——它证明「一条流没走样」，不等于「每个文件都和源一致」，所以不能当成逐文件校验读 |
 | 上传原子发布 | 先写同级暂存名再 `rename`；目标在被替换前读到的始终是旧内容或完整新内容，不会是半截文件；失败清暂存并保留原内容 |
 | 下载读至 EOF | 不依赖 stat 时的长度，因此传输期间变长的文件会被完整取回 |
 | 分块流式 | 每块 **256 KiB**，大文件只占有限内存 |
@@ -527,6 +528,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | `ripgrep`（`rg`） | `glob` / `grep` | 命令以退出码 **127** 失败，附安装提示（`sudo apt install ripgrep` / `brew install ripgrep`）；工具层呈现为带提示的失败 |
 | `git` | 「变更」面板的回合快照与 diff | 按「无仓库」降级：只列文件工具改动，每回合一条 warn，**不阻断会话** |
 | `inotifywait` | 文件树 / 预览的变更自动刷新 | 回退到轮询（基础 2 s，空闲退避至 10 s），几秒延迟 |
+| `tar`（GNU tar 或 bsdtar） | 目录传输的快路（`recursive: true`） | `command -v tar` 之外还验 `tar --version` 的**家族**：BusyBox 的 `tar` 应答探测却吃不下 GNU 参数形状，所以它不算「有 tar」；缺失或不可用时回退到 incremental（一次身份扫描 + 逐文件），再不行才是原来的逐文件遍历 |
 | `posix-rename@openssh.com`（服务器扩展） | 原子写入 | 退化为「先删后改名」，此时写入不再原子 |
 
 前三项在挂载时探测，缺失项在挂载结果与面板里直接提示。全部**本地**工作区不受任何影响。
