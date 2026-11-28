@@ -612,7 +612,9 @@ console.log('\n[the probe asks for every capability the table names]')
   check('a failed sweep reports unknown', first.rg === undefined, String(first.rg))
   check('a failed sweep caches no environment', engine.environmentOf('flaky') === undefined, JSON.stringify(engine.environmentOf('flaky')))
   const second = await engine.probeCapabilities('flaky')
-  check('the next sweep is a real sweep', call === 2, String(call))
+  // A rejected sweep also asks the OS question once (see the Windows path), so
+  // the first probe costs two execs and the second one is a real sweep.
+  check('the next sweep is a real sweep', call === 3, String(call))
   check('...and its answer is used', second.rg === true, String(second.rg))
   engine.dispose()
 }

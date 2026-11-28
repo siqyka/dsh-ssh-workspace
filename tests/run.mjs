@@ -134,6 +134,7 @@ const SUITES = [
   'transfer-queue',
   'mode-gate',
   'terminal',
+  'dialect',
   'remote-shells',
   'commit-history',
   'git-ops',

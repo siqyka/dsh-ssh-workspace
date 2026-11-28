@@ -4,6 +4,13 @@
 
 ## [未发布]
 
+- **Windows OpenSSH 远端（能力收窄支持）**（`docs/FF/19-non-posix-remote-prompt.md`）：
+  - OS 探测：能跑完挂载探测那条 POSIX 脚本的主机即 `posix`（`uname -s` 只用于报告名字）；跑不完时才问一次「是不是 Windows」——`pwsh` / `powershell` 的 `-EncodedCommand` 与 `ver` 拼成一条命令（`;` 在 cmd 与 PowerShell 里都是分隔符）。每台主机每代连接最多问一次，重连清空，答案是 `unknown` 时既不按 POSIX 也不按 Windows。
+  - 方言层 `lib/core/dialect.js`：POSIX 逐字节不变；Windows 一次性命令拼成 `pwsh -NoLogo -NonInteractive -EncodedCommand <base64>`（UTF-16LE 载荷，`cmd` 与 PowerShell 都只看到 `[A-Za-z0-9+/=]`），`cd` → `Set-Location -LiteralPath`，环境变量 → `$env:NAME`，路径单引号内不插值。
+  - 端子：`environment.os === "windows"` 时终端以 `pwsh -NoLogo` 启动（起始目录是登录目录，不做 POSIX 的 `cd`）；目录 picker 跳过 `ls -1ap` 快路直接走 SFTP；一次性命令与 `ssh_workspace_exec` 按 PowerShell 执行；读写本来就走 SFTP。
+  - 自检对 Windows 主机把每一行标成新的 `UNSUPPORTED`（不是 `MISSING`，装工具也不会让 glob/grep、git 面板、推送监视、传输校验可用），`renderSelfCheck` 相应输出 `UNSUPPORTED …`；`/hosts` 每行带 `os`，面板主机卡显示 Windows 徽标并说明哪些能力不提供。
+  - 系统提示新增 Windows 段落（`environment.os` 为 `windows` 时按 PowerShell 写命令、列出不承诺的能力），POSIX 段落原样保留。
+  - 新套件 `dialect-smoke`（42 项：POSIX 逐字节、PowerShell 语法与引号、base64 往返、方言选择、终端、三处接入点、自检与提示）。
 - **变更监视改成后端链：macOS / BSD 也能推送刷新**（`docs/FF/18-watch-backends-prompt.md`）：
   - 新增 `lib/fs/watch-backends.js`：`inotifywait` → `fswatch` → 轮询，链上第一项「探测存在 + 建立成功」的后端胜出。后端描述只是数据（命令 + 分帧方式），开通道、证明存活、上报死亡这套生命周期只有一份，留在 `remote-watch.js`。
   - `fswatch` 用 `-0` 以 NUL 分帧（路径里可以带换行）、`--event created/updated/removed/renamed`，目录目标默认递归、文件目标加 `--file`；`inotifywait` 的命令与参数逐字节不变，两个都在时仍然用它。

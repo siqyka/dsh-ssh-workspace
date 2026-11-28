@@ -35,8 +35,11 @@ with full error semantics and atomic writes
 
 **Remote execution**
 
-Shell, ripgrep and git
+shell / ripgrep / git
 all run on the remote host
+
+On a Windows OpenSSH host commands run as PowerShell
+(glob / grep and the git panel are not offered)
 
 </td>
 <td align="center" width="33%">

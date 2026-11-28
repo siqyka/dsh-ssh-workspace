@@ -208,7 +208,7 @@ console.log('[route]')
   check('the toggle route exists in the route table', /hostToggle:\s*'\/api\/dsh-ssh-workspace\/hosts\/toggle'/u.test(routes))
   check('every host row carries its live resource counts',
   /const resources = disabler\?\.counts\?\.\(row\.alias\)/u.test(hosts) &&
-  /\{ \.\.\.row, resources(?:, commandPolicy)? \}/u.test(hosts),
+  /\{ \.\.\.row, resources(?:, commandPolicy)?(?:, os)? \}/u.test(hosts),
   'the config rows would show an idle dialog while holding live shells')
   check('the route refuses only an alias that is in neither list', /is not in the host list/u.test(hosts) && !/comes from ~\/\.ssh\/config/u.test(hosts))
   check('the route reports a deployment without the switch', /disabled in this deployment/u.test(hosts))

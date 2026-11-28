@@ -14,8 +14,8 @@
 | HTTP routes | 47 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 88 | recursive listing |
-| test suites | 95 | `tests/run.mjs` |
+| modules under `lib/` | 89 | recursive listing |
+| test suites | 96 | `tests/run.mjs` |
 | passing assertions (sampled) | 6190 | measured 2026-11-27 |
 
 <!-- doc-numbers:end -->
@@ -320,6 +320,7 @@ fail。`partial` 不计入 `passed`，也不计入 `failed`，退出码仍为 0�
 | `jump-tunnels-smoke` | 真 ssh2（假 SSH 服务器） | 80 | 无 | `ProxyJump` 解析与拒绝（多跳顺序、继承端口、IPv6、>8 跳与自引用拒绝）加上真隧道验证：一跳/两跳逐跳核对 `direct-tcpip`、源端口证明走 bastion、每跳独立固定密钥、拒绝转发时目标零连接、失败收掉全部会话 |
 | `forwarding-smoke` | 无（真实 ssh2 可解析） | 180 | 无真实 ssh2 时反向监听段跳过 | 端口转发的三面：正向隧道的真实字节往返、重复 open 复用、ephemeral 端口回报、close 释放端口；反向转发的远端监听、双向字节、本地目标下线时关闭远端通道；以及已存映射的持久化不变量（钉住本地端口、无固定端口不恢复、不扰动其它 section）。 |
 | `watch-smoke` | `DSH_CORE_ROOT` | 84 | 无 core 树时整组跳过 | 远端变更监视的三条独立性质：降级（push→轮询）后仍可关闭且不泄漏句柄；同一 host+path 只有一个底层 watcher、按消费者各扇出一次；断链必须重启、真实拒绝不得重启。每组都数活句柄而不是相信 close。 |
+| `dialect-smoke` | 无 | 42 | 无 | 远端方言：POSIX 的脚本逐字节不变（export / cd / 引用 / command -v）；Windows 侧 `Set-Location -LiteralPath`、`$env:NAME`、单引号内两个单引号转义、`Get-Command` 探存在；`-EncodedCommand` 的 base64 载荷按 UTF-16LE 能解回原脚本且不含任何引号；方言选择只认 `windows`（未探测、unknown 都保持 POSIX）；真路由器在 Windows 主机上开的是 `pwsh -NoLogo` 且不带 POSIX `cd`；三处接入点（shell 脚本、picker 快路、终端）与 OS 探测「每代连接只问一次」；自检在 Windows 上标 `UNSUPPORTED` 而不是 `MISSING`/`UNKNOWN`；系统提示里 Windows 段落与 POSIX 段落并存。 |
 | `watch-backends-smoke` | `DSH_CORE_ROOT` | 45 | 无 core 树时整组跳过 | 推送式监视的后端链：顺序与选择（两个都在时仍用 `inotifywait`、只有 `fswatch` 的 macOS 形状选 `fswatch`、探测为 `unknown` 不算存在）；两条命令的形状（目录递归 vs 文件、`--file`、`--event` 四项、路径引用、stderr 丢弃）；两种流的分帧（半截标记不报、跨 chunk 的标记不报两次、NUL 记录里可以带换行）；真注册表在 macOS 形状的 host 上开的是 `fswatch` 通道并记一条 `watch` 诊断、通道死亡后降级为轮询且那行诊断点出 `fswatch`、旧版 `fswatch` 在建立期退出则静默回退轮询；最后钉死 Linux host 的命令逐字节不变。 |
 | `command-approval-smoke` | 无 | 113 | 无 | 命令确认的规则与网关：策略匹配是字面量（只抓人真正敲的那条，不假装是沙箱）、无人可问时的失败语义；网关对审批服务的每一种返回都真的拒绝，并且两个命令工具都确实经过它——通过调用验证，不靠 grep。含白名单优先级（命中即放行、`allowlist` 模式下未命中仍确认、审计带 `policy`/`rule`）与「本会话不再询问」的会话级记忆（换会话重新询问、`forgetSessionRules` 后恢复询问）。 |
 | `command-allowlist-smoke` | 无 | 85 | 无 | 主机白名单（命令确认 v2）：tokenizer 按 `;` `&&` `\|\|` `\|` `&` 与换行切段、引号内不切、`$()` / 反引号 / 重定向 / 未闭合引号 / 尾随反斜杠一律不可解析（不猜）；规则最多两个词、解释器与 wrapper 永不可入清单、路径写法不匹配；每个段都必须命中（`git status; rm -rf x` 不放行）、`env/nice/nohup` 前缀逐层剥掉；优先级（清单命中 > 全局 rules > 全局 all，`allowlist` 模式未命中一律确认）；主机文档 `commandPolicy` 节的读写/删除语义与 `setCommandPolicy` 的局部更新（`mode: null` 清回继承）；路由校验（非法规则 400、未知模式 400、缺 alias 400、未知主机 404）；会话记忆的存取与清理。 |

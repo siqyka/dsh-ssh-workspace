@@ -313,6 +313,8 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | 功能 | 说明 |
 | --- | --- |
 | `pwsh` / `bash` 远端化 | 会话工作区是 `ssh://` 时，这两个工具的命令**在远端以 POSIX shell 语义执行**；一次性命令、后台任务、超时与中止都按 DSH 的进程契约工作；本地 `workdir` 的命令仍在本机沙箱内 |
+| Windows 远端（OpenSSH） | `ssh_workspace_status` 的 `environment.os` 为 `windows` 时命令改按 **PowerShell** 语义执行：一次性命令拼成 `pwsh -NoLogo -NonInteractive -EncodedCommand <base64>`（base64 的 UTF-16LE 载荷，`cmd` 与 PowerShell 谁当默认 shell 都只看到 `[A-Za-z0-9+/=]`），`cd` 用 `Set-Location -LiteralPath`，环境变量用 `$env:NAME`、单引号内用两个单引号转义（不插值）。`pwsh` 终端直接以 `pwsh -NoLogo` 启动；目录 picker 跳过 POSIX 的 `ls -1ap` 快路、直接走 SFTP；读写本来就走 SFTP，不受影响。**glob / grep、变更面板（git）、推送式监视、传输校验不承诺**，自检把这些行标成 `UNSUPPORTED` 而不是 `MISSING`——装一个 `ripgrep` 不会让它在 Windows 上变成搜索实现 |
+| OS 探测 | 挂载探测的那条 POSIX 脚本能完整跑完（有完成标记）就说明 shell 是 POSIX，`uname -s` 只用于报告名字；跑不完时才问一次「是不是 Windows」（`pwsh` / `powershell` 的 `-EncodedCommand` 与 `ver` 拼成一条命令，`;` 在 cmd 与 PowerShell 里都是分隔符），每台主机每代连接最多问一次，重连清空。答不上来记 `unknown`，**不**按 posix，也**不**按 windows |
 | 无沙箱约束 | 远端命令以远端登录用户的**完整权限**运行，不受本机文件沙箱限制——正因如此，`read-only` 会话的命令执行由插件**直接拒绝**（见上节「命令执行是另一条独立的写路径」），而不是尝试围栏 |
 | `ssh_workspace_exec` | 不依赖挂载即可在远端跑命令（主机巡检、挂载根之外的路径、装机脚本），支持 `run_in_background` 与 `timeoutMs` |
 | `ssh_workspace_shell` | **持久**远端 shell：`cd`、导出的变量、后台任务跨调用保留，像一直开着的一个终端；可按名字并存多个会话；PTY 通道，退出码由命令行末尾的标记行取回 |
@@ -544,6 +546,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | `ProxyCommand` | **拒绝**：它是任意本地命令执行，配置文件是数据、不能变成「读配置 = 执行程序」。带 `ProxyCommand` 的主机在解析时**明确拒绝并说明原因**，而不是悄悄按直连去试 |
 | 文件名编码 | SFTP 只给字节，`readdir` 默认按 UTF-8 解出名字；传 `encoding: 'buffer'` 或具体编码时按该编码转换。非 UTF-8 文件名（如 GBK 主机的历史文件）在所有显示路径上都按 UTF-8 解读，可能出现乱码 |
 | 远端命令的沙箱 | 远端命令以远端登录用户权限运行，**本机沙箱策略不适用**——这是设计取舍，不是缺口 |
+| 远端主机的系统 | **POSIX（Linux / macOS / BSD）** 是完整支持面；**Windows OpenSSH** 只承诺挂载、读写、列目录、一次性命令与 `pwsh` 终端（见[主机文档](hosts.md#windows-远端openssh)），glob/grep、git 面板、推送监视、传输校验不提供且自检标 `UNSUPPORTED`。OS 判断来自探测：能跑完 POSIX 探测脚本就是 posix，跑不完才问一次 Windows，答不上来记 `unknown`（既不假设 POSIX，也不假设 Windows） |
 | 下载整个目录 | 两条路都可以：浏览器端走 `/download-tree`（默认一个 zip 归档，`?format=tar` 可回退，见上），工具端用 `recursive: true` 落到本机的一个目录。浏览器端**不**给出解压后的目录——它拿不到目录，只拿得到文件 |
 | 读取不受围栏限制 | 写入围栏只约束写与删；读取任何路径都允许（与部署本地后端的口径一致） |
 | `inspectForeground` 精度 | 远端 PTY 无法廉价读等价信息，宁可答「未知」也不猜 |

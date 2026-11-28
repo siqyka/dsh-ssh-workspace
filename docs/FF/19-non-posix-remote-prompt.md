@@ -1,6 +1,6 @@
 # FF/19 · 非 POSIX 远端主机（Windows OpenSSH）
 
-> 状态：待实施。优先级 **P3**。复杂度：高（约 1.5–2 周）。前置：[FX/01](../FX/01-seam-contract-prompt.md)（方言探测位）、建议在 [FF/18](./18-watch-backends-prompt.md) 之后。对应问题：无（新能力）。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 **P3**。复杂度：高（约 1.5–2 周）。前置：[FX/01](../FX/01-seam-contract-prompt.md)（方言探测位）、建议在 [FF/18](./18-watch-backends-prompt.md) 之后。对应问题：无（新能力）。
 
 ## 背景
 
@@ -66,3 +66,45 @@
 
 - Windows OpenSSH 的默认 shell 可能在注册表里配置（`DefaultShell`），`sh -l` 可能可用也可能不可用——探测必须对两种情况都诚实。
 - 路径拼写（盘符、反斜杠、大小写不敏感）是最大的坑；本轮只保证 SFTP 路径按 OpenSSH 的 `/C:/…` 形态工作。
+
+---
+
+## 实施记录（2026-11-28）
+
+**落点**
+
+- `lib/core/dialect.js`（新）：`POSIX` / `WINDOWS` 两个冻结实现（`shellCommand` / `shellScript` / `invoke` / `quotePath` / `existsTool` / `isPosix`）、`dialectFor(environment)`、`isPosix(environment)`、`windowsTerminalCommand()`。
+- `lib/engine/engine.js`：探测脚本加 `dsh-env:os:$(uname -s)`（只用于报告名字）；`probeCapabilities` 在「没有完成标记」的分支里按需问一次 Windows（`#probeWindows`），`osQueries` Map 记住答案（含 `unknown`），`closeRecord` 时清空；Windows 主机把所有工具置 `undefined`（不是 `false`）。
+- `lib/patch/patch-shell.js`：`remoteScript` 改为经 `dialectFor(engine.environmentOf(alias))` 拼装，环境变量先收集再交给方言（POSIX 输出逐字节不变）。
+- `lib/patch/patch-terminal.js`：`remoteShellCommand` 首行分流——`os === 'windows'` 时直接 `exec pwsh -NoLogo`，且 `spawnTerminal` 不拼 POSIX 的 `cd … &&`。
+- `lib/routes/entries.js`：`listDirectoriesInOneRoundTrip` 在 Windows 主机上直接返回 `null`（走 SFTP readdir）。
+- `lib/report/capabilities.js`：`selfCheckRows(capabilities, environment)` 多一个参数；Windows 主机每行 `state: 'unsupported'`（无 install 提示、不计入 missing）；`renderSelfCheck` 输出 `UNSUPPORTED …`。
+- `lib/routes/hosts.js`：每行带 `os`（`engine.environmentOf(alias)?.os`，未探测即 `undefined`）。
+- 客户端：主机卡显示 Windows 徽标（`hosts.osWindowsBadge` / `hosts.osWindows` 两种语言）；`lib/core/dialect.js` 引入的 `.sshwsp-os` 样式。
+- `lib/index.js`：`SSH_WORKSPACE_GUIDANCE` 新增 Windows 段落（同时也把 FF/18 的 `fswatch` 补进监视那一行）。
+- `tests/dialect-smoke.mjs`（新，42 项）+ `tests/run.mjs` 注册；`tests/capabilities-smoke.mjs` 的 `the next sweep is a real sweep` 由 2 改为 3（被拒的探测会多问一次 OS，且只问一次）。
+
+**有意偏差**
+
+- **执行阶段只用 `pwsh`，不 fallback 到 `powershell.exe`**：探测阶段两者都试（`-EncodedCommand` 拼在一条命令里），因为「是不是 Windows」必须答对；执行阶段若主机只有 PowerShell 5.1、没有 `pwsh`，命令会原样失败。降级到 5.1 需要真机验证参数差异（尤其 `-EncodedCommand` 与交互式 `-NoExit` 的组合），本次不猜。
+- **没有 `cmd` 方言**：`cmd` 无法安全携带带引号 / 带 `%` 的多行脚本；企业部署几乎都把 `DefaultShell` 设成 PowerShell。Windows 探测仍然认 `cmd`（`ver`），只是命令执行要求 `pwsh`。
+- **终端不在启动时 `Set-Location`**：`pwsh -NoLogo -NoExit -Command …` 的交互行为未经真机验证；Windows 终端从 SSH 登录目录开始，这是已记录的已知限制。
+- **picker 不写 PowerShell 版快路**：任务书允许「直接走 SFTP」，就按最少的方言面积做，`ls -1ap` 那套保持 POSIX-only。
+- **OS 探测是「失败后追加一次」而不是「开头一条」**：任务书的方案（脚本开头 `uname … || echo Windows`）在 `cmd` 里会被当成非法语法、在 PowerShell 5.1 里 `||` 直接语法错误——它假设的 shell 正是它要解决的问题。改为「POSIX 脚本跑完 → posix；跑不完 → 单独问一次」，Linux 不多花一次往返。
+- **未真机验证**：本机没有 Windows 主机。命令形状、`uname` 缺失、`-EncodedCommand` 的两种默认 shell 都由假 engine 覆盖，但「真机上 SFTP 路径是 `/C:/…`」「真 `pwsh` 接受这段 base64」仍需真机确认，已在 `docs/hosts.md` 写明。
+
+**反向验证**
+
+| 改动 | 结果 |
+| --- | --- |
+| `dialectFor` 只认 `posix`（未探测当 Windows） | 3 红（未探测 / unknown / 缺失环境三条选择断言） |
+| Windows 也用 `cd … &&` | 4 红（两条终端断言 + 自检文本 + POSIX 段落） |
+| Windows 不停止 POSIX 快路（`entries.js` 去掉那行） | 1 红 |
+| 自检不区分 `unsupported`（Windows 落回 absent） | 3 红 |
+
+**验收对照**
+
+- 「可挂载、可列目录、可开 `pwsh` 终端、read/write 正常、`bash` 工具按 PowerShell 执行」：前四项在实现上都不经过 shell（SFTP / 终端命令），`bash` 工具的远端 `workdir` 经 `patch-shell` 的方言分流；真机项未验证（见上）。
+- 「Linux 行为逐字节不变」：`POSIX` 的 `shellCommand` 由测试逐字节钉住，`terminal-smoke`（88）/ `remote-shells-smoke`（76）/ `watch-smoke`（84）全绿。
+- 「能力报告不出现 `rg: absent` 误报」：Windows 主机所有工具置 `unknown`，自检行是 `UNSUPPORTED` 且无安装提示（`dialect-smoke` [7] 与 `capabilities-smoke` 覆盖）。
+- 「`npm run check` 全绿」：见提交前的全量运行。

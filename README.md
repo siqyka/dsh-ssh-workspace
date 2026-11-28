@@ -37,6 +37,9 @@
 shell / ripgrep / git
 都落在远端主机上跑
 
+Windows OpenSSH 主机上命令改以 PowerShell 执行
+（glob / grep 与 git 面板不提供）
+
 </td>
 <td align="center" width="33%">
 

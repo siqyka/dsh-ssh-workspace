@@ -167,3 +167,32 @@ shell、正/反向转发、变更监视与远端终端。开关打开只写回�
 
 - [ui.md](./ui.md)
 - [troubleshooting.md](./troubleshooting.md)
+
+
+## Windows 远端（OpenSSH）
+
+Windows Server 自带 OpenSSH，但它没有 POSIX shell：默认 shell 是 `cmd` 或
+PowerShell，`command -v`、`printf`、`cd 'path' && …` 都不存在。本插件对这类
+主机只承诺四件事，其余如实标「不支持」：
+
+| 能力 | Windows 远端上的表现 |
+| --- | --- |
+| 挂载 / 读写 / 列目录 | 正常（全部走 SFTP，不经过 shell） |
+| 一次性命令（`bash` / `pwsh` 工具、`ssh_workspace_exec`） | 以 **PowerShell** 执行：`pwsh -NoLogo -NonInteractive -EncodedCommand`，路径用 `Set-Location -LiteralPath` |
+| 终端 | 以 `pwsh -NoLogo` 启动；起始目录是 SSH 登录目录（`cd` 到工作区是 POSIX 的事） |
+| glob / grep、变更面板、推送监视、传输校验 | **不提供**。自检显示 `UNSUPPORTED`，并说明装工具也不会让它们工作 |
+
+**路径拼写。** SFTP 在 Windows OpenSSH 上把 `C:\Users\dev` 报成
+`/C:/Users/dev`。插件按这个拼写工作与显示，不去猜盘符大小写——把
+`/C:/Users` 当成一个普通的 POSIX 绝对路径处理，远端自己知道它对应哪里。
+
+**默认 shell 不在插件控制范围内。** 主机端 `DefaultShell` 注册表项决定远端
+拿到命令的是 `cmd` 还是 `pwsh`；插件不读注册表，也不要求用户改它。一次性命令
+用 `-EncodedCommand` 是为了让两种默认都只是把一段 base64 交给 `pwsh`。
+**已知限制**：如果那台主机只有 PowerShell 5.1 且没有 `pwsh`，本插件不会退回
+`powershell.exe` 执行命令（探测阶段两者都会试，执行阶段只用 `pwsh`）；此时
+命令会失败并显示原样错误，换用 `powershell` 的降级留给后续任务书。
+
+**未做**：watch（`inotifywait` / `fswatch` 在 Windows 上没有意义）、git
+面板、打包/增量传输、`sha256sum` 校验。范围守门：任何「顺便把 git 也支持一下」
+的改动另开任务书。
