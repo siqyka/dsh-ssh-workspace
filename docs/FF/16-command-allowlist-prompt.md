@@ -1,6 +1,6 @@
 # FF/16 · 命令确认策略 v2：允许清单 + 会话级记忆
 
-> 状态：待实施。优先级 **P1**。复杂度：中（约 3 天）。前置：无。对应问题：[FX P11](../FX/README.md)。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 **P1**。复杂度：中（约 3 天）。前置：无。对应问题：[FX P11](../FX/README.md)。
 
 ## 背景
 
@@ -60,3 +60,50 @@
 
 - tokenizer 越聪明越危险：本轮只做分隔符切分，不做 shell 语义解析；任何解析不了的形态按「不命中」处理（fail-closed）。
 - 每主机清单与全局策略并存时的优先级要在文档里写清：**主机清单 > 全局 `rules` > 全局 `all`**；无主机清单时回落全局。
+
+## 实施记录（2026-11-28）
+
+**落点**
+
+- `lib/core/command-policy.js`（新）：`INTERPRETERS` / `PREFIX_COMMANDS` / `tokenizeCommand` / `stripPrefixes` / `parseAllowRule` / `normalizeAllowlist` / `matchAllowlist`。零 `lib/` 内出边，可以在任何层调用。
+- `lib/surface/tools.js`：`confirmationPolicyOf(ctx, engine, alias)` 每次调用合并主机规则；`normalizePolicy` 接受 `allowlist`；`needsConfirmation` 重写优先级；`confirmRemoteCommand` 增加 `sessionId` / `onAllowed` 与「本会话不再询问」；三个调用点（exec、后台 exec、持久 shell）透传 `policy` / `rule`。
+- `lib/surface/shell.js`：`ShellManager.run` 的审计记录多带 `policy` / `rule`——PTY 通道不经过 `engine.exec`，不在这里记就整条通道没有策略痕迹。
+- `lib/engine/engine.js`：`exec` 的两处审计记录与 `restore()` 白名单加 `policy` / `rule`。
+- `lib/hosts/store.js`：`commandPoliciesOf(document)`、`commandPolicy(alias)`、`setCommandPolicy(alias, patch)`，删除主机时连带删规则。
+- `lib/routes/hosts.js` + `lib/routes/routes.js`：`ROUTES.commandPolicy = POST /hosts/command-policy`（45 条路由）；`/hosts` 每行带 `commandPolicy`。
+- 客户端：`client.kernel.js` 的 `API.commandPolicy`；`client.panel.js` 设置 tab 新增「命令确认白名单」（主机选择器 + 逐行文本域 + 模式下拉）；`client.locale.js` 两套语言各 17 个键；`lib/index.js` 的 `SSH_WORKSPACE_GUIDANCE` 增加一段说明。
+- 测试：`tests/command-allowlist-smoke.mjs`（新，85 项）；`tests/command-approval-smoke.mjs` 扩到 113 项；`tests/command-log-smoke.mjs` / `tests/host-disable-smoke.mjs` 的源码断言随新字段更新；`tests/lifecycle-smoke.mjs` 的 `EXPECTED_ROUTES` 38→39；`tests/run.mjs` 注册新套件（93 套件）。
+- 文档：`CHANGELOG.md`（`## [未发布]` 顶部）、`docs/features.md`「三、远端执行」加「命令确认策略」行、`docs/ui.md` 新增「命令白名单：一个主机选择器 + 一块文本域」、`SECURITY.md`「已知边界」加一条、`docs/architecture.md` 与 `docs/development.md` 的 45 条路由与套件表、`docs/README.md` 计数。
+
+**有意偏差与取舍**
+
+1. **会话记忆没有单独模块**：读写都只在 `lib/surface/tools.js` 一处发生（`rememberedRules` + 四个导出），拆文件只会让「谁能清它」多一个入口。清理挂在 `ctx.on('session/deleted')`，但那台机器的 DSH 树在本机不可读，**事件名未能对着真实宿主验证**，所以同时设了 64 个会话的上限：事件不触发时最多泄漏几次点击的记忆，不会无界增长。
+2. **「跟随全局」用 `mode: null` 表达**（路由 body 与 store 都认）：`undefined` 在 JSON 里等于「没提这个键」，无法表达「把每主机覆盖清掉」；`setCommandPolicy` 的其余键仍是局部更新。
+3. **面板在选主机前不画文本域**：没有主机的清单无处保存，画出来只会让人以为保存坏了；选完主机才出现规则框与保存按钮。
+4. **`allowlist` 模式下未命中**仍然确认，而不是回落到规则集合的「不命中即放行」——这是该模式存在的理由。确认文案优先引用命中的规则集合（`destructive` / `privileged` / `system`），比「不在清单里」多给一条信息。
+5. **白名单命中也要进审计**：`engine.exec` 走 `options.policy` / `options.rule`，持久 shell 由 `ShellManager.run` 自己写；后台任务两条路（有 job seam / 退化成同步）都把 options 透传下去。
+6. **审批协议向后兼容**：`allowed-once` 照旧；新增 `'allowed-for-session'` 与 `{outcome:'allowed', remember:true}` 两种「记住」表达，`approval.request()` 的入参多一个 `remember: boolean`（没有会话时为 false，避免记一条无处归属的规则）。
+
+**反向验证**
+
+| 改动 | 红 |
+| --- | --- |
+| 清单命中不再短路（`if (false && …)`） | `command-allowlist-smoke` 2 条 + `command-approval-smoke` 4 条 |
+| 匹配只看第一段（`segments.slice(0, 1)`） | `command-allowlist-smoke` 2 条（`git status; rm -rf x` 被放行） |
+| 会话记忆不查（`if (false && rememberedRule(…))`） | `command-approval-smoke` 3 条 |
+| 删除主机不删规则 | `command-allowlist-smoke` 1 条 |
+
+**验收对照**
+
+- `git status` 在清单里 → 直接执行、审计 `policy: 'allowlist'`：✅（`command-approval-smoke` 的「an allowlisted command runs / and the decision is audited as the allowlist」）。
+- `git status; rm -rf x` / `sh -c …` / `bash git status` 不放行：✅（链式命令与解释器两条断言）。
+- 勾选后同会话第二次不弹、换会话重弹：✅（「the second call does not ask again / another session is asked again」）。
+- `read-only` 仍由 mode-gate 拒绝、与策略无关：✅（策略只决定「要不要问」，不决定「能不能跑」；`command-approval-smoke` 的既有模式门断言未改动，`read-only` 在工具里早于确认闸）。
+- `npm run check` 全绿：✅（93 套件 83 passed / 2 partial / 8 skipped / 0 failed；lint 231 模块、doc-numbers、check-doc-links 34 文件、client-map 18 节）。
+
+**未做 / 未验证**
+
+- 没有真实浏览器点选这一步（本会话无 GUI）：面板代码路径由 `client-shape-smoke` / `locale-register-smoke` 的静态断言覆盖，但「点保存后文本域变成服务端存下的那份」只在 `command-allowlist-smoke` 的路由层验证过。
+- 真实 DSH 树的 `session/deleted` 事件名未核对（见偏差 1）。
+- `read-only` + 白名单的组合只由「确认闸在 mode-gate 之后」这一实现顺序保证，没有为它单独加断言的集成用例（模式门已在 `command-approval-smoke` 与 `patch-sandbox-smoke` 中各自覆盖）。
+

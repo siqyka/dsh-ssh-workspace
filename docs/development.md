@@ -11,11 +11,11 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 44 | `lib/routes/` |
+| HTTP routes | 45 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 84 | recursive listing |
-| test suites | 92 | `tests/run.mjs` |
+| modules under `lib/` | 85 | recursive listing |
+| test suites | 93 | `tests/run.mjs` |
 | passing assertions (sampled) | 6190 | measured 2026-11-27 |
 
 <!-- doc-numbers:end -->
@@ -37,7 +37,7 @@
 | `lib/report/` | 观测：自检、诊断报告与它的判定 |
 | `lib/surface/` | 面向模型与浏览器的出口：工具、状态、持久 shell 与 shell 发现、远端技能、会话归属补偿 |
 | `lib/patch/` | 七个上游补丁，一个宿主缺陷一个文件 |
-| `lib/routes/` | 浏览器半边的 42 条 HTTP 路由 |
+| `lib/routes/` | 浏览器半边的 45 条 HTTP 路由 |
 | `lib/client/` | 浏览器半边：主 bundle 与十二个 chunk |
 
 | 文件 | 职责 |
@@ -76,7 +76,7 @@
 | `lib/hosts/store.js` | `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` 存储：校验、合并（保留未知字段）、原子写。旧版直接放在 `$DSH_HOME` 根下；默认路径读取时仍回退到旧位置，首次写盘把文档迁到私有子目录，不丢主机。文件底部是**静态加密那一半**：AES-256-GCM，密钥在 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key`（owner-only，首次按需生成；旧根路径密钥仍被读取以解密迁移密文），密文拼写 `enc:v1:<base64(iv|tag|ciphertext)>`，没有该前缀的值原样通过——那是让旧明文存储与 `~/.ssh/config` 的明文 `password` 继续可用、由启动迁移改写成密文的原因。两半共用一个 `dshHome()` 与同一私有子目录：密钥写在 A 处却从 B 处读，症状与「密钥被换掉」无法区分 |
 | `lib/hosts/disable.js` | **主机硬停用**：`HostDisabler` 把「关掉一台主机」排成一个有顺序的动作——先持久化 `enabled:false`，再关引擎闸门（`engine.disabledHosts`），再 abort 在途命令、关持久 shell、关正 / 反向转发、停变更监视、终止远端终端、最后 `forget` 池化连接；`counts(alias)` 从各 manager 实时数出「会被打断什么」供确认框使用。管理器是 getter 传入的，慢一秒挂上也不影响装卸；任何一个 manager 抛错都不阻断其余步骤 |
 | `lib/hosts/preferences.js` | 面板「文件查看」的三个偏好（`fileView` / `showFiles` / `hideComposer`）的**唯一规则与默认值**：`preferencesOf` 读文档（非法值落回默认，`hideComposer` 只在显式 `false` 时关闭）、`preferencesPatchOf` 校验 POST 体（未知键、错类型、模式越界各给一句 400 文案）。无依赖，所以 store、路由与套件共用同一份判定 |
-| `lib/routes/` | 浏览器半边的 43 条 HTTP 路由，按资源域分开：`routes.js`（组合点 + `ROUTES` 表）负责把六个数组拼成一张表，`hosts` / `workspaces` / `view`（一份 HTML 文档，相对引用改写成字节路由 URL）/ `forwards` / `transfers` / `entries` 五个模块各放自己那族 handler，`kit.js` 是围栏与流式响应工具，`transfer-bytes.js` 是浏览器直传 / 直下的字节搬运。入口仍是 `lib/index.js` 里的一次 `makeRoutes()`：hosts / hosts/toggle / save / delete / forget-key / disconnect / reconnect / test / ls / git-history / status / mount / unmount / enable / forward / unforward / forward/save / forward/toggle / forward/delete / forward/remember / forward/probe / forward/settings / transfer / download / download-tree / upload / upload-chunk / rename / delete（条目）/ mkdir / create-file / mutation-policy / read-text / write-text / edit-text / self-check / support-bundle / passthrough-settings / preferences / audit / audit/settings |
+| `lib/routes/` | 浏览器半边的 45 条 HTTP 路由，按资源域分开：`routes.js`（组合点 + `ROUTES` 表）负责把六个数组拼成一张表，`hosts` / `workspaces` / `view`（一份 HTML 文档，相对引用改写成字节路由 URL）/ `forwards` / `transfers` / `entries` 五个模块各放自己那族 handler，`kit.js` 是围栏与流式响应工具，`transfer-bytes.js` 是浏览器直传 / 直下的字节搬运。入口仍是 `lib/index.js` 里的一次 `makeRoutes()`：hosts / hosts/toggle / hosts/command-policy / save / delete / forget-key / disconnect / reconnect / test / ls / git-history / status / mount / unmount / enable / forward / unforward / forward/save / forward/toggle / forward/delete / forward/remember / forward/probe / forward/settings / transfer / download / download-tree / upload / upload-chunk / rename / delete（条目）/ mkdir / create-file / mutation-policy / read-text / write-text / edit-text / self-check / support-bundle / passthrough-settings / preferences / audit / audit/settings |
 | `lib/surface/shell.js` | 远端 shell 的两半。上半是**持久会话**：`(别名, 会话名)` 一个长活 PTY，`cd` / 导出变量 / 后台任务跨调用保留，每条命令后追加带退出状态的重标记（新标记每命令一次，程序自己打印不出一个假结尾）。下半是**这台主机到底有哪几支 shell**：接管宿主 `terminalController.shells()`（宿主只在 `spawn` / `spawnTerminal` 上被包过，`resolveExecutable` / `terminalEnvironment` 没有 seam，所以菜单一直答的是本机），一次往返跑 `command -v` 加 `dsh-shells-done` 完成标记，三态诚实——缺标记 / 非零退出 / 传输抛错一律 reject 且不缓存，绝不回落成一份本机列表；答案按「主机 + 连接代次」缓存，只在重连时重探 |
 | `lib/surface/tools.js` | 11 个 `ssh_workspace_*` Agent 工具（schema / 渲染 / 执行），加文件底部的**命令确认策略**：哪些远端命令要先问一句（`rm -rf` / 越界写 / `sudo` / 关机），默认关闭、可按规则子集启用；匹配刻意笨（整条命令的字面量与正则），因为「理解 shell」的匹配器一律会被 `sh -c`、引号或一行两条命令绕过，却仍然打印同样自信的提示。它是**减速带不是沙箱**——被判的命令以远端登录用户权限运行，文案只说「需要你批准」不说「已阻止」；围栏在 `lib/core/mode-gate.js`。不可读的策略 / 未知模式 / 没有审批者一律「不运行」，绝不静默 fail open |
 | `lib/surface/status.js` | `ssh_workspace_status` 的三半放在一处：输出 schema（形，375 行无行为）、`renderStatus`（词，措辞本身就是契约——面板与渲染器回答同一个问题）、`statusProvenance`（`live` / `cached` / `stale` 三种来源标注，第四种会抛）。四者外加 `text()` 那个唯一的结果形状都只随彼此变化：**加一个字段就要渲染它并标注它**，少一处答案就错在一个地方；未标注的字段是 bug，不是「大概没问题」的字段 |
@@ -320,7 +320,8 @@ fail。`partial` 不计入 `passed`，也不计入 `failed`，退出码仍为 0�
 | `jump-tunnels-smoke` | 真 ssh2（假 SSH 服务器） | 80 | 无 | `ProxyJump` 解析与拒绝（多跳顺序、继承端口、IPv6、>8 跳与自引用拒绝）加上真隧道验证：一跳/两跳逐跳核对 `direct-tcpip`、源端口证明走 bastion、每跳独立固定密钥、拒绝转发时目标零连接、失败收掉全部会话 |
 | `forwarding-smoke` | 无（真实 ssh2 可解析） | 180 | 无真实 ssh2 时反向监听段跳过 | 端口转发的三面：正向隧道的真实字节往返、重复 open 复用、ephemeral 端口回报、close 释放端口；反向转发的远端监听、双向字节、本地目标下线时关闭远端通道；以及已存映射的持久化不变量（钉住本地端口、无固定端口不恢复、不扰动其它 section）。 |
 | `watch-smoke` | `DSH_CORE_ROOT` | 84 | 无 core 树时整组跳过 | 远端变更监视的三条独立性质：降级（push→轮询）后仍可关闭且不泄漏句柄；同一 host+path 只有一个底层 watcher、按消费者各扇出一次；断链必须重启、真实拒绝不得重启。每组都数活句柄而不是相信 close。 |
-| `command-approval-smoke` | 无 | 97 | 无 | 命令确认的规则与网关：策略匹配是字面量（只抓人真正敲的那条，不假装是沙箱）、无人可问时的失败语义；网关对审批服务的每一种返回都真的拒绝，并且两个命令工具都确实经过它——通过调用验证，不靠 grep。 |
+| `command-approval-smoke` | 无 | 113 | 无 | 命令确认的规则与网关：策略匹配是字面量（只抓人真正敲的那条，不假装是沙箱）、无人可问时的失败语义；网关对审批服务的每一种返回都真的拒绝，并且两个命令工具都确实经过它——通过调用验证，不靠 grep。含白名单优先级（命中即放行、`allowlist` 模式下未命中仍确认、审计带 `policy`/`rule`）与「本会话不再询问」的会话级记忆（换会话重新询问、`forgetSessionRules` 后恢复询问）。 |
+| `command-allowlist-smoke` | 无 | 85 | 无 | 主机白名单（命令确认 v2）：tokenizer 按 `;` `&&` `\|\|` `\|` `&` 与换行切段、引号内不切、`$()` / 反引号 / 重定向 / 未闭合引号 / 尾随反斜杠一律不可解析（不猜）；规则最多两个词、解释器与 wrapper 永不可入清单、路径写法不匹配；每个段都必须命中（`git status; rm -rf x` 不放行）、`env/nice/nohup` 前缀逐层剥掉；优先级（清单命中 > 全局 rules > 全局 all，`allowlist` 模式未命中一律确认）；主机文档 `commandPolicy` 节的读写/删除语义与 `setCommandPolicy` 的局部更新（`mode: null` 清回继承）；路由校验（非法规则 400、未知模式 400、缺 alias 400、未知主机 404）；会话记忆的存取与清理。 |
 | `status-provenance-smoke` | 无 | 24 | 无 | 状态来源标注：三种 kind 且第四种会抛（不是默默变成没人渲染的类型）、时钟偏移下年龄夹到 0、「从未探测」不当成 stale（那会让人去找一场没发生的失败）、**缓存探测可以是 cached 或 stale 但绝不 live**、整份 payload 每一节都有标注、探测刷新失败只剩最后一次成功的值、没有任何一节是未标注的 |
 | `transfer-rules-smoke` | 无 | 101 | 无 | 搬字节前的三个纯判定：续传计划（源身份、staging 名、sidecar、`planResume` 的每一个拒绝理由）、摘要校验（缺失值不得判为相同、三种 hasher 输出解析）与冲突策略（overwrite/skip/refuse/rename，skip 是结果不是错误，rename 有界终止）。 |
 | `store-secrets-smoke` | 无 | 67 | 无 | 主机存储：跨进程写锁（互斥/降级/死锁接管/并发不丢条目）、凭据加密与明文迁移、最近使用排序（100 上限、只存在于 ssh-config 的主机也能进、损坏降级） |

@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+- **命令确认策略 v2：主机白名单与会话记忆**（`docs/FF/16-command-allowlist-prompt.md`）：
+  - 新增 `lib/core/command-policy.js`：tokenizer 按 `;` `&&` `||` `|` `&` 与换行切段、识别引号但不做展开，`$()` / 反引号 / 重定向 / 未闭合引号 / 尾随反斜杠一律判为不可解析（不猜）；`parseAllowRule` 最多两个词、拒绝解释器与 wrapper、拒绝路径写法；`matchAllowlist` **每一段都要命中**，`env` / `nice` / `time` / `nohup` 递归剥前缀。
+  - 主机文档新增 `commandPolicy` 节（`{ [alias]: { mode?, allow: string[] } }`）：`store.js` 加 `commandPoliciesOf()` / `commandPolicy()` / `setCommandPolicy()`——局部更新、`mode: null` 清回「跟随全局」、清单清空即删条目、删除主机连带删掉它的规则（别名可能被新机器重用）。
+  - `tools.js` 的 `confirmationPolicyOf(ctx, engine, alias)` 每次调用都合并主机规则（面板刚保存的规则下一条命令就生效）；`needsConfirmation` 的优先级写死为 **主机清单命中 > 全局 rules > 全局 all**，`allowlist` 模式下未命中**仍要确认**（这是提示，不是沙箱）；三种放行分别给审计 `policy: "allowlist"` / `"session-remembered"` / `"confirmed"`。
+  - 确认框的「本会话不再询问」按**会话**记忆一次点击：`rememberRuleForSession` / `forgetSessionRules` / `rememberedSessionCount`，只在内存里、最多记 64 个会话，宿主会话销毁时清理；`engine.exec` 与持久 shell 的 PTY 记录都把 `policy` / `rule` 记进审计（通道闭集不变）。
+  - 新路由 `POST /api/dsh-ssh-workspace/hosts/command-policy`：非法规则 400 并逐条列出原因、未知模式 400、未知主机 404、缺 alias 400；`/hosts` 每行带上 `commandPolicy`。客户端「设置」tab 新增主机选择器 + 一行一条的文本域 + 模式下拉，保存后显示服务端存下的那份。
+  - 新套件 `command-allowlist-smoke`（85 项：切分、规则解析、匹配、优先级、文档节、会话记忆、路由）；`command-approval-smoke` 扩到 113 项。
+
 - **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
   - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
   - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。
