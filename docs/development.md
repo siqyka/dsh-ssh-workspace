@@ -14,8 +14,8 @@
 | HTTP routes | 43 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 80 | recursive listing |
-| test suites | 87 | `tests/run.mjs` |
+| modules under `lib/` | 81 | recursive listing |
+| test suites | 88 | `tests/run.mjs` |
 | passing assertions (sampled) | 6190 | measured 2026-11-27 |
 
 <!-- doc-numbers:end -->
@@ -312,6 +312,7 @@ fail。`partial` 不计入 `passed`，也不计入 `failed`，退出码仍为 0�
 | `locale-register-smoke` | 无 | 33 | 无 | 中英词典注册、重复注册不污染、`translate` 回落，以及**插值键族**：`HostCard` 的 `hosts.auth.*` / `hosts.source.*`、toast 的 `toast.*` 与连接的 `connections.*` 都没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文。套件把两个词典字面量的区间切出去，要求每个键**要么在词典之外被引号提到、要么属于一个显式声明的插值族**，并断言「源码里出现的每个插值前缀都在声明表里」（新加一个拼前缀的调用而不登记会红）。反向验证：删一行键 → 2 红；去掉一个族声明 → 2 红；加一个没人用的键 → 1 红 |
 | `detach-smoke` | 无 | 94 | 无 | 停用清单读写与脏数据退化、路径包含判定、`ctx.fs` 十个方法逐个断言被拒、重新启用两条路径（含**启用不创建**工作区记录）、shell / terminal 拒绝且不拨号、工作区外照常可用、跨分区写入隔离、启用不得经过围栏探测、**沙箱模式围栏（`read-only` 拒写且不拨号）、三个围栏错误码的可分性、`/tmp` 对写围栏可达而对停用 / 探针仍按原始挂载根** |
 | `probe-smoke` | 无 | 20 | 无 | 内建桥三条身份探针无活连接时不拨号、挂载根外必须 `ENOENT`、有连接时取真实属性、broken 记录不算连接（直接数 `withSftp` / `acquire` 次数） |
+| `capture-bridge-smoke` | 无 | 43 | 无 | 宿主逐文件变更捕获的裸远端路径桥：未学习时复现 bug（两次捕获都 absent、`sameCapture` 判等）、shell 与 subprocess 两个登记点教表、捕获返回逐字节原文且 `acquire` 为 0、无活连接时 `stat` 合成目录 / 内容读 `ENOENT` 且不拨号、挂载根外不读、停用工作区 `EPERM`、256 KiB 上限（`open` 成功但整读 `EFBIG`、正好 256 KiB 可读）、本机路径逐字节不变、连接代次上升后旧前缀作废、跨主机歧义返回 `ENOENT`、诊断只在学习表为空时记 `degraded` |
 | `local-passthrough-smoke` | 无 | 231 | 无 | 本机路径直通：默认/展开/关闭、边界与 `..` 归一化、大小写按平台（win32 折叠与 darwin 不折叠**成对** pin 进 matcher，不再有恒真的「本平台不适用」断言）、`path.resolve` 在远端 cwd 前直通且 `relative` 返回原路径、热重载换 matcher、`RemoteFileSystem.resolve` / `lstat` 剥离 cwd 防递归、未命中与已存在但未配置的本机文件仍远端、无本机后端报 `FS_IO_ERROR`；`@` 引用：引号/裸拼写提取（含全角标点截断、尾随分隔符、重复去重）、`addHostReference` 的 win32 门禁与整 `$DSH_HOME` 拒绝、目录点名覆盖子项、256 条先进先出淘汰；显式 scheme 与其规则：`parseLocalScheme` 的斜杠数/大小写/盘符与 UNC 形态、`normalizeScheme` 拒保留名与非法名、**≥3 字符**（`c`/`ab` 拒、`abc` 收，且 `c:/x` 仍按 Windows 盘符解释）、`SCHEMES_IN_USE` 表驱动（每条拒绝且理由入文案、全大写与前后空白命中同一行）、`file` 专项、`schemeRules` 发布的长度/语法/两个大小写字段与整表、controller 拒绝文案含名字与理由、**存量不可用值降级可读但不回写**且 `warning()` 给出 stored/effective/code、配置默认值同样受限并 `warn` 一次；未授权前缀抛 `FS_PERMISSION_DENIED` 且两侧后端都没被碰过、scheme 点名不拓宽裸拼写；远端 miss 回退：三道闸门（后端/开关/点名）缺一不回退、只挂在读动词且写与 `listDir` 永不回退、回退文本附来源说明而 `readBytes` 不附、两种未命中错误面（两侧都无 → 说明本机副本也试过；首闸门未开 → 说明该拼写按远端解释并给出 scheme 与 `@` 两条出路，Windows 主机不推荐那条走不通的 `@`）；设置层：`passthroughOf` 的类型过滤与降级、store 往返与「同值不重写」、`PassthroughSettings.activate` / `apply` 的先校验后落盘再生效；并静态校验接线与唯一实现 |
 | `lifecycle-smoke` | `DSH_CORE_ROOT` | 19 | 整段（缺真实装配树） | 真实 Cordis 下 5 种服务装配顺序的接管 / 路由 / 工具注册（期望 37 路由 / 11 工具） |
 | `phase6-smoke` | 无（有真框架时更全） | 36 | 无 | 失败与规模路径的回归：断连 close 不误判完成、rename 回退不误删目标、`listDir` 无 N+1 stat、`StreamTail` join 缓存 |

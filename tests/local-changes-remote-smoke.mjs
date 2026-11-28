@@ -756,6 +756,11 @@ console.log('\n[content capture]')
     RemoteFileSystem = undefined
   }
   if (RemoteFileSystem !== undefined) {
+    // The degradation is defined as "nothing learned yet", and the table is
+    // process-wide: earlier sections of this suite run remote commands and may
+    // have taught it. Start from the state this check is about.
+    const { resetCapturePaths } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/capture-paths.js')).href)
+    resetCapturePaths()
     const engineEntries = []
     const engine = {
       diagnostics: {

@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+- **逐文件变更捕获补全：远端工作区的 before / after 文本回来了**（`docs/FF/13-capture-file-before-after-prompt.md`，对应 FX P1）：
+  - 真因是**命名空间**，不是读取能力：`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()` 用 `node:fs` 打开 `ctx.fs.processPath(target)`，远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`，git 的执行世界），而 `fs-shim.js` 只认 `ssh://` 拼写与已学习的 scratch 镜像——两次捕获都 `ENOENT` → `{kind:'absent'}` → `sameCapture()` 判等 → **整条记录被丢弃**。
+  - 新增 `lib/fs/capture-paths.js`：`cwd` 为 `ssh://` 的命令（shell 与 subprocess 两个登记点）把 `alias` 与 `remotePath` 连同父目录记进学习表（first-learn-wins），桥接层对它做最长前缀匹配——`open` / `stat` / `lstat` / `readFile` 于是能读到裸路径下的内容。命中**不是授权**：仍要求落在已挂载根内，停用工作区照旧拒绝。
+  - 三条硬约束都在测试里钉住：**不为捕获拨号**（无活连接时 `stat` 给合成目录、内容读直接 `ENOENT`，`acquire` 次数为 0）、**不拿半截内容做 diff**（超过 256 KiB 的文件 `open` 成功但整读抛 `EFBIG`，宿主按「缺席」处理）、**不读错机器**（同一裸路径被两台主机声明时按歧义处理返回 `ENOENT`；连接代次上升后该别名的旧前缀作废）。
+  - 诊断只在学习表为空时记 `degraded`（本会话还没跑过任何远端命令），学会之后不再记——一个能用的面板不该常驻告警。
+  - 新增 `capture-bridge-smoke`（43 项）：先复现两次 `ENOENT` 与 `sameCapture()` 判等，再断言原文逐字节一致、本机路径逐字节不变、围栏与上限齐全；反向验证注释掉新分支 14 条变红。文档：`docs/features.md` 的「远端盲区」一行改写成能力说明，`docs/architecture.md` 的内建桥接表补 `fs.readFile` 与「学习到的裸远端路径」两行。
 - **启动 chunk 的顺序改成一份可检查的声明，两个面板区域拆成按需 chunk**（`docs/FX/02-client-module-system-prompt.md`）：
   - 页面最先取回的是 `client.chunks.js`：只有数据（`CHUNKS`——每个 chunk 的 `borrows` 与 `after`）和两个纯函数（`bootLevels()` 把 `after` 折成批次，未知依赖与环都抛错；`unmetBorrows()` 在每批取回前问「借的名字真的到了吗」）。每个手写 chunk 在自己的 `CHUNK` 常量里写同一份 `borrows`，`loadBootChunks()` 按声明折出的批次并发取回、**每批到货就整块 `Object.assign` 到 `module.exports`**，手写的 `republishBootNames()` 名单整个删除——过去三次「加载不报错、用到才炸」都是那张表漏了一行（`refreshRemoteWorkspaceMarks`、空 `viewBox`、`fetchJson`）。
   - `node scripts/client-map.mjs --check-deps` 把 manifest 与 `CHUNK` 常量对齐、把 `borrows` 与源码里真实的读名**双向**比对，并拒绝未知依赖、环、以及给懒加载 chunk 声明顺序；它现在是 `npm run check` 的一环。反向验证：给 `client.marks.js` 的 `borrows` 塞一个不存在的名字，报错点名 chunk 与名字；把 kernel 挪到 marks 后面，报的是环。

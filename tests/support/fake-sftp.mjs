@@ -416,6 +416,16 @@ export function createFakeSftp (options = {}) {
       callback(null)
     },
 
+    fstat (handle, callback) {
+      calls.push({ method: "fstat", path: handle === undefined ? undefined : handle.path })
+      // `fstat` reports the open file, so it goes through the handle's resolved
+      // path rather than through a fresh lookup by name: a rename between open
+      // and fstat must not change the answer, exactly as on a real server.
+      const entry = handle === undefined ? undefined : entryAt(handle.path)
+      if (entry === undefined) { callback(sftpError(SFTP_STATUS.NO_SUCH_FILE, "No such file")); return }
+      callback(null, statsFor(entry))
+    },
+
     read (handle, buffer, offset, length, position, callback) {
       calls.push({ method: "read" })
       if (reject("read", handle === undefined ? undefined : handle.path, callback)) return

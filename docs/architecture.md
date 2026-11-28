@@ -402,7 +402,7 @@ worker」不成立；而改动前这条路是**完全跑不起来**，不是「�
 失败；`isAbsolute` 也把它判为相对。
 
 `lib/fs/fs-shim.js` 替换对应行为：只有 `ssh://` 拼写（及上节已学习的 scratch
-镜像）改走远端，其余路径原样转发；然后 `module.syncBuiltinESMExports()`
+镜像、以及下面说的**已学习裸远端路径**）改走远端，其余路径原样转发；然后 `module.syncBuiltinESMExports()`
 同步到内建模块的 ESM facade——已加载模块的
 `import { mkdir } from 'node:fs/promises'` 命名绑定也因此生效。覆盖面：
 
@@ -413,6 +413,8 @@ worker」不成立；而改动前这条路是**完全跑不起来**，不是「�
 | `fs.readdir` | 走 SFTP；名字数组与 `withFileTypes` 的 `Dirent` 两种形态都复刻——类型判别取条目自身属性，符号链接既非文件也非目录（`@` 补全因此不会下钻目录符号链接）；`recursive` 明确 `ENOTSUP`。`@` 补全的远端扫描即此路径 |
 | `fs.copyFile` | ssh 源经 SFTP 读（错误按 errno 映射，`FS_NOT_FOUND` → `ENOENT`）；目标为本机 scratch 时另镜像写远端（`GIT_INDEX_FILE` 指向的文件必须真在远端） |
 | `fs.open(path, 'r')` | 只读 SFTP FileHandle（`stat` / `read` / `readFile` / `close`；单次读封顶 256KB），`inFlight` 钉住连接防止空闲回收；写模式同步 `EINVAL` |
+| `fs.readFile` | `ssh://` 拼写整读（沿用 `open` 的 256KB 单次读上限）；也服务**已学习的裸远端路径**，见上节/下条 |
+| 学习到的裸远端路径（`capture-paths.js`） | `open` / `stat` / `lstat` / `readFile` 在交给本机之前先做最长前缀匹配：某一 `ssh://` 命令的 `cwd` 被记下（含父目录，first-learn-wins），于是宿主变更追踪用 `ctx.fs.processPath()` 拿到的裸远端路径也能读到内容。命中**不**是授权：仍要求落在已挂载根内、停用工作区照旧拒绝；**无活连接时 `stat` 给合成目录、内容读直接 `ENOENT`（绝不为捕获拨号）**；超过 256 KiB 的整读抛 `EFBIG`，让宿主按「缺席」处理而不是拿半截内容做 diff。连接代次上升时该别名下学到的前缀作废；同一路径被两台主机同时声明则按歧义处理、返回 `ENOENT`（宁可读不到，不可读错机器） |
 | `fs.rm` | ssh 目标围栏内远端 `rm -rf`；已学习的 scratch 镜像 → 远端删除（尽力而为）+ 本机清理 |
 | `path.isAbsolute` | `ssh://` 恒真 |
 | `path.resolve` / `join` | 含 `ssh://` 时折叠为规范拼写——绝对 POSIX 参数替换远端路径、相对段追加、Windows 绝对参数复位回本机；左侧参数被绝对参数吞掉，与 node 语义一致 |

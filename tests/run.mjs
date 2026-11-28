@@ -112,6 +112,7 @@ const SUITES = [
   'locale-register',
   'detach',
   'probe',
+  'capture-bridge',
   'local-passthrough',
   'lifecycle',
   'phase6',
