@@ -87,3 +87,26 @@
 反向验证：把 incremental 的身份比较改成恒真 → 3 条红；把 packed 的 `refuse` 预判改成恒假 → 4 条红（含「宿主写入计数为 0」）；`tar` 探测门（GNU/BSD）由 capabilities-smoke 的 GNU / bsdtar / BusyBox / 无版本行四个用例钉住。
 
 未验证的部分：本机没有 1000 文件、≥ 100 ms 的真实链路，任务书里「packed ≤ per-file 的 1/5」这条性能验收没有测量记录；也没有在真实 BusyBox 宿主上跑过，BusyBox 行为由探测门与假答案覆盖。
+
+## 事后修正：真机跑通后又发现的两处
+
+离线套件全绿之后，在 `test`（qiyk@192.168.3.41:2277）上真正跑了一遍双向传输，发现两个只有真机才暴露的问题。
+
+### 1. packed 上传给目录写不出执行位
+
+`lib/transfer/packed.js` 打包时把成员的 `mode & 0o777` 直接写进 tar。Windows 的 `stat` 对目录和文件都报 `0o666`/`0o444`，于是远端 `tar -xf` 建出 `drw-rw-r--` 的目录：里面的文件读不到，`rm -rf` 也被拒——清单校验只回来 122/124，剩下的两个就在那个不可进入的目录里。
+
+修法：新增 `memberModeOf(info, directory)`，Windows 上使用传统值（目录 `0o755`、文件 `0o644`），其他平台在源权限位上补 `u+x`。离线套件之所以没发现，是 `tests/support/packed-host.mjs` 没有权限模型，谁写的 mode 它都照收。
+
+### 2. incremental 在真机上永远不跳过
+
+`size:mtime` 的身份里，本地是毫秒精度，远端 `find -printf %T@` 只有秒；而且逐文件路径从不保留 mtime（上传不写回，下载也不还给本地），于是第二次扫描比的是「源文件的 mtime」和「传输那一刻的 mtime」，两者恒不相等。实测同一棵树：本地 `21:51:20.763`，远端 `21:51:19.748`。
+
+修法：上传落位后 `setRemoteMtime()` 通过 SFTP `utimes` 把源 mtime 写回，下载落位后把远端 mtime 还给本地文件；`sourceIdentity()` 两侧统一取整到秒（下游写入时 `tar` 与 `setstat` 本来就是秒）。同一秒内的等长改写仍然是盲区——这一条文档里已经写明，不试图猜。
+
+离线套件没发现的第二个原因：`tests/support/fake-sftp.mjs` 根本没有 `utimes`，调用它只会抛错。
+
+### 验证
+
+真机 21 条全过：packed 上传 124/124 字节一致、packed 下载 124/124 字节一致、incremental 第二遍 `files=0 skipped=124`、改一个文件只传那一个、四种冲突策略、字节上限拒绝、同尺寸同 mtime 的改写按文档跳过。套件侧补了 `utimes` 与 `extractedModes` 两个探针，`transfer-incremental-smoke`（41）、`transfer-packed-smoke`（72）、`transfer-rules-smoke`（103）连同 `transfer-smoke`、`tree-transfer-smoke`、`transfer-retry-smoke`、`transfer-queue-smoke`、`exec-stream-smoke` 全绿。
+

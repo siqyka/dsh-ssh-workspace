@@ -79,7 +79,7 @@ try {
   {
     const listing = parseFindListing('12 1700000000.500000 /srv/src/a.txt\n3 1700000001.000000 /srv/src/b.txt\n', '/srv/src')
     check('a well-formed listing parses', listing instanceof Map && listing.size === 2, String(listing?.size))
-    check('the identity is size:mtime in milliseconds', listing.get('/srv/src/a.txt') === '12:1700000000500', listing.get('/srv/src/a.txt'))
+    check('the identity is size:mtime in whole seconds', listing.get('/srv/src/a.txt') === '12:1700000000', listing.get('/srv/src/a.txt'))
     check('an empty listing is a real answer, not a miss', parseFindListing('', '/srv/src')?.size === 0, 'expected empty map')
     check('CRLF listings parse too', parseFindListing('1 1.5 /srv/src/a\r\n', '/srv/src')?.size === 1, 'crlf rejected')
     check('a line without size and mtime is not a listing', parseFindListing('a.txt\n', '/srv/src') === null, 'guessed at a bad line')
@@ -105,6 +105,27 @@ try {
     check('the changed file landed on the host', host.tree.read('/srv/dest/changed.txt') === 'new')
     check('the skipped file was never sent', host.tree.has('/srv/dest/same.txt') === false, JSON.stringify([...host.files.keys()]))
     check('the host saw one listing and one upload', host.execCommands().filter(cmd => cmd.startsWith('find ')).length === 1, JSON.stringify(host.execCommands()))
+    await rm(local, { recursive: true, force: true })
+  }
+
+  // --- upload: the destination really carries the SOURCE's mtime --------
+  // Before the fix the published file kept the transfer's own clock, so the
+  // identity this whole feature is built on could never match: a real host
+  // reported `skipped: 0` on every pass. The fake's `find` answer below is
+  // computed from what the transfer actually left behind, not from a scripted
+  // line, so a missing `utimes` shows up as a second upload of the same file.
+  {
+    const local = await localTree({ 'timed.txt': 'timed' }, scratch)
+    const wanted = new Date('2026-01-02T03:04:05.000Z')
+    await utimes(path.join(local, 'timed.txt'), wanted, wanted)
+    const host = createPackedHost({ dirs: ['/srv', '/srv/dest'] })
+    const first = await incrementalUpload(host.engine, { alias: 'incr', localPath: local, remotePath: '/srv/dest' })
+    check('the first pass sent the file', first.files === 1 && first.skipped === 0, JSON.stringify({ files: first.files, skipped: first.skipped }))
+    check('the destination was stamped with the source mtime',
+      host.tree.mtimes.get('/srv/dest/timed.txt') === wanted.getTime(),
+      String(host.tree.mtimes.get('/srv/dest/timed.txt')))
+    const second = await incrementalUpload(host.engine, { alias: 'incr', localPath: local, remotePath: '/srv/dest' })
+    check('a real second pass skips the file', second.files === 0 && second.skipped === 1, JSON.stringify({ files: second.files, skipped: second.skipped }))
     await rm(local, { recursive: true, force: true })
   }
 

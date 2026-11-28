@@ -75,6 +75,7 @@ export function createPackedHost (options = {}) {
 
   const calls = { exec: [], stream: [] }
   const extractedMembers = []
+  const extractedModes = []
 
   const host = {
     sftp,
@@ -97,6 +98,8 @@ export function createPackedHost (options = {}) {
     unknown: [],
     /** Every member name the upload's archive carried, in order. */
     extractedMembers,
+    /** `{path, type, mode}` for every member the upload unpacked. */
+    extractedModes,
     /** How many times a download archive was built. */
     archiveBuilds: 0,
 
@@ -155,6 +158,9 @@ export function createPackedHost (options = {}) {
     const base = plainRoot(root)
     for await (const member of tarEntries(Readable.from([Buffer.from(bytes)]))) {
       extractedMembers.push(member.path)
+      // `tar -xf` applies the header's mode verbatim; a double that ignored it
+      // could not tell a walkable tree from a directory nobody can enter.
+      extractedModes.push({ path: member.path, type: member.type, mode: member.mode })
       const rel = member.path.replace(/^\.\//u, '').replace(/\/+$/u, '')
       if (rel === '' || rel === '.') continue
       const target = `${base}/${rel}`

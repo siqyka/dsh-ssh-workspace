@@ -66,12 +66,18 @@ console.log('[1] the source identity')
   check('a different size gives a different token',
     sourceIdentity({ size: 101, mtimeMs: 1700000000000 }) !== a)
   check('a different mtime gives a different token',
-    sourceIdentity({ size: 100, mtimeMs: 1700000000001 }) !== a)
-  // Sub-millisecond precision is not available everywhere; truncating keeps the
-  // token stable across a filesystem that reports it inconsistently.
-  check('sub-millisecond precision is dropped',
+    sourceIdentity({ size: 100, mtimeMs: 1700000001000 }) !== a)
+  // Second granularity, on purpose: SFTP `setstat`, tar headers and the `find`
+  // sweep all carry whole seconds, so a millisecond token could never match a
+  // copy this plugin made (measured on a real host: skipped was 0 forever).
+  check('milliseconds below the second are dropped',
     sourceIdentity({ size: 1, mtimeMs: 1000.7 }) === sourceIdentity({ size: 1, mtimeMs: 1000.2 }),
     `${sourceIdentity({ size: 1, mtimeMs: 1000.7 })} vs ${sourceIdentity({ size: 1, mtimeMs: 1000.2 })}`)
+  check('a rewrite within the same second is the documented blind spot',
+    sourceIdentity({ size: 1, mtimeMs: 1000.0 }) === sourceIdentity({ size: 1, mtimeMs: 1999.0 }),
+    'a one-second tick is the resolution of every carrier on the path')
+  check('one second apart is a different token',
+    sourceIdentity({ size: 1, mtimeMs: 1000 }) !== sourceIdentity({ size: 1, mtimeMs: 2000 }))
   check('missing stats do not throw', typeof sourceIdentity({}) === 'string', sourceIdentity({}))
 }
 
