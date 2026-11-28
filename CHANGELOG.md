@@ -5,6 +5,11 @@
 ## [未发布]
 
 - **`run_in_background` 不再报 `session "[object Object]" has no live agent`**：`ctx.jobs.start()` 的 `owner` 由宿主按**会话 id** 解析（`agents.get(id)` 读的是以会话 id 为键的表，宿主自己的 bash 工具传的也是 `exec.agent.id`），插件此前把 Agent 对象整个传了进去，于是每次都查不到、以 `JOB_OWNER_NOT_LIVE` 失败。现在改为传 `agent.id`（拿不到时回落 `agent.session.id`），拿不到任何 id 时仍退化为同步执行。同一处修复的第二个坑：`run` 钩子只返回了 `{ cancel }`，而宿主 `registry.start` 会同步读 `hooks.done` 再 `.then(...)` —— owner 修好后立刻炸成 `Cannot read properties of undefined (reading 'then')`。现在 `run` 返回 `{ done, cancel }`，`done` 在命令结束时兑现 `{ status: 'completed' }` 或 `{ status: 'failed', detail }`，并且永不 reject。
+- **修复：不选 shell 直接开终端时，启动的是远端的默认登录 shell**（`docs/FF/20-default-login-shell-prompt.md`）：
+  - 宿主在没有 `shellPath` 时仍然用本机的 `resolveShell` 给出 argv，插件以前按**家族**把它映射到主机上的同名 shell，于是远端 `$SHELL` 是 fish、本机默认是 bash 时，开出来的还是 bash。现在启动侧的解析顺序是：argv[0] 与已发现集合里**完全相等**的路径 → 用它（菜单点选的无歧义信号）；否则 `loginShell`（探测到的 `$SHELL`）→ `<loginShell> -l`；都没有才退回家族匹配、最后 `sh -l`。
+  - 两步都只读探测缓存，**开终端仍不发往返**；主机从未打开过菜单时行为与以前逐字节相同。没有动宿主 `resolveShell`。
+  - 探测结果里显式标出 `login` 那一行；`RemoteShellsRouter` 新增 `loginShell(alias)` 与 `exactShellProfile(alias, path)`（只读缓存）。
+  - `remote-shells-smoke` 增加 FF/20 用例（fish 登录 shell 赢过本机 bash、显式点选仍按点选、本机拼写路径视同未选、未探测主机行为不变）。
 - **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
   - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
   - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。
