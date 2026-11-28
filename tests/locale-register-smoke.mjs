@@ -216,6 +216,10 @@ const FAMILIES = {
   // suffix IS the recorded kind, so `remote-skills` keeps its hyphen.
   'audit.kind.': ['connect', 'disconnect', 'reconnect', 'degraded', 'forward', 'upstream', 'seam', 'ownership', 'remote-skills', 'write'],
   'connections.': ['connected', 'broken'],
+  // The history strip's toolbar names its own operations with `t(\`git.\${op}\`)`,
+  // so the four verbs are a family even though most of the `git.*` keys are
+  // literals.
+  'git.': ['stage', 'unstage', 'discard', 'commit'],
   'hosts.auth.': ['key', 'password', 'agent'],
   'hosts.source.': ['store', 'sshConfig'],
   'toast.': ['details', 'copy', 'retry'],

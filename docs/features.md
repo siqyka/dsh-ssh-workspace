@@ -318,6 +318,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | `ssh_workspace_shell` | **持久**远端 shell：`cd`、导出的变量、后台任务跨调用保留，像一直开着的一个终端；可按名字并存多个会话；PTY 通道，退出码由命令行末尾的标记行取回 |
 | glob / grep 远端化 | 调用**远端主机上的 ripgrep**，返回真实远端路径；`rg` 缺失时以退出码 **127** + 安装提示失败 |
 | 命令白名单 | `cwd` 为 `ssh://` 的子进程只放行 `git` 与 `rg`（全 asar 扫描确认只有搜索工具与变更追踪两个消费方）；其余本机可执行文件**同步抛**错，不上传二进制 |
+| 历史条的 git 工具条 | 「变更请求」tab 下半的提交历史条上方多一行按钮：**暂存全部 / 取消暂存 / 丢弃改动 / 提交**（`POST /git/ops`）。每条操作只有一条固定 argv（路径永远在 `--` 之后、提交说明永远在 `-m` 之后），路径先拼到会话工作目录再词法折叠后再过 `workspace-write` 收窄；`read-only` 一律拒、`丢弃` 需要两次点击（第二次在 5 秒内）。工作目录只从 Session 记录取，请求体改不了它；「不是仓库」「没有可提交的改动」各是一句灰字，缺 git identity 会直接提示去远端 `git config`。被拒的尝试同样进审计（`channel: 'git'`） |
 | 变更追踪远端化 | 「变更」面板用**远端 git** 做回合快照与 diff，远端 shell 改的文件也会出现在列表（+N/−N、可看 diff）；未装 git 时按「无仓库」降级，每回合一条 warn，不阻断会话 |
 | 逐文件文本对比 | 宿主的整文件捕获（`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()`）用 `node:fs` 打开 `ctx.fs.processPath(target)`；远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`）。插件把这层命名空间补上：任一 `ssh://` 命令的 `cwd` 都被记进学习表（`lib/fs/capture-paths.js`，first-learn-wins，含父目录以便读到工作区根下的兄弟文件），桥接层对学习到的裸路径走 SFTP，于是 before/after 文本与本地一致。命中**不**等于授权：仍要求落在已挂载根内、停用工作区照旧拒绝；无活连接时 `stat` 给合成目录、内容读取直接 `ENOENT`（**不为捕获拨号**）；超过 256 KiB 的文件 `open` 成功但整读抛 `EFBIG`，宿主按「缺席」处理而不是拿半截内容做 diff。学习表为空时（本会话还没跑过任何远端命令）仍按旧行为记一条 `degraded` 说明，学会之后不再记 |
 | 快照目录镜像 | 本机 `mkdtemp` 的 git 快照目录（`GIT_OBJECT_DIRECTORY` / `GIT_INDEX_FILE`）改写成远端 `/tmp` 下同后缀并 `mkdir -p`——远端 git 看不到本机路径 |

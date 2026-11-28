@@ -4,6 +4,16 @@
 
 ## [未发布]
 
+- **历史条上方的 git 工具条：暂存 / 取消暂存 / 丢弃 / 提交**（`docs/FF/14-git-ops-prompt.md`）：
+  - 新增 `lib/engine/git-ops.js`：四个操作各映射**一条固定 argv**（`git --no-pager add -- <paths>`、`restore --staged -- <paths>`、`restore -- <paths>`、`commit -m <单个说明>`），请求文本永远进不了 option 槽；路径先拼到会话工作目录再词法折叠，`..` 爬不出去、绝对路径与以 `-` 开头的拼写直接拒，之后过 `workspaceWriteScopeRefusal`（`workspace-write` 只允许会话工作区与该主机的 `/tmp`）。
+  - 三道闸：`read-only` 一律拒（文案与文件写入同一句）、`discard` 另需 `confirm: true`（`git restore` 已经把字节覆盖掉，本插件无法撤销），`commit` 的说明去空白、允许多行、拒空与以 `-` 开头。
+  - spawn 环境**故意不带** `GIT_CONFIG_COUNT=0`（读历史那条带，写这条不能带——否则远端提交永远读不到 `user.name`/`user.email`），改带 `GIT_TERMINAL_PROMPT=0` / `GIT_OPTIONAL_LOCKS=0` / `LC_ALL=C`；缺 identity 时单独给 `git-identity` 码并提示去远端配置。
+  - 新路由 `POST /api/dsh-ssh-workspace/git/ops`：`sessionId` 是唯一说「在哪」的输入（工作目录仍只从 Session 记录取），`mode-denied`/`workspace-scope`→403、参数错→400、会话不可用→404、git 拒绝→409、超时→504；「不是仓库」「没有可提交的改动」是 200 的状态而不是错误页。
+  - 审计通道是闭集，`engine.js` 的 `record()` 与 `restore()` 都加上 `'git'`（否则整条记录会被折叠成 `exec`），被拒的那次也记（`refused: true`）。
+  - 客户端 `client.history.js` 在标题行下加工具条：按钮按 `/mutation-policy` 的只读答案置灰并带 `title`，提交说明一个输入框，`discard` 两次点击（第一次在 5 秒内变成「确认丢弃？」，不弹模态）；成功后就地刷新历史条，`notRepository` / `nothingToCommit` 各一句灰字。
+  - 新增 `git-ops-smoke`（96 项）：argv 形状、说明归一化、路径围栏（含 `..` 逃逸与 `/tmp` 例外）、**被拒时 spawn 次数为 0**、spawn 环境无 `GIT_CONFIG_COUNT`、四路结果分类、审计与路由状态码；反向验证删掉确认闸 / 模式闸 / 绝对路径闸 / 加回 `GIT_CONFIG_COUNT` 分别变红 4 / 10 / 1 / 1 条。
+
+
 - **逐文件变更捕获补全：远端工作区的 before / after 文本回来了**（`docs/FF/13-capture-file-before-after-prompt.md`，对应 FX P1）：
   - 真因是**命名空间**，不是读取能力：`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()` 用 `node:fs` 打开 `ctx.fs.processPath(target)`，远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`，git 的执行世界），而 `fs-shim.js` 只认 `ssh://` 拼写与已学习的 scratch 镜像——两次捕获都 `ENOENT` → `{kind:'absent'}` → `sameCapture()` 判等 → **整条记录被丢弃**。
   - 新增 `lib/fs/capture-paths.js`：`cwd` 为 `ssh://` 的命令（shell 与 subprocess 两个登记点）把 `alias` 与 `remotePath` 连同父目录记进学习表（first-learn-wins），桥接层对它做最长前缀匹配——`open` / `stat` / `lstat` / `readFile` 于是能读到裸路径下的内容。命中**不是授权**：仍要求落在已挂载根内，停用工作区照旧拒绝。
@@ -23,7 +33,7 @@
   - 现在四个借来的名字（viewBox、树行选择器、行类型读取、`/status` 拉取）都经 `bundle()` 在**调用时**读，viewBox 另挂同值字面量兜底；插入的 svg 加 `flex-shrink: 0`，长标题不会把它挤成一条缝（症状几乎一样）。
   - 新增 `remote-mark-smoke`（12 项）：真 chunk + 假 DOM / 假 bundle，空借用与真借用两种顺序各跑一遍，外加「materialize 之后再填真值」——读取时机写错它就红。
 
-��布]
+��布]
 
 - **变更请求 tab 的提交历史接上了样式作用域**（用户：「变更请求中的提交历史没有进行美化」）：真因不是配色没做，是**作用域没接上**——这个 tab 是宿主的，插件那条附录挂在宿主树上，**在每一个 `.sshwsp` 根之外**，于是里面所有 `var(--sshwsp-*)` 解析成空值：哈希不是等宽、日期不是 fainter、行没有发丝线、悬停没有底色，看起来就是「没有样式的文字」。`ForgeTabWithHistory` 的根现在带 `sshwsp-tokens`（令牌块本来就是为这类挂载点做成一个类的）。
   - 顺带把那一行重排成**三列**：哈希 / 主题 / 时间 · 作者。只有哈希用等宽（字面量），主题是散文、元信息是时间戳，都用界面字体；整张表全等宽是给眼睛的决定，内容并不支持。
