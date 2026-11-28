@@ -536,6 +536,23 @@ console.log('\n[client structure]')
   check('a refresh control exists and is disabled while loading',
     client.includes("className: 'sshwsp-cr-history-refresh'") &&
       /disabled: state\.phase === 'loading'/u.test(client))
+  // The tab belongs to the Host, so this subtree has no `.sshwsp` ancestor: the
+  // split has to carry the token class itself, or every var(--sshwsp-*) inside
+  // resolves to nothing and the appendix renders as unstyled text (which is what
+  // "the commit history is not beautified" looked like).
+  check('the split carries the token class, because the Host tab is outside every root',
+    client.includes("className: 'sshwsp-cr-split sshwsp-tokens'"),
+    'without sshwsp-tokens the rows lose their hairlines, their muted date and their mono hash')
+  check('the split is its own width container', /\.sshwsp-cr-split \{[^}]*container-type: inline-size/u.test(client))
+  check('a commit row is three columns: hash, subject, when-and-who',
+    /\.sshwsp-cr-commit \{[^}]*grid-template-columns: max-content minmax\(0, 1fr\) max-content/u.test(client) &&
+      /\.sshwsp-cr-commit-meta \{[^}]*grid-column: 3;[^}]*text-align: right/u.test(client),
+    'a two-column row pushed the date under the subject at every width')
+  check('...divided by hairlines rather than only discoverable by hover',
+    /\.sshwsp-cr-commit \{[^}]*border-bottom: 1px solid var\(--sshwsp-border-subtle\)/u.test(client) &&
+      /\.sshwsp-cr-commit:last-child \{ border-bottom: 0; \}/u.test(client))
+  check('...and the narrow container drops the date under the subject instead of squeezing it',
+    /@container sshwsp-cr \(width < 520px\) \{[\s\S]*?\.sshwsp-cr-commit-meta \{ grid-column: 2; text-align: left; \}/u.test(client))
   check('every history string exists in both dictionaries',
     ['history.title', 'history.refresh', 'history.collapse', 'history.expand', 'history.loading', 'history.empty', 'history.notRepository', 'history.failed', 'history.truncated']
       .every(key => (client.match(new RegExp(`'${key.replace(/\./gu, '\\.')}':`, 'gu')) ?? []).length === 2))

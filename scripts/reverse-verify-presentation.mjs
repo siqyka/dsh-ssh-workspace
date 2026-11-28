@@ -78,8 +78,8 @@ const MUTATIONS = [
   },
   {
     what: 'a scrollport loses its scrollbar colours',
-    from: 'overflow-y: auto; list-style: none; display: flex; flex-direction: column; gap: 2px; font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-xs); line-height: 18px; scrollbar-width: thin; scrollbar-color: var(--sshwsp-track) transparent;',
-    to: 'overflow-y: auto; list-style: none; display: flex; flex-direction: column; gap: 2px; font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-xs); line-height: 18px; scrollbar-width: thin;',
+    from: 'overflow-y: auto; list-style: none; display: flex; flex-direction: column; font-size: var(--sshwsp-font-xs); line-height: 18px; scrollbar-width: thin; scrollbar-color: var(--sshwsp-track) transparent;',
+    to: 'overflow-y: auto; list-style: none; display: flex; flex-direction: column; font-size: var(--sshwsp-font-xs); line-height: 18px; scrollbar-width: thin;',
   },
   {
     what: 'a numeric rule loses its tabular digits',
