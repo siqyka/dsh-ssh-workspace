@@ -1,0 +1,226 @@
+/**
+ * Does the sidebar mark survive a stale borrow?
+ *
+ * `client.marks.js` builds the remote-workspace glyph from a viewBox it borrows
+ * from the icons chunk. That borrow used to be a destructure at factory time,
+ * which freezes whatever the bundle exported at the moment the chunk was
+ * materialized. When the chunk was materialized before the icons published, the
+ * frozen value was `''` — and an svg with an empty viewBox draws its paths
+ * outside a 16-unit box, so the sidebar showed a squashed sliver instead of the
+ * mark (reported twice as "the remote workspace mark is broken again").
+ *
+ * This suite runs the REAL chunk against a small fake DOM and a fake bundle for
+ * both orders, then pins the three behaviours that make the failure impossible:
+ * reads happen at call time, an empty borrow falls back to the literal box, and
+ * the mark keeps the size it was given.
+ */
+
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const pluginRoot = path.resolve(here, '..')
+const marksSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.marks.js'), 'utf8')
+const iconsSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.icons.js'), 'utf8')
+
+let passed = 0
+let failures = 0
+function check (label, ok, detail) {
+  if (ok) { passed += 1; console.log(`  PASS  ${label}`) } else {
+    failures += 1
+    console.log(`  FAIL  ${label}${detail === undefined ? '' : ` — ${detail}`}`)
+  }
+}
+
+console.log('\n=== remote mark smoke ===')
+
+// ---------------------------------------------------------------- fake DOM --
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+class FakeNode {
+  constructor (tagName, attrs = {}) {
+    this.tagName = tagName
+    this.nodeType = 1
+    this.attributes = new Map(Object.entries(attrs))
+    this.childNodes = []
+    this.parentNode = null
+    this.style = {}
+    this.textContent = ''
+    this.className = ''
+  }
+
+  getAttribute (name) { return this.attributes.has(name) ? this.attributes.get(name) : null }
+  setAttribute (name, value) { this.attributes.set(name, String(value)) }
+  hasAttribute (name) { return this.attributes.has(name) }
+  removeAttribute (name) { this.attributes.delete(name) }
+
+  get firstElementChild () { return this.childNodes.find(node => node.nodeType === 1) ?? null }
+  get previousElementSibling () {
+    if (this.parentNode === null) return null
+    const siblings = this.parentNode.childNodes
+    const index = siblings.indexOf(this)
+    for (let at = index - 1; at >= 0; at -= 1) if (siblings[at].nodeType === 1) return siblings[at]
+    return null
+  }
+
+  appendChild (child) { child.parentNode = this; this.childNodes.push(child); return child }
+  after (node) {
+    const siblings = this.parentNode === null ? [] : this.parentNode.childNodes
+    const index = siblings.indexOf(this)
+    if (index === -1) return
+    node.parentNode = this.parentNode
+    siblings.splice(index + 1, 0, node)
+  }
+  remove () {
+    if (this.parentNode === null) return
+    const siblings = this.parentNode.childNodes
+    const index = siblings.indexOf(this)
+    if (index !== -1) siblings.splice(index, 1)
+    this.parentNode = null
+  }
+
+  matches (selector) { return matchSelector(this, selector) }
+  closest (selector) {
+    let node = this
+    while (node !== null) {
+      if (matchSelector(node, selector)) return node
+      node = node.parentNode
+    }
+    return null
+  }
+  querySelector (selector) { return this.querySelectorAll(selector)[0] ?? null }
+  querySelectorAll (selector) {
+    const found = []
+    const walk = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType !== 1) continue
+        if (matchSelector(child, selector)) found.push(child)
+        walk(child)
+      }
+    }
+    walk(this)
+    return found
+  }
+}
+
+/** The four selectors the pass actually uses, plus the two attribute forms. */
+function matchSelector (node, selector) {
+  if (node.nodeType !== 1) return false
+  const trimmed = selector.trim()
+  if (trimmed === 'svg[data-sshwsp-mark]') return node.tagName === 'svg' && node.hasAttribute('data-sshwsp-mark')
+  if (trimmed === 'svg:not([data-sshwsp-mark])') return node.tagName === 'svg' && !node.hasAttribute('data-sshwsp-mark')
+  const keyPrefix = /^\[data-row-key\^="([^"]*)"\]$/.exec(trimmed)
+  if (keyPrefix !== null) return (node.getAttribute('data-row-key') ?? '').startsWith(keyPrefix[1])
+  if (trimmed === '[role="menu"] button[role="menuitem"]') return false
+  if (trimmed === 'button[aria-haspopup="menu"]') return false
+  if (trimmed === '[class*="_hoverPath"]') return false
+  if (trimmed === '[data-path-label]') return false
+  if (trimmed === '[data-files-entry][data-files-path]') return false
+  return false
+}
+
+// ------------------------------------------------------------- fake bundle --
+function makeWorld (bundleValues) {
+  const row = new FakeNode('div', { 'data-row-key': 'workspace:ws-1' })
+  row.textContent = 'proj'
+  const host = new FakeNode('div')
+  const glyph = new FakeNode('svg', { width: '16', height: '16', class: 'dsh-icon' })
+  host.appendChild(glyph)
+  row.appendChild(host)
+
+  const document = {
+    body: new FakeNode('body'),
+    querySelectorAll: selector => (selector.startsWith('[data-row-key^="workspace:"]') ? [row] : []),
+    createElementNS: (ns, tag) => new FakeNode(tag),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    visibilityState: 'visible',
+  }
+  const window = {
+    setTimeout: (fn) => { fn(); return 1 },
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn) => { fn(); return 1 },
+    cancelAnimationFrame: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+  }
+  const bundle = { ...bundleValues }
+  const requireStub = specifier => {
+    if (specifier === '@shiqyka/dsh-ssh-workspace') return bundle
+    throw new Error(`unexpected require: ${specifier}`)
+  }
+
+  const context = vm.createContext({
+    window, document, Element: FakeNode, Node: FakeNode, MutationObserver: class { observe () {} disconnect () {} },
+    console, Date, Map, Set, WeakMap, Symbol, Object, Array, String, Number, Boolean, Math, JSON, RegExp, Error,
+    setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
+    requestAnimationFrame: window.requestAnimationFrame,
+    globalThis: {},
+  })
+  context.globalThis = context
+  let registration = null
+  context.window.__ModuleLoader__ = { load: reg => { registration = reg } }
+  vm.runInContext(marksSource, context, { filename: 'client.marks.js' })
+  const exports = registration.factory(requireStub)
+  const ctx = { slots: { inject: () => {}, register: () => {} }, on: () => {}, effect: () => {} }
+  return { exports, bundle, host, glyph, row, ctx }
+}
+
+function runPass (world) {
+  world.exports.installRemoteWorkspaceMarks(world.ctx)
+  world.exports.syncRemoteWorkspaceMarks([{ id: 'ws-1', path: 'ssh://qiyk/home/q/proj', title: 'proj' }], [], [])
+}
+
+function insertedMark (host) {
+  return host.childNodes.find(node => node.nodeType === 1 && node.tagName === 'svg' && node.hasAttribute('data-sshwsp-mark')) ?? null
+}
+
+const FALLBACK = '10.5 6.25 11.5 15'
+
+// 1. The borrow arrives empty (the shipped bug): the fallback box must be used.
+{
+  const world = makeWorld({ API: { status: '/status' }, fetchJson: async () => ({}), TREE_ROW_SELECTOR: 'x', rowReferenceKind: () => null, REMOTE_MARK_VIEWBOX: '' })
+  runPass(world)
+  const mark = insertedMark(world.host)
+  check('an empty borrow still draws the full mark', mark !== null, 'no mark inserted')
+  check('the fallback box is the shared one', mark?.getAttribute('viewBox') === FALLBACK, mark?.getAttribute('viewBox'))
+  check('the replaced glyph is hidden', world.glyph.style.display === 'none', world.glyph.style.display)
+  check('the mark keeps the glyph width', mark?.getAttribute('width') === '16', mark?.getAttribute('width'))
+  check('the mark keeps the glyph class', mark?.getAttribute('class') === 'dsh-icon', mark?.getAttribute('class'))
+  check('the mark cannot be squeezed by a long title', mark?.style.flexShrink === '0', mark?.style.flexShrink)
+}
+
+// 2. The borrow is live: the shared constant wins over the literal.
+{
+  const world = makeWorld({ API: { status: '/status' }, fetchJson: async () => ({}), TREE_ROW_SELECTOR: 'x', rowReferenceKind: () => null, REMOTE_MARK_VIEWBOX: '0 0 16 16' })
+  runPass(world)
+  const mark = insertedMark(world.host)
+  check('a live borrow is used as-is', mark?.getAttribute('viewBox') === '0 0 16 16', mark?.getAttribute('viewBox'))
+}
+
+// 3. Reads happen at CALL time, not at factory time: filling the bundle after
+//    the chunk was materialized must still reach the mark.
+{
+  const world = makeWorld({ API: { status: '/status' }, fetchJson: async () => ({}), TREE_ROW_SELECTOR: 'x', rowReferenceKind: () => null, REMOTE_MARK_VIEWBOX: '' })
+  world.bundle.REMOTE_MARK_VIEWBOX = '0 0 16 16'
+  runPass(world)
+  const mark = insertedMark(world.host)
+  check('a late publish reaches the mark', mark?.getAttribute('viewBox') === '0 0 16 16', mark?.getAttribute('viewBox'))
+}
+
+// 4. The chunk must not copy the borrows at factory time again.
+check('the chunk reads the bundle through a call-time accessor', /const bundle = \(\) => require\('@shiqyka\/dsh-ssh-workspace'\)/.test(marksSource))
+check('no destructure of the bundle at factory time', !/const \{[^}]*\}\s*=\s*require\('@shiqyka\/dsh-ssh-workspace'\)/.test(marksSource))
+
+// 5. The fallback literal must stay the same box the icons chunk draws in.
+{
+  const iconsViewBox = /const REMOTE_MARK_VIEWBOX = '([^']+)'/.exec(iconsSource)?.[1]
+  check('the fallback equals the icons viewBox', iconsViewBox === FALLBACK, `${iconsViewBox} vs ${FALLBACK}`)
+  check('the fallback is used by the mark', /mark\.setAttribute\('viewBox', markViewBox\(\)\)/.test(marksSource))
+}
+
+console.log(`\n=== ${passed} passed, ${failures} failed ===`)
+process.exit(failures === 0 ? 0 : 1)

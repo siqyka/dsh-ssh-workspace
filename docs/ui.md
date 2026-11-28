@@ -177,6 +177,15 @@ remoteMarks.titles.has(text) && !remoteMarks.localTitles.has(text)
 
 装饰同时覆盖三处展示：侧栏工作区行、侧栏选择器菜单行、会话页 hero 工作区按钮。
 
+**标记的盒子是当场取的，不是模块加载时抄下来的**：`client.marks.js` 画 svg 时要用
+`REMOTE_MARK_VIEWBOX`，但它是 chunk，可能先于图标块被 materialize——factory 期解构会把
+那一刻的 `''` 冻结下来，而空 viewBox 的 svg 不会缩放，两条 path 全部落在 16 单位盒子之外，
+侧栏只剩一小截斜线（看着像「图标坏了」，其实是坐标系没了）。所以四个借来的名字
+（viewBox、树行选择器、行类型读取、`/status` 拉取）都经 `bundle()` 在**调用时**读，
+viewBox 再挂一个同值字面量兜底；插入的 svg 另加 `flex-shrink: 0`，否则一行长标题会把
+可收缩的 flex 项挤成一条缝，症状和空 viewBox 几乎一样。`tests/remote-mark-smoke.mjs` 把
+这两种顺序都跑一遍。
+
 ### 停用工作区的置灰
 
 已停用（`detach` 过）的工作区，侧栏那一行会被打上 `data-sshwsp-disabled="1"`，

@@ -79,6 +79,7 @@ const SUITES = [
   'remote-skills',
   'toast',
   'client-shape',
+  'remote-mark',
   'presentation-tokens',
   'client-chunk',
   'panel-ctx',
