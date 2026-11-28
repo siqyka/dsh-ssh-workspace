@@ -120,6 +120,7 @@ const SUITES = [
   'jump-tunnels',
   'forwarding',
   'watch',
+  'watch-backends',
   'command-approval',
   'command-allowlist',
   'jobs-registry',

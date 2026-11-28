@@ -707,21 +707,41 @@ shell。接管后，`spec.cwd` 是 `ssh://` 就改开 SSH PTY 通道，返回满
 ## 能力探测与推送式变更监视
 
 `engine.probeCapabilities(alias)` 用一次 `command -v` 往返探测 `rg` / `git` /
-`inotifywait` / `sha256sum` / `tar`，每个标记只在工具存在时打印，末尾打一个完成标记——**没有完成标记
+`inotifywait` / `fswatch` / `sha256sum` / `tar`，每个标记只在工具存在时打印，末尾打一个完成标记——**没有完成标记
 的应答一律按"未知"处理**，不会把一次异常应答误报成"工具缺失"。结果按别名缓存
 在 `engine.capabilities`，连接关闭（`closeRecord`）时失效，所以重连后会重新探测。
 只有"至少一项已确定"的结果才入缓存，避免一次坏探测污染整个会话。
 
-`remote-fs.js` 的 `watch` 先看探测结果：`inotifywait === true` 时走
-`startPushWatch`（`inotifywait -m [-r] -e create,modify,delete,move,attrib`），否则
-走原有轮询。推送路径的两条降级：
+变更监视因此是一条**后端链**（`lib/fs/watch-backends.js`），不是一个是非判断：
 
-- **建立期就结束**（无该工具、路径被拒）：静默回落到轮询，不报错；
-- **运行期断掉**（连接丢失、监视进程被杀）：通过 `onError` 上报，调用方重新挂上
-  轮询——一条失效的通知通道降级，而不是静默沉默。
+```
+inotifywait（Linux）  →  fswatch（macOS / BSD / 可装于任何 POSIX）  →  轮询
+```
 
-目录目标加 `-r`（与本地递归 watcher 对齐），文件目标不加（`inotifywait` 对文件
-加 `-r` 会被拒绝），因此先 stat 判断目标是文件还是目录。
+链上第一项「探测为存在 + 建立成功」的后端胜出；两者都在时仍然用 `inotifywait`——它是本插件在
+生产里跑得最久的后端，事件语义就是 `watch-smoke` 钉住的那套，换掉一台本来正常的 host 买不到
+任何东西。探测结果是 `unknown`（拉不到、shell 答得怪）**不算存在**：那会让每个被监视目标都去开
+一条通道。
+
+后端描述是**数据**：怎么问（命令字符串）、怎么分帧（`marker` / `nul`）。生命周期只有一份、留在
+`remote-watch.js` 里——stat 判目标类型、开一条通道、给 150 ms 证明它真的在监视、之后通过
+`onError` 上报死亡。两条降级语义与只有 `inotifywait` 时完全一致：
+
+- **建立期就结束**（无该工具、路径被拒、版本太老不认参数）：静默回落到链上的下一个后端，不报错；
+- **运行期断掉**（连接丢失、监视进程被杀）：通过 `onError` 上报，调用方重新挂上轮询——一条失效的
+  通知通道降级，而不是静默沉默，诊断里那行点名是哪个后端死的。
+
+分帧是每种后端唯一真正的差别：`inotifywait --format 'dsh-change'` 打印字面标记，半截标记不算事件、
+跨 chunk 的标记不会被报两次；`fswatch -0` 打印 NUL 结尾的路径，**一个完整记录就是一整条路径**（路径
+里可以带换行），最后一个 NUL 之后的内容留到下一块。目录目标让后端自己递归（`inotifywait -r`，
+`fswatch` 默认递归），文件目标反之（`inotifywait` 去掉 `-r`、`fswatch` 加 `--file`），因此先 stat
+判断目标类型。
+
+选定哪个后端记一条 `watch` 诊断（不是 `degraded`：没有东西坏掉，只是「这台主机为什么比那台快」需要
+一个能看到的答案），降级则照旧记 `degraded`。
+
+`fswatch` 的 `-0` / `--event` 在旧版本上不一定存在。这里**不去猜版本**：命令照发，建立期失败就回落到
+轮询——与 `inotifywait` 原本的语义相同。从版本字符串推能力会造出第二个关于主机的真相。
 
 ## 远端技能发现（`lib/surface/remote-skills.js`）
 

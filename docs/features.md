@@ -53,7 +53,7 @@
 | 编码原样写回 | 保存按读到的编码写回（UTF-8 / UTF-16LE / UTF-16BE），`#publish` 收**字节**而不是字符串，所以一次编辑不会把 UTF-16 文件整份转成 UTF-8；GB18030 能看不能改（Node 无编码器），`probe` 直接给 `not-encodable`、按钮不出现 |
 | 字节原样读写 | `readBytes` 不做文本判定，原样返回字节 |
 | 大文件流式读取 | 预览与 `read` 按 **256 KiB** 分块流式读取，不再整文件进内存；超出调用方 `maxBytes` 时报 `FS_TOO_LARGE` |
-| 变更自动刷新 | 优先走远端 `inotifywait` 推送事件（即时、不受 mtime 精度限制）；未安装时回退轮询 |
+| 变更自动刷新 | 优先走远端推送事件（`inotifywait`，没有就用 `fswatch`；即时、不受 mtime 精度限制）；两者都未安装时回退轮询 |
 | 轮询自适应退避 | 基础 **2 s**；连续 **15** 轮无变更退至 **5 s**，**30** 轮退至 **10 s** 封顶；任一变更立即回到 2 s |
 | 元数据缓存 | 读路径元数据缓存 TTL **1.5 s**、上限 **1024** 条（刻意低于轮询间隔，避免把缓存快照当成新快照） |
 | 轮询的已知盲区 | SFTP 元数据无亚秒时间戳，同一秒内**等长**的连续改写可能不触发刷新；增、删、改名总能感知 |
@@ -529,7 +529,8 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | --- | --- | --- |
 | `ripgrep`（`rg`） | `glob` / `grep` | 命令以退出码 **127** 失败，附安装提示（`sudo apt install ripgrep` / `brew install ripgrep`）；工具层呈现为带提示的失败 |
 | `git` | 「变更」面板的回合快照与 diff | 按「无仓库」降级：只列文件工具改动，每回合一条 warn，**不阻断会话** |
-| `inotifywait` | 文件树 / 预览的变更自动刷新 | 回退到轮询（基础 2 s，空闲退避至 10 s），几秒延迟 |
+| `inotifywait` | 文件树 / 预览的变更自动刷新（Linux） | 先落到链上的下一个后端 `fswatch`；两者都没有才回退到轮询（基础 2 s，空闲退避至 10 s），几秒延迟 |
+| `fswatch` | 文件树 / 预览的变更自动刷新（macOS / BSD） | 没有 `fswatch` 的 macOS 主机正是此前只能轮询的那批；装上它与 Linux 一样即时。两者都在时仍优先 `inotifywait` |
 | `tar`（GNU tar 或 bsdtar） | 目录传输的快路（`recursive: true`） | `command -v tar` 之外还验 `tar --version` 的**家族**：BusyBox 的 `tar` 应答探测却吃不下 GNU 参数形状，所以它不算「有 tar」；缺失或不可用时回退到 incremental（一次身份扫描 + 逐文件），再不行才是原来的逐文件遍历 |
 | `posix-rename@openssh.com`（服务器扩展） | 原子写入 | 退化为「先删后改名」，此时写入不再原子 |
 

@@ -4,6 +4,13 @@
 
 ## [未发布]
 
+- **变更监视改成后端链：macOS / BSD 也能推送刷新**（`docs/FF/18-watch-backends-prompt.md`）：
+  - 新增 `lib/fs/watch-backends.js`：`inotifywait` → `fswatch` → 轮询，链上第一项「探测存在 + 建立成功」的后端胜出。后端描述只是数据（命令 + 分帧方式），开通道、证明存活、上报死亡这套生命周期只有一份，留在 `remote-watch.js`。
+  - `fswatch` 用 `-0` 以 NUL 分帧（路径里可以带换行）、`--event created/updated/removed/renamed`，目录目标默认递归、文件目标加 `--file`；`inotifywait` 的命令与参数逐字节不变，两个都在时仍然用它。
+  - 分帧语义收紧：`inotifywait` 的行尾换行归上一条记录（此前每个事件都会在缓冲区里留一个 `\n`），半截标记、跨 chunk 的标记都不会被报成两次。
+  - 探测与报告把 `fswatch` 加进 `TOOL_CAPABILITIES`（`brew install fswatch` / `pkg install fswatch`），自检因此会提示 macOS 用户装上它；版本太老不认 `-0` 时在建立期失败、静默回落到轮询，不去猜版本。
+  - 选定后端记一条新的 `watch` 诊断（不是 `degraded`：没有东西坏掉），降级仍记 `degraded` 并点名死掉的是哪个后端。
+  - 新套件 `watch-backends-smoke`（45 项：链的顺序与选择、两条命令的形状、两种分帧、注册表在 macOS 形状主机上真的开 `fswatch` 并降级、旧版后端静默回落、Linux 命令不变）。
 - **后台任务面板：插件自己开的通道，看得见也停得掉**（`docs/FF/17-jobs-panel-prompt.md`）：
   - 新增 `lib/engine/jobs.js`：`RemoteJobRegistry` 只记**插件自己开的通道**（`kind` 闭集 `exec` / `background` / `shell-job`，不与宿主 jobs 合并），每行留 **8 KiB 字节**尾窗（切开代理对时回退一个字符，不会写出半个字符），命令经 `redactCommand` 脱敏后截断到 400 字符；`finish` 只接受 `done` / `aborted` / `unknown` 三种终态，`terminate` 只对 running 生效；行保留 60 秒（running 永不清理，`now` 可注入以便测试）。
   - 登记点三处：`engine.exec` 的 `channel: 'background'`（终止即 abort 该次操作）、`engine.abortHost` 与 `forget` 的全量清扫（硬停用记 `aborted`，断线与刻意断开记 `unknown`）、`ShellManager.run` 里命令带 `&` 时（`shell-job`，终止写 Ctrl-C，终态注明「命令已返回，子进程可能仍在跑」）。
