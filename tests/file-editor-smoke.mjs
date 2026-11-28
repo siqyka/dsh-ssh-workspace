@@ -31,6 +31,9 @@ const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 
 let passed = 0
 const failures = []
+// The loaded chunk is shared with the font-size block at the end of the file,
+// where the same helpers are driven for the size arithmetic.
+let loaded = null
 function check (label, ok, detail) {
   if (ok) { passed += 1; console.log(`  PASS  ${label}`) } else {
     failures.push(`${label}${detail === undefined ? '' : ` — ${detail}`}`)
@@ -72,8 +75,11 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
     client.includes("slots.inject('sidebar.right.tab.document.actions'") &&
       client.includes("name: 'sidebar.right.tab.document.actions'"))
   check('...under a plugin-scoped id', client.includes('id: `${PANEL_ID}-edit`'))
+  const slotInject = /id: `\$\{PANEL_ID\}-edit`,([\s\S]{0,600}?\}, FileEditActionSlot\))/u.exec(client)?.[1] ?? ''
   check('...and hands the component its translate function and the ctx',
-    /id: `\$\{PANEL_ID\}-edit`,\s*\n\s*inject: \(\) => \(\{ t: translate, ctx \}\),/u.test(client))
+    slotInject.includes('t: translate') && slotInject.includes('ctx') &&
+      slotInject.includes('fontSize: savedViewPreferences.editorFontSize') &&
+      slotInject.includes('onFontSize: (size) => saveEditorFontSize(size)'))
   check('the action slot is a DIFFERENT slot from the files-panel one',
     client.includes("slots.inject('sidebar.right.tab.files.actions'") &&
       client.includes("slots.inject('sidebar.right.tab.document.actions'"))
@@ -90,7 +96,7 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
 // this button first shipped, so the wrapper is pinned rather than assumed.
 // ---------------------------------------------------------------------------
 {
-  const occupant = /id: `\$\{PANEL_ID\}-edit`,[\s\S]{0,200}?\}, (\w+)\)\)/u.exec(client)
+  const occupant = /id: `\$\{PANEL_ID\}-edit`,[\s\S]{0,600}?\}, (\w+)\)\)/u.exec(client)
   check('the registered occupant is a wrapper, not the lazy component itself',
     occupant !== null && occupant[1] === 'FileEditActionSlot', occupant?.[1])
   check('...and the wrapper renders it behind Suspense',
@@ -505,7 +511,6 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
       load (spec) { factory = spec.factory },
     },
   }
-  let loaded
   try {
     // eslint-disable-next-line no-new-func
     const run = new Function('window', 'require', 'module', 'exports', readFileSync(editorPath, 'utf8'))
@@ -1163,6 +1168,124 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
   check('...and marks the open file with aria-current instead of aria-selected',
     editor.includes("'aria-current': tabPath === target ? 'true' : undefined") &&
       !/role: 'tab',\n\s+'aria-selected'/u.test(editor))
+}
+
+// ---------------------------------------------------------------------------
+// [11] The font-size choice, beside the line-ending control
+//
+// A size that only changes one of the two editors is worse than no control:
+// the highlight layer ghosts against the textarea, or find scrolls to the
+// wrong line. So these assertions pin the ONE shared source of the metrics —
+// the two custom properties on the panel — and drive the arithmetic that has
+// to follow them.
+// ---------------------------------------------------------------------------
+{
+  const engineSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.editor-engine.js'), 'utf8')
+  const locale = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.locale.js'), 'utf8')
+  const clientView = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')
+
+  check('the chunk exports the size list and the row-pitch helper',
+    Array.isArray(loaded.EDITOR_FONT_SIZES) && loaded.EDITOR_FONT_SIZES.length >= 4 &&
+      typeof loaded.lineHeightFor === 'function' && typeof loaded.fontSizeOf === 'function')
+
+  check('12px is the default and still pitches at 18px',
+    loaded.EDITOR_FONT_SIZE_DEFAULT === 12 &&
+      loaded.EDITOR_FONT_SIZES.includes(12) &&
+      loaded.lineHeightFor(12) === loaded.EDITOR_LINE_HEIGHT)
+  check('every offered size has a proportional, integer row pitch',
+    loaded.EDITOR_FONT_SIZES.every(size => (
+      Number.isInteger(size) && size > 0 &&
+        Number.isInteger(loaded.lineHeightFor(size)) &&
+        loaded.lineHeightFor(size) > size &&
+        Math.abs(loaded.lineHeightFor(size) - size * 1.5) < 1
+    )),
+    loaded.EDITOR_FONT_SIZES.map(size => `${size}->${loaded.lineHeightFor(size)}`).join(' '))
+  check('a bigger size really pitches taller rows',
+    loaded.lineHeightFor(loaded.EDITOR_FONT_SIZES.at(-1)) > loaded.lineHeightFor(12))
+
+  check('a stored size is accepted and a missing one takes the default',
+    loaded.fontSizeOf(16) === 16 && loaded.fontSizeOf(undefined) === 12)
+  check('a retired, junk or NaN size cannot poison the arithmetic',
+    loaded.fontSizeOf(999) === 12 && loaded.fontSizeOf('NaN') === 12 &&
+      loaded.fontSizeOf(Number.NaN) === 12 && Number.isFinite(loaded.fontSizeOf(Number.NaN)))
+  check('the editor never reads or writes a browser-local size preference',
+    !editor.includes('FONT_SIZE_KEY') && !editor.includes('readFontSize') && !editor.includes('writeFontSize') &&
+      !/localStorage[^\n]*font/i.test(editor))
+
+  check('the arithmetic accepts the chosen row pitch',
+    loaded.revealScrollTop(10, 180, 24) === 240 - 60 &&
+      loaded.visibleLineRange(480, 96, 100, 12, 24).first === 8,
+    `${loaded.revealScrollTop(10, 180, 24)} / ${loaded.visibleLineRange(480, 96, 100, 12, 24).first}`)
+  check('an unreadable pitch falls back instead of producing NaN',
+    loaded.revealScrollTop(3, 180, Number.NaN) === loaded.revealScrollTop(3, 180) &&
+      Number.isFinite(loaded.visibleLineRange(10, 180, 10, 2, -1).first))
+
+  // The control sits immediately after "Auto (LF)", not in a settings dialog:
+  // the request was for the size choice right there in the file view.
+  const eolAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-eol'")
+  const fontAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-font'")
+  const spacerAt = editor.indexOf("className: 'sshwsp-editor-spacer'")
+  check('the size select is in the footer, right after the line-ending control',
+    eolAt > 0 && fontAt > eolAt && spacerAt > fontAt,
+    `${eolAt} / ${fontAt} / ${spacerAt}`)
+  check('the size select is labelled, titled and driven by the preference',
+    editor.includes("jsx('select', {\n                className: 'sshwsp-editor-meta sshwsp-editor-font',") &&
+      editor.includes("title: t('edit.fontSizeHint')") &&
+      editor.includes("'aria-label': t('edit.fontSizeLabel')") &&
+      editor.includes('value: fontSize') &&
+      editor.includes('onChange: (event) => changeFontSize(event.target.value)'))
+  check('the options come from the ONE pinned list',
+    editor.includes('EDITOR_FONT_SIZES.map(size => jsx(\'option\', { value: size, children: `${size}px` }))'))
+  check('choosing a size paints first, then asks the host to persist it',
+    editor.includes('const changeFontSize = React.useCallback(async (value) =>') &&
+      editor.includes('setFontSize(next)') &&
+      editor.includes('const stored = await onFontSize(next)') &&
+      editor.includes('if (stored === null) setFontSize(previous)'))
+  check('the editor takes the size and the writer as PROPS, not from the browser',
+    editor.includes('fontSize: fontSizeProp, onFontSize })') &&
+      editor.includes('React.useState(() => fontSizeOf(fontSizeProp))') &&
+      editor.includes('React.useEffect(() => { setFontSize(fontSizeOf(fontSizeProp)) }, [fontSizeProp])') &&
+      editor.includes('fontSize: props?.fontSize') && editor.includes('onFontSize: props?.onFontSize'))
+  check('the bundle publishes the stored preference through /status and the POST',
+    client.includes('editorFontSize: 12') &&
+      client.includes('applyPreferences(result.preferences).editorFontSize') &&
+      client.includes('fetchJson(API.preferences') &&
+      client.includes('fontSize: savedViewPreferences.editorFontSize') &&
+      client.includes('onFontSize: (size) => saveEditorFontSize(size)'))
+  check('the conversation file view forwards the same preference to its editor',
+    clientView.includes('fontSize: host.editorFontSize?.()') &&
+      clientView.includes('onFontSize: host.saveEditorFontSize'))
+  check('both copy keys exist in the two dictionaries',
+    ['edit.fontSizeLabel', 'edit.fontSizeHint'].every(key => locale.includes(`'${key}':`)))
+
+  // The panel is the single place that publishes the metrics. Reading them
+  // from one object is what keeps the two editors and the colour layer honest.
+  check('the panel publishes both custom properties on its root',
+    editor.includes("'--sshwsp-font-editor': `${fontSize}px`") &&
+      editor.includes("'--sshwsp-editor-line-height': `${lineHeight}px`") &&
+      editor.includes('const lineHeight = lineHeightFor(fontSize)'))
+  check('the read-only pager honours the same stored preference',
+    editor.includes('const pagerFontSize = fontSizeOf(fontSizeProp)') &&
+      editor.includes("'--sshwsp-font-editor': `${pagerFontSize}px`"))
+  check('the colour layer and the find scroll follow the current pitch',
+    editor.includes('jsx(HighlightLayer, { text: state.text, language, areaRef: textareaRef, lineHeight })') &&
+      editor.includes('revealScrollTop(line, area.clientHeight, lineHeight)'))
+  check('the highlighting layer windows rows by the prop, not by a constant',
+    editor.includes('function HighlightLayer ({ text, language, areaRef, lineHeight = EDITOR_LINE_HEIGHT })') &&
+      editor.includes('HIGHLIGHT_OVERSCAN, lineHeight)') &&
+      editor.includes('rangeRef.current.first * lineHeight'))
+
+  check('the sheet reads both metrics from the panel variables',
+    /\.sshwsp-editor-area \{[^}]*font-size: var\(--sshwsp-font-editor, var\(--sshwsp-font-xs\)\)/u.test(styles) &&
+      /\.sshwsp-editor-area \{[^}]*line-height: var\(--sshwsp-editor-line-height, 18px\)/u.test(styles) &&
+      /\.sshwsp-editor-gutter \{[^}]*font-size: var\(--sshwsp-font-editor, var\(--sshwsp-font-xs\)\)/u.test(styles) &&
+      /\.sshwsp-editor-hl-line \{[^}]*height: var\(--sshwsp-editor-line-height, 18px\)/u.test(styles))
+  check('the generated engine reads the SAME variables, so a failed chunk does not reflow',
+    engineSource.includes('fontSize:"var(--sshwsp-font-editor, 12px)"') &&
+      engineSource.includes('lineHeight:"var(--sshwsp-editor-line-height, 18px)"'))
+  check('the size select keeps a hover and a keyboard ring like the EOL select',
+    /\.sshwsp-editor-font:hover \{/u.test(styles) &&
+      /\.sshwsp-editor-font:focus-visible \{/u.test(styles))
 }
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)

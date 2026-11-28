@@ -115,19 +115,23 @@ const highlightStyle = HighlightStyle.define([
 
 /**
  * Metrics are not cosmetic here: the panel is an overlay with a fixed height,
- * and 12/18 matches the textarea fallback line for line, so switching between
- * the two (a chunk that fails to load) does not reflow the text under the user.
+ * and the fallback's 12px/18px is the default of the very same CSS variables the
+ * footer's size select writes on the panel. Reading them instead of literals
+ * means switching between the two editors (a chunk that fails to load) does not
+ * reflow the text under the user, at ANY chosen size. CodeMirror injects this
+ * theme into the document, but custom properties inherit from the panel root
+ * into its view, so the values reach the editor without reconfiguring it.
  */
 const editorTheme = EditorView.theme({
   '&': {
     height: '100%',
     backgroundColor: 'transparent',
     color: 'var(--dsw-alias-label-primary, #e0e0e0)',
-    fontSize: '12px',
+    fontSize: 'var(--sshwsp-font-editor, 12px)',
   },
   '.cm-scroller': {
     fontFamily: 'var(--dsw-font-markdown-code-font-family, monospace)',
-    lineHeight: '18px',
+    lineHeight: 'var(--sshwsp-editor-line-height, 18px)',
     overflow: 'auto',
   },
   '.cm-content': { padding: '8px 0', caretColor: 'var(--dsw-alias-label-primary, #e0e0e0)' },

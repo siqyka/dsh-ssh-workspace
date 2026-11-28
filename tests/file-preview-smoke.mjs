@@ -29,7 +29,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { HostConfigStore } from '../lib/hosts/store.js'
-import { DEFAULT_PREFERENCES, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
+import { DEFAULT_PREFERENCES, EDITOR_FONT_SIZES, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -56,7 +56,7 @@ console.log('[rules]')
 {
   check('the defaults are the pre-feature behaviour',
     DEFAULT_PREFERENCES.fileView === 'sidebar' && DEFAULT_PREFERENCES.showFiles === false &&
-      DEFAULT_PREFERENCES.hideComposer === true,
+      DEFAULT_PREFERENCES.hideComposer === true && DEFAULT_PREFERENCES.editorFontSize === 12,
     JSON.stringify(DEFAULT_PREFERENCES))
 
   check('preferencesOf rejects an unknown mode instead of guessing',
@@ -101,6 +101,25 @@ console.log('[rules]')
 
   check('a non-object body is refused',
     preferencesPatchOf(null).ok === false && preferencesPatchOf(['fileView']).ok === false)
+
+  // The editor's size is persisted HERE, in the host store — not in a
+  // browser-local key that a reload or another browser would lose.
+  const size = preferencesPatchOf({ editorFontSize: 16 })
+  check('the font size saves on its own through the shared route',
+    size.ok === true && size.patch.editorFontSize === 16 && size.patch.fileView === undefined,
+    JSON.stringify(size))
+  check('an unlisted size is refused rather than written',
+    preferencesPatchOf({ editorFontSize: 24 }).ok === false &&
+      /editorFontSize must be one of/u.test(preferencesPatchOf({ editorFontSize: 24 }).error))
+  check('a string pretending to be a number is refused',
+    preferencesPatchOf({ editorFontSize: '16' }).ok === false)
+  check('a hand-edited store value falls back to the drawing default',
+    preferencesOf({ preferences: { editorFontSize: 999 } }).editorFontSize === 12 &&
+      preferencesOf({ preferences: { editorFontSize: 16 } }).editorFontSize === 16 &&
+      preferencesOf({}).editorFontSize === 12)
+  check('the editor and the store pin the SAME list of sizes',
+    EDITOR_FONT_SIZES.every(step => Number.isInteger(step) && step > 0) &&
+      /\[11, 12, 13, 14, 16, 18\]/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')))
 }
 
 // ---------------------------------------------------------------------------
@@ -145,6 +164,19 @@ console.log('\n[store]')
   check('a save keeps unknown top-level fields', after.announceToAgent === true, JSON.stringify(after))
   check('...and writes the section it was asked for', after.preferences.fileView === 'conversation' && after.preferences.showFiles === true,
     JSON.stringify(after.preferences))
+
+  const sized = reopened.setPreferences({ editorFontSize: 18 })
+  check('the font size is stored beside the other viewing preferences',
+    sized.editorFontSize === 18 && reopened.preferences().editorFontSize === 18,
+    JSON.stringify(reopened.preferences()))
+  const fromDisk = JSON.parse(readFileSync(storePath, 'utf8'))
+  check('...as a field in the durable document, not in a browser key',
+    fromDisk.preferences.editorFontSize === 18, JSON.stringify(fromDisk.preferences))
+  check('a partial size save keeps the other choices',
+    reopened.setPreferences({ fileView: 'sidebar' }).editorFontSize === 18)
+  const reopenedAgain = new HostConfigStore(storePath)
+  check('the size survives a new store instance',
+    reopenedAgain.preferences().editorFontSize === 18)
 }
 
 // ---------------------------------------------------------------------------
@@ -253,8 +285,12 @@ console.log('\n[client wiring]')
       /label: \(\) => fileTabName\(path\)/u.test(client),
     'a single shared tab would show whichever file was opened last')
   check('each tab injects its own path, so two same-named files stay apart',
-    /inject: \(sessionId\) => \(\{ t: translate, filePath: path, sessionId \}\)/u.test(client),
+    client.includes('inject: (sessionId) => ({') &&
+      /inject: \(sessionId\) => \(\{[\s\S]{0,300}?t: translate,[\s\S]{0,80}?filePath: path,[\s\S]{0,80}?sessionId,/u.test(client),
     'a component that reads the path off the DOM cannot tell two `index.ts` apart')
+  check('the tab also receives the persisted font size and its writer',
+    client.includes('fontSize: host.editorFontSize?.()') &&
+      client.includes('onFontSize: host.saveEditorFontSize'))
   {
     // The host sorts `conversation.view` by this number (Chat 0, Trajectory 10,
     // Stats 40), and an entry without one sorts as 0 — which put the file tab
@@ -1039,6 +1075,46 @@ console.log('\n[paths]')
   check('the tab tooltip and the pane header both display it',
     chunk.includes("button.removeAttribute('title')") && !chunk.includes('button.title = ') && chunk.includes('title: displayPathOf(filePath)'),
     'one path, one spelling: a tooltip and a header that disagree read as two filesystems')
+}
+
+// [size] the selector beside the preview/source switch
+console.log('\n[size]')
+{
+  const chunk = clientPartSource(pluginRoot, 'client.fileview.js')
+  const from = chunk.indexOf('const DOC_FONT_SIZES')
+  const to = chunk.indexOf('exports.fontTokensOf')
+  const fontTokensOf = new Function(`${chunk.slice(from, to)}\nreturn fontTokensOf`)()
+  const base = fontTokensOf(12)
+  check('the default size reproduces the historic markdown scale exactly',
+    base['--sshwsp-font-2xs'] === '11px' && base['--sshwsp-font-xs'] === '12px' &&
+      base['--sshwsp-font-sm'] === '13px' && base['--sshwsp-font-md'] === '14px' &&
+      base['--sshwsp-font-lg'] === '18px',
+    JSON.stringify(base))
+  check('a larger size scales body AND heading tokens together',
+    fontTokensOf(16)['--sshwsp-font-md'] === '18px' &&
+      fontTokensOf(16)['--sshwsp-font-lg'] === '22px' &&
+      fontTokensOf(16)['--sshwsp-font-editor'] === '16px' &&
+      fontTokensOf(16)['--sshwsp-editor-line-height'] === '24px')
+  check('a bad value cannot produce an invalid token',
+    fontTokensOf('nonset')['--sshwsp-font-editor'] === '12px' &&
+      fontTokensOf(999)['--sshwsp-font-sm'] === '13px')
+
+  const modesAt = chunk.indexOf("className: 'sshwsp-docmodes'")
+  const sizeAt = chunk.indexOf("className: 'sshwsp-editor-font'")
+  const paneAt = chunk.indexOf("return jsx('section', {")
+  check('the size select sits right after the preview/source switch',
+    modesAt > 0 && sizeAt > modesAt && paneAt > sizeAt,
+    `${modesAt} / ${sizeAt} / ${paneAt}`)
+  check('the selector reads and writes the persisted preference',
+    chunk.includes("title: t('edit.fontSizeHint')") &&
+      chunk.includes("'aria-label': t('edit.fontSizeLabel')") &&
+      chunk.includes('value: fontSize') &&
+      chunk.includes('void changeFontSize(event.target.value)') &&
+      chunk.includes('await props.onFontSize(next)'))
+  check('the tokens are published on the pane, so preview and source share them',
+    /className: 'sshwsp-filepane sshwsp-tokens',\n\s*style: fontTokens,/u.test(chunk) &&
+      chunk.includes('jsx(Editor, {') && chunk.includes('fontSize,') &&
+      chunk.includes('onFontSize: changeFontSize'))
 }
 
 console.log(`\n=== file preview smoke: ${passed} passed, ${failures.length} failed ===\n`)

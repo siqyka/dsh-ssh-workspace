@@ -4,6 +4,7 @@
 
 ## [未发布]
 
+- **会话文件视图新增字号选择**：文件编辑器底栏「自动 (LF)」右边加了字号下拉（11 / 12 / 13 / 14 / 16 / 18 px，默认 12，偏好写进主机配置的 `preferences.editorFontSize`（与「文件查看」共用 preferences 路由与 store，不存浏览器本地）。面板根发布字号与行高两个 CSS 变量，会话文件视图的「预览 / 源码」开关右侧也有同一个选择器，预览模式改字号会同时缩放 Markdown 正文与标题；`textarea`、行号栏、语法颜色层与生成的 CodeMirror 引擎读的是同一份，查找跳转的滚动量与颜色层的窗口按当前行高计算；只读分页器沿用同一偏好，不再自己放一个选择器。
 - **`run_in_background` 不再报 `session "[object Object]" has no live agent`**：`ctx.jobs.start()` 的 `owner` 由宿主按**会话 id** 解析（`agents.get(id)` 读的是以会话 id 为键的表，宿主自己的 bash 工具传的也是 `exec.agent.id`），插件此前把 Agent 对象整个传了进去，于是每次都查不到、以 `JOB_OWNER_NOT_LIVE` 失败。现在改为传 `agent.id`（拿不到时回落 `agent.session.id`），拿不到任何 id 时仍退化为同步执行。同一处修复的第二个坑：`run` 钩子只返回了 `{ cancel }`，而宿主 `registry.start` 会同步读 `hooks.done` 再 `.then(...)` —— owner 修好后立刻炸成 `Cannot read properties of undefined (reading 'then')`。现在 `run` 返回 `{ done, cancel }`，`done` 在命令结束时兑现 `{ status: 'completed' }` 或 `{ status: 'failed', detail }`，并且永不 reject。
 - **修复：不选 shell 直接开终端时，启动的是远端的默认登录 shell**（`docs/FF/20-default-login-shell-prompt.md`）：
   - 宿主在没有 `shellPath` 时仍然用本机的 `resolveShell` 给出 argv，插件以前按**家族**把它映射到主机上的同名 shell，于是远端 `$SHELL` 是 fish、本机默认是 bash 时，开出来的还是 bash。现在启动侧的解析顺序是：argv[0] 与已发现集合里**完全相等**的路径 → 用它（菜单点选的无歧义信号）；否则 `loginShell`（探测到的 `$SHELL`）→ `<loginShell> -l`；都没有才退回家族匹配、最后 `sh -l`。
