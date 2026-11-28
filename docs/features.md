@@ -319,6 +319,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | glob / grep 远端化 | 调用**远端主机上的 ripgrep**，返回真实远端路径；`rg` 缺失时以退出码 **127** + 安装提示失败 |
 | 命令白名单 | `cwd` 为 `ssh://` 的子进程只放行 `git` 与 `rg`（全 asar 扫描确认只有搜索工具与变更追踪两个消费方）；其余本机可执行文件**同步抛**错，不上传二进制 |
 | 变更追踪远端化 | 「变更」面板用**远端 git** 做回合快照与 diff，远端 shell 改的文件也会出现在列表（+N/−N、可看 diff）；未装 git 时按「无仓库」降级，每回合一条 warn，不阻断会话 |
+| 变更追踪远端化 | 「变更」面板用**远端 git** 做回合快照与 diff，远端 shell 改的文件也会出现在列表（+N/−N、可看 diff）；未装 git 时按「无仓库」降级，每回合一条 warn，不阻断会话。面板交给 git 的是**普通远端路径**（`/home/dev/proj`），所以还要过下面那条「普通路径归属」：落在两台**不同**机器的已挂载根里就不路由（一条变更都不显示，并在诊断环里记一条 `degraded`）；同一台机器的两个别名挂成嵌套根（宽根 + 其中的工作区）不算歧义，取最深的那条根 |
 | 逐文件文本对比 | 宿主的整文件捕获（`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()`）用 `node:fs` 打开 `ctx.fs.processPath(target)`；远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`）。插件把这层命名空间补上：任一 `ssh://` 命令的 `cwd` 都被记进学习表（`lib/fs/capture-paths.js`，first-learn-wins，含父目录以便读到工作区根下的兄弟文件），桥接层对学习到的裸路径走 SFTP，于是 before/after 文本与本地一致。命中**不**等于授权：仍要求落在已挂载根内、停用工作区照旧拒绝；无活连接时 `stat` 给合成目录、内容读取直接 `ENOENT`（**不为捕获拨号**）；超过 256 KiB 的文件 `open` 成功但整读抛 `EFBIG`，宿主按「缺席」处理而不是拿半截内容做 diff。学习表为空时（本会话还没跑过任何远端命令）仍按旧行为记一条 `degraded` 说明，学会之后不再记 |
 | 快照目录镜像 | 本机 `mkdtemp` 的 git 快照目录（`GIT_OBJECT_DIRECTORY` / `GIT_INDEX_FILE`）改写成远端 `/tmp` 下同后缀并 `mkdir -p`——远端 git 看不到本机路径 |
 | 持久终端 | 接管 `ctx.subprocess.spawnTerminal`：`cwd` 为 `ssh://` 时开 SSH PTY 通道而非本地进程，handle 满足宿主的 `output` / `write` / `resize` / `done` / `inspectForeground` / `signalForeground` / `terminate` 契约；默认 **80×24**，按 spec 调整。**启动哪支 shell 由远端探测决定**（见下一行） |

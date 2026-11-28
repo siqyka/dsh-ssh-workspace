@@ -320,6 +320,38 @@ worker 的 `[<本机可执行文件>, <bootstrap>]` 前面没有沙箱命名空�
 > 服务端改动（`lib/`），**必须重启 DSH**；刷新页面不会加载新的桥代码。重启后回到工作区，
 「变更请求」面板应当恢复。
 
+## 远端工作区里改了文件，「变更请求」面板一条都没有
+
+**现象**：在远端 git 目录里新增或修改了文件，文件确实在主机上（`git status` 能看到），
+但「变更请求」面板上下两半都空。`ssh_workspace_status` 的事件里有一条 `degraded`：
+
+```
+ssh-workspace: not routing plain path "/home/me/proj" to a remote host — it is under more than
+one mounted root (ssh://a/home/me/proj, ssh://b/home/me); keeping the local subprocess behavior
+```
+
+**根因**：面板算变更靠 `git`（`ctx.subprocess`），cwd 是**普通远端路径**（`/home/me/proj`）。
+普通路径没有主机信息，插件只能拿已挂载根去匹配；两个根都包含它时就无法判断是哪台机器的
+`/home/me/proj`，于是按设计保留本地行为——`git` 在 Windows 上对着一个 POSIX 路径跑，拿不到
+仓库，面板只剩空列表。常见的来源是**同一台机器挂了两次**：一个宽根（`…/test`）加一个嵌在
+里面的工作区（`…/test/dsh-ssh-workspace`），却用了两个别名。
+
+**修复**：多根不再一律算歧义。候选根各自经宿主 store 解析成 `user@host:port`，**全部一致**
+时按最长前缀取最深的那条根（同一个世界，没有可猜的东西）；任何一条解析不出来、或地址不同，
+仍旧保留旧行为。
+
+**仍会保持本地的情况**（有意）：真的是两台不同机器共享同一个路径拼写。这时没有安全的答案，
+所以不显示比串机器好——把其中一台的目录改个名，或去掉一个挂载。
+
+**自查**：
+
+1. `ssh_workspace_status` 的 `events` 里还有没有 `not routing plain path … more than one mounted root`；
+2. `ssh_workspace_hosts` 看那两个别名的 `address` 是否相同（`user@host:port` 一致才会被当成同一台）；
+3. 面板显示的是**整棵工作树快照**（临时 index 上 `git add --all` → `write-tree` → `diff-tree`），
+   所以 `??` 未跟踪文件本来就会出现——「列表为空」不是「只有新文件」的意思。
+
+> 服务端改动（`lib/`），**必须重启 DSH** 才生效。
+
 ## `run_code` / PTC 报 `cannot run "…DeepSeek Harness.exe" with a remote cwd`
 
 `ops-ptc` 这类「程序化工具调用」预设不直接调用工具，而是让模型写一段 TypeScript 交给宿主的
