@@ -327,9 +327,16 @@ function quietEngine () {
 // --- #8: background exec registers a job ----------------------------------
 {
   const started = []
+  const appended = []
+  const progress = []
+  let hooks
   const jobs = {
     start (spec) {
       started.push(spec)
+      // The registry calls `spec.run(handle)` and then reads `hooks.done`
+      // synchronously; a missing `done` crashed the real Host with
+      // `Cannot read properties of undefined (reading 'then')`.
+      hooks = spec.run({ append: (text) => { appended.push(text) }, updateProgress: (line) => { progress.push(line) } })
       return {
         id: 'job-42',
         async wait () { return { success: true, exitCode: 0, stdout: 'done', stderr: '', timedOut: false, truncated: false, durationMs: 1 } },
@@ -353,6 +360,62 @@ function quietEngine () {
   check('a background call registers exactly one job', started.length === 1, `started=${started.length}`)
   check('a background call returns the job id', result.jobId === 'job-42', JSON.stringify(result.jobId))
   check('a background call does not report the inline output', result.stdout === '', JSON.stringify(result.stdout))
+  // The registry resolves an owner by SESSION ID (`agents.get(id)`); handing it
+  // the Agent object is what produced `session "[object Object]" has no live
+  // agent` on the real Host, so the id is the assertion, not "some owner".
+  check('the job owner is the session id, not the Agent object', started[0].owner === 'agent-1', JSON.stringify(started[0].owner))
+  check('the run hook returns a done promise', typeof hooks?.done?.then === 'function', typeof hooks?.done)
+  const outcome = await hooks.done
+  check('the run hook settles the job as completed', outcome.status === 'completed', JSON.stringify(outcome))
+  check('the run hook feeds the job output ring', appended.join('') === 'inline', JSON.stringify(appended))
+  check('the run hook reports an exit line', progress.some(line => line === 'exit 0'), JSON.stringify(progress))
+}
+
+// --- #7b: an agent that exposes only its session still names a string owner --
+{
+  const started = []
+  const jobs = {
+    start (spec) {
+      started.push(spec)
+      return { id: 'job-43', async wait () { return { success: true, exitCode: 0, stdout: '', stderr: '', timedOut: false, truncated: false, durationMs: 1 } }, kill () {} }
+    },
+  }
+  const ctx = createHost({ services: { jobs } }).ctx
+  const engine = {
+    async exec () { return { success: true, exitCode: 0, timedOut: false, stdout: '', stderr: '', truncated: false, durationMs: 2 } },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  const result = await exec.execute({ alias: 'a', command: 'sleep 1', run_in_background: true }, { agent: { session: { id: 'session-9' } } })
+  check('a session-only agent still registers a job', result.jobId === 'job-43', JSON.stringify(result.jobId))
+  check('the fallback owner is the session id', started[0].owner === 'session-9', JSON.stringify(started[0].owner))
+}
+
+// --- #7c: a failing command settles the job, it does not hang --------------
+{
+  let hooks
+  const jobs = {
+    start (spec) {
+      hooks = spec.run({ append () {}, updateProgress () {} })
+      return { id: 'job-44', kill () {} }
+    },
+  }
+  const ctx = createHost({ services: { jobs } }).ctx
+  const engine = {
+    async exec () { return { success: false, exitCode: 3, timedOut: false, stdout: '', stderr: 'boom', truncated: false, durationMs: 4 } },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  await exec.execute({ alias: 'a', command: 'false', run_in_background: true }, { agent: { id: 'agent-1' } })
+  const outcome = await hooks.done
+  check('a failing command settles the job as failed', outcome.status === 'failed', JSON.stringify(outcome))
+  check('the failure detail names the exit code', outcome.detail === 'exit 3', JSON.stringify(outcome.detail))
 }
 
 // --- #8: no jobs seam degrades to inline, not to a dangling id -------------

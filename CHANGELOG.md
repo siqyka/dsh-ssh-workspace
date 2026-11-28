@@ -4,6 +4,7 @@
 
 ## [未发布]
 
+- **`run_in_background` 不再报 `session "[object Object]" has no live agent`**：`ctx.jobs.start()` 的 `owner` 由宿主按**会话 id** 解析（`agents.get(id)` 读的是以会话 id 为键的表，宿主自己的 bash 工具传的也是 `exec.agent.id`），插件此前把 Agent 对象整个传了进去，于是每次都查不到、以 `JOB_OWNER_NOT_LIVE` 失败。现在改为传 `agent.id`（拿不到时回落 `agent.session.id`），拿不到任何 id 时仍退化为同步执行。同一处修复的第二个坑：`run` 钩子只返回了 `{ cancel }`，而宿主 `registry.start` 会同步读 `hooks.done` 再 `.then(...)` —— owner 修好后立刻炸成 `Cannot read properties of undefined (reading 'then')`。现在 `run` 返回 `{ done, cancel }`，`done` 在命令结束时兑现 `{ status: 'completed' }` 或 `{ status: 'failed', detail }`，并且永不 reject。
 - **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
   - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
   - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。

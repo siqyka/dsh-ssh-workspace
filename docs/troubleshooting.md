@@ -504,6 +504,30 @@ exporter，`debug` 又被默认级别丢弃），见 [development.md](./developm
 - **原子写的降级**：远端写入采用「同目录暂存文件 + rename 原子替换」。当 SFTP 服务端未广告 `posix-rename@openssh.com` 扩展时，先删除目标再重命名，存在极小的非原子窗口——写入内容不会损坏，但极短时间窗内该路径可能短暂不存在。
 - **重启后需重新插上插头**：已登记（register）的 `ssh://` 工作区在重启后自动重新挂载（见 [architecture.md](./architecture.md) 的「工作区登记」）；但如果注册表记录已被清理而挂载仅存在于内存，需重新 `ssh_workspace_mount`。
 
+### `run_in_background` 报 `session "[object Object]" has no live agent`
+
+整句形如：
+
+```text
+could not start a background job: session "[object Object]" has no live agent (background job owner must be live)
+```
+
+**这不是「会话真的不在了」，而是把错误的东西当成了 owner。** 宿主 `ctx.jobs.start()` 的 `owner` 是一个**会话 id 字符串**：`dsh-jobs-local` 的 `resolveOwner()` 用 `agents.get(id)` 去查活着的 Agent，而那张表就是以会话 id 为键的；宿主自己的 bash 工具传的也是 `exec.agent.id`。插件早期版本把 `exec.agent`（Agent 对象）直接传进去，哈希表当然查不到，`${session}` 又把对象打印成 `[object Object]`，于是有了这句既没说是谁、也看不出该查什么的话。
+
+现在插件传 `agent.id`（拿不到时回落 `agent.session.id`），日志里因此会重新出现真实的任务 id；拿不到任何 id 的组合仍退化为同步执行（结果里写 `the command ran inline`），不会凭空造一个没人能取回的 id。若升级后仍报同一句，按顺序自查：宿主是否加载了 `@deepseek-ai/dsh-jobs`、`@deepseek-ai/dsh-jobs-local` 与某个 job controller（`dsh-tool-jobs`）；该会话的 Agent 是否真的活着（宿主的 `agents.list()` 里能看到它）。
+
+### `run_in_background` 报 `Cannot read properties of undefined (reading 'then')`
+
+owner 通过之后的下一个坑，整句形如：
+
+```text
+could not start a background job: Cannot read properties of undefined (reading 'then')
+```
+
+**这次是 `run` 钩子少还了一个 `done`。** 宿主 `registry.start` 拿到 `spec.run(handle)` 的返回值后，紧接着就同步读 `hooks.done` 并 `.then(...)` 等结果；契约是 `{ done: Promise<{status, detail?}>, cancel }`（宿主自己的 bash 任务返回 `{ done: job.done, cancel }`）。插件早期只返回了 `{ cancel }`，`undefined.then` 便直接炸在注册阶段。
+
+现在 `run` 返回的 `done` 会在命令结束时兑现：成功是 `{ status: 'completed' }`，超时、`success: false` 或抛错是 `{ status: 'failed', detail }`，并且永不 reject（宿主把 reject 记成 producer 违约）。若这之后还出问题，通常是 job 控制器与本插件版本不匹配：确认 `dsh-jobs-local` 的 `registry.start` 仍以 `hooks.done` 为准。
+
 ## 相关
 
 - [hosts.md](./hosts.md) — 主机与凭据配置
