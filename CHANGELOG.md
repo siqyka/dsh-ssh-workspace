@@ -4,6 +4,10 @@
 
 ## [未发布]
 
+- **插件图标换成远程工作区的标记**（用户：「新增 icon7.svg，使用远程工作区的标识，替换现在插件上的图标」）：`docs/assets/icon7.svg` 用面板与侧栏同一组两个对向 chevron（几何取自 `client.icons.js` 的 `REMOTE_MARK_VIEWBOX`，等比放大到 18 单位高），衬在原来的蓝色玻璃方片上，30px 行高仍能读出形状；`package.json` 的 `icon` 与打包清单都指向它，旧的终端窗口图标随之删除。
+
+## [未发布]
+
 - **侧栏远程标记不再把 viewBox 抄在 factory 里**（用户：「远程工作区的标识又坏了」）：`client.marks.js` 是 boot chunk，可能先于图标块被 materialize；在 factory 期解构 `REMOTE_MARK_VIEWBOX` 会把那一刻的空字符串冻结下来，而空 viewBox 的 svg 不缩放，两条 path 全落在 16 单位盒子外——侧栏于是只剩一小截斜线。
   - 现在四个借来的名字（viewBox、树行选择器、行类型读取、`/status` 拉取）都经 `bundle()` 在**调用时**读，viewBox 另挂同值字面量兜底；插入的 svg 加 `flex-shrink: 0`，长标题不会把它挤成一条缝（症状几乎一样）。
   - 新增 `remote-mark-smoke`（12 项）：真 chunk + 假 DOM / 假 bundle，空借用与真借用两种顺序各跑一遍，外加「materialize 之后再填真值」——读取时机写错它就红。

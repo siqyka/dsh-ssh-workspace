@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" fill="none">
+  <!-- The plugin's mark in an app tile: the same two opposed chevrons the panel
+       and the sidebar draw (REMOTE_MARK_VIEWBOX in lib/client/client.icons.js),
+       scaled to fill a 36-unit icon and set in the plugin's blue glass so it
+       still reads at the 30px row size. All paint is inline, so the file decodes
+       on its own with no document or stylesheet around it. -->
+  <defs>
+    <linearGradient id="sshwsp-mark-glass" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#7ba7ff"/>
+      <stop offset="0.55" stop-color="#4a6cf7"/>
+      <stop offset="1" stop-color="#2b3f96"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#sshwsp-mark-glass)"/>
+  <!-- The mark itself: viewBox 10.5 6.25 11.5 15 → 18 units tall, centred. -->
+  <g transform="translate(-1.5 1.5) scale(1.2)"
+     stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 8 L16.5 11.5 L20 15"/>
+    <path d="M12.5 11.5 L16.5 15.5 L12.5 19.5"/>
+  </g>
+</svg>
