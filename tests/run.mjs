@@ -67,6 +67,7 @@ const SUITES = [
   'repo-checks',
   'doc-numbers',
   'upstream-contract',
+  'host-shapes',
   'patch-sandbox',
   'remote-fs',
   'read-window',
