@@ -220,6 +220,11 @@ const FAMILIES = {
   // so the four verbs are a family even though most of the `git.*` keys are
   // literals.
   'git.': ['stage', 'unstage', 'discard', 'commit'],
+  // The jobs section names a state and a kind through `t(\`jobs.state.\${s}\`)` /
+  // `t(\`jobs.kind.\${k}\`)`, so both families are real even though their ids come
+  // from the registry's enums rather than from the call site.
+  'jobs.state.': ['running', 'done', 'aborted', 'unknown'],
+  'jobs.kind.': ['exec', 'background', 'shell-job'],
   'hosts.auth.': ['key', 'password', 'agent'],
   'hosts.source.': ['store', 'sshConfig'],
   'toast.': ['details', 'copy', 'retry'],

@@ -122,6 +122,7 @@ const SUITES = [
   'watch',
   'command-approval',
   'command-allowlist',
+  'jobs-registry',
   'status-provenance',
   'transfer-rules',
   'store-secrets',

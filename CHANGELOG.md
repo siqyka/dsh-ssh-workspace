@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+- **后台任务面板：插件自己开的通道，看得见也停得掉**（`docs/FF/17-jobs-panel-prompt.md`）：
+  - 新增 `lib/engine/jobs.js`：`RemoteJobRegistry` 只记**插件自己开的通道**（`kind` 闭集 `exec` / `background` / `shell-job`，不与宿主 jobs 合并），每行留 **8 KiB 字节**尾窗（切开代理对时回退一个字符，不会写出半个字符），命令经 `redactCommand` 脱敏后截断到 400 字符；`finish` 只接受 `done` / `aborted` / `unknown` 三种终态，`terminate` 只对 running 生效；行保留 60 秒（running 永不清理，`now` 可注入以便测试）。
+  - 登记点三处：`engine.exec` 的 `channel: 'background'`（终止即 abort 该次操作）、`engine.abortHost` 与 `forget` 的全量清扫（硬停用记 `aborted`，断线与刻意断开记 `unknown`）、`ShellManager.run` 里命令带 `&` 时（`shell-job`，终止写 Ctrl-C，终态注明「命令已返回，子进程可能仍在跑」）。
+  - 新路由 `GET /api/dsh-ssh-workspace/jobs`（可按 `alias` 过滤，默认全部）与 `POST /api/dsh-ssh-workspace/jobs/terminate`（成功记一条 `terminated: true` 的审计行；未知或已结束的 id 404、缺 id 400）。
+  - 新 chunk `client.jobs.js`：「主机」tab 底部的任务行，2 秒轮询、页面隐藏即停；`unknown` 行写「连接已断，结果未知」而不是「已停止」，running 行可终止、可展开输出尾窗，命令全文放 `title` 而不撑宽表格。
+  - 新套件 `jobs-registry-smoke`（76 项：注册与脱敏、尾窗、终态、保留窗、三处登记点、两条路由、面板轮询的两个闸门、chunk 在 `node:vm` 里按加载器契约渲染）。
 - **命令确认策略 v2：主机白名单与会话记忆**（`docs/FF/16-command-allowlist-prompt.md`）：
   - 新增 `lib/core/command-policy.js`：tokenizer 按 `;` `&&` `||` `|` `&` 与换行切段、识别引号但不做展开，`$()` / 反引号 / 重定向 / 未闭合引号 / 尾随反斜杠一律判为不可解析（不猜）；`parseAllowRule` 最多两个词、拒绝解释器与 wrapper、拒绝路径写法；`matchAllowlist` **每一段都要命中**，`env` / `nice` / `time` / `nohup` 递归剥前缀。
   - 主机文档新增 `commandPolicy` 节（`{ [alias]: { mode?, allow: string[] } }`）：`store.js` 加 `commandPoliciesOf()` / `commandPolicy()` / `setCommandPolicy()`——局部更新、`mode: null` 清回「跟随全局」、清单清空即删条目、删除主机连带删掉它的规则（别名可能被新机器重用）。

@@ -831,6 +831,28 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
 
 **连接与转发的方向性是单向的**，且两个方向都有测试守着：
 
+### 后台任务注册表（`lib/engine/jobs.js`）
+
+面板要能停掉一条后台命令，就得有一个「这条通道现在归谁」的登记处。`RemoteJobRegistry`
+只记**插件自己开的通道**（`kind` 闭集 `exec` / `background` / `shell-job`），宿主自己的
+jobs 不并进来——那批进程的状态插件根本读不到，混进来只会让「能停的」和「只能看的」长得一样。
+
+三处登记点各对应一种生命周期：
+
+- `engine.exec()` 在 `channel: 'background'` 时注册，`abort` 指向那次操作的
+  `#beginHostOperation()` 句柄——终止即取消，不是另开一条通道去 kill；
+- `engine.abortHost()` / `forget()` 做全量清扫：主机被硬停用记 `aborted`，断线与刻意断开
+  记 `unknown`。「谁关的」决定终态，因为只有用户关掉的那条能确定不再跑了；
+- `ShellManager.run()` 里命令带 `&` 时注册 `shell-job`：PTY 里没有进程表，终止只能写
+  Ctrl-C，终态因此注明「命令已返回，子进程可能仍在跑」。
+
+每行只留 **8 KiB 字节**尾窗（按字节记账、切开代理对时回退一个字符），命令经
+`redactCommand` 脱敏后截断到 400 字符；行保留 60 秒，running 永不清理。渲染在客户端
+`client.jobs.js`（按需 chunk），2 秒轮询、页面隐藏即停，`unknown` 行写「连接已断，
+结果未知」而不是「已停止」——这两句话的区别正是「要不要再去远端确认」。
+
+**连接与转发的方向性是单向的**，且两个方向都有测试守着：
+
 - 连接断 → 转发断（显式拆除，不依赖 ssh2 的 `close` 事件；主动断开走
   `savedForwards.closeAlias`，连接意外掉线才走 `ForwardManager.closeForAlias`）；
 - 转发断 → 连接**不**断（`#teardown` 只递减 `holds`，构造上无法关闭 client）；
@@ -865,9 +887,11 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
   `priority: -100` 遮蔽原生 `directoryFlow` 双入口）与远端目录对话框；
 - 工作区标记是 **DOM 装饰**：不删改 React 节点，隐藏原生文件夹图标、
   插入自有 `svg[data-sshwsp-mark]`，MutationObserver 自愈重扫；
-- 与宿主通信走 45 条路由（前缀 `/api/dsh-ssh-workspace/`）：
+- 与宿主通信走 47 条路由（前缀 `/api/dsh-ssh-workspace/`）：
   `hosts`、`hosts/save`、`hosts/delete`、`hosts/forget-key`、
-  `hosts/disconnect`、`hosts/reconnect`、`hosts/intent`、`hosts/toggle`、`test`、`ls`、`git-history`、`git/ops`、`status`、`mount`、
+  `hosts/disconnect`、`hosts/reconnect`、`hosts/intent`、`hosts/toggle`、
+  `hosts/command-policy`、`test`、`ls`、`git-history`、`git/ops`、`jobs`、
+  `jobs/terminate`、`status`、`mount`、
   `unmount`、`enable`、`forward`、`unforward`、`forward/save`、
   `forward/toggle`、`forward/delete`、`forward/remember`、`forward/probe`、
   `forward/settings`、`transfer`、`download`、`download-tree`、`html`（一份文档，相对引用改写成字节路由 URL）、`upload`、
