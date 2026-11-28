@@ -55,7 +55,7 @@
 
 ## 验收
 
-- `tests/host-shapes-smoke.mjs`：每条形状键各有「符合 → installed」「不符 → failed 且包装已卸载」「探不动 → failed 且 detail 带 unprobeable」三个用例。
+- `tests/host-shapes-smoke.mjs`：每条形状键各有「符合 → installed」「确证不符 → failed 且包装已卸载」「读不到 → unprobeable」三个用例，外加安装层的「读不到 → installed 且 detail 带 `shape unverified`」。（**验收时写的是「探不动 → failed」，跑在真宿主上当天就改了**：Cordis 把所有服务方法包成 Proxy，读不到是常态，见文末「事后修正」。）
 - 反向验证：把 `ctx.fs.writeText` 的 arity 探测删掉，套件至少 3 条变红。
 - 手工：用 `DSH_CORE_ROOT` 指向真实宿主树跑 `npm test`，输出里能看到每条形状的判定。
 - `npm run check` 全绿；CHANGELOG「修复」一条；`docs/development.md` 套件表加新套件。
@@ -101,3 +101,24 @@
 所以「用真实 `DSH_CORE_ROOT` 跑一遍、在输出里看到每条形状判定」这一条只在替身树与合成服务上验过；
 `lifecycle` / `boot` 两个套件在本机是 SKIP。真实树上第一次运行时，先看 `ssh_workspace_status`
 的 `seams`：出现 `shape mismatch:` 说明宿主形状真的变了，不是本机环境问题。
+
+**事后修正（同日，跑在真实宿主上之后）。** 第一次真机运行时 7 个接缝**全部** `failed`，
+detail 是 `shape unprobeable: …`；随后「在远端工作区新建会话」报
+`failed to ensure project directory "ssh://…"`，底层是本机 `mkdir` 把 `ssh://…` 当相对路径解析。
+两件事是同一个因：Cordis 把每个服务方法都包成带 `apply` 陷阱的 traceable Proxy，
+`Function.prototype.toString` 对普通类方法也只答 `[native code]`，于是 `parameterCount()` 对所有
+真方法都返回 `null`；而当时的规则是「探不动 = failed 且不安装」，于是 `PATCH-fs` 没装、
+`node:fs` 桥没装、远端 `mkdir` 落到本机。
+
+改法（两处，互相独立）：
+
+1. `declaredParameters()` 分两级读：源码可读 → 精确声明数；不可读 → `.length` 当**下界**
+   （`.length` 永不超过声明数，因为默认值/rest 会截断它）。下界 ≥ 要求 ⇒ `ok`；
+   下界 < 要求 ⇒ `unprobeable`（缺的参数可能是默认值），**不是** `mismatch`。
+2. `installSeam()` 只被**确证**的 `mismatch` 挡住；`unprobeable` 照常安装，`detail` 记
+   `shape unverified: …`。理由：「我没能验证」与「它坏了」是两个事实，用前者关掉功能会把
+   一次读不到变成一次确定的功能缺失——真机上代价是整个插件。
+
+`host-shapes-smoke` 从 34 项增到 42 项（Proxy 隐藏源码 / 下界满足 / 下界不足 / rest 只剩 0 /
+读不到时照装并记 `shape unverified`）。`boot-smoke` 里「`PATCH-fs` 是 `installed` 且 detail 含
+`shape ok:`」在替身树（真 JS 方法，非代理）上仍然成立。

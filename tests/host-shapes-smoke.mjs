@@ -35,7 +35,7 @@ const pluginRoot = path.resolve(here, '..')
 const requireFrom = createRequire(import.meta.url)
 
 const {
-  HOST_SHAPES, SHAPE_KEYS, SHAPE_STATE, parameterCount, probeShape, probeShapes, shapesOf,
+  HOST_SHAPES, SHAPE_KEYS, SHAPE_STATE, declaredParameters, parameterCount, probeShape, probeShapes, shapesOf,
 } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/host-shapes.js')).href)
 const { installSeam } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/seams.js')).href)
 
@@ -131,6 +131,58 @@ check('...nor commas inside a string', parameterCount(function (a, b = 'x,y', c)
 check('a non-function has no arity', parameterCount(undefined) === null, String(parameterCount(undefined)))
 
 // ---------------------------------------------------------------------------
+// [2b] a Cordis-proxied method: no source text, but .length is a lower bound
+// ---------------------------------------------------------------------------
+console.log('\n[2b] declaredParameters survives the Host\'s traceable proxy')
+
+/** Every service method on a live Host arrives through this shape. */
+function proxied (fn) {
+  return new Proxy(fn, { apply: (target, thisArg, args) => Reflect.apply(target, thisArg, args) })
+}
+const fiveParam = proxied(function writeText (target, content, expected, signal, sandboxPolicy) {})
+check('a proxy hides the source text', Function.prototype.toString.call(fiveParam).includes('[native code]'),
+  Function.prototype.toString.call(fiveParam))
+const proxiedCount = declaredParameters(fiveParam)
+check('...but the declared count is still read as a lower bound',
+  proxiedCount?.count === 5 && proxiedCount?.exact === false, JSON.stringify(proxiedCount))
+check('...and a readable source is exact',
+  JSON.stringify(declaredParameters(function (a, b, c, d, e) {})) === JSON.stringify({ count: 5, exact: true }),
+  JSON.stringify(declaredParameters(function (a, b, c, d, e) {})))
+check('a defaulted parameter stays unknowable through the proxy',
+  declaredParameters(proxied(function (a, b, c, d, e = {}) {}))?.count === 4 &&
+    declaredParameters(proxied(function (a, b, c, d, e = {}) {}))?.exact === false,
+  JSON.stringify(declaredParameters(proxied(function (a, b, c, d, e = {}) {}))))
+
+{
+  // The whole regression: every seam said `shape unprobeable` because every
+  // Host method is proxied, so nothing installed and a new session in a remote
+  // workspace failed inside the Host's own `mkdir`. A proxied 5-parameter
+  // writeText must read as ok, not unprobeable.
+  const subject = { writeText: proxied(function (target, content, expected, signal, sandboxPolicy) {}) }
+  const verdict = probeShape('fs.writeText.sandboxPolicy', subject)
+  check('a proxied method satisfies the shape it declares', verdict.state === SHAPE_STATE.ok,
+    `${verdict.state}: ${verdict.detail}`)
+}
+{
+  // A lower bound BELOW the requirement is not proof of a mismatch: the missing
+  // parameters may be defaults, and the plugin must not disable the seam on it.
+  const short = { writeText: proxied(function (target, content) {}) }
+  const verdict = probeShape('fs.writeText.sandboxPolicy', short)
+  check('a proxied shorter method is unprobeable, not a mismatch', verdict.state === SHAPE_STATE.unprobeable,
+    `${verdict.state}: ${verdict.detail}`)
+  check('...and its detail says why a lower bound proves nothing',
+    verdict.detail.includes('lower bound') || verdict.detail.includes('proves nothing'), verdict.detail)
+}
+{
+  // An unreadable shape with NO lower bound at all (rest-only) is the same
+  // answer: unknown, never a confident mismatch.
+  const restOnly = { writeText: proxied(function (...args) {}) }
+  const verdict = probeShape('fs.writeText.sandboxPolicy', restOnly)
+  check('a rest-only method is unprobeable', verdict.state === SHAPE_STATE.unprobeable,
+    `${verdict.state}: ${verdict.detail}`)
+}
+
+// ---------------------------------------------------------------------------
 // [3] a subject that HAS every shape → ok
 // ---------------------------------------------------------------------------
 console.log('\n[3] every shape key passes against a matching service')
@@ -203,7 +255,7 @@ check('...and an unreadable shape does not slip through as ok',
 // ---------------------------------------------------------------------------
 // [6] installSeam: the four fates
 // ---------------------------------------------------------------------------
-console.log('\n[6] installSeam records the fate and refuses an unverified shape')
+console.log('\n[6] installSeam records the fate and refuses only a proven mismatch')
 
 /** A minimal engine that records what a seam reported. */
 function fakeEngine () {
@@ -257,13 +309,16 @@ const quietLogger = { warn: () => {}, info: () => {}, debug: () => {} }
     logger: quietLogger,
     id: 'PATCH-fs',
     absent: 'not mounted',
-    install: () => { installed = true; return {} },
+    install: () => { installed = true; return { router: true } },
     shapes: ['fs.writeText.sandboxPolicy'],
     resolve: () => undefined,
   })
-  check('an unreadable shape refuses the install too', router === undefined && installed === false)
-  check('...records failed with an "unprobeable" detail a reader can grep for',
-    engine.seams[0]?.state === 'failed' && engine.seams[0].detail.includes('unprobeable'), JSON.stringify(engine.seams))
+  check('an unreadable shape still installs — "cannot tell" is not "broken"', installed && router?.router === true,
+    JSON.stringify(engine.seams))
+  check('...records installed with an "unverified" detail a reader can grep for',
+    engine.seams[0]?.state === 'installed' && engine.seams[0].detail.includes('shape unverified') &&
+      engine.seams[0].detail.includes('unprobeable'),
+    JSON.stringify(engine.seams))
 }
 
 {

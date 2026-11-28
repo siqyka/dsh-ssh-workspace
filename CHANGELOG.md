@@ -10,6 +10,13 @@
   - 三条硬约束都在测试里钉住：**不为捕获拨号**（无活连接时 `stat` 给合成目录、内容读直接 `ENOENT`，`acquire` 次数为 0）、**不拿半截内容做 diff**（超过 256 KiB 的文件 `open` 成功但整读抛 `EFBIG`，宿主按「缺席」处理）、**不读错机器**（同一裸路径被两台主机声明时按歧义处理返回 `ENOENT`；连接代次上升后该别名的旧前缀作废）。
   - 诊断只在学习表为空时记 `degraded`（本会话还没跑过任何远端命令），学会之后不再记——一个能用的面板不该常驻告警。
   - 新增 `capture-bridge-smoke`（43 项）：先复现两次 `ENOENT` 与 `sameCapture()` 判等，再断言原文逐字节一致、本机路径逐字节不变、围栏与上限齐全；反向验证注释掉新分支 14 条变红。文档：`docs/features.md` 的「远端盲区」一行改写成能力说明，`docs/architecture.md` 的内建桥接表补 `fs.readFile` 与「学习到的裸远端路径」两行。
+- **接缝形状探测不再把「读不到」当成「坏了」**（用户：「新建会话失败：gateway/internal: failed to create session: Error: failed to ensure project directory "ssh://test/home/qiyk/test/dsh-ssh-workspace": Error: ENOENT: no such file or directory, mkdir 'C:\Users\WINDOWS\.dsh\profiles\desktop\ssh:\test\home\qiyk\test\dsh-ssh-workspace'」）：真因不是远端路径写错了，而是**七条接缝全被判成「签名不符」而拒绝安装**——`fs` 桥没装上，宿主的 `mkdir(cwd)` 便落到原生 `node:fs/promises`，`ssh://` 在 Windows 上被当成相对路径拼在进程 cwd（profile 目录）下面，于是 ENOENT；同时远端的文件与命令能力整套静默缺席。
+  - 探测读不到签名的原因：宿主（Cordis）给每个服务方法套了一层 traceable `Proxy`，`Function.prototype.toString` 对它一律答 `function () { [native code] }`，按源码数参数只能得 null。`.length` 仍会透传，是参数个数的一个下界。
+  - 于是 `lib/core/host-shapes.js` 新增 `declaredParameters()` 两级读法：能读源码就用原来的精确值（`{count, exact: true}`），读不到退到 `fn.length`（`{count, exact: false}`）。判定改成「**证伪才拒绝**」：`exact` 的下界已小于要求才记 mismatch；读不到只记 unprobeable，`installSeam()` 照常安装，`verified` 记成 `shape unverified: <逐条 key [unprobeable] 说明>` 并 warn——「我验不了」和「它是对的」不再混成同一个词，也不再因为验不了而静默停掉整条桥。
+  - `host-shapes-smoke` 34 → 42 项：代理下的 5 参数得 `{5, false}`、代理下带默认值的第 5 参数得 `{4, false}`、只有 rest 的代理仍 unprobeable、被代理的 `writeText` 必须安装成功且 detail 带 `shape unverified`；「真不符」那条仍然必须 fail。
+  - 文档：`docs/architecture.md` 的接缝状态表（`failed` 只留给证伪，`installed` 可以带 unverified）、`docs/development.md` 的套件行、`docs/FX/01-seam-contract-prompt.md` 的事后修正一节、`CONTRIBUTING.md` 的接缝约定；`docs/troubleshooting.md` 新增「新建会话失败：`failed to ensure project directory "ssh://…"`」——先看 `ssh_workspace_status` 的接缝是否 installed（改完要重启 DSH 才生效），另一种成因是别名已经删掉。
+  - 顺带修掉 `CHANGELOG.md` 自己身上的一个坏字节残片（第 20 行孤立的 `8f 91 布]`，某个提交留在那里的半截标题），它让整份文件读不出来；删掉这 8 个字节，其余内容一字未动。
+
 - **启动 chunk 的顺序改成一份可检查的声明，两个面板区域拆成按需 chunk**（`docs/FX/02-client-module-system-prompt.md`）：
   - 页面最先取回的是 `client.chunks.js`：只有数据（`CHUNKS`——每个 chunk 的 `borrows` 与 `after`）和两个纯函数（`bootLevels()` 把 `after` 折成批次，未知依赖与环都抛错；`unmetBorrows()` 在每批取回前问「借的名字真的到了吗」）。每个手写 chunk 在自己的 `CHUNK` 常量里写同一份 `borrows`，`loadBootChunks()` 按声明折出的批次并发取回、**每批到货就整块 `Object.assign` 到 `module.exports`**，手写的 `republishBootNames()` 名单整个删除——过去三次「加载不报错、用到才炸」都是那张表漏了一行（`refreshRemoteWorkspaceMarks`、空 `viewBox`、`fetchJson`）。
   - `node scripts/client-map.mjs --check-deps` 把 manifest 与 `CHUNK` 常量对齐、把 `borrows` 与源码里真实的读名**双向**比对，并拒绝未知依赖、环、以及给懒加载 chunk 声明顺序；它现在是 `npm run check` 的一环。反向验证：给 `client.marks.js` 的 `borrows` 塞一个不存在的名字，报错点名 chunk 与名字；把 kernel 挪到 marks 后面，报的是环。
@@ -22,8 +29,6 @@
 - **侧栏远程标记不再把 viewBox 抄在 factory 里**（用户：「远程工作区的标识又坏了」）：`client.marks.js` 是 boot chunk，可能先于图标块被 materialize；在 factory 期解构 `REMOTE_MARK_VIEWBOX` 会把那一刻的空字符串冻结下来，而空 viewBox 的 svg 不缩放，两条 path 全落在 16 单位盒子外——侧栏于是只剩一小截斜线。
   - 现在四个借来的名字（viewBox、树行选择器、行类型读取、`/status` 拉取）都经 `bundle()` 在**调用时**读，viewBox 另挂同值字面量兜底；插入的 svg 加 `flex-shrink: 0`，长标题不会把它挤成一条缝（症状几乎一样）。
   - 新增 `remote-mark-smoke`（12 项）：真 chunk + 假 DOM / 假 bundle，空借用与真借用两种顺序各跑一遍，外加「materialize 之后再填真值」——读取时机写错它就红。
-
-��布]
 
 - **变更请求 tab 的提交历史接上了样式作用域**（用户：「变更请求中的提交历史没有进行美化」）：真因不是配色没做，是**作用域没接上**——这个 tab 是宿主的，插件那条附录挂在宿主树上，**在每一个 `.sshwsp` 根之外**，于是里面所有 `var(--sshwsp-*)` 解析成空值：哈希不是等宽、日期不是 fainter、行没有发丝线、悬停没有底色，看起来就是「没有样式的文字」。`ForgeTabWithHistory` 的根现在带 `sshwsp-tokens`（令牌块本来就是为这类挂载点做成一个类的）。
   - 顺带把那一行重排成**三列**：哈希 / 主题 / 时间 · 作者。只有哈希用等宽（字面量），主题是散文、元信息是时间戳，都用界面字体；整张表全等宽是给眼睛的决定，内容并不支持。

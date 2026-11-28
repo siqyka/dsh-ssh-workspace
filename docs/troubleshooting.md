@@ -49,21 +49,48 @@ Windows 把它当驱动器相对路径拼到进程 cwd 上，自然 ENOENT。这
 临时绕过：把会话切到 `danger-full-access`（该模式下 `confine()` 直接返回原 argv，
 不碰 realpath），或改用 `ssh_workspace_exec`（它不经过本机沙箱）。
 
+### 新建会话失败：`failed to ensure project directory "ssh://…"`
+
+宿主在创建会话前会 `mkdir` 一次会话的 cwd。当那个 cwd 是 `ssh://<别名>/<远端路径>` 时，
+这次 `mkdir` 必须由插件的 `node:fs` 桥接到 SFTP；桥没装，调用就落在本机，Windows 把
+`ssh://…` 当相对路径拼到进程 cwd（通常是 `…\.dsh\profiles\<profile>`）上：
+
+```
+新建会话失败: gateway/internal: failed to create session: Error: failed to ensure project directory
+"ssh://test/home/me/proj": Error: ENOENT: no such file or directory, mkdir
+'C:\Users\…\.dsh\profiles\desktop\ssh:\test\home\me\proj'
+```
+
+判据就是 `mkdir '…\ssh:\…'` 这个拼写——它**不是**工作区不存在，也不是权限问题。
+先看 `ssh_workspace_status` 的 `seams`：`PATCH-fs` 必须是 `installed`（`detail` 是
+`shape ok:` 或 `shape unverified:`）。是 `failed` 就按上一节读 `detail`；一条都没有说明
+插件在这个进程里没激活。修复后需要重启 DSH（内建桥在激活时装，运行中不会自动补）。
+
+另一种同样报这句话、但原因不同的情形：工作区指向的主机别名已经不存在了
+（`dsh-ssh.json` 的 `hosts` 与 `~/.ssh/config` 都查不到）。这时桥是好的，`mkdir` 会以
+「未知主机」失败——在面板里重新添加该主机，或删掉这条工作区记录。判据：`ssh_workspace_hosts`
+里没有那个别名，但侧栏仍有 `ssh://<别名>/…` 那一行。
+
 ### 状态里出现 `SEAM NOT INSTALLED: PATCH-…`
 
 `ssh_workspace_status`（以及面板 status、诊断报告）里有一条
 `SEAM NOT INSTALLED: PATCH-fs — shape mismatch: …`，意思是**这一项能力被主动放弃了**，
 插件其余部分照常工作。这不是「没找到服务」——那种情况记的是 `absent`，不报问题。
 
-看 `detail` 的两种开头：
+看 `detail` 的开头：
 
 - `shape mismatch:` —— 服务在、方法也在，但它读的参数不再是插件传的那个位置
   （例如 `ctx.fs.writeText` 的第 5 个参数不再是 sandbox policy）。这是**宿主形状变了**，
   插件的写入 / 沙箱 / 终端围栏会失去依据，所以宁可不上也不假装上了。升级插件（或把
   `@deepseek-ai/*` 降到 `peerDependencies` 支持的范围）才是修复；改配置没有用。
-- `shape unprobeable:` —— 我没能读到形状：服务没挂载、方法用了 rest 参数、或宿主方法是
-  原生实现。它同样按失败处理，因为「没能验证」不能当健康发布。若是服务没挂载，
-  说明这个部署本来就没有那项能力（例如无沙箱部署没有 `ctx.sandbox`），可以忽略。
+- `shape unverified:` —— 这次装上了，但形状**读不满**（宿主把方法包成 Proxy，源码答案只有
+  `[native code]`，`.length` 只是一个下界）。它**不是**报错：接缝照常工作，`detail` 里写明
+  哪些键没能证伪。真宿主上这是常态（Cordis 的 traceable Proxy），所以看到这行不必处理；
+  真正要看的是有没有 `failed`。
+
+`unprobeable` 不会再把接缝关掉。曾经的规则是「探不动也算失败」，结果在真宿主上 7 个接缝
+全部 `failed`，`node:fs` 桥没装，新建远端会话直接报
+`failed to ensure project directory "ssh://…"`。
 
 降级范围与每一项 `PATCH-*` 一一对应：`PATCH-fs` 掉了 = 远端文件不走 `ctx.fs`；
 `PATCH-sandbox` 掉了 = 远端会话里本机命令会被沙箱当成本机路径拒绝；

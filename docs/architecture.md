@@ -499,9 +499,9 @@ const directorySchema = z.string().min(1).refine(isAbsolute).nullable()
 
 | 状态 | 含义 | 是否算问题 |
 | --- | --- | --- |
-| `installed` | 服务在，包装已装；`detail` 记着这次验证通过的形状键 | 否 |
+| `installed` | 服务在，包装已装；`detail` 记着这次验证通过的形状键（`shape ok: …`），或**只能读到下界**的那些键（`shape unverified: …`） | 否 |
 | `absent` | 这个组装根本没有挂载该服务（例如无沙箱部署没有 `ctx.sandbox`） | 否 |
-| `failed` | 服务在，但**形状不对**——要包的方法不存在、参数位置移了、或容器不再是 `Map`；`detail` 以 `shape mismatch:` / `shape unprobeable:` 开头 | 是（`seam:` finding + `seam` 事件） |
+| `failed` | 服务在，但**形状已被证伪**——要包的方法不存在、参数位置确实移了、或容器不再是 `Map`；`detail` 以 `shape mismatch:` 开头 | 是（`seam:` finding + `seam` 事件） |
 
 `failed` 为什么必须是一个显式状态：`installRemoteSandbox` 等在服务形状不对时是 `throw` 的，
 而它跑在 `ctx.inject` 的回调里——不接住就是**插件激活异常**，一个上游改名会让整个插件下线，
@@ -515,13 +515,19 @@ const directorySchema = z.string().min(1).refine(isAbsolute).nullable()
 每项带 `service` / `probe` / `expect` / `detail`），由 `lib/core/seams.js` 的 `installSeam()` 在
 **安装之前**逐条探测：
 
-- 探测是**纯读**——只读函数对象的参数个数（`parameterCount()` 解析源码文本，因此
-  带默认值的参数照样计数，rest 参数则诚实回答「探不动」），绝不为了探测调用一次真实方法；
+- 探测是**纯读**——只读函数对象的参数个数（`declaredParameters()`：源码可读时按声明数，
+  带默认值的参数照样计数；源码不可读时退到 `.length` 当**下界**），绝不为了探测调用一次真实方法；
 - 在安装前探测，是因为包装本身就是 `function (...args)`：装完再探，读到的是我们自己的
-  rest 参数，形状检查会变成自证。代价是形状不符时**什么都没装**——这正是想要的，
+  rest 参数，形状检查会变成自证。代价是形状被证伪时**什么都没装**——这正是想要的，
   半装的接缝比没装更难查；
-- `unprobeable`（服务没挂载、rest 参数、原生方法）与 `mismatch` 一样按 `failed` 处理：
-  「我没能验证」和「它是对的」是两个结论，只有后者能当作健康发布。
+- **证伪才拒绝**。真宿主上这条路径是常态而非例外：Cordis 把每个服务方法都包成带 `apply`
+  陷阱的 traceable Proxy，`Function.prototype.toString` 对普通类方法也只答
+  `[native code]`；而代理会转发 `.length`，所以「下界 ≥ 要求」能证明参数位存在，
+  「下界 < 要求」什么也证明不了（缺的那些可能是默认值）。于是 `mismatch` 必须是**确证**：
+  可读源码数出来少一位，或容器类型确实变了。读不到只是 `unprobeable`，接缝**照常安装**并在
+  `detail` 里写明 `shape unverified`。曾经把 `unprobeable` 当 `failed`：真宿主上 7 个接缝
+  全部「失败」、`node:fs` 桥没装，于是在远端工作区新建会话时宿主的 `mkdir` 落到本机，
+  报 `failed to ensure project directory "ssh://…"`。
 
 同一张表还生成测试替身：`tests/peer-stubs.mjs` 的 `FileSystem` 方法签名来自
 `HOST_SHAPES[...].stub`，所以替身不可能描述一个插件在真实宿主上会拒绝的参数个数；

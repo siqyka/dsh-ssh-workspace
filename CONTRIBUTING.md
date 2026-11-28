@@ -65,7 +65,7 @@ npm run check        # lint + 文档 + 测试 + tarball 校验，提交前跑这
 - **`catch {}` 要么有注释，要么有日志。** 静默失败是这个插件最容易犯的错——远端与本机之间隔着网络，出错时不声不响会让人完全无法定位。
 - **新增诊断信息走 `lib/core/diagnostics.js`，不要用 `ctx.logger.debug()`。** 宿主没有 console exporter，`debug` 级别低于所有 exporter 的默认级别，写进去等于没写。真正能被用户看到的是 `ssh_workspace_status` 工具和面板的 status 路由。
 - **新增上游 workaround 必须登记。** 见 [docs/upstream-workarounds.md](./docs/upstream-workarounds.md)：可 grep 的稳定 id、自动退役、测试信号，三样缺一不可。
-- **新增或改一个接缝，必须在 `lib/core/host-shapes.js` 里声明它依赖的宿主形状。** 名字对、方法在、`typeof` 是函数，都不代表参数还在原来那个位置上；形状不符或探不动都记 `failed`，而不是 `installed`。
+- **新增或改一个接缝，必须在 `lib/core/host-shapes.js` 里声明它依赖的宿主形状。** 名字对、方法在、`typeof` 是函数，都不代表参数还在原来那个位置上。**确证**不符（源码数出来少一位、容器类型变了）拒绝安装并记 `failed`；只是**读不到**（宿主把方法包成 Cordis 的 traceable Proxy，`toString` 只答 `[native code]`）接缝照常装，`detail` 记 `shape unverified`——两者是不同的结论，别把后者也当成坏件。
 - **新 chunk 必须在 `client.chunks.js` 里声明，并在自己的 `CHUNK` 常量里写同一份 `borrows`。** 启动期加 `boot: true` 与 `after`（只有真的借了另一个启动 chunk 的名字才加边）；按需取回的写 `boot: false` 且不许声明顺序。`node scripts/client-map.mjs --check-deps`（`npm run check` 的一环）会把声明与源码里真实的读名双向比对、拒绝未知依赖与环——名字在导出里应当是因为拥有它的 chunk 导出了它，而不是因为谁记得手写一行。
 - **依赖方向是 lint 规则，不是约定。** `lib/routes/**` 不得 import `lib/engine/engine.js`（它一加载就 `requirePeer('ssh2')` 并调度重连），公用小函数去 `lib/core/shared.js` 拿；`scripts/lint.mjs` 会在提交前变红。
 
