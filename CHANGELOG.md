@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+- **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
+  - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
+  - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。
+  - 新增 `engine.execStream()`：一个命令一个通道，stdout 是真 `Readable`（背压 pause/resume 生效）、stderr 只留 16 KiB 尾窗、非零退出是结果而不是异常、没有退出状态必须 reject、settle 只释放一次。
+  - 能力探测把 `tar` 移回 `TOOL_CAPABILITIES`，并多验一条 `tar --version`：BusyBox 的 `tar` 应答 `command -v` 却吃不下 GNU 参数形状，因此判成不可用、回退 incremental。
+  - 新套件 `transfer-packed-smoke`（70 项）、`transfer-incremental-smoke`（38 项）、`exec-stream-smoke`（26 项）；共享替身 `tests/support/packed-host.mjs` 用本插件自己的归档读写实现做宿主，所以「树到了」是按发出的字节断言。
 - **逐文件变更捕获补全：远端工作区的 before / after 文本回来了**（`docs/FF/13-capture-file-before-after-prompt.md`，对应 FX P1）：
   - 真因是**命名空间**，不是读取能力：`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()` 用 `node:fs` 打开 `ctx.fs.processPath(target)`，远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`，git 的执行世界），而 `fs-shim.js` 只认 `ssh://` 拼写与已学习的 scratch 镜像——两次捕获都 `ENOENT` → `{kind:'absent'}` → `sameCapture()` 判等 → **整条记录被丢弃**。
   - 新增 `lib/fs/capture-paths.js`：`cwd` 为 `ssh://` 的命令（shell 与 subprocess 两个登记点）把 `alias` 与 `remotePath` 连同父目录记进学习表（first-learn-wins），桥接层对它做最长前缀匹配——`open` / `stat` / `lstat` / `readFile` 于是能读到裸路径下的内容。命中**不是授权**：仍要求落在已挂载根内，停用工作区照旧拒绝。

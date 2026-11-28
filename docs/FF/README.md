@@ -23,13 +23,13 @@
 | 11 | **已实施（①–⑤ 全部）**：①设置「展示文件」（开关控制两个目录对话框是否显示不可选的文件行）：`preferences.showFiles`（`POST /preferences` + `/status`），两个 picker 按开关决定是否带 `dirs=1`，文件行是纯展示 `div`；②每台存储型主机电源开关（硬停用）：`POST /hosts/toggle`、`lib/hosts/disable.js`、引擎 `disabledHosts` 闸门、`/hosts` 每行 `resources`、`/status.disabledHosts` 置灰、确认框列实时资源；③会话命令行审查：`sessionId` 随 exec/background/shell/terminal 四条通道进入审计环，持久 shell 由 `ShellManager.run` 自记，终端 PTY 按键重建（近似，标注边界），审计落盘 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh-commands.json`（`lib/engine/command-log.js`）+ 四层硬上界；④面板「审计」tab（`GET /audit`、按工作区过滤、手动刷新）；⑤可配置保留条数（默认 200，1–2000；ring / tab / 落盘以 `setCapacity` 为唯一事实，`POST /audit/settings`） | `docs/features.md` 的「展示文件」「主机硬停用」「命令审计」「终端击键捕获」「审计落盘」「保留条数与审计 tab」六行；`docs/ui.md` 的「文件行只是『这里有什么』」「卡片左侧的电源开关」「第四个 tab：审计是一张表，不是一个开关」三节；`docs/architecture.md` 的「主机硬停用」与「命令审计的落盘与终端捕获」；`CHANGELOG.md` 的 `## [未发布]` 五条；`tests/host-disable-smoke.mjs`（49 项）与 `tests/command-log-smoke.mjs`（78 项） |
 | 12 | **已实施（落点已改版）**：右侧文件树点击文件在**会话窗**查看——**每个文件占一个同名 `conversation.view` 标签**（会话顶部标签条，与「对话 / 轨迹 / …」同排但排在它们**之后**：注册带 `order: 100`，宿主的 0/10/40 因此都在前面），可多个并存、懒注册、关掉即消失），标签固定宽度、`×` 绝对定位在右侧，内容以 inline 模式铺满会话区（不是浮层，且按滚动区定高、底栏不随滚动条走）；标签**属于打开它的会话**（切走即消失、切回原样复现，只注销不关闭）；设置项是「查看文件」二段式切换（会话 / 右侧文件树）+「文件标签页里隐藏输入框」（`hideComposer`，默认开）+「目录选择器里显示文件」（`showFiles`），控件在插件面板「设置」tab，值走插件 store 的 `preferences` 节（`/status` 下发 + `POST .../preferences`）；点击经既有捕获桥接管（`.md` 等 Markdown 也算文本），读取复用 `read-text`；关闭 = 标签末尾 `×`（MutationObserver 注入）/ `Esc`；默认 `sidebar`。初版落点 `conversation.input.dock` 已移除 | `docs/features.md` 的「会话窗查看文件」一行；`docs/ui.md` 的「会话窗里的文件预览」一节；`CHANGELOG.md` 的 `## [未发布]` 新增条；`tests/file-preview-smoke.mjs`（97 项）与 `lib/hosts/preferences.js` |
 
-## 功能任务书（13–20；13 已完成，14–20 待实施）
+## 功能任务书（13–20；13、15 已完成，14、16–20 待实施）
 
 | # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
 | --- | --- | --- | --- | --- |
 | 13 | **已实施**：逐文件变更捕获补全——`fs-shim` 认识「已学习的裸远端路径」（`lib/fs/capture-paths.js`），变更面板在远端也有 before / after 文本；命中不扩权（挂载根 / 停用围栏照旧）、不为捕获拨号、超 256 KiB 按 `EFBIG` 缺席处理、跨主机歧义不猜（实现记录见任务书文末） | P0 / 中 | 无 | [13-capture-file-before-after-prompt.md](./13-capture-file-before-after-prompt.md) |
 | 14 | 远端 Git 操作闭环：stage / unstage / discard / commit，固定 argv、路径过围栏、只做面板 | P0 / 中高 | 无（建议在 13 之后） | [14-git-ops-prompt.md](./14-git-ops-prompt.md) |
-| 15 | 目录传输加速：`engine.execStream` + 远端 `tar` 单流打包 / 无 `tar` 时按 size+mtime 增量跳过 | P1 / 高 | 无（是 17 的前置） | [15-packed-tree-transfer-prompt.md](./15-packed-tree-transfer-prompt.md) |
+| 15 | **已实施**：目录传输加速——`engine.execStream` 流式通道 + 远端 `tar` 单流打包（packed）/ 无 `tar` 时按 `size:mtime` 增量跳过（incremental）/ 都不成立回 per-file；`tar` 探测多验 `--version` 家族，BusyBox 不算可用（实现记录见任务书文末） | P1 / 高 | 无（是 17 的前置） | [15-packed-tree-transfer-prompt.md](./15-packed-tree-transfer-prompt.md) |
 | 16 | 命令确认策略 v2：每主机 `allowlist`（argv 结构化匹配）+ 会话级「不再询问」 | P1 / 中 | 无 | [16-command-allowlist-prompt.md](./16-command-allowlist-prompt.md) |
 | 17 | 远端后台任务面板：列出插件自己开的远端通道、看输出尾窗、终止 | P1 / 中 | 15、[FX/02](../FX/02-client-module-system-prompt.md) | [17-jobs-panel-prompt.md](./17-jobs-panel-prompt.md) |
 | 18 | 变更监视后端抽象：`inotifywait` → `fswatch` → 轮询 | P2 / 中低 | 无 | [18-watch-backends-prompt.md](./18-watch-backends-prompt.md) |

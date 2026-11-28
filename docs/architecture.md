@@ -648,8 +648,15 @@ shell。接管后，`spec.cwd` 是 `ssh://` 就改开 SSH PTY 通道，返回满
 上传**先写同级暂存名 `<目标>.dsh-up-<pid>-<ts>`，成功后 `publishRename` 发布**，
 因此目标在被替换前始终是旧内容或完整新内容；失败路径清掉暂存文件并按需保留
 目标原内容。下载读至 EOF 而不是依赖 stat 时的长度（传输期间变长的文件会被完整
-取回），本机同样先写暂存再 `rename`。`uploadTree` 递归上传本地目录，按名字排序
-保证进度顺序稳定。
+取回），本机同样先写暂存再 `rename`。
+
+`lib/transfer/packed.js` 是目录传输的**快路选择器**，`uploadTree` / `downloadTree` 退为最后一级：
+
+- **packed**（宿主有可用 `tar`）：上传时本机整棵树经 `tarStream` 打成一条流，边写边算 SHA-256，写进目标旁的 `.dsh-up-<token>.tar` 暂存，再由宿主自己的 `tar -xf` 解开；下载时 `execStream` 读 `tar -cf - -C <根> .`，边收边哈希，`tarEntries` 解到 `<目标>.dsh-down-<token>` 暂存目录，再按冲突策略逐个落位。成员与解包字节都有硬上限（20000 / `DEFAULT_MAX_BYTES * 4`），超限是**转移前**的拒绝；`refuse` 因此仍能在第一个字节之前失败。
+- **incremental**（没有 `tar`）：一条 `find <根> -type f -printf '%s %T@ %p\n'` 取远端身份（`大小:mtime 毫秒`），身份相同的文件不传。列出的形状不是预期时返回 `per-file` 而不是猜——`-printf` 是 GNU 专有，拿别的 `find` 输出去比 mtime 会跳过错文件。
+- **per-file**：原来的遍历，结果与之前逐字节相同。
+
+`transferTree` 是这三条路的前门，结果里的 `mode` 说明实际走了哪条；`resume` 在 packed 下不支持，回合结果用 `resumeSupported: false` 直说。`execStream`（`engine.js`）为下载提供「一个命令一个通道」的流：stdout 是真 `Readable`（背压生效）、stderr 只留尾窗、非零退出是结果而不是异常、没报退出状态必须 reject。
 
 单文件上限 1 GiB（`DEFAULT_MAX_BYTES`），超限直接拒绝而不是尝试分配。
 
@@ -706,7 +713,7 @@ shell。接管后，`spec.cwd` 是 `ssh://` 就改开 SSH PTY 通道，返回满
 ## 能力探测与推送式变更监视
 
 `engine.probeCapabilities(alias)` 用一次 `command -v` 往返探测 `rg` / `git` /
-`inotifywait`，每个标记只在工具存在时打印，末尾打一个完成标记——**没有完成标记
+`inotifywait` / `sha256sum` / `tar`，每个标记只在工具存在时打印，末尾打一个完成标记——**没有完成标记
 的应答一律按"未知"处理**，不会把一次异常应答误报成"工具缺失"。结果按别名缓存
 在 `engine.capabilities`，连接关闭（`closeRecord`）时失效，所以重连后会重新探测。
 只有"至少一项已确定"的结果才入缓存，避免一次坏探测污染整个会话。

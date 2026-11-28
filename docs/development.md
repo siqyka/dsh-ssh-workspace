@@ -14,8 +14,8 @@
 | HTTP routes | 43 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 81 | recursive listing |
-| test suites | 88 | `tests/run.mjs` |
+| modules under `lib/` | 83 | recursive listing |
+| test suites | 91 | `tests/run.mjs` |
 | passing assertions (sampled) | 6190 | measured 2026-11-27 |
 
 <!-- doc-numbers:end -->
@@ -326,15 +326,18 @@ fail。`partial` 不计入 `passed`，也不计入 `failed`，退出码仍为 0�
 | `store-secrets-smoke` | 无 | 67 | 无 | 主机存储：跨进程写锁（互斥/降级/死锁接管/并发不丢条目）、凭据加密与明文迁移、最近使用排序（100 上限、只存在于 ssh-config 的主机也能进、损坏降级） |
 | `transfer-smoke` | 无 | 137 | 无 | 单文件传输的流式拷贝、原子替换、失败清理、`ssh_workspace_transfer` 的模式门禁（上传被拒 / 下载矩阵：`read-only` 拒、`workspace-write` 只许临时目录或会话本地根、`danger-full-access` 放开、解析失败闭门 / **读不懂的模式也拒**）、**上传的范围判定**（会话工作区内放行 / 工作区外拒绝 / `danger-full-access` 放行）与**上传的可达性围栏**（挂载根外拒绝且不落一字节 / 父目录 symlink 逃逸拒绝 / 服务内放行 / `/tmp` 放行 / 工具把 `router.roots` 真正传下去）、**冲突策略真的被 `transferFile` 采用**（skip 不动目标且标 skipped / refuse 抛且一个字节没写 / rename 写在旁边且原文件保留 / 默认仍然覆盖）、**校验如实报告**（无工具时 `verified: false` 且传输本身仍成功 / 摘要不匹配时报 mismatch）、**目录下载**（形状保留、嵌套目录、**空的远端目录在本地也要出现**——只有遍历能造出它，文件路径自带父目录、symlink 只列出不跟随、冲突按**每个文件**判定而不是整棵树）；**目录上传的 mkdirp 去重**（12 文件 / 5 层目录只对每个目录 stat 一次，断言五层目录上的 stat/lstat < 40） |
 | `transfer-retry-smoke` | `DSH_CORE_ROOT` | 8 | 无 | 真实 SSH socket 的传输重试：假的 SFTP 文件系统在中途写满 40% 后断开连接，第一次上传失败并留下暂存 + sidecar；重连后同一 `transferFile({resume:true, verify:true})` 只补缺失字节、发布内容与源一致、`verified` 为真；`onConflict:'refuse'` 在重试时重新判定，失败期间出现的目标会被拒绝而不是被覆盖 |
+| `transfer-packed-smoke` | `DSH_CORE_ROOT` | 70 | 无 | 目录传输的 **packed** 快路（`lib/transfer/packed.js`）：本机整棵树打成**一条真实 tar 流**写远端暂存、再由宿主自己的 `tar` 解开——测试用同一份 `tarStream`/`tarEntries` 造包与解包，所以「树到了」是对**发送字节**的断言而不是对桩的断言；`refuse` 在**第一个字节之前**就失败（宿主写入计数为 0、暂存也没建）、`skip` 的成员根本不进归档、`rename` 让归档带新拼写、空目录也在归档里、宿主 `tar` 失败时报出「unpacking the archive failed + stderr 末行」且暂存照样删掉、`verify:true` 比对的是**整个归档**并如实说这是 archive 级校验（摘要不符则整次失败且目标不落字节）、成员上限与解包字节上限都是**转移前拒绝**（稀疏文件只 stat 大小）、下载先解到本地暂存再按冲突策略落位（拒绝时目标分毫未动、暂存目录必删）、流不是合法 tar 或含 `../` 成员时整体中止且一个文件都不写、两个方向的进度回调、`TREE_MODES` 词汇与 `chooseTreeMode` 的选择矩阵（请求 packed 但无 tar → 诚实退到 incremental）、以及 `transferTree` 前门确实走 packed 并把 `mode` 报回来 |
+| `transfer-incremental-smoke` | `DSH_CORE_ROOT` | 38 | 无 | 目录传输的 **incremental** 快路（无 `tar` 的宿主）：一次 `find -printf '%s %T@ %p\n'` 拿远端身份，与本地 `size:mtime` 相同就不传——断言「第二次传输不动字节」靠的是**身份相等**而不是大小相等（大小相同、mtime 变了必须重传）；列出的身份是毫秒口径（`123:1700000000500`），空列表是「全新」而不是失败、CRLF 也认、形状不对的行走**回退**（`{mode:'per-file'}`）而不是猜；`find` 失败除「目标不存在」外一律回退，而「目标不存在」意味着全部是新的；上传的 `refuse` 依旧在写之前判定，下载方向同理（未变的本地文件不重写、缺失的补上、排除规则计数正确）；最后钉住快路优先级 `packed > incremental > per-file` 与 `transferTree` 的降级真的落到逐文件走（且仍传成功） |
 | `transfer-queue-smoke` | 无 | 138 | 无 | 浏览器传输队列的纯状态机与驱动（都从 `client.js` 切出，与发货代码同一段）：同主机串行 / 跨主机上限 2 / 让位不饿死后面空闲主机的条目、成功与失败都释放槽位、取消排队项立即生效而取消运行项要等 worker 确认、完成与取消竞态以完成为真、进度单调且被总量夹住、未知总量不产出百分比、`total` 可中途到达、`started` 标记在 settle 时保留（浏览器保存型下载不得被总结成"已传输"）、清空只删终态、无效动作返回同一 state（不唤醒订阅者）、越限文件一次列全（边界大小放行、未知大小交给服务端）、文件名按码点截断（emoji 不劈开）、百分比向下取整；**入口读数** `transferQueueProgress`：空 / 畸形队列是空闲、只有排队时是 0% 蓝环、终态不再计数、按字节加权而不是各项百分比平均（1000+100 字节的两条 = 81% 而非 45%）、任一无总量的运行项让环旋转、方向跟随奔跑中的上传 / 下载；**驱动层**用可控 promise 与假 toast 驱动：一批只开一个提示、逐项推进时同一提示改写计数、全部结束只产生一句合并结果、取消穿过 worker context 且确认前不释放槽位、失败批次合并成一句并取报警面、浏览器保存型批量说"已开始"、随批次带进来的附加说明（跳过的文件夹）搭在结果句上而不另开一条 toast；**分块发送器**用假 fetch 驱动：2 MiB 分块的偏移与 final 标志、逐块进度、cancel 变成 `abort` 请求（不发 final）、零字节仍发一个 final、final 失败不重放；**展示顺序**：进行中在上、已结算最新在前，坏行被跳过、原数组不被改写（`orderedTransferQueueItems`）；**暂停 / 恢复 / 重试**：运行中暂停先标记 `pausing` 并继续占槽、worker 确认后才 `paused` 并让位；排队项立即暂停；恢复按 `createdAt` 回到队首；重试只接 `failed`、`attempts` 加一、清掉错误与字节；暂停时中止在途分块（不发 abort），取消暂停项时补发 abort 清暂存 |
 | `mode-gate-smoke` | 无 | 119 | 无 | 远端写入的沙箱模式门禁：`sessionPolicyOf` 的三个解析结果与「解析失败 ≠ 用户选了 read-only」的文案可分性、六条命令 / 终端路径的放行与拒绝、**拒绝时未触达主机**（直接数 `exec` / `acquire` / `openChannel`）、持久 shell 的 `close` 例外、终端开 PTY 与逐次写入两道门禁、控制字节例外、`workspace-write` 收窄到会话工作区（会话内 / 兄弟根 / 跨主机根 / `..` 拼写 / 本地 root 不参与比较）、**主机 `/tmp` 在范围内的同一主机上放行、换主机不跟**、**读不懂的模式在写入与命令两面都拒**、路由层真的读这份判定、公告与实际一致 |
 | `terminal-smoke` | 无 | 88 | 无 | 两条远端执行面：持久 shell 的 marker 分帧（退出码回收、`cd` 跨调用、会话死亡失败挂起调用、超时命令不泄漏到下一条）与 `spawnTerminal` 接缝（远端 cwd 走 SSH PTY、本地 cwd 原样交给本地实现）。 |
 | `remote-shells-smoke` | 无 | 76 | 无 | 远端终端的发现与操作契约：`shells()` 只报主机上真实存在的 shell、扫描没完成必须抛错而不是报空；返回的 handle 在浏览器串行队列下完成 output / write / resize / close，并钉住 ssh2 的 `setWindow` 无回调、关态 `_write` 吞回调、静默 peer 只发 close 三个陷阱。 |
 | `commit-history-smoke` | 无 | 158 | 无 | 「变更请求」tab 下半的最近提交历史：同 key 遮蔽官方 tab 条目、渲染官方组件 + 提交条、**官方文案座位取自官方条目自己的命名空间**（绑定包 id 会让上半整块显示 i18n key）、标题行是可折叠开关（`aria-expanded` + chevron 旋转、折叠时只剩标题）、**折叠状态写 `localStorage` 并在挂载时读回**（只认 `'1'`；缺失 / 垃圾值 / 读抛错 / 写抛错 / 无存储一律按展开）、`git log` 单位分隔记录的解析（subject 含分隔符也不串行）、非仓库 / 未出生 HEAD 是结构化状态而非错误、路由只读且只接受会话工作目录（不接任意 path）、条数上限与截断标记 |
+| `exec-stream-smoke` | 无 | 26 | 无 | 流式命令通道 `engine.execStream`：一个命令一个通道、stdout 是真正的 `Readable`（背压 pause/resume 生效）、stderr 只留 16 KiB 尾窗、非零退出是**结果**不是异常、通道没报退出状态时必须 reject（半条流不是一条流）、settle 只释放一次、`terminate()` 关掉且不泄漏；packed 下载就架在它上面 |
 | `session-catchup-smoke` | 无 | 58 | 无 | 补偿跑完之后浏览器那一半的**一次性**会话重拉（`lib/client/client.js` 的 catch-up）：只补工作区记录不够——分组走 `workspace.follow` 订阅流，分组**里的行**来自连接时的那一次 `session.list`，而冷会话（不在宿主活会话表里）没有任何可推事件，所以页面会停在「分组回来了、下面空着」。断言分五层：「什么算一次跑完的补偿」（`stage` 未到 `done` 一律不拉：`listing` / `rebuilding` / `claiming` 三个半途快照各一条；`indexRebuilt === 'reindexed'`、`reclaimed > 0`、`published > 0` 三条证据任一成立即拉；健康的 `skipped` 重建、`failed: ENOENT`、什么都没动的 `done` 都不拉；`reclaimed: '3'` 这种数字字符串照算）、「重拉本身」（走 `sessions.refresh()` 而不是自己拼 `session.list`，缺服务 / 缺 `refresh` / 同步抛错一律报「没问」，返回的 promise **显式排空**——不排空就是未处理拒绝，返回 42 也当成功）、「这次拉取回答不了的事」（`phase === 'pending'` 时证明不了任何事、本地工作区不参与、`items` 为 `null` 不当崩溃、`toString` 这类继承属性不算会话——用 `Object.hasOwn` 而不是 `in`）、「看一趟就走」（首看 400 ms、退避 ×1.6 封顶 2 s、缺行就重试但**最多 3 次**、150 s 硬截止、`stop()` 清掉已排的 timer、`start()` 二次进入是空操作、停下的表不能再启动、跑完不留 timer）、以及「接线」（`apply` 里构造并启动、disposer 里停掉且在构造之后、整段只发一种请求且是 `/status`、重拉只经宿主会话服务） |
 | `local-changes-remote-smoke` | 无（逻辑段）；`DSH_WS_TEST_ALIAS`（live 段） | 88 | live 调用形状段（`DSH_WS_TEST_ALIAS` 未设；已跑 88 项） | 普通远端路径的 subprocess 路由（「本地变更」卡片）：只有「规范化后落在已挂载远端根 + 该根主机可用 + 本机不存在同名路径」三条同时成立才走远端；本机同名 → 保持本地、多根歧义 → 不路由并给 reason、detach / 主机不可解析 → 拒绝、`ssh://` 与本地 spawn 行为不变；**多根歧义只在「确实是两台机器」时成立**：候选根各自经宿主 store 解析出 `user@host:port`，全部一致时按最长前缀取最深那条根（同一台机器的宽根 + 嵌套工作区不再让面板一条变更都看不到），任何一条解析不出来就退回旧行为（fail closed）——两种结果都有断言，桥层也各跑一遍（一条进远端、一条留本地并记诊断）；真机段验证 plain cwd 的 `rev-parse` / `status` / `add -n` 全在远端执行且本地 spawn 次数为 0；运行器包装的剥离矩阵（`landlock-run` / `node` 前置 / 打包版 Desktop 可执行文件）：只剥「`--` 之前出现沙箱命名空间」的包装，Desktop 前置必须在与本进程 `process.execPath` **同名同身份**时才算（换个进程、只改名字都不行），用户自己的 `git -- status` 与 `node script.js -- git …` 原样保留，PTC worker 的 `[<本机可执行文件>, <bootstrap>]` 照旧被拒；端到端再证 Desktop 前置的 git 在 `ssh://` cwd 上仍走远端分支（这是官方「变更请求」面板在远端工作区唯一经由 `sandbox.confine()` 的路径） |
 | `transport-smoke` | 无 | 43 | 无 | 传输路由与流式通道（第二条 SFTP 通道、退化路径）；**逐主机传输开关**：`agentForward` 与 `compress` 是选择加入，未勾选的主机必须产生与它们出现之前逐字节相同的 ssh2 配置；`agentForward` 还有更硬的一层——ssh2 把**连接级** `agentForward` 读成全连接许可，并在连接没有 agent 时于 `connect()` **同步抛错**，所以引擎绝不能把它写在连接配置里，愿望存在池化 record 上、由每个 exec/shell 通道自己表达（`channelExecOptions`），SFTP 不经过它；**agent 必须先应答才上连接**：`resolveAgentPath` 只是名字解析器（Windows 无条件给 `pageant`），ssh2 不在连接时校验端点，挂一个没在跑的 agent 会让认证阶段报「Failed to retrieve identities from agent」，把真正的失败原因（密码错 / 密钥被拒）替换掉，所以连之前先问一次 `getIdentities`，答不上来就当没有；转发请求被服务器拒绝（`AllowAgentForwarding no` 是标准加固项）时重试一次不带该标志并把 `forwardingRefused` 带到结果里，而不是让整条命令失败 |
-| `capabilities-smoke` | 无 | 80 | 无 | 远端能力探测与自检报告：有则报有、缺则报缺（一个缺失工具不得污染其余）、拿不准的答案保持 `undefined` 而不是假阴性、确定的答案才缓存；报告保持三态（present / absent / unknown），缺席带安装提示而不确定不带，工具词表只有 `TOOL_CAPABILITIES` 一张表。 |
+| `capabilities-smoke` | 无 | 86 | 无 | 远端能力探测与自检报告：有则报有、缺则报缺（一个缺失工具不得污染其余）、拿不准的答案保持 `undefined` 而不是假阴性、确定的答案才缓存；报告保持三态（present / absent / unknown），缺席带安装提示而不确定不带，工具词表只有 `TOOL_CAPABILITIES` 一张表。 |
 | `routes-smoke` | 无 | 311 | 无 | 38 条路由的请求 / 响应契约、两种卸载模式、归档、停用围栏、`sessionIds` 强制转字符串、断开必须连带拆除转发且走 `closeAlias`、下载失败必须是非 2xx；`/ls` 的一轮往返快路径（`dirs=1`）：一次 `exec`、零 SFTP 通道、命令带引号路径与远端截断、`audit:false`、`entries` 全是 `type:'directory'`、计数不自洽或脚本自认 fallback 时**回退到 SFTP 而不是猜**；与 `~/.ssh/config` 同名的别名：删除与编辑都 409（删除只会露出 Host 块、编辑会遮蔽该文件），改名到空闲别名则放行且记录是搬家而不是分叉；`POST /test` 的**表单分支**：不落盘、走 `descriptorForForm`、成功回 `released: true`，连不上仍是 200 + `ok:false`（探针失败不是请求失败） |
 | `dirs-listing-smoke` | 无（需要 POSIX `sh`，Windows 上无 `sh` 则 SKIP） | 23 | Windows：`chmod` 造不出「不可读 / 不可写」两种状态 | 选择器的一轮往返列目录，**对着真 shell 跑真命令**：`dirsListingCommand` 在临时目录上真跑，再由真解析器读回。断言命令本身的形状：`ls -1ap` 只认带 `/` 的目录（软链与文件都被 `-p` 排掉）、`./` 与 `../` 被跳过、名字保留真实拼写（空格 / 前导 `-` / 点开头）、上限在**远端**就生效（7 个目录只回 3 个名字，`total` 仍是 7）、空路径用 `pwd -P` 一轮拿到登录目录、含单引号的目录名被引号包住而不是插值、尾斜杠原样回显。**解析器严格**：非零退出、缺标记行、脚本自认 `fallback`、名字数 ≠ `min(total, limit)`、名字数 > 总数、非绝对回显路径全部 `null`（= 回退 SFTP）；标记行允许出现在 `ls` 噪声之后的某一行；根目录的回显 `/` 是合法值 |
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需 `DSH_WS_TEST_ALIAS`） | SKIP | 整段（缺真实装配树；给了之后只剩内部 remote-host 段，那时是 partial） | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用往返 |
@@ -407,10 +410,22 @@ node scripts/reverse-verify-presentation.mjs
 | `render.mjs` | `render()`、`componentSource()`、`createReactStub()` | 不是 React，也不做 DOM：组件只渲染一次，`setState` 不触发二次渲染。effect 默认**不执行**（执行等于替 React 断言它何时跑） |
 | `toast-dom.mjs` / `tree-dom.mjs` | toast 与文件树的 DOM 替身 | 零依赖是刻意选择（不引 jsdom），两者各自只实现被触到的 DOM 面 |
 | `peer-mode.mjs` / `run-state.mjs` / `fake-ssh-server.mjs` | peer 四态检测、套件跑批判定、真实 ssh2 服务器 | 见下一段与「依赖解析」一节 |
+| `packed-host.mjs` | `createPackedHost()` 远端宿主替身（SFTP 树 + 只认四种命令的 shell）、`manyMemberArchive()` | 目录快路要回答的问题不是「字节到了」而是「**发出去的那条流**解开后是不是这棵树」，所以它用本插件自己的 `tarStream` 造包、自己的 `tarEntries` 解包；不认识的命令一律 127，避免替身悄悄同意一切 |
 
 套件里**已经没有**就地定义的引擎替身：`fakeEngine` 这个名字在本轮收尾时被彻底删掉，调用点直接写
 `fakeSftpEngineFromTree` / `fakeUploadEngine` / `fakePtyEngine` 等实现名。留着别名等于给下一次
 「就地改一点」留一个看起来私有的入口。
+
+### 传输性能测量
+
+目录传输的两条快路（`packed` / `incremental`，见 [features.md](./features.md#四本机-远端传输与文件树操作)）是为了回答一个具体问题：**一趟传输里有多少时间在搬字节，多少时间在等往返**。改变它之前先量，不要凭感觉：
+
+1. 在 100 ms 以上的链路上准备一个有几千文件的目录（`node_modules` 就够）。
+2. 用默认设置跑一次 `ssh_workspace_transfer({recursive: true})`，记下结果里的 `mode` 与耗时——`packed` 是一次流，`per-file` 是每文件四次往返。
+3. 把宿主上的 `tar` 藏起来再跑一次（例如临时改 `PATH`），结果应变成 `incremental`；**同一棵未变的树**再跑一次，`files` 应为 0 且耗时基本等于那一条 `find`。
+4. 断线重连后重复第 3 步：incremental 的身份来自远端文件，所以重连不需要任何本地记账。
+
+读数只看三样：`mode`（走了哪条路）、`skipped`（省掉的成员数）、以及耗时与 `files` 的比例。若 `mode` 是 `per-file` 而宿主确实有 GNU/BSD `tar`，先看 `/status` 的 `capabilities.tar`——探测还验 `tar --version` 的家族，BusyBox 的 `tar` 会被故意判成不可用。
 
 CI（`.github/workflows/ci.yml`）在 push / PR 上执行：`npm ci --ignore-scripts`
 （`.npmrc` 的 `legacy-peer-deps` 使锁文件只含 ssh2 运行时树，`@deepseek-ai/*`

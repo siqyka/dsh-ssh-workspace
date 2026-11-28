@@ -258,10 +258,13 @@ PowerShell），无法驱动远端主机，因此本插件单独提供这个工�
 | `direction` | 是 | `upload`（本机 → 远端）或 `download`（远端 → 本机） |
 | `localPath` | 是 | 本机绝对路径（上传的源 / 下载的目标） |
 | `remotePath` | 是 | 远端绝对路径（上传的目标 / 下载的源） |
-| `recursive` | 否 | 整个目录树，任方向都支持（下载时树内的 symlink 只列出不跟随） |
+| `recursive` | 否 | 整个目录树，任方向都支持（下载时树内的 symlink 只列出不跟随）。走哪条快路由宿主能力决定，见下 |
+| `mode` | 否 | 目录树的传输模式：`packed`（一条 tar 流）、`incremental`（一次身份扫描后只传变化）、`per-file`（逐文件）。省略时自动选：有可用 `tar` → packed，否则 incremental，都不成立才是 per-file。显式请求 `packed` 而宿主没有 `tar` 时**诚实退到 incremental**，不报错 |
 | `exclude` | 否 | 目录树传输要跳过的路径，**两个方向共用**；逗号或换行分隔。裸名匹配任意路径段（`node_modules`），`*` 不跨 `/` 而 `**` 跨，含 `/` 的规则从树根锚定（`build/output`），尾随 `/` 只匹配目录（`tmp/`），`!` 反选且**最后匹配的一条说了算**。不是 `.gitignore`，没有逐目录规则文件 |
 
 返回 `ok`、`bytes`、`files`（递归时）、`skippedFiles`、`skippedLinks`、`error`。
+
+递归传输另外返回 `mode`（这次实际走了哪条快路）与 `skipped`（因身份相同或冲突策略而没搬的成员数）；`verify: true` 在 packed 下比对的是**整个归档**的 SHA-256，结果里 `verified.mode` 为 `'archive'` 并说明这是 archive 级校验。packed 不支持 `resume`，结果用 `resumeSupported: false` 直说。两条快路都不改变原承诺：冲突策略按每个文件判定、`refuse` 在任何字节之前失败、`../` 成员整体中止、成员上限 20000 与解包字节上限 4 GiB 都是转移前拒绝、暂存无论成败都删除。
 
 上传**先写同级暂存名再 rename 发布**：目标文件在被替换之前，读到的始终是旧
 内容或完整新内容，不会是半截文件。上传失败会清掉暂存文件并保留目标原内容。
