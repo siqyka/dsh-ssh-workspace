@@ -1,6 +1,6 @@
 # FF/14 · 远端 Git 操作闭环（stage / unstage / discard / commit）
 
-> 状态：待实施。优先级 **P0**。复杂度：中高（约 4–5 天）。前置：无；建议排在 [FF/13](./13-capture-file-before-after-prompt.md) 之后（两者都动「变更请求」面板）。对应问题：无（新能力）。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 **P0**。复杂度：中高（约 4–5 天）。前置：无；建议排在 [FF/13](./13-capture-file-before-after-prompt.md) 之后（两者都动「变更请求」面板）。对应问题：无（新能力）。
 
 ## 背景
 
@@ -63,3 +63,38 @@
 
 - `discard` 不可逆：二次确认 + 审计是底线；不要在 UI 上把它放在 stage 旁边（误点）。
 - 宿主变更面板自己也会在本地工作区提供类似按钮——要确认远端分支下宿主的那组按钮不出现或被遮蔽，否则两张脸（参考 08 的判定：同一手势只留一种长相）。
+
+## 实施记录（2026-11-28）
+
+**落点**
+
+- `lib/engine/git-ops.js`（新）：`GIT_OP_NAMES`、`gitOpsArgv(op, paths, message)`、`normalizeCommitMessage`、`resolveGitPaths(cwd, world, rawPaths, mode, scopeRoot)`、`runGitOp(deps, request)`、`lastLine` / `isIdentityFailure` / `isNothingToCommit`。四个操作各一条固定 argv，路径永远在 `--` 之后、说明永远在 `-m` 之后。
+- `lib/routes/routes.js`：`ROUTES.gitOps = '/api/dsh-ssh-workspace/git/ops'`。
+- `lib/routes/entries.js`：新描述符（`kind: 'exact'`），工作目录只经 `resolveSessionCwd` 从 Session 记录取；模式与收窄根来自 `sessionPolicyOf` → `writeScopeRootOf`；状态码 `mode-denied` / `workspace-scope` → 403、参数 → 400、会话不可用 → 404、git 拒绝（`git-failed` / `git-identity`）→ 409、`timeout` → 504、`subprocess-unavailable` → 503。
+- `lib/client/client.kernel.js`：`API.gitOps`。
+- `lib/client/client.history.js`：标题行下的工具条（暂存全部 / 取消暂存 / 说明输入 / 提交 / 丢弃改动），`borrows` 因此多一个 `requestJson`；只读态来自 `/mutation-policy`；`discard` 两次点击（5 s 内第二次才执行，超时自解除）；成功后 `reload()` 刷新历史条；`notRepository` / `nothingToCommit` 各一句灰字，失败只显示「操作未完成」+ `title` 全文。
+- `lib/client/client.locale.js`（`git.*` 十四键，中英各一）、`lib/client/client.styles.js`（`.sshwsp-cr-gitbar` / `-gitop` / `-gitmsg` / `-gitcommit` / `-gitdiscard` / `-gitarmed` / `-gitstate`）。
+- `lib/engine/engine.js`：`record()` 与 `restore()` 的通道闭集都加 `'git'`——不加的话整条记录会被折叠成 `exec`，面板上看不出这是按钮干的。
+- `tests/git-ops-smoke.mjs`（新，96 项）、`tests/run.mjs`（`'git-ops'`）、`tests/lifecycle-smoke.mjs`（`EXPECTED_ROUTES` 37→38）、`docs/development.md`（`git-ops-smoke` 行 + 重新生成数字：89 套件 / 44 路由）、`docs/architecture.md`（44 条路由 + 列表加 `git/ops`）、`docs/features.md`（「三、远端执行」加行）、`docs/ui.md`（历史条一节补四段）、`CHANGELOG.md` 的 `## [未发布]`。
+
+**与任务书的偏差（都是有意为之）**
+
+1. **`paths` 对面板是 `.`（整个工作目录）**。机制照做（数组、上限 500、逐个归一化与围栏、去重、`.` 表示工作目录本身），但历史条这一版没有行级选择：变更行属于宿主自己的面板，插件拿不到它的选中集合。`.` 是唯一「合法且不是子项」的拼写，也被围栏照旧检查（`workspace-write` 下仍要求根在会话工作区内）。
+2. **`rules` 的 destructive 二次确认没有复用**。那条策略是 agent 工具侧的 `approval.request` 形状，面板是用户自己的动作、没有工具调用可挂。二次确认改在客户端：第一次点击把按钮变成「确认丢弃？」，5 s 内第二次才发请求；服务端仍要求 `confirm: true`，两处都要过。
+3. **「无 git → 按钮置灰」改为「失败一条灰字」**。`/status` 的 `capabilities` 是主机级探测，而历史条属于一个会话且本来就先跑一次读；直接禁用会把「其实有 git、只是这版没探到」变成永远点不了。缺 git 时 `git-ops` 返回 `git-failed`（`sh: git: command not found`），工具条就地一句灰字，与「不是仓库」同一种长相。
+4. **`GIT_CONFIG_COUNT` 故意不带**（与 `git-history.js` 相反）：写操作需要远端 `user.name` / `user.email`，设成 0 会让每次 commit 都因身份缺失失败。环境里带 `GIT_TERMINAL_PROMPT=0` / `GIT_OPTIONAL_LOCKS=0` / `LC_ALL=C`；缺身份时单独给 `git-identity` 并提示去远端 `git config`。
+5. **本地工作区也走这条路由**（`classifyCwd` 给 `local` 时同样可用）。围栏与 argv 构造都不依赖世界，唯一按世界分叉的是路径归一化（POSIX 折叠 vs `path.resolve`）。宿主面板在本地工作区自己提供一份按钮，两套并存的风险仍在（见「未做」）。
+6. **路由用例放在新套件**而不是 `tests/routes-smoke.mjs`：那里的形状是只读路由 + 单一 ctx 替身，而写路由需要 `sessions` / `sandboxPolicy` / `subprocess` 三个服务与一个会记录 spawn 的替身；放进 `git-ops-smoke` 后，从 argv 到状态码是一条连续断言。
+
+**反向验证**（脚本临时改动 `lib/engine/git-ops.js` 后跑套件，再还原）
+
+- 删掉 `discard` 的 `confirm: true` 闸：4 条红。
+- 删掉 `writeModeRefusal` 那道模式闸：10 条红。
+- 允许绝对路径（`isAbsolute(raw)` 那行改为 `false`）：1 条红。
+- 在 spawn 环境里加回 `GIT_CONFIG_COUNT: '0'`：1 条红（正是「commit 读不到 identity」那条断言）。
+
+**未做 / 仍是风险**
+
+- 没有真机点击（无真实远端仓库）：`stage → commit → 历史条出现新提交` 只靠纯逻辑与路由替身证明，浏览器侧需要人工走一遍。
+- 宿主自己的变更面板在远端会话下是否也画了 stage / discard 按钮，本插件管不到；若确实画了，用户会看到两张脸（任务书风险项原样保留）。
+- `client-chunk-smoke` 依赖真实 `@deepseek-ai/dsh-client-modules`，本机 SKIP；`client.history.js` 的新工具条只由 `client-deps` 的静态借用检查与 `git-ops-smoke` 的逻辑断言覆盖。

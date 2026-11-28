@@ -131,6 +131,7 @@ const SUITES = [
   'terminal',
   'remote-shells',
   'commit-history',
+  'git-ops',
   'session-catchup',
   'local-changes-remote',
   'transport',

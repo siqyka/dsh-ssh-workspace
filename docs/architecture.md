@@ -864,9 +864,9 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
   `priority: -100` 遮蔽原生 `directoryFlow` 双入口）与远端目录对话框；
 - 工作区标记是 **DOM 装饰**：不删改 React 节点，隐藏原生文件夹图标、
   插入自有 `svg[data-sshwsp-mark]`，MutationObserver 自愈重扫；
-- 与宿主通信走 43 条路由（前缀 `/api/dsh-ssh-workspace/`）：
+- 与宿主通信走 44 条路由（前缀 `/api/dsh-ssh-workspace/`）：
   `hosts`、`hosts/save`、`hosts/delete`、`hosts/forget-key`、
-  `hosts/disconnect`、`hosts/reconnect`、`hosts/intent`、`hosts/toggle`、`test`、`ls`、`git-history`、`status`、`mount`、
+  `hosts/disconnect`、`hosts/reconnect`、`hosts/intent`、`hosts/toggle`、`test`、`ls`、`git-history`、`git/ops`、`status`、`mount`、
   `unmount`、`enable`、`forward`、`unforward`、`forward/save`、
   `forward/toggle`、`forward/delete`、`forward/remember`、`forward/probe`、
   `forward/settings`、`transfer`、`download`、`download-tree`、`html`（一份文档，相对引用改写成字节路由 URL）、`upload`、
