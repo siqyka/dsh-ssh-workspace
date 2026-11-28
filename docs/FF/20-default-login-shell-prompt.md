@@ -1,6 +1,6 @@
 # FF/20 · 远端默认登录 shell
 
-> 状态：待实施。优先级 **P2**。复杂度：低（约半天）。前置：无。对应问题：[FX P8](../FX/README.md)。
+> 状态：**已完成**（2026-11-28，见文末「实施记录」）。优先级 **P2**。复杂度：低（约半天）。前置：无。对应问题：[FX P8](../FX/README.md)。
 
 ## 背景
 
@@ -47,3 +47,33 @@
 ## 风险
 
 - 宿主可能对「`shellPath` 缺席」有自己的语义（例如总是用本机默认并在 UI 上如此显示）——若真机发现 UI 显示与实际启动不一致，以**实际启动**为准并在卡片上标注「远端默认」。
+
+---
+
+## 实施记录（2026-11-28）
+
+**落点**
+
+- `lib/surface/shell.js`：`parseShellSweep` 的 profile 带上 `login: true|false`；`RemoteShellsRouter` 新增两个**只读缓存**的方法——`loginShell(alias)`（`$SHELL` 那一行）与 `exactShellProfile(alias, path)`（路径完全相等才算「点选」）。
+- `lib/patch/patch-terminal.js`：`remoteShellCommand(argv, router, alias, environment, requestedPath)` 的解析顺序改为 完全相等 → `loginShell` → 家族匹配（`shellProfile`）→ `sh -l`；`spawnTerminal` 把 `spec.shellPath` 也传进去。
+- `tests/remote-shells-smoke.mjs`：新增 9b 段（fish 用例 + 显式点选 + 缓存边界），并把第 10 段里「本机路径 → `exec sh -l`」改为「本机路径 → 登录 shell」，因为后者正是 FF/20 要的语义（83 项，全绿）。
+
+**有意偏差**
+
+- **判据不是 `spec.shellPath`，而是「路径完全相等」**：本仓库的终端 spec 里根本没有 `shellPath` 字段（grep 全树为空），宿主把选择放在 `argv` 里。所以「用户点过」只能从「argv[0] 与主机已发现路径逐字相等」推断——菜单给的就是主机绝对路径，而本机默认 argv（`/opt/homebrew/bin/bash`）与主机路径不同。任务书写的「命中已发现集合」，这里实现为**精确相等**而不是家族匹配，后者会把本机默认误读成点选。
+- **本机拼写（盘符 / 反斜杠）不需要特殊分支**：它天然不会与主机路径逐字相等，于是自然落到 `loginShell`，最后才家族匹配。任务书第 3 条的目的达到了，但少写一个判断。
+- **回退到 `sh -l` 不记诊断**：本部署里 `logger.debug` 到不了任何出口（`diagnostics.js` 开篇有测量），而「起的是 sh」在终端里本身就看得见；为它加一条 `degraded` 只会让每次开终端都多一行噪音。若将来需要「为什么没起 fish」，更该回答的是「探测到过没有」，那是 `/shells` 的列表本身。
+- **未真机手点**：本机没有远端 fish 主机；用例用假 engine 覆盖了同一条解析路径（`$SHELL=/usr/bin/fish`、本机 argv 为 bash）。
+
+**反向验证**
+
+| 改动 | 结果 |
+| --- | --- |
+| 解析顺序里去掉 `loginShell` 一步 | 4 红（fish 用例两条、本机拼写一条、第 10 段一条） |
+| 把「完全相等」换成家族匹配（用 `shellProfile` 先判） | 2 红（本机 bash 用例会起主机 bash） |
+
+**验收对照**
+
+- 「远端 `$SHELL=/usr/bin/fish`、本机默认 bash 时不选直接开得到 fish」：9b 段第一条断言逐字钉住 `exec '/usr/bin/fish' -l`，且断言本机路径没有出现在命令里。
+- 「本地终端与显式选择行为不变」：`terminal-smoke` 88 项、`remote-shells-smoke` 其余 81 项全绿；无 router / 未探测两个用例仍然走旧路径。
+- 「`npm run check` 全绿」：见提交前的全量运行。

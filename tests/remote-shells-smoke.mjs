@@ -329,6 +329,45 @@ console.log('\n=== remote shells smoke ===\n')
     error instanceof Error && /no shells\(\)/u.test(String(error?.message)), String(error?.message))
 }
 
+// 9b. FF/20: the host's login shell is what "no pick" means.
+{
+  // The acceptance case: the remote account's $SHELL is fish, this machine's
+  // default is bash, and the user just opens a terminal without choosing.
+  const fishSweep = [
+    'dsh-shell:/usr/bin/fish:/usr/bin/fish',
+    'dsh-shell:login:/usr/bin/fish',
+    'dsh-shells-done',
+    '',
+  ].join('\n')
+  const { engine } = fakeEngine({ respond: () => ({ success: true, exitCode: 0, stdout: fishSweep }) })
+  const { controller } = fakeController()
+  const ctx = fakeCtx(controller, 'ssh://alpha/home/u/proj')
+  const router = installShellDiscovery(ctx, { engine, logger: ctx.logger })
+  await controller.shells(agentWith('ssh://alpha/home/u/proj'))
+  const opens = []
+  const terminalEngine = {
+    assertNotDisabled () {},
+    async openChannel (alias, command, options) {
+      opens.push({ alias, command, options })
+      return { channel: { on () {}, once () {}, write (data, cb) { cb?.() }, end () {}, close () {}, setWindow () {}, stderr: { on () {} } }, release () {} }
+    },
+  }
+  const terminal = new RemoteTerminalRouter({ engine: terminalEngine, router })
+
+  await terminal.spawnTerminal({ cwd: 'ssh://alpha/home/u/proj', argv: ['/opt/homebrew/bin/bash'], rows: 24, cols: 80 })
+  check('a fish login shell wins over this machine\'s bash default',
+    opens[0]?.command?.includes("exec '/usr/bin/fish' -l"), opens[0]?.command)
+  check('...and the local path never reaches the remote command',
+    !opens[0]?.command?.includes('/opt/homebrew'), opens[0]?.command)
+
+  await terminal.spawnTerminal({ cwd: 'ssh://alpha/home/u/proj', shellPath: '/usr/bin/fish', argv: ['/opt/homebrew/bin/bash'], rows: 24, cols: 80 })
+  check('an explicit fish pick still starts fish', opens[1]?.command?.includes("exec '/usr/bin/fish' -l"), opens[1]?.command)
+
+  check('the router exposes the login shell from cache only', router.loginShell('alpha') === '/usr/bin/fish')
+  check('...and nothing for a host that was never asked', router.loginShell('never-probed') === undefined)
+  uninstallShellDiscovery(controller)
+}
+
 // 10. spawnTerminal prefers the discovered path, and falls back otherwise.
 {
   const { engine } = fakeEngine()
@@ -349,17 +388,27 @@ console.log('\n=== remote shells smoke ===\n')
   check('a discovered shell is started by its discovered path',
     opens[0]?.command?.includes("exec '/usr/bin/zsh' -l"), opens[0]?.command)
   check('a discovered shell does not fall back to sh', !opens[0]?.command?.includes('sh -l'), opens[0]?.command)
+  // FF/20: no pick means the host's login shell (the fake answers
+  // `dsh-shell:login:/usr/bin/bash`), not this machine's default.
+  await terminal.spawnTerminal({ cwd: 'ssh://alpha/home/u/proj', argv: ['/opt/homebrew/bin/bash'], rows: 24, cols: 80 })
+  check("no explicit pick starts the host's login shell",
+    opens[1]?.command?.includes("exec '/usr/bin/bash' -l"), opens[1]?.command)
+  check('...even when this machine\'s default shell shares its family',
+    !opens[1]?.command?.includes('/opt/homebrew'), opens[1]?.command)
+  // A path spelled for THIS machine (drive letter / backslash) is not a pick
+  // either: the host may not have that family at all.
   await terminal.spawnTerminal({ cwd: 'ssh://alpha/home/u/proj', argv: ['C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\pwsh.exe', '-NoLogo'], rows: 24, cols: 80 })
-  check('an undiscovered shell keeps the sh fallback', opens[1]?.command?.includes('exec sh -l'), opens[1]?.command)
+  check('a local-only spelling falls back to the login shell, not sh',
+    opens[2]?.command?.includes("exec '/usr/bin/bash' -l"), opens[2]?.command)
   const bare = new RemoteTerminalRouter({ engine: terminalEngine, router: new RemoteShellsRouter({ engine: terminalEngine }) })
   await bare.spawnTerminal({ cwd: 'ssh://alpha/home/u/proj', argv: ['/usr/bin/zsh'], rows: 24, cols: 80 })
   check('nothing discovered means today\'s behaviour, unchanged',
-    opens[2]?.command?.includes('command -v zsh') && opens[2]?.command?.includes('else exec sh -l'),
-    opens[2]?.command)
+    opens[3]?.command?.includes('command -v zsh') && opens[3]?.command?.includes('else exec sh -l'),
+    opens[3]?.command)
   const noRouter = new RemoteTerminalRouter({ engine: terminalEngine })
   await noRouter.spawnTerminal({ cwd: 'ssh://alpha/home/u/proj', argv: ['/bin/bash'], rows: 24, cols: 80 })
   check('a terminal opened before any menu keeps its previous behaviour',
-    opens[3]?.command?.includes('command -v bash'), opens[3]?.command)
+    opens[4]?.command?.includes('command -v bash'), opens[4]?.command)
   // The shipped composition never passes a router around: both install sites ask
   // for the engine's own, so the menu's answer and the terminal's lookup are the
   // same cache. A second router per site would silently double every probe.

@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+- **修复：不选 shell 直接开终端时，启动的是远端的默认登录 shell**（`docs/FF/20-default-login-shell-prompt.md`）：
+  - 宿主在没有 `shellPath` 时仍然用本机的 `resolveShell` 给出 argv，插件以前按**家族**把它映射到主机上的同名 shell，于是远端 `$SHELL` 是 fish、本机默认是 bash 时，开出来的还是 bash。现在启动侧的解析顺序是：argv[0] 与已发现集合里**完全相等**的路径 → 用它（菜单点选的无歧义信号）；否则 `loginShell`（探测到的 `$SHELL`）→ `<loginShell> -l`；都没有才退回家族匹配、最后 `sh -l`。
+  - 两步都只读探测缓存，**开终端仍不发往返**；主机从未打开过菜单时行为与以前逐字节相同。没有动宿主 `resolveShell`。
+  - 探测结果里显式标出 `login` 那一行；`RemoteShellsRouter` 新增 `loginShell(alias)` 与 `exactShellProfile(alias, path)`（只读缓存）。
+  - `remote-shells-smoke` 增加 FF/20 用例（fish 登录 shell 赢过本机 bash、显式点选仍按点选、本机拼写路径视同未选、未探测主机行为不变）。
 - **Windows OpenSSH 远端（能力收窄支持）**（`docs/FF/19-non-posix-remote-prompt.md`）：
   - OS 探测：能跑完挂载探测那条 POSIX 脚本的主机即 `posix`（`uname -s` 只用于报告名字）；跑不完时才问一次「是不是 Windows」——`pwsh` / `powershell` 的 `-EncodedCommand` 与 `ver` 拼成一条命令（`;` 在 cmd 与 PowerShell 里都是分隔符）。每台主机每代连接最多问一次，重连清空，答案是 `unknown` 时既不按 POSIX 也不按 Windows。
   - 方言层 `lib/core/dialect.js`：POSIX 逐字节不变；Windows 一次性命令拼成 `pwsh -NoLogo -NonInteractive -EncodedCommand <base64>`（UTF-16LE 载荷，`cmd` 与 PowerShell 都只看到 `[A-Za-z0-9+/=]`），`cd` → `Set-Location -LiteralPath`，环境变量 → `$env:NAME`，路径单引号内不插值。
