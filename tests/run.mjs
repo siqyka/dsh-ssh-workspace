@@ -121,6 +121,7 @@ const SUITES = [
   'forwarding',
   'watch',
   'command-approval',
+  'command-allowlist',
   'status-provenance',
   'transfer-rules',
   'store-secrets',

@@ -278,15 +278,21 @@ if (tools === undefined) {
   }
 
   /** An engine double that records every command it was asked to run. */
-  const makeEngine = () => {
+  const makeEngine = (commandPolicy) => {
     const ran = []
+    const calls = []
     return {
       ran,
+      calls,
+      // The gate reads the per-host allowlist from the host document through
+      // this accessor, on every call — a captured copy would not see a save.
+      store: { entryStore: { commandPolicy: () => commandPolicy ?? { allow: [] } } },
       audit: { record () {} },
       assertNotDisabled () {},
       generationOf () { return { generation: 1, connected: true } },
-      async exec (alias, command) {
+      async exec (alias, command, options = {}) {
         ran.push(command)
+        calls.push({ command, options })
         return { success: true, exitCode: 0, timedOut: false, stdout: '', stderr: '', truncated: false, durationMs: 1 }
       },
     }
@@ -332,6 +338,33 @@ if (tools === undefined) {
     const fine = await callTool(findTool(list3, 'ssh_workspace_exec'), { alias: 'h', command: 'ls' })
     check('a harmless command is not gated', quiet.asked.length === 0 && fine.error === undefined,
       `asked=${quiet.asked.length} error=${fine.error}`)
+
+    // --- the host allowlist short-circuits the prompt ------------------------
+    // The rule is read from the HOST DOCUMENT, not the plugin config, because it
+    // is written from the panel against one host. The decision also has to reach
+    // the audit row: "it ran without asking" is exactly the fact a reader of the
+    // log needs to see.
+    const allowlisted = makeCtx(false)
+    const allowEngine = makeEngine({ mode: 'allowlist', allow: ['git status'] })
+    const allowList = tools.workspaceTools(allowlisted, allowEngine, { roots: new Set() }, { open () {}, close () {}, list: () => [] }, undefined)
+    const allowedRun = await callTool(findTool(allowList, 'ssh_workspace_exec'), { alias: 'h', command: 'git status' })
+    check('an allowlisted command runs', allowedRun.success === true, JSON.stringify(allowedRun))
+    check('without asking the approver', allowlisted.asked.length === 0, String(allowlisted.asked.length))
+    check('and the decision is audited as the allowlist',
+      allowEngine.calls[0]?.options?.policy === 'allowlist' && allowEngine.calls[0]?.options?.rule === 'git status',
+      JSON.stringify(allowEngine.calls[0]?.options))
+
+    const missRun = await callTool(findTool(list3, 'ssh_workspace_exec'), { alias: 'h', command: 'git push' })
+    check('a command off a non-empty allowlist still runs when the mode lets it', missRun.success === true)
+
+    // In allowlist mode the miss is confirmed even though no rule set matches.
+    const strictCtx = makeCtx(true)
+    const strictList = tools.workspaceTools(strictCtx, makeEngine({ mode: 'allowlist', allow: ['git status'] }), { roots: new Set() }, { open () {}, close () {}, list: () => [] }, undefined)
+    const strictRun = await callTool(findTool(strictList, 'ssh_workspace_exec'), { alias: 'h', command: 'git push origin main' })
+    check('an allowlist miss asks before running', strictCtx.asked.length === 1 && strictRun.success === true,
+      `asked=${strictCtx.asked.length} success=${strictRun.success}`)
+    check('and the prompt says it was a list miss', /allowlist/u.test(strictCtx.asked[0]?.reason ?? ''),
+      strictCtx.asked[0]?.reason)
 
     // --- the persistent shell is gated by the SAME policy --------------------
     // A shell is arbitrary remote execution with extra steps: it keeps state,
@@ -600,11 +633,102 @@ console.log('\n[9] "on but unable to ask" fails closed')
 }
 
 
+// ---------------------------------------------------------------------------
+// 10. The allowlist is consulted before the prompt, and the hit is reported
+// ---------------------------------------------------------------------------
+console.log('\n[10] an allowlisted command does not reach the approver')
+{
+  const { normalizeAllowlist, matchAllowlist } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'core', 'command-policy.js')).href)
+  const allow = normalizeAllowlist(['git status']).rules
+  const allowed = []
+  const calls = []
+  const verdict = await confirmRemoteCommand({
+    approval: approver('rejected', calls),
+    policyFor: () => ({ ...RULES, allow }),
+    command: 'git status',
+    exec: { callId: 'c1' },
+    onAllowed: applied => allowed.push(applied),
+    action: 'run a remote command',
+    target: 'ssh://h',
+  })
+  check('no refusal', verdict === undefined, String(verdict))
+  check('the approver was not asked', calls.length === 0, String(calls.length))
+  check('the hit is reported for the audit',
+    allowed[0]?.policy === 'allowlist' && allowed[0]?.rule === 'git status', JSON.stringify(allowed))
+
+  // An unparseable chain never matches: a rule for `git status` must not cover
+  // `git status; rm -rf x` just because that segment starts with the same words.
+  check('a chained command does not inherit the rule',
+    matchAllowlist('git status; rm -rf /tmp/x', allow).allow === false)
+}
+
+// ---------------------------------------------------------------------------
+// 11. "Don't ask again in this session" — and it really is session-scoped
+// ---------------------------------------------------------------------------
+console.log('\n[11] remembering a decision for one session')
+{
+  const { forgetSessionRules } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
+  const sessionId = `smoke-${process.pid}`
+  const calls = []
+  const applied = []
+  const first = await confirmRemoteCommand({
+    approval: approver('allowed-for-session', calls),
+    policyFor: () => RULES,
+    command: 'rm -rf /tmp/x',
+    sessionId,
+    exec: { callId: 'c1' },
+    onAllowed: decision => applied.push(decision),
+    action: 'run a remote command',
+    target: 'ssh://h',
+  })
+  check('the first call is confirmed', first === undefined && calls.length === 1)
+  check('the approval asked for the checkbox', calls[0]?.remember === true, JSON.stringify(calls[0]?.remember))
+
+  const second = await confirmRemoteCommand({
+    approval: approver('rejected', calls),
+    policyFor: () => RULES,
+    command: 'rm -rf /tmp/y',
+    sessionId,
+    exec: { callId: 'c2' },
+    onAllowed: decision => applied.push(decision),
+    action: 'run a remote command',
+    target: 'ssh://h',
+  })
+  check('the second call does not ask again', second === undefined && calls.length === 1, `calls=${calls.length}`)
+  check('and is audited as session-remembered', applied.at(-1)?.policy === 'session-remembered',
+    JSON.stringify(applied.at(-1)))
+
+  // A DIFFERENT conversation must be asked: the map is keyed by session.
+  const other = await confirmRemoteCommand({
+    approval: approver('rejected', calls),
+    policyFor: () => RULES,
+    command: 'rm -rf /tmp/z',
+    sessionId: `${sessionId}-other`,
+    exec: { callId: 'c3' },
+    action: 'run a remote command',
+    target: 'ssh://h',
+  })
+  check('another session is asked again', typeof other === 'string' && calls.length === 2, `calls=${calls.length}`)
+
+  forgetSessionRules(sessionId)
+  const after = await confirmRemoteCommand({
+    approval: approver('rejected', calls),
+    policyFor: () => RULES,
+    command: 'rm -rf /tmp/w',
+    sessionId,
+    exec: { callId: 'c4' },
+    action: 'run a remote command',
+    target: 'ssh://h',
+  })
+  check('after forgetting, it asks again', typeof after === 'string' && calls.length === 3, `calls=${calls.length}`)
+}
+
   totalPassed += passed
   totalFailures += failures
 })()
 
 console.log(`\n=== ${totalPassed} passed, ${totalFailures} failed ===`)
+
 if (totalFailures > 0) {
   console.log('\nfailures:')
   process.exit(1)

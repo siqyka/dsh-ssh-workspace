@@ -222,7 +222,12 @@ console.log('\n[the audit reaches every channel]')
   check('...with the session id from the spec env', /spec\.env\.DSH_SESSION_ID/u.test(terminalSource))
   check('the shell manager records its own runs', /channel: 'shell'/u.test(shellSource))
   check('...after a real run, not on a refusal', /const result = await shell\.run[\s\S]{0,1600}?this\.engine\?\.audit\?\.record/u.test(shellSource))
-  check('the exec tool passes its channel and session', /channel: 'exec',\s*\n\s*sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
+  check('the exec tool passes its channel and session', /channel: 'exec',[\s\S]{0,240}?sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
+  // The gate's decision travels with the run: "it ran without asking" is the
+  // fact the allowlist audit row exists to record.
+  check('the gate\'s decision reaches engine.exec',
+    /policy: decision\.policy, rule: decision\.rule/u.test(toolsSource))
+  check('and the PTY channel records it too', /policy: options\.policy/u.test(shellSource))
   check('background runs get their own channel', /channel: 'background'/u.test(toolsSource))
   check('the refusal rows carry the session too', /refused: true,[\s\S]{0,200}?sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
   check('engine.exec forwards the session to the ring', /sessionId: options\.sessionId/u.test(engineSource))
