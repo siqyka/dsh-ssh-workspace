@@ -1086,21 +1086,23 @@ console.log('\n[size]')
   const fontTokensOf = new Function(`${chunk.slice(from, to)}\nreturn fontTokensOf`)()
   const base = fontTokensOf(12)
   check('the default size reproduces the historic markdown scale exactly',
-    base['--sshwsp-font-2xs'] === '11px' && base['--sshwsp-font-xs'] === '12px' &&
-      base['--sshwsp-font-sm'] === '13px' && base['--sshwsp-font-md'] === '14px' &&
-      base['--sshwsp-font-lg'] === '18px',
+    base['--sshwsp-font-doc-code'] === '12px' && base['--sshwsp-font-doc-sm'] === '13px' &&
+      base['--sshwsp-font-doc'] === '14px' && base['--sshwsp-font-doc-lg'] === '18px',
     JSON.stringify(base))
   check('a larger size scales body AND heading tokens together',
-    fontTokensOf(16)['--sshwsp-font-md'] === '18px' &&
-      fontTokensOf(16)['--sshwsp-font-lg'] === '22px' &&
+    fontTokensOf(16)['--sshwsp-font-doc'] === '18px' &&
+      fontTokensOf(16)['--sshwsp-font-doc-lg'] === '22px' &&
       fontTokensOf(16)['--sshwsp-font-editor'] === '16px' &&
       fontTokensOf(16)['--sshwsp-editor-line-height'] === '24px')
   check('a bad value cannot produce an invalid token',
     fontTokensOf('nonset')['--sshwsp-font-editor'] === '12px' &&
-      fontTokensOf(999)['--sshwsp-font-sm'] === '13px')
+      fontTokensOf(999)['--sshwsp-font-doc-sm'] === '13px')
+  check('the shared scale is NOT overridden, so the buttons keep their size',
+    Object.keys(base).every(key => !['--sshwsp-font-2xs', '--sshwsp-font-xs', '--sshwsp-font-sm', '--sshwsp-font-md', '--sshwsp-font-lg'].includes(key)),
+    Object.keys(base).join(','))
 
   const modesAt = chunk.indexOf("className: 'sshwsp-docmodes'")
-  const sizeAt = chunk.indexOf("className: 'sshwsp-editor-font'")
+  const sizeAt = chunk.indexOf("className: 'sshwsp-editor-font sshwsp-filepane-font'")
   const paneAt = chunk.indexOf("return jsx('section', {")
   check('the size select sits right after the preview/source switch',
     modesAt > 0 && sizeAt > modesAt && paneAt > sizeAt,
@@ -1115,6 +1117,19 @@ console.log('\n[size]')
     /className: 'sshwsp-filepane sshwsp-tokens',\n\s*style: fontTokens,/u.test(chunk) &&
       chunk.includes('jsx(Editor, {') && chunk.includes('fontSize,') &&
       chunk.includes('onFontSize: changeFontSize'))
+
+  const styles = clientPartSource(pluginRoot, 'client.styles.js')
+  check('the selector is a pill with its own hover and focus ring',
+    /\.sshwsp-filepane-font \{[^}]*border-radius: var\(--sshwsp-radius-pill\)/u.test(styles) &&
+      /\.sshwsp-filepane-font \{[^}]*background: var\(--sshwsp-surface-2\)/u.test(styles) &&
+      /\.sshwsp-filepane-font:hover \{/u.test(styles) &&
+      /\.sshwsp-filepane-font:focus-visible \{/u.test(styles))
+  check('the document rules read the scoped tokens, not the shared scale',
+    /\.sshwsp-md \{[^}]*font-size: var\(--sshwsp-font-doc, var\(--sshwsp-font-md\)\)/u.test(styles) &&
+      /\.sshwsp-md h1 \{[^}]*font-size: var\(--sshwsp-font-doc-lg,/u.test(styles) &&
+      /\.sshwsp-md h4, \.sshwsp-md h5, \.sshwsp-md h6 \{[^}]*font-size: var\(--sshwsp-font-doc-sm,/u.test(styles))
+  check('the switch buttons stay on the shared 2xs step',
+    /\.sshwsp-docmode \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles))
 }
 
 console.log(`\n=== file preview smoke: ${passed} passed, ${failures.length} failed ===\n`)
