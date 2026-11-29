@@ -1142,11 +1142,13 @@ console.log('\n[size]')
     /\.sshwsp-md \{[^}]*font-size: var\(--sshwsp-font-doc, var\(--sshwsp-font-md\)\)/u.test(styles) &&
       /\.sshwsp-md h1 \{[^}]*font-size: var\(--sshwsp-font-doc-lg,/u.test(styles) &&
       /\.sshwsp-md h4, \.sshwsp-md h5, \.sshwsp-md h6 \{[^}]*font-size: var\(--sshwsp-font-doc-sm,/u.test(styles))
-  check('the editable field has a number input, a px unit and a drawn chevron',
-    /\.sshwsp-fontsize-input \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles) &&
-      /\.sshwsp-fontsize-input::-webkit-inner-spin-button/u.test(styles) &&
+  const sizeInputRule = /\.sshwsp-fontsize-input \{([^}]*)\}/u.exec(styles)?.[1] ?? ''
+  check('the editable field keeps the native stepper, not a drawn chevron',
+    sizeInputRule.includes('font-size: var(--sshwsp-font-2xs)') &&
+      !/appearance/u.test(sizeInputRule) &&
+      !/\.sshwsp-fontsize-input::-webkit-inner-spin-button/u.test(styles) &&
+      !/\.sshwsp-fontsize::after/u.test(styles) &&
       /\.sshwsp-fontsize-unit \{/u.test(styles) &&
-      /\.sshwsp-fontsize::after \{ content: '⌄'/u.test(styles) &&
       /\.sshwsp-fontsize:focus-within \{/u.test(styles))
   check('the switch buttons stay on the shared 2xs step',
     /\.sshwsp-docmode \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles))
