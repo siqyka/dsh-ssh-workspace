@@ -1184,29 +1184,29 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
   const locale = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.locale.js'), 'utf8')
   const clientView = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')
 
-  check('the chunk exports the size list and the row-pitch helper',
-    Array.isArray(loaded.EDITOR_FONT_SIZES) && loaded.EDITOR_FONT_SIZES.length >= 4 &&
+  check('the chunk exports the editable range and the row-pitch helper',
+    loaded.EDITOR_FONT_MIN === 10 && loaded.EDITOR_FONT_MAX === 30 &&
+      typeof loaded.clampFontSize === 'function' &&
       typeof loaded.lineHeightFor === 'function' && typeof loaded.fontSizeOf === 'function')
 
   check('12px is the default and still pitches at 18px',
     loaded.EDITOR_FONT_SIZE_DEFAULT === 12 &&
-      loaded.EDITOR_FONT_SIZES.includes(12) &&
       loaded.lineHeightFor(12) === loaded.EDITOR_LINE_HEIGHT)
-  check('every offered size has a proportional, integer row pitch',
-    loaded.EDITOR_FONT_SIZES.every(size => (
-      Number.isInteger(size) && size > 0 &&
-        Number.isInteger(loaded.lineHeightFor(size)) &&
+  check('every size in the editable range has a proportional, integer row pitch',
+    [10, 12, 20, 30].every(size => (
+      Number.isInteger(loaded.lineHeightFor(size)) &&
         loaded.lineHeightFor(size) > size &&
         Math.abs(loaded.lineHeightFor(size) - size * 1.5) < 1
     )),
-    loaded.EDITOR_FONT_SIZES.map(size => `${size}->${loaded.lineHeightFor(size)}`).join(' '))
+    [10, 12, 20, 30].map(size => `${size}->${loaded.lineHeightFor(size)}`).join(' '))
   check('a bigger size really pitches taller rows',
-    loaded.lineHeightFor(loaded.EDITOR_FONT_SIZES.at(-1)) > loaded.lineHeightFor(12))
+    loaded.lineHeightFor(30) > loaded.lineHeightFor(12))
 
   check('a stored size is accepted and a missing one takes the default',
     loaded.fontSizeOf(16) === 16 && loaded.fontSizeOf(undefined) === 12)
-  check('a retired, junk or NaN size cannot poison the arithmetic',
-    loaded.fontSizeOf(999) === 12 && loaded.fontSizeOf('NaN') === 12 &&
+  check('a typed size is clamped into 10–30 px; junk cannot poison the arithmetic',
+    loaded.fontSizeOf(9) === 10 && loaded.fontSizeOf(31) === 30 &&
+      loaded.fontSizeOf('24') === 24 && loaded.fontSizeOf('NaN') === 12 &&
       loaded.fontSizeOf(Number.NaN) === 12 && Number.isFinite(loaded.fontSizeOf(Number.NaN)))
   check('the editor never reads or writes a browser-local size preference',
     !editor.includes('FONT_SIZE_KEY') && !editor.includes('readFontSize') && !editor.includes('writeFontSize') &&
@@ -1223,28 +1223,32 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
   // The control sits immediately after "Auto (LF)", not in a settings dialog:
   // the request was for the size choice right there in the file view.
   const eolAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-eol'")
-  const fontAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-font'")
+  const fontAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-font sshwsp-fontsize'")
   const spacerAt = editor.indexOf("className: 'sshwsp-editor-spacer'")
-  check('the size select is in the footer, right after the line-ending control',
+  check('the size field is in the footer, right after the line-ending control',
     eolAt > 0 && fontAt > eolAt && spacerAt > fontAt,
     `${eolAt} / ${fontAt} / ${spacerAt}`)
-  check('the size select is labelled, titled and driven by the preference',
-    editor.includes("jsx('select', {\n                className: 'sshwsp-editor-meta sshwsp-editor-font',") &&
-      editor.includes("title: t('edit.fontSizeHint')") &&
+  check('the size field is an editable number clamped to 10–30 px',
+    editor.includes("jsx('span', {\n                className: 'sshwsp-editor-meta sshwsp-editor-font sshwsp-fontsize',") &&
+      editor.includes("type: 'number'") && editor.includes('min: EDITOR_FONT_MIN') &&
+      editor.includes('max: EDITOR_FONT_MAX') && editor.includes('step: 1') &&
+      editor.includes('value: fontSizeText') &&
+      editor.includes('onChange: (event) => typeFontSize(event.target.value)') &&
+      editor.includes('onBlur: commitFontSize'))
+  check('the field is labelled, titled and driven by the preference',
+    editor.includes("title: t('edit.fontSizeHint')") &&
       editor.includes("'aria-label': t('edit.fontSizeLabel')") &&
-      editor.includes('value: fontSize') &&
-      editor.includes('onChange: (event) => changeFontSize(event.target.value)'))
-  check('the options come from the ONE pinned list',
-    editor.includes('EDITOR_FONT_SIZES.map(size => jsx(\'option\', { value: size, children: `${size}px` }))'))
-  check('choosing a size paints first, then asks the host to persist it',
-    editor.includes('const changeFontSize = React.useCallback(async (value) =>') &&
-      editor.includes('setFontSize(next)') &&
+      editor.includes("jsx('span', { className: 'sshwsp-fontsize-unit', children: 'px' })"))
+  check('typing a size paints first, then asks the host to persist it',
+    editor.includes('const typeFontSize = React.useCallback((raw) =>') &&
+      editor.includes('const commitFontSize = React.useCallback(() =>') &&
       editor.includes('const stored = await onFontSize(next)') &&
-      editor.includes('if (stored === null) setFontSize(previous)'))
+      editor.includes('if (stored === null) {') &&
+      editor.includes('setFontSizeText(String(previous))'))
   check('the editor takes the size and the writer as PROPS, not from the browser',
     editor.includes('fontSize: fontSizeProp, onFontSize })') &&
       editor.includes('React.useState(() => fontSizeOf(fontSizeProp))') &&
-      editor.includes('React.useEffect(() => { setFontSize(fontSizeOf(fontSizeProp)) }, [fontSizeProp])') &&
+      editor.includes('setFontSizeText(String(next))') &&
       editor.includes('fontSize: props?.fontSize') && editor.includes('onFontSize: props?.onFontSize'))
   check('the bundle publishes the stored preference through /status and the POST',
     client.includes('editorFontSize: 12') &&

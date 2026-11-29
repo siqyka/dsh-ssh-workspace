@@ -29,7 +29,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { HostConfigStore } from '../lib/hosts/store.js'
-import { DEFAULT_PREFERENCES, EDITOR_FONT_SIZES, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
+import { DEFAULT_PREFERENCES, EDITOR_FONT_MAX, EDITOR_FONT_MIN, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -108,18 +108,22 @@ console.log('[rules]')
   check('the font size saves on its own through the shared route',
     size.ok === true && size.patch.editorFontSize === 16 && size.patch.fileView === undefined,
     JSON.stringify(size))
-  check('an unlisted size is refused rather than written',
-    preferencesPatchOf({ editorFontSize: 24 }).ok === false &&
-      /editorFontSize must be one of/u.test(preferencesPatchOf({ editorFontSize: 24 }).error))
-  check('a string pretending to be a number is refused',
-    preferencesPatchOf({ editorFontSize: '16' }).ok === false)
-  check('a hand-edited store value falls back to the drawing default',
-    preferencesOf({ preferences: { editorFontSize: 999 } }).editorFontSize === 12 &&
+  check('an out-of-range size is refused rather than written',
+    preferencesPatchOf({ editorFontSize: 31 }).ok === false &&
+      /editorFontSize must be an integer between 10 and 30/u.test(preferencesPatchOf({ editorFontSize: 31 }).error) &&
+      preferencesPatchOf({ editorFontSize: 9 }).ok === false)
+  check('a fractional or string size is refused',
+    preferencesPatchOf({ editorFontSize: 16.5 }).ok === false &&
+      preferencesPatchOf({ editorFontSize: '16' }).ok === false)
+  check('a hand-edited store value is clamped into the drawable range',
+    preferencesOf({ preferences: { editorFontSize: 999 } }).editorFontSize === 30 &&
+      preferencesOf({ preferences: { editorFontSize: 1 } }).editorFontSize === 10 &&
       preferencesOf({ preferences: { editorFontSize: 16 } }).editorFontSize === 16 &&
       preferencesOf({}).editorFontSize === 12)
-  check('the editor and the store pin the SAME list of sizes',
-    EDITOR_FONT_SIZES.every(step => Number.isInteger(step) && step > 0) &&
-      /\[11, 12, 13, 14, 16, 18\]/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')))
+  check('the editor, the view and the store pin the SAME range',
+    EDITOR_FONT_MIN === 10 && EDITOR_FONT_MAX === 30 &&
+      /EDITOR_FONT_MIN = 10/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')) &&
+      /DOC_FONT_MIN = 10/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')))
 }
 
 // ---------------------------------------------------------------------------
@@ -1081,7 +1085,7 @@ console.log('\n[paths]')
 console.log('\n[size]')
 {
   const chunk = clientPartSource(pluginRoot, 'client.fileview.js')
-  const from = chunk.indexOf('const DOC_FONT_SIZES')
+  const from = chunk.indexOf('const DOC_FONT_MIN')
   const to = chunk.indexOf('exports.fontTokensOf')
   const fontTokensOf = new Function(`${chunk.slice(from, to)}\nreturn fontTokensOf`)()
   const base = fontTokensOf(12)
@@ -1094,24 +1098,34 @@ console.log('\n[size]')
       fontTokensOf(16)['--sshwsp-font-doc-lg'] === '22px' &&
       fontTokensOf(16)['--sshwsp-font-editor'] === '16px' &&
       fontTokensOf(16)['--sshwsp-editor-line-height'] === '24px')
+  check('the editable range clamps a typed number',
+    fontTokensOf(9)['--sshwsp-font-editor'] === '10px' &&
+      fontTokensOf(30)['--sshwsp-font-editor'] === '30px' &&
+      fontTokensOf(24)['--sshwsp-font-doc'] === '26px')
   check('a bad value cannot produce an invalid token',
     fontTokensOf('nonset')['--sshwsp-font-editor'] === '12px' &&
-      fontTokensOf(999)['--sshwsp-font-doc-sm'] === '13px')
+      fontTokensOf(999)['--sshwsp-font-editor'] === '30px')
   check('the shared scale is NOT overridden, so the buttons keep their size',
     Object.keys(base).every(key => !['--sshwsp-font-2xs', '--sshwsp-font-xs', '--sshwsp-font-sm', '--sshwsp-font-md', '--sshwsp-font-lg'].includes(key)),
     Object.keys(base).join(','))
 
   const modesAt = chunk.indexOf("className: 'sshwsp-docmodes'")
-  const sizeAt = chunk.indexOf("className: 'sshwsp-editor-font sshwsp-filepane-font'")
+  const sizeAt = chunk.indexOf("className: 'sshwsp-editor-font sshwsp-filepane-font sshwsp-fontsize'")
   const paneAt = chunk.indexOf("return jsx('section', {")
-  check('the size select sits right after the preview/source switch',
+  check('the size field sits right after the preview/source switch',
     modesAt > 0 && sizeAt > modesAt && paneAt > sizeAt,
     `${modesAt} / ${sizeAt} / ${paneAt}`)
-  check('the selector reads and writes the persisted preference',
+  check('the field is editable and clamped to 10–30 px',
+    chunk.includes("type: 'number'") && chunk.includes('min: DOC_FONT_MIN') &&
+      chunk.includes('max: DOC_FONT_MAX') && chunk.includes('step: 1') &&
+      chunk.includes('value: fontSizeText') &&
+      chunk.includes('onChange: (event) => typeFontSize(event.target.value)') &&
+      chunk.includes('onBlur: commitFontSize') &&
+      chunk.includes("if (event.key === 'Enter') commitFontSize()"))
+  check('the field reads and writes the persisted preference',
     chunk.includes("title: t('edit.fontSizeHint')") &&
       chunk.includes("'aria-label': t('edit.fontSizeLabel')") &&
-      chunk.includes('value: fontSize') &&
-      chunk.includes('void changeFontSize(event.target.value)') &&
+      chunk.includes('void changeFontSize(size)') &&
       chunk.includes('await props.onFontSize(next)'))
   check('the tokens are published on the pane, so preview and source share them',
     /className: 'sshwsp-filepane sshwsp-tokens',\n\s*style: fontTokens,/u.test(chunk) &&
@@ -1128,6 +1142,12 @@ console.log('\n[size]')
     /\.sshwsp-md \{[^}]*font-size: var\(--sshwsp-font-doc, var\(--sshwsp-font-md\)\)/u.test(styles) &&
       /\.sshwsp-md h1 \{[^}]*font-size: var\(--sshwsp-font-doc-lg,/u.test(styles) &&
       /\.sshwsp-md h4, \.sshwsp-md h5, \.sshwsp-md h6 \{[^}]*font-size: var\(--sshwsp-font-doc-sm,/u.test(styles))
+  check('the editable field has a number input, a px unit and a drawn chevron',
+    /\.sshwsp-fontsize-input \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles) &&
+      /\.sshwsp-fontsize-input::-webkit-inner-spin-button/u.test(styles) &&
+      /\.sshwsp-fontsize-unit \{/u.test(styles) &&
+      /\.sshwsp-fontsize::after \{ content: '⌄'/u.test(styles) &&
+      /\.sshwsp-fontsize:focus-within \{/u.test(styles))
   check('the switch buttons stay on the shared 2xs step',
     /\.sshwsp-docmode \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles))
 }
