@@ -1,6 +1,6 @@
 # FF/17 · 远端后台任务面板
 
-> 状态：待实施。优先级 **P1**。复杂度：中（约 3 天）。前置：[FF/15](./15-packed-tree-transfer-prompt.md)（`engine.execStream`）、[FX/02](../FX/02-client-module-system-prompt.md)（新 chunk 的声明规范）。
+> 状态：待实施。优先级 **P1**。复杂度：中（约 3 天）。前置：FF/15（`engine.execStream`）与 FX/02（新 chunk 的声明规范）——**两者均已实施**。
 
 ## 背景
 
@@ -27,7 +27,7 @@
 1. **注册表**：`engine.jobs = new Map()`，项 `{ id, alias, kind, command, startedAt, abort, outputTail, state }`。登记点：`engine.exec`（`run_in_background` 分支）、`ShellManager.run`（作业形态）、`patch-shell.js` 提升为后台时。连接关闭 / `forget` / 硬停用时把该别名所有项置 `unknown` / `aborted` 并保留 60 s 后清除。
 2. **路由**：`GET /jobs?alias=`、`POST /jobs/terminate { id }`（guard + JSON）。终止走 abort → TERM → 5 s → 丢弃连接（与 `patch-shell.js` 的 kill 阶梯一致）。
 3. **审计**：`terminated` 事件记一条（`refused: false`、`exitCode: null`），沿用「结果未知」语义。
-4. **客户端**：新 chunk `client.jobs.js`（按 [FX/02](../FX/02-client-module-system-prompt.md) 写 `borrows/provides`）；面板 tab 只渲染选中 pane；2 s 轮询 `/jobs`，页面隐藏时停。
+4. **客户端**：新 chunk `client.jobs.js`（按 FX/02 的声明规范写 `borrows/provides`）；面板 tab 只渲染选中 pane；2 s 轮询 `/jobs`，页面隐藏时停。
 5. **文案**：`unknown` 必须写成「连接已断，结果未知」，不得写成「已停止」——沿用「不承诺断线后恢复运行中命令」的判定。
 
 ## 实施步骤

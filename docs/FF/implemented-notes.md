@@ -1,0 +1,74 @@
+# 已完成任务书的实现记录（13 / 15 / 20）
+
+> 这个文件只回答一个问题：**13、15、20 三份任务书实施完之后，那些「与方案不同」的决定与「没能验证」的部分现在记在哪。**
+> 任务书正文已按 [README](./README.md) 的约定删除（02–10 当年也是这么处理的）；行为本身写进
+> `docs/features.md`、`docs/architecture.md`、`docs/development.md` 与 `CHANGELOG.md`，这里保留的是
+> **方案里看不到、落地时才确定**的取舍，以及反向验证与未验证清单。行号会漂，按函数名找。
+
+---
+
+## FF/13 逐文件变更捕获补全（2026-11-28）
+
+落点：
+
+- `lib/fs/capture-paths.js`（新）：学习表 `Map<alias, Map<remotePath, {generation, learnedAt}>>`，进程级、`Symbol.for` 单例（插件重载不翻倍，shell / subprocess 两个模块与 shim 看同一张表）。`learnCaptureSpelling(spelling, { generationOf })` 是唯一登记入口（解析 `ssh://`，非远端拼写忽略，并记下当前连接代次）；`captureTargetOf(localPath, { generationOf })` 做**最长前缀**匹配，同一前缀被两台主机声明时按歧义返回 `undefined`（宁可 `ENOENT` 不可读错），代次上升后该别名下旧代次前缀作废。登记时同时记父目录（读工作区根下的兄弟文件），每别名上限 16 条（插入序淘汰）。
+- `lib/patch/patch-shell.js`、`lib/patch/patch-subprocess.js`：各自的 `ssh://` 分支里、真正执行前调 `learnCaptureSpelling`（shell 用 `spec.workdir`，subprocess 用 `spec.cwd`）。
+- `lib/fs/fs-shim.js`：`BRIDGED` 增加 `readFile`（`ssh://` 分支整读，保留 encoding）；非 `ssh://` 分支回本机之前先查 `capturePartsOf()`——**命中仍要求 `isWithinRemoteRoots`**（表只负责命名空间，可达性仍是桥的规则）。命中后 `stat` / `lstat` 沿用身份探针语义（无活连接 → `assumedDirectoryStats`，有连接 → 服务器真实属性）；内容读在无活连接时直接 `ENOENT`（**不 acquire、不 withSftp**），有连接时用一个**不 acquire** 的只读 handle（`readHandleOn`，与 `ssh://` open 共用同一构造）。超 256 KiB 的 `readFile` / `handle.readFile` 抛 `EFBIG`。
+- `lib/fs/remote-fs.js`：`#noteHostLocalCapture` 只在「学习表为空」时记 `degraded`。
+- `tests/support/fake-sftp.mjs` 补 `fstat(handle, cb)`；`tests/capture-bridge-smoke.mjs`（新，43 项）。
+- 文档：`CHANGELOG.md`、`docs/features.md`（「逐文件文本对比是远端盲区」一行改写成能力说明）、`docs/architecture.md`（内建桥接表补 `fs.readFile` 与「学习到的裸远端路径」）、`docs/development.md`（套件行）。
+
+有意偏差：
+
+1. 非空表但未命中时**不**记 `degraded`——本部署的诊断环是闭集 `KINDS`、没有级别概念，`degraded` 会作为事件常驻 `status`。折中：空表 → `degraded`（原语义），非空 miss → `ctx.logger.debug`（本部署会被丢弃）。这是行为选择，不是遗漏。
+2. 只桥 `open` / `stat` / `lstat` / `readFile` 四条：宿主捕获只用这四条，多桥一条就多一条要证明的路径。
+3. 连接代次作废在**读取时懒判定**，没有在 `connect` 里挂事件——少一个宿主内部钩子，语义相同。
+4. 未做真机验证：本机没有可加载该插件的 DSH 装配（`app.asar` 不能被普通 node 加载），「面板里能展开看到 before/after」依赖人工；能自动证明的是宿主捕获的**调用形状**（open + stat + read，套件逐步复刻）与逐字节内容。
+
+反向验证：把 `const capture = capturePartsOf(primary, state)` 改成 `undefined` → 套件 **14 条红**，恢复后 43 全绿。
+
+---
+
+## FF/15 目录传输加速（packed / incremental，2026-11-28）
+
+落点：
+
+- `lib/engine/engine.js`：`execStream(alias, {command, cwd, signal, timeoutMs, audit, channel})` → `{stdout, stderrTail(), result(), terminate()}`。stdout 是真 `Readable`（背压时 pause、drain 后 resume）；stderr 只留 16 KiB 尾窗；**非零退出是有效结果**，通道没报退出状态时 reject（半条流不是一条流）；settle 只释放一次。`tests/exec-stream-smoke.mjs`（26 项）。
+- `lib/transfer/tar-entries.js`（新）：`parseTarHeader` / `tarEntries` / `assertMemberPath` / `TarImportError`（`EIMPORT`）。支持 ustar prefix、GNU `L`、pax `x`/`g`、目录与普通文件；绝对路径、`..`、NUL 成员名整体中止。文件成员的 `chunks` 必须在取下一个成员之前消费完。
+- `lib/transfer/packed.js`（新）：`chooseTreeMode`（tar → packed；否则 incremental；显式 packed 但无 tar → incremental）、`packedUpload`、`packedDownload`、`incrementalUpload`、`incrementalDownload`、`parseFindListing`、`findListingCommand`、`transferTree` 前门。`verify: true` 比对**整个归档**并写 `{ mode: 'archive', matches, detail }`；`resume` 在 packed 下不支持，结果带 `resumeSupported: false`。
+- `lib/report/capabilities.js` + `engine.probeCapabilities`：`tar` 移回 `TOOL_CAPABILITIES`，多打一行 `dsh-env:tar:%s`（`tar --version | head -n 1`），只有 `GNU tar` / `bsdtar` 才算可用——BusyBox 应答 `command -v` 却吃不下 GNU 参数形状。
+- `lib/fs/remote-fs.js`：新增 `sftpUnlinkOrNull`（暂存清理用；「本来就不在」按成功处理，否则 refused 的传输会在 `finally` 里覆盖真正的失败原因）。
+- 测试：`tests/support/packed-host.mjs`（宿主替身：假 SFTP 树 + 只认四种命令的 shell，用本插件自己的 `tarStream` 造包、`tarEntries` 解包）、`tests/transfer-packed-smoke.mjs`（70 项）、`tests/transfer-incremental-smoke.mjs`（38 项）。
+
+有意偏差（与方案的差别）：
+
+1. **快路由宿主能力决定，不由调用方指定**：`mode` 是可选覆盖，默认自动选；显式请求 `packed` 而宿主无 `tar` 时诚实退到 incremental，不抛错。
+2. **incremental 的身份带 mtime**（不是只比大小，否则「改短再改回原长」会被跳过）；形状不符时返回 `{mode:'per-file'}` 而不是猜——`-printf` 是 GNU 专有。
+3. packed 上传不预先读整棵树进内存（成员清单只记 `rel/size/mode/mtime`）。
+4. 下载的冲突判定在解包到暂存**之后**，所以 `refuse` 仍能在目标目录落第一个文件之前失败；代价是一次额外的本地 rename（跨文件系统退化为 copyFile）。
+5. `packedUpload` 在 `verify` 失败时抛错而不是返回 `matches:false`。
+
+真机修正（**未合入主线**）：`.tmp/wt-ff15` 的 `ff15-fix` 分支（提交 `018f3ab`）修掉两处只有在真机才暴露的问题——Windows 的 Node 对目录/文件一律报 `0o666`/`0o444`，于是 tar 里带出不可进入的目录（改为本地平台决定：win32 目录 `0o755`、文件 `0o644`，其余保留 `| 0o100`）；上传后补 `sftp.utimes`、下载后补本地 `utimes`，否则 `size:mtime` 身份永远不相等，incremental 一次都跳不过（同时把身份取整到秒，与 SFTP/tar/find 的口径一致）。主线上的 70 / 38 两个套件是用替身跑的，**没有**这两个用例。
+
+反向验证：incremental 身份比较改成恒真 → 3 条红；packed 的 `refuse` 预判改成恒假 → 4 条红（含「宿主写入计数为 0」）；`tar` 探测门由 capabilities-smoke 的 GNU / bsdtar / BusyBox / 无版本行四个用例钉住。
+
+未验证：没有 1000 文件、≥ 100 ms 的真实链路，方案里「packed ≤ per-file 的 1/5」这条性能验收没有测量记录；也没有在真实 BusyBox 宿主上跑过。
+
+---
+
+## FF/20 远端默认登录 shell（2026-11-28）
+
+落点：
+
+- `lib/surface/shell.js`：`parseShellSweep` 的 profile 带上 `login: true|false`；`RemoteShellsRouter` 新增两个**只读缓存**的方法——`loginShell(alias)`（`$SHELL` 那一行）与 `exactShellProfile(alias, path)`（路径完全相等才算「点选」）。
+- `lib/patch/patch-terminal.js`：`remoteShellCommand(argv, router, alias, environment, requestedPath)` 的解析顺序改为 完全相等 → `loginShell` → 家族匹配（`shellProfile`）→ `sh -l`；`spawnTerminal` 把 `spec.shellPath` 也传进去。
+- `tests/remote-shells-smoke.mjs`：新增 9b 段（fish 用例 + 显式点选 + 缓存边界），第 10 段「本机路径 → `exec sh -l`」改为「本机路径 → 登录 shell」（83 项）。
+
+有意偏差：
+
+- **判据不是 `spec.shellPath`，而是「路径完全相等」**：本仓库的终端 spec 里没有 `shellPath` 字段（grep 全树为空），宿主把选择放在 `argv` 里。菜单给的是主机绝对路径，而本机默认 argv（如 `/opt/homebrew/bin/bash`）与主机路径不同，所以「精确相等」才是「用户点过」；换成家族匹配会把本机默认误读成点选。
+- 本机拼写（盘符 / 反斜杠）不需要特殊分支：它天然不与主机路径逐字相等，自然落到 `loginShell`。
+- 回退到 `sh -l` 不记诊断：`logger.debug` 到不了任何出口，而「起的是 sh」在终端里本身就看得见。
+- 未真机手点：本机没有远端 fish 主机；用例用假 engine 覆盖同一条解析路径。
+
+反向验证：解析顺序里去掉 `loginShell` 一步 → 4 红；「完全相等」换成家族匹配 → 2 红。

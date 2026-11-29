@@ -4,166 +4,50 @@
 
 ## [未发布]
 
-- **会话文件视图新增字号选择（可编辑 10–30 px）**：文件编辑器底栏「自动 (LF)」右边与「预览 / 源码」开关右边各有一个字号输入框，直接键入 10–30 px（Enter 或失焦提交，超界夹到边界）；偏好写进主机配置的 `preferences.editorFontSize`（与「文件查看」共用 preferences 路由与 store，不存浏览器本地），服务端只接受范围内整数、读回时夹回可绘制区间。面板根发布字号与行高两个 CSS 变量，Markdown 正文/标题、代码与源码编辑器读同一份；共享的 `--sshwsp-font-*` 刻度不被覆盖，按钮与底栏控件不随正文变大。字段做成与分段开关同高的胶囊，保留键盘微调；查找跳转的滚动量与颜色层的窗口按当前行高计算，只读分页器沿用同一偏好。
-- **`run_in_background` 不再报 `session "[object Object]" has no live agent`**：`ctx.jobs.start()` 的 `owner` 由宿主按**会话 id** 解析（`agents.get(id)` 读的是以会话 id 为键的表，宿主自己的 bash 工具传的也是 `exec.agent.id`），插件此前把 Agent 对象整个传了进去，于是每次都查不到、以 `JOB_OWNER_NOT_LIVE` 失败。现在改为传 `agent.id`（拿不到时回落 `agent.session.id`），拿不到任何 id 时仍退化为同步执行。同一处修复的第二个坑：`run` 钩子只返回了 `{ cancel }`，而宿主 `registry.start` 会同步读 `hooks.done` 再 `.then(...)` —— owner 修好后立刻炸成 `Cannot read properties of undefined (reading 'then')`。现在 `run` 返回 `{ done, cancel }`，`done` 在命令结束时兑现 `{ status: 'completed' }` 或 `{ status: 'failed', detail }`，并且永不 reject。
-- **修复：不选 shell 直接开终端时，启动的是远端的默认登录 shell**（`docs/FF/20-default-login-shell-prompt.md`）：
-  - 宿主在没有 `shellPath` 时仍然用本机的 `resolveShell` 给出 argv，插件以前按**家族**把它映射到主机上的同名 shell，于是远端 `$SHELL` 是 fish、本机默认是 bash 时，开出来的还是 bash。现在启动侧的解析顺序是：argv[0] 与已发现集合里**完全相等**的路径 → 用它（菜单点选的无歧义信号）；否则 `loginShell`（探测到的 `$SHELL`）→ `<loginShell> -l`；都没有才退回家族匹配、最后 `sh -l`。
-  - 两步都只读探测缓存，**开终端仍不发往返**；主机从未打开过菜单时行为与以前逐字节相同。没有动宿主 `resolveShell`。
-  - 探测结果里显式标出 `login` 那一行；`RemoteShellsRouter` 新增 `loginShell(alias)` 与 `exactShellProfile(alias, path)`（只读缓存）。
-  - `remote-shells-smoke` 增加 FF/20 用例（fish 登录 shell 赢过本机 bash、显式点选仍按点选、本机拼写路径视同未选、未探测主机行为不变）。
-- **目录树传输在真机上跑通后修掉的两处**（`docs/FF/15-packed-tree-transfer-prompt.md` 事后修正）：
-  - packed 上传的目录成员补上执行位：Windows 上 `stat` 给出的权限位是 `0o666`，原先直接 `mode & 0o777` 会让远端 `tar -xf` 解出 `drw-rw-r--` 的目录——里面的文件读不到、`rm -rf` 也删不掉，清单校验只回来 122/124。`memberModeOf()` 在 Windows 上改用传统值（目录 0755 / 文件 0644），其余平台在权限位上补 `u+x`。
-  - incremental 的身份改成「秒级 mtime」，并且两个方向都保留 mtime：SFTP `setstat`、`tar` 与 `find` 携带的时间戳都只有秒，之前拿本地毫秒去比，第二次扫描永远全量重传。上传落位后 `utimes` 把源 mtime 写回远端，下载落位后把远端 mtime 还给本地文件，`sourceIdentity()` 两侧统一取整到秒（同一秒内的等长改写仍是文档里写明的盲区）。
+### 新增
 
-- **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
-  - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
-  - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。
-  - 新增 `engine.execStream()`：一个命令一个通道，stdout 是真 `Readable`（背压 pause/resume 生效）、stderr 只留 16 KiB 尾窗、非零退出是结果而不是异常、没有退出状态必须 reject、settle 只释放一次。
-  - 能力探测把 `tar` 移回 `TOOL_CAPABILITIES`，并多验一条 `tar --version`：BusyBox 的 `tar` 应答 `command -v` 却吃不下 GNU 参数形状，因此判成不可用、回退 incremental。
-  - 新套件 `transfer-packed-smoke`（70 项）、`transfer-incremental-smoke`（38 项）、`exec-stream-smoke`（26 项）；共享替身 `tests/support/packed-host.mjs` 用本插件自己的归档读写实现做宿主，所以「树到了」是按发出的字节断言。
-- **逐文件变更捕获补全：远端工作区的 before / after 文本回来了**（`docs/FF/13-capture-file-before-after-prompt.md`，对应 FX P1）：
-  - 真因是**命名空间**，不是读取能力：`@deepseek-ai/dsh-workspace-changes` 的 `captureFile()` 用 `node:fs` 打开 `ctx.fs.processPath(target)`，远端目标拿到的是**裸远端路径**（`/home/dev/proj/a.ts`，git 的执行世界），而 `fs-shim.js` 只认 `ssh://` 拼写与已学习的 scratch 镜像——两次捕获都 `ENOENT` → `{kind:'absent'}` → `sameCapture()` 判等 → **整条记录被丢弃**。
-  - 新增 `lib/fs/capture-paths.js`：`cwd` 为 `ssh://` 的命令（shell 与 subprocess 两个登记点）把 `alias` 与 `remotePath` 连同父目录记进学习表（first-learn-wins），桥接层对它做最长前缀匹配——`open` / `stat` / `lstat` / `readFile` 于是能读到裸路径下的内容。命中**不是授权**：仍要求落在已挂载根内，停用工作区照旧拒绝。
-  - 三条硬约束都在测试里钉住：**不为捕获拨号**（无活连接时 `stat` 给合成目录、内容读直接 `ENOENT`，`acquire` 次数为 0）、**不拿半截内容做 diff**（超过 256 KiB 的文件 `open` 成功但整读抛 `EFBIG`，宿主按「缺席」处理）、**不读错机器**（同一裸路径被两台主机声明时按歧义处理返回 `ENOENT`；连接代次上升后该别名的旧前缀作废）。
-  - 诊断只在学习表为空时记 `degraded`（本会话还没跑过任何远端命令），学会之后不再记——一个能用的面板不该常驻告警。
-  - 新增 `capture-bridge-smoke`（43 项）：先复现两次 `ENOENT` 与 `sameCapture()` 判等，再断言原文逐字节一致、本机路径逐字节不变、围栏与上限齐全；反向验证注释掉新分支 14 条变红。文档：`docs/features.md` 的「远端盲区」一行改写成能力说明，`docs/architecture.md` 的内建桥接表补 `fs.readFile` 与「学习到的裸远端路径」两行。
-- **接缝形状探测不再把「读不到」当成「坏了」**（用户：「新建会话失败：gateway/internal: failed to create session: Error: failed to ensure project directory "ssh://test/home/qiyk/test/dsh-ssh-workspace": Error: ENOENT: no such file or directory, mkdir 'C:\Users\WINDOWS\.dsh\profiles\desktop\ssh:\test\home\qiyk\test\dsh-ssh-workspace'」）：真因不是远端路径写错了，而是**七条接缝全被判成「签名不符」而拒绝安装**——`fs` 桥没装上，宿主的 `mkdir(cwd)` 便落到原生 `node:fs/promises`，`ssh://` 在 Windows 上被当成相对路径拼在进程 cwd（profile 目录）下面，于是 ENOENT；同时远端的文件与命令能力整套静默缺席。
-  - 探测读不到签名的原因：宿主（Cordis）给每个服务方法套了一层 traceable `Proxy`，`Function.prototype.toString` 对它一律答 `function () { [native code] }`，按源码数参数只能得 null。`.length` 仍会透传，是参数个数的一个下界。
-  - 于是 `lib/core/host-shapes.js` 新增 `declaredParameters()` 两级读法：能读源码就用原来的精确值（`{count, exact: true}`），读不到退到 `fn.length`（`{count, exact: false}`）。判定改成「**证伪才拒绝**」：`exact` 的下界已小于要求才记 mismatch；读不到只记 unprobeable，`installSeam()` 照常安装，`verified` 记成 `shape unverified: <逐条 key [unprobeable] 说明>` 并 warn——「我验不了」和「它是对的」不再混成同一个词，也不再因为验不了而静默停掉整条桥。
-  - `host-shapes-smoke` 34 → 42 项：代理下的 5 参数得 `{5, false}`、代理下带默认值的第 5 参数得 `{4, false}`、只有 rest 的代理仍 unprobeable、被代理的 `writeText` 必须安装成功且 detail 带 `shape unverified`；「真不符」那条仍然必须 fail。
-  - 文档：`docs/architecture.md` 的接缝状态表（`failed` 只留给证伪，`installed` 可以带 unverified）、`docs/development.md` 的套件行、`docs/FX/01-seam-contract-prompt.md` 的事后修正一节、`CONTRIBUTING.md` 的接缝约定；`docs/troubleshooting.md` 新增「新建会话失败：`failed to ensure project directory "ssh://…"`」——先看 `ssh_workspace_status` 的接缝是否 installed（改完要重启 DSH 才生效），另一种成因是别名已经删掉。
-  - 顺带修掉 `CHANGELOG.md` 自己身上的一个坏字节残片（第 20 行孤立的 `8f 91 布]`，某个提交留在那里的半截标题），它让整份文件读不出来；删掉这 8 个字节，其余内容一字未动。
+- **两处字号选择器改为可编辑数字框（10–30 px）**：会话文件视图「预览 / 源码」右侧与编辑器底栏「自动 (LF)」右侧共用同一个输入控件，可直接键入像素值（Enter 或失焦提交，带上下键微调），越界夹到 10 / 30、小数取整；服务端只接受范围内的整数，手改的配置在读取时夹回可绘制区间。
+- **字号选择器胶囊化，调整字号不再改变按钮**：选择器与「预览 / 源码」开关同高、同边框、同圆角，保留键盘操作；字号只发布给 Markdown 正文/标题与编辑器用的文档级 CSS 变量，共享的 `--sshwsp-font-*` 刻度不再被覆盖，因此按钮、底栏和图例维持原尺寸。
+- **会话内文件查看**：文本文件开在会话顶部标签条里，每个文件一个标签、按会话记账（离开只注销不遗忘，切回原样），复用编辑器的 inline 版本，草稿与未保存状态按「会话 + 文件」分开存；`.md`、图片与二进制仍可退回右侧预览，`Ctrl/Cmd+click` 是逃生口；标签右键可批量关闭，只作用于本插件打开的文件，设置里还能在文件标签页隐藏输入框。
+- **会话内文档预览与媒体**：`.md` 用自己的渲染器排成文档，右上角「预览 / 源码」胶囊，有未保存改动时不许切；HTML 走沙箱 iframe（脚本默认关、开关显式），图片 / 音视频 / PDF 走 `inline=1` 的字节路由（新增 Range，视频可拖动、PDF 可内嵌）；代码围栏按语言着色，语言名与换行 / 复制在卡片条上；本地文件同样走字节路由。
+- **会话文件视图的字号选择**：编辑器与预览共用一条字号偏好（11–18 px，存 `preferences.editorFontSize`），只作用于正文与标题，按钮与底栏不变；选择器改成与分段开关同规格的胶囊。
+- **命令审计落盘，终端击键也记**：审计环写入 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh-commands.json`（防抖写、原子替换、0600），重启读回并裁剪；远端终端里敲下的命令按字节状态机近似成条。审计 tab 按时间倒序列出全部保留命令、可按工作区过滤，保留条数（默认 200，上限 2000）在表上方改。
+- **主机硬停用（电源开关）**：开关先落盘 `enabled:false`，再关闸并拆掉该主机的一切（准入、在途命令、池化连接、持久 shell、正 / 反向转发、变更监视、终端）；`~/.ssh/config` 主机把停用记进 store 的 `disabledAliases`，那个文件一个字节不动。
+- **连接意图持久化与失败可见性**：主机卡新增「开机自动连接」，只写 `autoConnect`、不拨号；`/status` 与 `ssh_workspace_status` 新增 `autoConnect` / `connecting` / `failures`，无法重连的失败在卡片上显示红点与原因。
+- **目录选择器可列出文件**：设置里新增「同时列出目录里的文件」，文件行只展示、不可选。
+- **服务端能力自检与按内容判文本**：`/status.features` 列出本构建注册的路由，进程比插件旧时设置页给出横幅；文本判定从后缀表改为读 4 KiB 嗅探（BOM / UTF-16 / NUL / UTF-8 / GB18030），`cts`、`bat` 与无扩展名脚本都能打开。
+- **逐文件变更捕获补全**（FF/13）：学习命令 cwd 的裸远端路径前缀，变更面板的 before / after 文本回来；不为捕获拨号、超过 256 KiB 按缺席处理、同一路径被两台主机声明时按歧义处理。
+- **目录传输快路**（FF/15）：宿主有 `tar` 时整棵树一条 tar 流（packed），否则用一次 `find` 身份扫描（incremental，`大小:mtime` 相同不传），都不成立才逐文件；结果里的 `mode` 说明实际走了哪条，`verify` 与冲突策略语义不变。新增 `engine.execStream()`。
+- **启动 chunk 改成声明式**（FX/02）：`client.chunks.js` 只放 `CHUNKS` 与 `bootLevels()` / `unmetBorrows()`，加载器按声明折批并整块发布，手写的重发布名单删除；`client-map.mjs --check-deps` 把 manifest 与真实读名双向比对并接入 `npm run check`，转发区与审计 tab 拆成按需 chunk。
+- **接缝契约成表**（FX/01）：`lib/core/host-shapes.js` 声明七条接缝依赖的宿主方法签名与探针，安装前先验形状。
+- **设置页页脚**：设置最下方一行给插件点 Star，右侧是文档与更新日志两个外链。
 
-- **启动 chunk 的顺序改成一份可检查的声明，两个面板区域拆成按需 chunk**（`docs/FX/02-client-module-system-prompt.md`）：
-  - 页面最先取回的是 `client.chunks.js`：只有数据（`CHUNKS`——每个 chunk 的 `borrows` 与 `after`）和两个纯函数（`bootLevels()` 把 `after` 折成批次，未知依赖与环都抛错；`unmetBorrows()` 在每批取回前问「借的名字真的到了吗」）。每个手写 chunk 在自己的 `CHUNK` 常量里写同一份 `borrows`，`loadBootChunks()` 按声明折出的批次并发取回、**每批到货就整块 `Object.assign` 到 `module.exports`**，手写的 `republishBootNames()` 名单整个删除——过去三次「加载不报错、用到才炸」都是那张表漏了一行（`refreshRemoteWorkspaceMarks`、空 `viewBox`、`fetchJson`）。
-  - `node scripts/client-map.mjs --check-deps` 把 manifest 与 `CHUNK` 常量对齐、把 `borrows` 与源码里真实的读名**双向**比对，并拒绝未知依赖、环、以及给懒加载 chunk 声明顺序；它现在是 `npm run check` 的一环。反向验证：给 `client.marks.js` 的 `borrows` 塞一个不存在的名字，报错点名 chunk 与名字；把 kernel 挪到 marks 后面，报的是环。
-  - 拆分：端口转发区与命令审计 tab 各成一个按需 chunk，在对应界面第一次渲染时取回。`client.panel.js` **3,093 → 2,685 行**，`client.forwards.js` 248 行、`client.panel-audit.js` 300 行；`client.js` 反而长了 39 行（声明式加载器与一条「借名未到」的诊断），两边的数字都记在这里，不四舍五入成一个「下降」。
-  - 新增 `client-deps-smoke`（194 项）：声明=真实读名、每个 borrow 有提供者、boot 图可解且坏表必须抛错、懒加载 chunk 不许声明顺序且必须真被取回、bundle 里不再有手写重发布名单。`client-chunk-smoke` 的静态段迁进这个不需要宿主的套件，宿主侧只留「按声明取回并发布」的真跑断言。最后一组把两个拆出去的界面真的调一遍（假 jsx 运行时 + 有行/有事件/有草稿的 props）：静态声明说不出「用了一个既没定义也没借的名字」，而拆分第一版正是这样漏掉了 `forwardUrlOf`。
-  - 文档：`docs/architecture.md` 的「分三批」改写成声明 + 拓扑排序（含两个新区块与它们为什么只负责画），`CONTRIBUTING.md` 的代码约定加了「新 chunk 必须声明 borrows」，`docs/development.md` 补了套件行。
+### 变更
 
-- **插件图标换成远程工作区的标记**（用户：「新增 icon7.svg，使用远程工作区的标识，替换现在插件上的图标」）：`docs/assets/icon7.svg` 只有标记、没有底板（图标槽就是底板）：同一组两个对向 chevron（几何取自 `client.icons.js` 的 `REMOTE_MARK_VIEWBOX`，等比放大到 22.5 单位高居中），用插件蓝描边而不是 `currentColor`——图标是当图片读的、不继承页面颜色，`currentColor` 会在深色主题里解析成黑色而消失；`package.json` 的 `icon` 与打包清单都指向它，旧的终端窗口图标随之删除。
+- **面板与对话框按 `ui/` 原型重排**：主机卡三段定位、工作区行「标题 + 路径」、审计改成带列的表格（按 `/status` 的 `sessionIds` 推工作区）、对话框统一到 620 px 家族与关闭图标，浏览 / 新建 / 停用 / 传输队列对齐同一套发丝线与内边距，长说明收进 `?` 气泡。
+- **命令审计不再打码**：环里存用户真正敲下的那行（截断 400 字符），脱敏挪到导出诊断与支持包两条离开本机的出口。
+- **设置页去掉第二份命令清单**：审计 tab 是唯一一份完整记录。
+- **编辑器缩进**：Python 改为 4 个空格，其余文件仍是 2 个。
+- **插件图标换成远程工作区标记**（`docs/assets/icon7.svg`）：只画标记、用插件蓝，深色主题下不会消失。
+- **主机配置迁入 `$DSH_HOME/dsh-ssh-workspace/`**：旧位置仍可读，首次写盘自动迁移，主机、密钥与未知段都不丢。
 
-- **侧栏远程标记不再把 viewBox 抄在 factory 里**（用户：「远程工作区的标识又坏了」）：`client.marks.js` 是 boot chunk，可能先于图标块被 materialize；在 factory 期解构 `REMOTE_MARK_VIEWBOX` 会把那一刻的空字符串冻结下来，而空 viewBox 的 svg 不缩放，两条 path 全落在 16 单位盒子外——侧栏于是只剩一小截斜线。
-  - 现在四个借来的名字（viewBox、树行选择器、行类型读取、`/status` 拉取）都经 `bundle()` 在**调用时**读，viewBox 另挂同值字面量兜底；插入的 svg 加 `flex-shrink: 0`，长标题不会把它挤成一条缝（症状几乎一样）。
-  - 新增 `remote-mark-smoke`（12 项）：真 chunk + 假 DOM / 假 bundle，空借用与真借用两种顺序各跑一遍，外加「materialize 之后再填真值」——读取时机写错它就红。
+### 修复
 
-- **变更请求 tab 的提交历史接上了样式作用域**（用户：「变更请求中的提交历史没有进行美化」）：真因不是配色没做，是**作用域没接上**——这个 tab 是宿主的，插件那条附录挂在宿主树上，**在每一个 `.sshwsp` 根之外**，于是里面所有 `var(--sshwsp-*)` 解析成空值：哈希不是等宽、日期不是 fainter、行没有发丝线、悬停没有底色，看起来就是「没有样式的文字」。`ForgeTabWithHistory` 的根现在带 `sshwsp-tokens`（令牌块本来就是为这类挂载点做成一个类的）。
-  - 顺带把那一行重排成**三列**：哈希 / 主题 / 时间 · 作者。只有哈希用等宽（字面量），主题是散文、元信息是时间戳，都用界面字体；整张表全等宽是给眼睛的决定，内容并不支持。
-  - 行间改用发丝线分隔（长列表要有边可循），悬停底色留作阅读辅助；窄 tab 用**容器查询**（`.sshwsp-cr-split` 自己 `container-type: inline-size`）把日期落到主题下面，而不是把主题挤成短桩。
+- **不选 shell 直接开终端时，启动的是本机同名 shell**（FF/20）：远端 `$SHELL` 是 fish、本机默认 bash 时，开出来的仍是 bash。现在按「与已发现路径完全相等 → 探测到的登录 shell → 家族匹配 → `sh -l`」解析，且只读探测缓存，开终端不发往返。
+- **目录树传输在真机上跑通后修掉的两处**（FF/15，取舍见 `docs/FF/implemented-notes.md`）：packed 上传的目录成员补上执行位——Windows 上 `stat` 只报 `0o666`，原先直接 `mode & 0o777` 会让远端 `tar -xf` 解出 `drw-rw-r--` 的目录，里面的文件读不到、`rm -rf` 也删不掉；incremental 的身份改成秒级 mtime，并且两个方向都在落位后把 mtime 写回（SFTP `setstat`、`tar` 与 `find` 携带的时间戳只有秒，此前拿本地毫秒去比，第二次扫描永远全量重传）。
+- **后台任务不再被当成一分钟的命令**：`run_in_background` 现在以 `timeoutMs: 0` 运行，任务本身没有时间上限；此前它继承 `ssh_workspace_exec` 的 60 s 默认，跑到一分钟就被杀掉并记为 `background timed out`。
+- **变更请求 tab 的提交历史没有样式**：附录挂在 `.sshwsp` 根之外，`var(--sshwsp-*)` 全部解析为空。现在根上带 `sshwsp-tokens`，并重排成哈希 / 主题 / 时间·作者三列。
 
-- **设置页页脚：一个请求与两个出口**（用户：「我像要在设置区域放这些」——截图为 GitHub Star 一行与 仓库/文档/更新日志 一行）：设置 tab 最下、发丝线之下一行——左边给插件点 Star（GitHub 猫头 + 「喜欢这个插件？」+ 加粗「去 GitHub 点个 Star」），右边 文档 / 更新日志 两个外链（不再单列「仓库」：Star 那行本身就是通往仓库的链接）。
-  - 位置：属于设置页（读者在这里找「这是个什么东西」），但不混进设置行——上面每一行都能改，一个改不了的行混进去会让人找它的开关；发丝线是这条分界，画一次。
-  - 一行三档字重：图标最轻（装饰，`currentColor`）、提问用 muted、唯一可点的半句用正文色 600；整行是一个链接，悬停整行变色，不给半句话加下划线。
-  - 外链走 `target="_blank"` + `rel="noreferrer noopener"`，不用 `window.open`（宿主 open 钩子只放行 http/https 且交给系统浏览器）；这是设置视图里**唯一**允许 `target="_blank"` 的地方，`client-shape-smoke` 按这条断言守着。
-  - ↗ 是画出来的 `ExternalLinkIcon` 而不是字符，悬停向右上挪 1px，`prefers-reduced-motion` 下不动；窄视口下句子与链接堆叠左对齐。
-  - URL 是 `REPOSITORY_URL` / `ABOUT_LINKS` 常量（浏览器包读不到 `package.json`），并由测试对着 `package.json` 的 `repository` 字段钉住。新增 `GitHubIcon`（octicon 实心路径）与 `ExternalLinkIcon`（1.6 描边箭头）两个字形，图标工厂从 15 个变 17 个。
-- **`~/.ssh/config` 主机也能关机了**（用户：「~/.ssh/config 能添加关机吗」）：开关本来就有，缺的是「状态存哪」。那个文件不是本插件写的，所以不再往它身上打主意，也不再把这类主机排除在外——别名记进 store 顶层的 `disabledAliases`（开启时移除），闸门与拆除走同一条 `HostDisabler`，配置文件一个字节都不动。面板的悬停提示分成两句，说清「只记在这里」。`/hosts/toggle` 对两个地方都查不到的别名回 404（拼错的别名不会被记成永久停用）。`/hosts` 的实时 `resources` 现在对两类行都算，否则 config 主机的确认框会把「有 3 个 shell 正在跑」说成「当前空闲」。
+### 测试
 
-- **浏览对话框的提示搬家 ± 条件化**（用户：「单击选中，开始放返回上级和文件夹之间；（文件…）的提示只在选了展示文件时出现」）：那句「输入即筛选；单击选中，双击进入」从工具栏右侧（被按钮与路径抢宽、最先被裁的位置）挪到**工具栏与列表之间的提示带**，上下各一条发丝线、跟随对话框内边距，窄视口下换行而不是裁掉。括注「（文件行只作参考，不可选）」独立成键 `browser.fileHintNote`，**只在「展示文件」开着时追加**——关着时服务端按 `dirs=1` 先滤掉文件，讲文件行是描述不存在的东西。
+- 新增 `transfer-packed-smoke`（72）、`transfer-incremental-smoke`（41）、`exec-stream-smoke`（26）、`capture-bridge-smoke`（43）、`client-deps-smoke`（194）、`host-shapes-smoke`（42）、`markdown-smoke`、`command-log-smoke`、`host-disable-smoke`、`connection-intent-smoke`、`remote-mark-smoke`。
+- `transport-smoke` 补后台任务契约：owner 是会话 id 字符串，`run` 必须同步返回 `{ done, cancel }`，后台任务以 `timeoutMs: 0` 运行。
+- 裸检出 91 套件；`scripts/doc-numbers.mjs` 校验文档里的数字与源码一致。
 
-- **目录选择器与传输队列归队到新 UI**（用户：「新增远程工作区和浏览目录、传输队列、文件编辑都检查下是不是新UI」）：
-  - **浏览目录是对话框的身体，不是框里的盒子**：去掉 `.sshwsp-browser` 自带的 1px 描边、圆角和 14px 内边距——两层边框、两个圆角、行比工具栏多缩进 6px，读起来像「对话框里塞了个控件」。现在工具栏、行、「将挂载」共用对话框的 20px 内边距，分隔交给发丝线；标题栏换成与其它对话框相同的 `.sshwsp-dlg-head`（标题 + 关闭图标），不再是一条没有出口的纯标题条。
-  - **目标行改成状态行**：`将挂载 / 将创建` 从列表上方、距边框 2px、等宽 11px，挪到**列表下方、按钮上方**，12px、常规字体、带发丝线——它是唯一说明按钮作用到哪个目录的文字，也是最该被读到的一行。新建工作区里的同一行同样下移。
-  - **新建工作区表单**：三个字段一律占满同宽（试过把名称与主机限宽 340px，一列长短不齐的控件比偏宽的输入框更乱）；筛选提示长在路径栏下面，不再单独占一行；主机下拉前面的地球换成**插件自己的 remote mark**（`RemoteMarkIcon` 16px，与行图标同尺寸、垂直居中），并且不再把 `--dsw-alias-*` 写死在 JS 里。
-  - **传输队列**：没有比例的行（排队中 / 失败 / 已取消）**不再画空轨道**（等于宣布卡在 0%）；失败行不再染红底（红句 + 重试按钮已经说清楚）；底部常驻警告改用 `.sshwsp-queue-hint`（它借用了行的等宽元信息样式，成了面板里最小的字）；右上角 `×` 字符换成与对话框同一个 14px 关闭图标。
-  - **浏览对话框的工具栏提示在窄视口隐藏**（`@media (max-width: 680px)`）：它是教学文字，控件是按钮与路径，被截成半句的提示比没有更糟。
-  - **行菜单弹出的重命名 / 新建 / 删除对话框**（`openRowActionDialog`）同样补上 `.sshwsp-dlg-head` + 关闭图标，不再是只有底栏一个出口。
-  - **文件编辑器**：核对结论是已经在家族内（标题 + ssh:// 路径 + 关闭、行号槽、底部状态与动作），本次未改。
-  - 文档：`docs/ui.md` 更正了浏览目录一节的 sticky 说法（工具栏早已在滚动区之外）、把 `.sshwsp-dialog-fill` 写成固定 88vh 的旧描述改成「下限 + 同基类上限」，并补上新工作区表单与队列的三条规则。
+### 文档
 
-- **停用主机的确认框并入新对话框家族**：从 620px 通用壳换成 `.sshwsp-dialog-narrow`（480px），正文改用新增的 `.sshwsp-dialog-body-pad`——骨架的正文是 `padding: 0` 的滚动视口（列表自带宽边距），确认框的段落却直接贴在边框上，这是它看起来「没用新 UI」的主因；新规则必须排在骨架规则之后，两者都是单类。内容改成强度递减的四层：一句话起因 → 实时资源清单（没有资源时是一句话，不再是虚线空态框）→ 暖色后果带（不可再用、重新启用不自动重连）→ 减免句（工作区与会话不删除）。主按钮改叫「确认停用」。`docs/ui.md` 新增对应一节，遮罩关闭一节的对话框数量从 4 改为 5。
-
-- 修主机电源开关的置灰没有生效：每一趟标记都会重读宿主的 live workspace store（它不知道开关状态），把「哪些主机被关」清空；现在这组别名与它名下的会话 id 像 `knownDisabledPaths` 一样被记住，新的 `/status` 才替换它。侧栏的行之外，**面板自己的「工作区」tab 也一起变暗并带「主机关机」小标**——开关是在那里按的，答案就不该只在侧栏出现。
-
-- **设置页去掉第二份命令清单**：原来「最近的远端命令」把审计环的尾巴又画了一遍（只列失败与拒绝）。同一份数据的两种渲染迟早会漂，完整答案只有审计 tab 一处；`sshwsp-cmdrow`、`audit.title` 一并删除。
-- **文件查看两处按原型修**：分段控件钉在右边缘（与分区按钮同一条边）；「查看文件时隐藏输入框」在选「右侧文件树」时整行不显示，而不是置灰——右侧树里输入框从不压在文件下面，那一项在那里什么都不会改变。这一行按原型靠右，而「浏览对话框 → 展示文件」保持靠左：那是从左读的一行，跟着靠右是误伤，已改回。
-- **命令审计不再打码**：环里存的是用户真正敲下的那行（只截断到 400 字符），面板与 `/status` 里也就是它——`<redacted>` 让这张表回答不了唯一要问的问题「我刚才跑了什么」。脱敏挪到两条**离开本机**的出口：诊断文本（`exportText()`）与支持包（`buildSupportBundle()`），两者共用 `redactCommand`（从 `lib/engine/engine.js` 移到 `lib/core/diagnostics.js`，引擎侧仍可 `import { redactCommand } from engine`）。本机那份明文躺在 `dsh-ssh-commands.json` 里，凭据随命令一起落盘——这是有意的取舍，面板脚注已说明。
-
-- 审计 tab 的窗口高度从 5 行放大到 **15 行**（`CappedList` 新增 `cap` 参数，`AUDIT_LIST_CAP`）：记录仍按保留条数保存，多出的行滚动查看，没有截断。
-
-- **面板表现层按 `ui/` 原型对齐**（纯样式与结构，不改 IA、不换主题）：
-  - 主机卡重排为「左电源圆钮 / 右上开机自动连接 / 右下操作按钮」三处固定位置，按钮底边与卡片末行文字对齐；窄侧栏（< 420px）换成两列网格，电源钮跨三行、名字与状态在上、自动连接居中、按钮右对齐——原先靠 `flex-wrap` 的假设主尺寸换行，会把电源钮孤立在首行。
-  - 工作区行改成「标题 + 路径」两段：标题取自 `/status.workspaces[].title`（空则退路径末段），标题行内是主机缺失标记、远程 mark、标题、「已停用」徽标。
-- 审计从自由流改成表，按原型画：列头 `状态 / 命令 / 主机 / 工作区 / 时间`，行列表进 1px 描边的框、行间发丝线，成功行不再上色（36 行 30 绿等于把异常涂成背景），命令悬停或聚焦时右侧出现复制按钮；窄栏改为两行，同一份 DOM 靠 `display: contents` 在宽窄两种布局间切换。
-  - 审计的**工作区列与筛选是推导出来的**：`/status` 给每个远端工作区带上 `sessionIds`，记了会话的命令据此落到那个工作区；插件自己的能力探测没有会话，画破折号、留在「全部工作区」里——原先按主机筛，方向是错的。
-  - 保留条数**不再有保存按钮**（原型就没有）：回车或失焦即提交，值未变不发请求。
-  - 时间戳带年月日（`2026-11-28 11:21:44`）：保留 200 条够跨好几天，只有时钟会让昨天那行和今早那行长得一样。
-  - **在远端工作区里跑 ash/pwsh 现在也进审计**：这条路径由 lib/patch/patch-shell.js 直接开 ssh2 通道，绕过了 ngine.exec()，因此此前是唯一没有审计行的运行方式；现在按 channel: 'shell' 记一行，带调用者原样的命令、远端 workdir（cwd）与 DSH_SESSION_ID——「工作区」一列能填上，靠的就是会话 id。
-  - 卡片与按钮补悬停态（边框提到 `border-strong`、按钮底色换 `surface-2`），空态改虚线框；新增 `.sshwsp-tipmark` 与 `.sshwsp-tip`，把三处长说明（已停用是什么、scheme 语法、回退三道闸门）收进可聚焦并 `aria-describedby` 连到气泡的 `?` 圆标，动态状态（端口探测、保存结果）仍常驻。
-  - 对话框 640→620px、`max-height: min(86vh, 720px)`；目录对话框由固定 `min(88vh, 760px)` 改为 `height: auto; min-height: min(360px, 60vh)`（三个条目时不再留 300px 空白）；传输队列底色由 `surface-3` 改 `surface`。
-  - `client-shape-smoke` 的「h4 比 h3 轻」与「对话框要有高度」两条断言改为读关系与结构（前者的 weight、后者的 floor + cap），不再钉死具体数字。
-  - 设计与打磨过程记录在 `ui/`（原型 `远程工作区面板-美化版.html`、`改造计划.md`、`design-demos/polish-log.md`），不属于发布产物。
-
-- 文件标签上不再叠两条提示：宿主的 `ViewTabLabel` 对超过 88px 的文字会自动挂自己的 Tooltip，插件用自己的悬停提示（完整路径）替掉它——capture 阶段拦截 `pointerover`，点击切换不受影响。
-
-- 文件标签的悬停提示改由插件自绘（原生 `title` 在深色主题下是系统黑框，无法改样式）：320ms 延迟、圆角与细描边跟面板一致、显示 `displayPathOf` 统一拼法后的完整路径，贴近窗口顶部时翻到下方，滚动即消失。
-
-- 文件标签宽度改为 **132px**（宿主按「每个标签 120px」决定一行放几个，溢出会进「⋯」；标签越宽，宿主越容易算多，多出来的就折到第二行）。
-- **路径只给一种拼法**：`ssh://` 前缀与其后的远端路径统一 `/`，本地路径统一 `\`；悬停提示与面板标头共用 `displayPathOf`。
-
-- **修复：「关闭其他文件标签 / 关闭右侧文件标签」够不到被折进「⋯」的文件**。名单改从会话的打开名单取（按打开顺序），而不是从标签条上盖过章的按钮取——折进宿主「更多视图」菜单的标签在 DOM 里只是 `menuitem`，问 DOM 必然漏掉它们。
-
-- **修复：文件标签开多之后页面卡死**。装饰那一趟每轮都给尾巴节点重写 `textContent`（即使内容相同也算一次变更），而观察器盯的正是这棵子树——于是「写→回调→再写」自成循环，微任务队列永远不空。现在只在文本真的变了才写，观察器也不再监听 `characterData`；同时缓存已挂载的标签条，避免每个 DOM 变更都跑一次 `querySelector`（聊天流式输出时这个开销是持续的）。
-
-- **修复：关到只剩一个同名文件时，目录尾巴不消失**。判定改读按钮的正文节点，而不是 `textContent`——尾巴和 `×` 是插件追加的兄弟节点，会被粘在名字后面（`index.ts…/src×`），导致标签对不上任何文件、尾巴再没人来清。
-- 文件标签宽度 208px → **165px**（仍为固定宽度，不改宿主标签条布局）。
-
-- **文件标签：撞名时右侧补一段暗色父目录尾巴，悬停看完整路径**。两个 `index.ts` 并排时显示成 `index.ts  …\src` 与 `index.ts  …\lib`（最短的可区分父目录，分隔符跟随路径；关掉一颗后另一颗的尾巴消失）。名字不撞时保持裸名。标签固定 208px，长名省略号截断，`title` 给出完整文件路径。
-
-- **新增：会话文件标签的右键菜单**（逻辑在 `client.fileview.js`，与标签同一功能域；主包只提供菜单渲染器）。右键文件标签给出「关闭 / 关闭其他文件标签 / 关闭右侧文件标签」，全部只作用于本插件打开的文件标签——「对话」、轨迹和别的插件注册的视图既不出现在菜单里，也不会被这类操作关掉（宿主那套「关闭其他 / 关闭右侧」属于右侧栏，语义不同，没有照搬）。批量关闭只问一次未保存，拒绝则整批取消。标签身份来自插件写上的 `data-sshwsp-tab-path`；第一帧盖章前按唯一文件名兜底，名字撞车时不猜。
-
-- **修复：HTML 的「允许脚本」点了没反应**：sandbox 标志在导航时固定，只改属性不会重载文档，因此页面仍在无脚本状态下运行。现在用 `key` 重建 iframe；同时把横幅从「这个页面来自远端主机」改成中性说明（本地文件也走同一个查看器）。沙箱仍不含 `allow-same-origin`——那会与 `allow-scripts` 组合成逃逸，依赖 cookie/localStorage 的页面解锁后仍会失败，属有意取舍。
-
-- **修复：编辑器里 Python 仍是 2 空格**：上一轮只改了 textarea 回退路径的 Tab 处理；有 CodeMirror 时按键由它接管，缩进走 `indentUnit` 面（默认 2）。现在引擎接收 `indent` 参数，`indentUnit.of(unit)` 与 `tabSize` 一起生效，面板按后缀把 4/2 传进去。`file-editor-smoke` 234 项。
-
-- **服务端能力自检**：`/status.features` 列出本构建注册的路由能力，客户端开页时对比自己的需求；旧进程在设置页顶部给出「服务端进程比当前插件旧」的横幅，并在控制台说明缺了哪些能力——不再让「图片打不开」「文件不存在」去冒充文件问题。`file-preview-smoke` 179 项。
-
-- **按内容判文本，而不是按后缀**：后缀表退为快速路径，认不出的后缀先在会话里接管，再读 4 KiB 决定（BOM → 无 BOM UTF-16 → NUL → UTF-8 → GB18030）。`cts`、`bat`、无扩展名脚本因此能在会话里打开；确认二进制给说明卡而不是白屏。`readText` 新增 `sniff=1`，判定结论按（会话, 路径）缓存。`file-preview-smoke` 175 项，新增 `lib/routes/text-sniff.js`。
-
-- **Python 文件里 Tab 现在插入 4 个空格**（`.py`/`.pyw`），`Shift+Tab` 同量收回；其余文件仍是 2 空格。缩进在 Python 里是语法，四个空格是 PEP 8 与所有格式化工具的共识。`file-editor-smoke` 231 项。
-
-- **本地文件也走字节路由**：本地会话的图片/视频/PDF/HTML 不再被让回右侧（也不再显示「会话还没连上主机」）。`download` 与 `html` 两条路由在拿不到别名时按 `sessionId` 走本地分支，围栏用会话自己的 `header.cwd`，词法与 `realpath` 双重检查；客户端一个 `byteUrlOf` 同时构造两种 URL。`file-preview-smoke` 160 项。
-
-- **修复：本地图片被会话预览接管后变死链**：字节查看器需要会话别名，本地工作区没有别名，于是图片被接管却只能显示「会话还没连上主机」。现在图片/音视频/PDF/HTML 只在能解析出别名时接管，其余仍交给宿主预览；加载失败时把路由的 `error` 原样附在提示下面。`file-preview-smoke` 155 项。
-
-- **修复：媒体预览报「远端文件不存在」**：文件树给的是 `ssh://<alias>/<abs>`，字节路由把它整串交给 SFTP，于是 `pdf`/`png` 打开时得到 `remote file does not exist: ssh://…`。新增 `lib/routes/remote-target.js` 在入口把这种拼写拆回别名 + 远端绝对路径，download、downloadTree、html 三条路由共用。`file-preview-smoke` 153 项（新增 7 条路径归一断言）。
-
-- **修复：媒体文件仍然落到右侧**：单击判定改对了，但安装后的 chunk 里 `openFilePreview()` 还有一道自己写的 `isPreviewablePath` 闸门——桥先 `preventDefault` 再被 chunk 拒绝，于是图片/视频/PDF 又回到宿主右栏。现在两道闸门都跟随 `viewerOf`（未知二进制才留给宿主）。`file-preview-smoke` 146 项（新增「打开与接管同一闸门」）。
-
-- **修复：图片/音视频/PDF 也会被会话接管**：点击判定原来只看文本白名单，于是 `logo.png` / `clip.mp4` / `manual.pdf` 在「会话中查看」模式下仍然落到宿主右栏，媒体查看器根本进不去。判定改为跟随 `viewerOf`——只要插件有查看器就接管，未知二进制（`zip`/`bin`）仍留给宿主。`file-preview-smoke` 145 项（新增 9 条「哪类文件被接管」）。
-
-- **阅读列加宽到 1240px，模式按钮与正文右缘对齐**：会话里的 Markdown 预览与源码模式共用一条更宽的列（文字 1240px、含 22px 侧距共 1284px），窄窗口仍先压缩自己；「代码 / 预览」两个按钮从面板右缘移到这条列的右缘，按钮右边与正文右边落在同一条竖线上。
-
-- **HTML 页面与媒体在会话里预览**：文件查看器按类型分派（`viewerOf`）——Markdown 仍渲染、HTML 走**沙箱 iframe**（脚本默认禁用，条上有「允许脚本」的显式开关并说明代价）、图片/音视频/PDF 走 `inline=1` 的字节路由、文本走源码、其它类型给信息卡。字节路由新增 **Range**（`bytes=a-b` / `a-` / `-n`，单区间；越界、倒序、多区间答 416）与真实 media type，视频可以拖动、PDF 可以内嵌；下载在 `inline` 之外仍保留体积围栏。HTML 的相对引用（`src`/`href`/`poster` 与内联 `url(...)`）由服务端改写成绝对字节路由 URL——本宿主注册表只有精确路径匹配，做不了 path 形状端点，改写拿到了同样的「相对资源天然可用」。新增无依赖模块 `lib/routes/byte-range.js` 与 `lib/routes/html-rewrite.js`（都可单测），路由 42→43、模块 69→72，`file-preview-smoke` 135 项。
-- **代码块有了颜色和工具条，文件面板有了自己的关闭按钮**：围栏代码按语言上了色（注释灰斜体、字符串绿、关键字强调色、数字警示色；未标注语言时只做语言无关的三类，未知语言不会乱涂），语言名显示在卡片顶部的条上，右侧是换行与复制两个按钮。着色是「一本小词表」而不是完整语法：shell / js / ts / python / json / css 六族，够 README 阅读。另外标签被收进宿主的「更多视图」菜单时，标签条上没有 × 可点，所以文件面板顶部加了文件名与关闭按钮（与 Esc 等价）。
-
-
-- **文档预览的排版对齐右侧预览，远端图片会显示**：会话里渲染 `.md` 改用插件自己的渲染器配一套照宿主抄的字阶（正文 14px/1.72、标题 32/16 间距、无边框代码卡、行内代码胶囊、引用竖条、表格只留横线）。**没有借宿主的 `MarkdownText`**：它的外观来自宿主自己 `import` 的 CSS module（哈希类名），插件 chunk 拿不到，渲染出来是无样式的裸 HTML——上一版正是因此「看着还是不好看」。**令牌作用域也补齐了**：文件面板不在 `.sshwsp` 面板根之下，`var(--sshwsp-*)` 原本全部解析失败（于是颜色、底色、边框、表格线都消失）；现在深色与浅色两处令牌块都带上 `.sshwsp-filepane`，面板与文档共用同一套字体与颜色。图片走 `imgSrc`：按文档目录解析相对路径，再用既有的 `download` 字节路由取图（流式、可取消、有体积上限），别名未就绪时仍是带 alt 的占位而不是坏图。`client.marks.js` 顺带维护会话→别名索引（`aliasOfSession`）。`file-preview-smoke` 103 项。
-
-- **文件视图拆成独立 chunk**：上一版把会话里的文件视图全塞进了主包，`client.js` 涨到 6000 行。现在 `conversation.view` 的每文件注册、会话 roster（离开会话只注销不遗忘）、标签条装饰与点击切换、Markdown 文档面板、复用编辑器的内联编辑、合成器隐藏都搬进新 chunk `lib/client/client.fileview.js`（`apply` 里就取回，不等手势——第一次点击可能早于一次懒加载）；主包只留**同步**才需要的部分：扩展名白名单、文档判定、标签 id 与名字、以及文件树桥的取用（这些谓词由 `installFileView(host)` 注入 chunk，因为桥必须在 chunk 到达前回答点击）。`client.js` 6033 → 4983 行，手写 chunk 13 → 15 个。`file-preview-smoke` 96 → 97 项（纯判定仍从主包 lift；新增断言：chunk 从 host 取谓词而不是自带一份）。
-- **文件标签排到所有内置视图之后**：`conversation.view` 的注册补上了 `order: 100`。宿主的标签条按这个数排序（「对话」0、「轨迹」10、「Lineage / Stats」40），而**没有 `order` 的条目会被当成 0**——上一版因此把文件标签插在了「对话」和「轨迹」之间。文件是从文件树随手打开的附页，不该混进主视图里，现在它总是排在行末，开一个、开十个都在最后。`file-preview-smoke` 96 → 97 项（新增：注册必须带 order 且大于内置视图的最大值）。
-
-- **Markdown 文档在会话里有了排版预览**：`.md` / `.markdown` / `.mdown` / `.mkd` 与无扩展名的 `README` / `CHANGELOG` 现在打开就是**渲染后的文档**，右上角一颗胶囊形「预览 / 源码」二段切换（带眼睛与 `</>` 图标，选中段用强调色底），默认预览、一键回源码编辑。渲染器是插件自己的独立 chunk（`lib/client/client.markdown.js`，第一次打开文档才取）：标题分级、代码块、引用、有序 / 无序 / 嵌套 / 任务列表、表格（按分隔行取每列对齐）、分隔线、行内代码与强调都在；frontmatter 原样框在正文上方，原始 HTML 当文本（不执行），相对路径与 `javascript:` 链接只留文字，图片渲染成带 alt 的占位（远端图片没有可用 URL）。**有未保存改动时不允许切到预览**——预览读的是磁盘内容，切过去就会和标签不一致，细栏里直接说明原因。超过 400 KiB 只渲染开头并提示完整内容在源码里。`.mdx` 仍按源码打开（它带 JSX）。新增 `tests/markdown-smoke.mjs`（52 项：解析树的逐条断言——围栏嵌套、setext、列表嵌套与起始号、表格对齐与空单元格、行内优先级、链接白名单、HTML 不执行、图片占位——加上接线断言：独立 chunk、默认预览、脏状态阻断、同一条读路由、渲染上限、样式与双语键）。`tests/run.mjs` 套件数 87 → 88。
-
-- **行号与正文之间留出了空隙**：行号右对齐、位数从 1 位变到 6 位，而主题里 `.cm-gutterElement` 的右内边距只有 6px，三位数就已经顶到正文第一个字符（读起来像 `12foo`）。现在右内边距 14px、行号栏左侧再收 8px，正文自己不再额外缩进——数字左长、空隙不变。`file-editor-smoke` 228 → 229 项（新增：生成物里这三个数值都在，改了主题忘了重新生成会红）。
-
-- **切回工作区，文件标签还在**：上一版把标签按会话记账了，但切换**工作区**时整个会话壳会被换掉——地标 `[data-conversation-session]` 是随着一棵新子树一次性插入的，只听属性变化的观察器永远收不到，于是回到原来的工作区时标签再也不会注册回来。现在观察器同时盯子树重建（按 `requestAnimationFrame` 合帧，名单为空时零开销，地标元素缓存复用）；另外切换工作区可能让宿主**重新声明 `conversation.view`** 座位、连带 dispose 掉里面注册的条目，所以座位回收时改成「只丢句柄、不丢名单」——`deregisterFileTabs()` 只清当前注册，`sessionOpenFiles` 与每个会话最后打开的文件都留着，新座位或下次回到该会话时原样注册回来。`file-preview-smoke` 92 → 96 项（新增：重建的会话壳也要认出来、一次判定只读缓存的地标、没开过文件时不扫、座位重声明只丢句柄不丢名单）。
-
-- **不自动换行时，长行不再压在行号上**：CodeMirror 的行号栏是 `position: sticky` 钉在左边、正文从它底下横向滚过去的，而主题里行号栏的底色一直是 `transparent`，于是关掉「自动换行」横向滚动时，长行会直接从行号上压过去、两行字叠在一起。现在行号栏取 `--sshwsp-gutter-bg`（右侧面板里是 `--sshwsp-surface`，会话内联时是会话底色 `--sshwsp-bg`），不透明地挡住下面的正文。`file-editor-smoke` 227 → 228 项（新增：行号栏底色不透明，且两个落点各自的取值来源都在样式表里）。
-
-- **底栏钉住、标签跟着会话走**：编辑器底部那条「行数 / 自动 (LF) / 自动换行 / 保存」原本会被会话的滚动条带走——宿主在会话活跃时给视图区写的是 `flex: 1 0 auto`，视图被内容撑高，整列跟着 `.scrollBody` 一起滚。现在文件视图**按滚动区定高**：量滚动容器，高度取到**输入框那条带子的上沿**为止（先认座位 `[data-composer-seat]`，认不到退回输入卡 `[data-composer-card]`，都不可见才用整个 `clientHeight`），所以输入框显示时文件视图停在它上面、收起时占满整列；正文自己内部滚，底栏永远停在面板底部。`ResizeObserver` + `window.resize` 重算，隐藏 / 显示输入框时由设置那一侧直接回调重测（它不改变滚动容器尺寸，观察器抓不到）。文件标签现在**属于打开它的那个会话**：`conversation.view` 是插件级注册表，之前在一个会话打开的文件会出现在所有会话的标签条上；现在插件按会话记账（`sessionOpenFiles`），切换会话时把上一个会话的注册全部注销、把新会话开过的文件重新注册回来——**注销不是关闭**，切回来还是同样那几个标签、还是原来那个文件。会话地标 `[data-conversation-session]` 用属性观察器盯着，标签条整棵重建时补一次判定。隐藏输入框的座位现在优先认宿主自己的 `[data-composer-seat]` 标记，认不到才退回「最近的 sticky/fixed 祖先」。`file-preview-smoke` 84 → 92 项（新增：面板按滚动区定高、按输入框带子上沿收边、显隐输入框触发重测、座位按宿主标记定位、文件按会话记账、离开会话只注销不遗忘、地标靠观察而不是轮询、根节点重建仍落在正确会话、关闭同时清掉各会话的同名记录）。
-
-- **文件标签排得下一行、`.md` 也能进来、输入框可以收**：文件标签统一**固定宽度**（132px，其中 22px 留给 `×`），`×` 改成绝对定位钉在标签右侧——手加的 `×` 原本会把标签撑成两行（名字一行、`×` 一行），名字长短不一时整条标签行还会抖。`.md` / `.markdown` / `.mdx` 与无扩展名的 `README` / `CHANGELOG` 现在也由会话里的文件视图打开（按文本、可编辑、带语法高亮），不再跳去右侧的排版预览；图片、PDF、二进制与未知后缀仍归宿主。`preferences` 新增 `hideComposer`（默认**开**）与设置「文件查看」里的「文件标签页里隐藏输入框」：输入框是视图区下方的一条 sticky 座位、**不属于任何视图**，所以文件标签开着时它本来会留在最底部——打开时把整条输入区（卡片 + 渐隐遮罩 + 内边距）收起，关掉就保留输入框边看文件边对话；改开关立刻生效，关掉文件或切回「对话」时恢复。座位由「从 `[data-composer-card]` 往上找最近的 `position: sticky|fixed` 祖先」定位，样式按 `[data-sshwsp-composer-off]` 收起，宿主改 CSS module 类名不影响。`file-preview-smoke` 79 → 84 项（新增：`.md` 与无扩展名 README 被接管、`×` 固定在右侧且标签固定宽度、`hideComposer` 的默认 / 归一化 / 单独保存、座位隐藏只在文件视图且尊重开关、卸载时恢复）。
-- **每文件一个标签，且看起来是原生视图**：会话窗里的文件不再共用一个「文件预览」标签——**每点开一个文本文件就多一个同名标签**（`app.ts` 的标签就叫 `app.ts`，保留大小写、去掉查询串与尾部斜杠），可同时开多个、点标签在它们之间切换，各自的滚动位置 / 草稿 / 未保存状态按「会话 + 文件」分开记；关掉一个只收它自己的标签、落在仍开着的那个文件上，关掉最后一个时会话才回到「对话」，同一个文件再点不会开出第二个。面板也不再是盖在会话上的一层浮层：`FileEditorPanel` 新增 inline 模式（不量矩形、不 `position: fixed`、不进 `modalLayer` portal，`flex: 1 1 auto` 铺满宿主 `.viewArea`，背景透明、无边框 / 圆角 / 阴影，不再重复文件名与路径，也没有「取消」按钮），与「对话」视图读起来是同一屏。宿主的标签 DOM 既没有 data-id 也没有关闭按钮，所以插件按「同名标签里的第 n 个」认领并打 `data-sshwsp-tab-path`，再用 MutationObserver 往标签尾部注入 `×`；`Esc` 与 `×` 等价（有未保存改动先确认），窗口太窄标签被收进「更多」菜单时由插件打开菜单再点同名项。切回「右侧文件树」偏好会一次性收起全部文件标签。`preview.tabLabel` / `preview.empty` / `preview.close` 三条文案退场，新增 `preview.tabClose`；`fileview.hint` 改成「每点开一个文本文件多一个同名标签」。`file-preview-smoke` 66 → 79 项（含反向验证：每文件一注册、按文件 dispose、同名不串台、关一个落回另一个、inline 渲染与 in-flow 布局、inline 不再重复标签已有的标头），`presentation-tokens-smoke` 78 项（新增 `--sshwsp-radius-none` 令牌，规则体里不再写裸 `0` 圆角）。
-- **主机硬停用（电源开关）**：存储主机卡片左侧新增 `role="switch"` 开关。关＝**立刻**关闸并拆掉这台主机上的一切——引擎准入（`HOST_DISABLED`）、在途命令与通道、池化连接、持久 shell、正/反向转发、变更监视、远端终端；顺序是「先持久化 `enabled:false`，再关闸，再拆」，持久化失败则什么都不动。开启只写回并开闸，**不拨号**。关之前确认框按 `/hosts` 刚读到的实时计数列出会被打断的资源，并写明工作区与会话不会被删除（它们属于宿主，插件只按 `/status.disabledHosts` 置灰，真去用时由路由 409 说明原因）。`~/.ssh/config` 主机没有开关（没有记录可写），`/hosts/test` 与 `/hosts/reconnect` 对停用主机回 409；`/hosts` 每行新增 `resources`。新路由 `POST /hosts/toggle`（路由 39 → 40），新模块 `lib/hosts/disable.js`，新 `host-disable-smoke` 49 项；`browser-rows-smoke` 28 项、`file-preview-smoke` 66 项、`repo-checks-smoke` 141 项。
-- **目录选择器可列出文件**：面板「设置」→「文件查看」新增「同时列出目录里的文件」（默认关）。打开后两个 picker 的 `/ls` 不再带 `dirs=1`，改走一次往返的全量列目录（目录优先、同一套截断），文件行是**纯展示的 div**——不可点、不可双击、不参与「选中的目录」，只回答「这个目录里有什么」；目录行的单击 / 双击 / 键盘语义不变。`preferences` 节新增 `showFiles`（`POST /preferences` 校验布尔、坏值落回默认）。
-- **命令审计落盘**：内存里的审计环现在同时写到 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh-commands.json`（`{version:1, entries:[…]}`）。变更后 500 ms 防抖、暂存文件 + rename 原子替换、0600 / 目录 0700、内容未变不重写；重启时读回并按容量裁剪，读回的行与实时行走**同一个清洗器**（脱敏、字段上界一致）。四条上界：保留条数、字段（命令 400 / 错误 200 / session 64）、无 stdout/stderr、文档 512 KB（超了丢最旧的行）。写入失败只 warn，绝不让一份日志弄失败它描述的那条命令。新模块 `lib/engine/command-log.js`。
-- **终端击键进入审计（近似）**：远端终端里敲的命令也进审计（`channel: 'terminal'`）。`RemoteTerminalHandle.write()` 在通道**接受之后**把字节喂给一个按字节的状态机：可打印字符累积、退格 / Ctrl-U 删、Ctrl-C 丢弃该行、回车成条，方向键 / 功能键的 CSI、SS3 与 OSC 序列整体跳过。不模拟行编辑器，所以 Tab 补全、历史展开、多行 here-doc 只是近似；`exitCode` 记 null，`sessionId` 取自 `spec.env.DSH_SESSION_ID`。新模块 `lib/patch/terminal-typing.js`。
-- **审计 tab 与保留条数**：面板第四个 tab「审计」按时间倒序列出全部保留命令（时间 / 主机 / 通道 / 状态 / 命令 / 错误），可按工作区过滤（用 `/status` 的 `sessionIds` 本地投影）并可手动刷新；空态区分「还没有记录」与「这个工作区还没有」。保留条数 1–2000（默认 200）就在这张表上方改，改小立刻裁剪已记录的行。行的数据来自新 `GET /audit`（不挤进每 2 秒一次的 `/status`），写入走新 `POST /audit/settings`（先落 store 再改环）。新套件 `command-log-smoke` 78 项；路由 40 → 42、`lib/` 模块 64 → 67、套件 86 → 87。
-
-- **连接意图持久化 + 失败可见性**（借鉴 fork 2f570b3）：面板每台主机新增「开机自动连接」勾选框，**它只是标记，不操作连接**——勾选与取消都走 `POST /hosts/intent`，只写 `dsh-ssh.json` 顶层 `autoConnect` 别名数组：勾上不拨号，取消也不断开当前会话（要连用「立即重连」、要断用「断开」）。勾选态只读意图、不读 socket：连着但从未勾过的主机显示未勾选，勾过而当前没连的主机仍显示勾选。别名既不在存储、也没有对应 `Host` 块时路由回 404，免得每次启动去拨一个没人定义的主机。改名带走意图、删除一并清除；下次启动稍后的 tick 上**串行**用 `acquire`（非 `retryNow`，不违背「自动开隧道」总开关）连回，单个失败记诊断不中断其余。同一意图登记为引擎的 `addWantedCheck`（掉线后台重拨）与 `addKeepAliveCheck`（空闲 30 分钟回收豁免），否则自动连回的连接会被回收。`engine.failures` 记住每个别名最后一次连接失败（成功 / 主动断开清除），`/status` 与 `ssh_workspace_status` 新增 `autoConnect` / `connecting` / `failures`，卡片在 fatal 失败（不武装重连器）时显示红点 +「连接失败」与原因——此前这种失败除了诊断环没有任何用户可见痕迹。`connection-intent-smoke` 23 项、`host-card-smoke` 52 项、`routes-smoke` 311 项。
-- **主机配置迁入插件私有目录**：可编辑的 `dsh-ssh.json` 与加密密钥从 `$DSH_HOME` 根目录移到 `$DSH_HOME/dsh-ssh-workspace/`。旧位置仍可读，首次写盘自动迁移整个文档（保留主机、密钥密文与未知段），不丢数据、无需手工搬文件；显式传入路径的调用（测试 / 备用安装）不受影响。`secrets-smoke` +10（26 → 36）。
-- **点击文件在会话窗查看**：右侧文件树的文本类文件现在开在**会话顶部标签条**里（与「对话 / 轨迹 / Git 图谱 / billion 上下文」同排），内容占满整个会话区，**不新增按钮**——面板「设置」→「文件查看」二段式切换，默认「右侧文件树」即现行为，升级零变化。标签懒注册：第一次打开文件才出现，关掉最后一个时自身消失；标头是文件名 + 完整路径 + `×`，`Esc` 与 `×` 等价。`.md`（后来也改由会话内打开，见上）、图片、二进制与带修饰键的点击仍走宿主右侧预览（`Ctrl/Cmd+click` 是逃生口），普通单击由既有的树捕获桥在捕获阶段接管，读取复用 `read-text`（远端 / 本地同一条路）。**会话里的这份视图后来可编辑了**：复用右侧预览同一套 `FileEditorPanel`（CodeMirror 6 + 语法高亮、行尾 / BOM 保真），按 `version` + `revision` 双令牌经 `write-text` 就地保存，别人改过给冲突条（重载优先、覆盖二次确认）；编辑器矩形以会话容器自己量取、与右侧面板按 `session × surface` 分开持有（同开不互关、草稿共享），未保存时 `×` / `Esc` 先确认。`file-preview-smoke` 增至 72 项。偏好写进 `dsh-ssh.json` 的 `preferences` 节（`POST /api/dsh-ssh-workspace/preferences` 写、`/status` 下发，坏值读入时落回默认），与 `forwards` / `passthrough` 同一条 store 通道。**旧落点与它的第一版设置已移除**：`conversation.input.dock` 上方的面板与 `[data-composer-card]` 隐藏规则随旧落点一起删掉；`preferences.hideComposer` 当时退役，后又在「文件标签页里隐藏输入框」名下回来了（见本节第一条），因为输入框本来就不属于任何视图。
+- 新增 `docs/FF/implemented-notes.md` 与 `docs/FX/implemented-notes.md`：13 / 15 / 20 与 FX/01–03 落地时定下的取舍、反向验证与未验证清单（这几份任务书本身已按约定在实施后删除）。
+- `architecture.md`（接缝状态表、chunk 声明、内建桥接表）、`features.md`、`development.md`（套件表）、`troubleshooting.md`（新建会话失败、后台任务、变更面板无记录、命令超时）与 `ui.md` 同步更新。
 
 ## [0.4.0] - 2026-11-24
 
