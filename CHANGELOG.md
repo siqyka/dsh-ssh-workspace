@@ -11,6 +11,10 @@
   - 两步都只读探测缓存，**开终端仍不发往返**；主机从未打开过菜单时行为与以前逐字节相同。没有动宿主 `resolveShell`。
   - 探测结果里显式标出 `login` 那一行；`RemoteShellsRouter` 新增 `loginShell(alias)` 与 `exactShellProfile(alias, path)`（只读缓存）。
   - `remote-shells-smoke` 增加 FF/20 用例（fish 登录 shell 赢过本机 bash、显式点选仍按点选、本机拼写路径视同未选、未探测主机行为不变）。
+- **目录树传输在真机上跑通后修掉的两处**（`docs/FF/15-packed-tree-transfer-prompt.md` 事后修正）：
+  - packed 上传的目录成员补上执行位：Windows 上 `stat` 给出的权限位是 `0o666`，原先直接 `mode & 0o777` 会让远端 `tar -xf` 解出 `drw-rw-r--` 的目录——里面的文件读不到、`rm -rf` 也删不掉，清单校验只回来 122/124。`memberModeOf()` 在 Windows 上改用传统值（目录 0755 / 文件 0644），其余平台在权限位上补 `u+x`。
+  - incremental 的身份改成「秒级 mtime」，并且两个方向都保留 mtime：SFTP `setstat`、`tar` 与 `find` 携带的时间戳都只有秒，之前拿本地毫秒去比，第二次扫描永远全量重传。上传落位后 `utimes` 把源 mtime 写回远端，下载落位后把远端 mtime 还给本地文件，`sourceIdentity()` 两侧统一取整到秒（同一秒内的等长改写仍是文档里写明的盲区）。
+
 - **目录树传输的两条快路：一条 tar 流，或一次身份扫描**（`docs/FF/15-packed-tree-transfer-prompt.md`）：
   - 新增 `lib/transfer/packed.js`：`recursive: true` 不再只能逐文件走。宿主有可用 `tar` 时走 **packed**——本机整棵树经 `tarStream` 打成一条流（边写边算 SHA-256）写进目标旁的暂存文件，再由宿主自己的 `tar -xf` 解开；下载反过来，`tar -cf -` 一条流到本机、解到暂存目录再按冲突策略落位。没有 `tar` 时走 **incremental**：一条 `find -printf '%s %T@ %p\n'` 取远端身份，`大小:mtime` 相同的文件不传。两条都不成立时 `per-file` 保持原路径，结果里的 `mode` 说明实际走了哪条。
   - 原承诺一条不减：冲突策略仍按每个文件判定、`refuse` 在第一个字节之前失败、`../` 成员整体中止（`EIMPORT`）、成员上限 20000 与解包字节上限 `DEFAULT_MAX_BYTES * 4` 都是转移前拒绝、暂存无论成败都删掉。`verify: true` 在 packed 下比对整个归档并写明 `mode: 'archive'`；`resume` 不支持，用 `resumeSupported: false` 直说。

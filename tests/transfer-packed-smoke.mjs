@@ -114,6 +114,19 @@ try {
     await packedUpload(host.engine, { alias: 'packed', localPath: local, remotePath: '/srv/dest' })
     check('an empty directory survives the packed transfer', host.tree.isDir('/srv/dest/empty'), JSON.stringify([...host.dirs]))
     check('the archive carries the directory member too', host.extractedMembers.includes('empty'), JSON.stringify(host.extractedMembers))
+    // `tar -xf` applies the member mode verbatim, so a directory member without
+    // an execute bit produces a tree nobody can walk into. Measured on a real
+    // host before the fix: a Windows upload sent `0o666` for every member and
+    // the nested files became unreachable.
+    const directoryModes = host.extractedModes.filter(member => member.type === 'directory')
+    check('every directory member is traversable', directoryModes.length > 0 && directoryModes.every(member => (member.mode & 0o100) !== 0),
+      JSON.stringify(directoryModes.map(member => [member.path, member.mode.toString(8)])))
+    if (process.platform === 'win32') {
+      const fileModes = host.extractedModes.filter(member => member.type === 'file')
+      check('a Windows upload sends the conventional pair, not 0o666',
+        directoryModes.every(member => member.mode === 0o755) && fileModes.every(member => member.mode === 0o644),
+        JSON.stringify(host.extractedModes.map(member => [member.path, member.mode.toString(8)])))
+    }
     await rm(local, { recursive: true, force: true })
   }
 

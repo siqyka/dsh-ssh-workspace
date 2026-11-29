@@ -482,6 +482,30 @@ export function createFakeSftp (options = {}) {
       callback(null)
     },
 
+    /**
+     * `ssh2`'s `sftp.utimes(path, atime, mtime, cb)`, in whole seconds.
+     *
+     * Present because the transfer path stamps a published file with its
+     * SOURCE's mtime: the incremental identity is `size:seconds`, and a real
+     * server honours this call. A double without it cannot tell "the file was
+     * copied with its timestamp" from "the file was copied a second ago", which
+     * is exactly the difference the real host measured as `skipped: 0`.
+     */
+    utimes (target, atime, mtime, callback) {
+      const normalized = normalize(target)
+      calls.push({ method: "utimes", path: normalized, atime, mtime })
+      if (reject("utimes", normalized, callback)) return
+      if (!files.has(normalized) && !dirs.has(normalized) && !links.has(normalized)) {
+        callback(sftpError(SFTP_STATUS.NO_SUCH_FILE, "No such file"))
+        return
+      }
+      // The fake keeps mtimes in milliseconds while SFTP carries seconds, the
+      // same conversion the plugin performs on the way back.
+      const seconds = Number(mtime)
+      mtimes.set(normalized, Number.isFinite(seconds) ? Math.trunc(seconds) * 1000 : 0)
+      callback(null)
+    },
+
     unlink (target, callback) {
       const normalized = normalize(target)
       calls.push({ method: "unlink", path: normalized })
