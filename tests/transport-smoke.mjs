@@ -345,8 +345,10 @@ function quietEngine () {
     },
   }
   const ctx = createHost({ services: { jobs } }).ctx
+  let seen
   const engine = {
-    async exec () {
+    async exec (alias, command, options) {
+      seen = options
       return { success: true, exitCode: 0, timedOut: false, stdout: 'inline', stderr: '', truncated: false, durationMs: 2 }
     },
     listMounted: () => [],
@@ -360,6 +362,10 @@ function quietEngine () {
   check('a background call registers exactly one job', started.length === 1, `started=${started.length}`)
   check('a background call returns the job id', result.jobId === 'job-42', JSON.stringify(result.jobId))
   check('a background call does not report the inline output', result.stdout === '', JSON.stringify(result.stdout))
+  // A job outlives the call: inheriting the pool's 60 s default is what killed
+  // long `run_in_background` commands at exactly the one-minute mark.
+  check('a background call runs with no wall-clock budget', seen?.timeoutMs === 0, JSON.stringify(seen?.timeoutMs))
+  check('a background call runs on the background channel', seen?.channel === 'background', JSON.stringify(seen?.channel))
   // The registry resolves an owner by SESSION ID (`agents.get(id)`); handing it
   // the Agent object is what produced `session "[object Object]" has no live
   // agent` on the real Host, so the id is the assertion, not "some owner".

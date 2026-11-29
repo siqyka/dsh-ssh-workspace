@@ -213,7 +213,7 @@ durationMs / exitCode / timedOut`，以及可选的 `outcomeUnknown`、`refused`
 | `command` | 是 | 远端 shell 命令 |
 | `cwd` | 否 | 远端工作目录 |
 | `timeoutMs` | 否 | 超时毫秒（默认 60000）；`run_in_background` 时忽略 |
-| `run_in_background` | 否 | 作为后台任务启动，立即返回 job id |
+| `run_in_background` | 否 | 作为后台任务启动，立即返回 job id；任务本身**没有时间上限**（`timeoutMs` 不生效），要停只能终止该任务 |
 
 返回 `success`、`exitCode`（整数或 null）、`timedOut`、`stdout`、`stderr`、
 `truncated`、`durationMs`、`error`；后台模式下额外返回 `jobId`，用

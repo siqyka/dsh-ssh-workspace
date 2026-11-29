@@ -528,6 +528,20 @@ could not start a background job: Cannot read properties of undefined (reading '
 
 现在 `run` 返回的 `done` 会在命令结束时兑现：成功是 `{ status: 'completed' }`，超时、`success: false` 或抛错是 `{ status: 'failed', detail }`，并且永不 reject（宿主把 reject 记成 producer 违约）。若这之后还出问题，通常是 job 控制器与本插件版本不匹配：确认 `dsh-jobs-local` 的 `registry.start` 仍以 `hooks.done` 为准。
 
+### 后台命令跑到一分钟就被杀
+
+症状：`run_in_background` 起的长命令在 60 秒左右结束，结果里是
+
+```text
+error: command timed out after 60000 ms
+```
+
+诊断报告的命令记录会标成 `background timed out`（例如 `for i in $(seq 1 300)` 只跑到第 60 行）。
+
+**原因是默认预算漏进了后台分支**：`engine.exec` 把「未设置 `timeoutMs`」当作 60000 ms，而后台任务本该没有上限。插件先前没有显式传 `timeoutMs`，于是继承了这个默认值。
+
+现在 `timeoutMs: 0` 是**显式的「无预算」**（与「未设置」区分开），后台任务固定走这条，所以 `timeoutMs` 参数在 `run_in_background` 时不生效——要提前停，只能 `job_kill` 或面板里的「终止」。如果升级后仍在整分钟被结束，先确认插件版本，再看调用方是不是绕过了工具直接调 `engine.exec` 且没传 `timeoutMs: 0`。
+
 ## 相关
 
 - [hosts.md](./hosts.md) — 主机与凭据配置

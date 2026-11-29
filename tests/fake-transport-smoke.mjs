@@ -387,6 +387,31 @@ console.log('\n[5] every command channel opens with a real options bag')
   check('a channel that never closes still times out', timedOut.success === false && timedOut.timedOut === true, JSON.stringify(timedOut))
   check('...and the abort listener is removed', getEventListeners(listenerController.signal, 'abort').length === 0,
     String(getEventListeners(listenerController.signal, 'abort').length))
+
+  // `timeoutMs: 0` is an explicit "no budget" (a background job), NOT the 60 s
+  // default and NOT an immediate timer. Arming `setTimeout(…, 0)` would kill
+  // every background command on the next tick, so this drives a channel that
+  // closes on its own AFTER a delay and asserts it was allowed to finish. The
+  // hanging client above cannot show this: with no budget it hangs by design.
+  const slowCloseClient = {
+    exec (_command, _options, callback) {
+      abortedCalls += 1
+      const stream = new EventEmitter()
+      stream.stderr = new EventEmitter()
+      stream.signal = () => {}
+      stream.close = () => {}
+      callback(undefined, stream)
+      setTimeout(() => stream.emit('close', 0), 150)
+    },
+  }
+  abortedEngine.acquire = async () => ({
+    alias: 'fake', client: slowCloseClient, idleAt: Date.now(), inFlight: 0, holds: 0, broken: false, agentForward: false,
+  })
+  const unbounded = await abortedEngine.exec('fake', 'sleep 0.2; echo unbounded', { timeoutMs: 0, audit: false })
+  check('timeoutMs 0 means no budget, not an immediate deadline',
+    unbounded.timedOut !== true && unbounded.success === true, JSON.stringify(unbounded))
+  const bounded = await abortedEngine.exec('fake', 'sleep 0.2; echo bounded', { timeoutMs: 50, audit: false })
+  check('...while a finite budget still cuts the same channel', bounded.timedOut === true, JSON.stringify(bounded))
 }
 
 // ======================================================= [6] config edit invalidates
