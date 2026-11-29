@@ -213,6 +213,25 @@ console.log('\n[a real problem is red, and says which one]')
   check('a timeout from yesterday no longer turns the dot', stale.state === STATE.ok && stale.findings.length === 0, JSON.stringify(stale))
   const undated = diagnose({ pluginVersion: '1', commands: [{ alias: 'box', command: 'sleep 1', timedOut: true }] })
   check('a row without a timestamp is judged as current', undated.findings.length === 1, JSON.stringify(undated.findings))
+
+  // Repeated incidents are one problem with a count: two identical sentences
+  // made the dot say "2 need attention" for a single thing to look at, and the
+  // detail now carries the row numbers so the audit list can be searched.
+  const twice = diagnose({ pluginVersion: '1', commands: [row(8, 60 * 1000), row(9, 120 * 1000)] })
+  const timeoutFindings = twice.findings.filter(f => f.id === 'command')
+  check('two timeouts in the window aggregate into one finding', timeoutFindings.length === 1, JSON.stringify(twice.findings))
+  check('...counting the incidents and naming both rows', timeoutFindings[0] !== undefined && /2 times/u.test(timeoutFindings[0].detail) && timeoutFindings[0].detail.includes('#8, #9'), JSON.stringify(timeoutFindings))
+  check('...and the verdict counts the problem, not the rows', twice.warn === 1, String(twice.warn))
+  const cutOff = diagnose({
+    pluginVersion: '1',
+    commands: [
+      { seq: 3, at: now - 60 * 1000, alias: 'box', command: 'ls', outcomeUnknown: true },
+      { seq: 4, at: now - 30 * 1000, alias: 'box', command: 'ls', outcomeUnknown: true },
+      { seq: 5, at: now - 30 * 1000, alias: 'other', command: 'ls', outcomeUnknown: true },
+    ],
+  })
+  check('cut-off commands aggregate per host, not across hosts', cutOff.findings.filter(f => f.id === 'command').length === 2, JSON.stringify(cutOff.findings))
+  check('...with the row numbers on each', cutOff.findings.every(f => f.detail.includes('(')), JSON.stringify(cutOff.findings))
 }
 
 // ---------------------------------------------------------------------------
