@@ -19,11 +19,11 @@
 | [upstream-workarounds.md](./upstream-workarounds.md) | 上游临时补丁登记：宿主缺陷、一行修法、自动退役信号与删除步骤 | 完成 |
 | [upstream-workaround-pattern.md](./upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——适用判定、七件套、三态探测、可达的信号通道、四条反模式与成本边界 | 完成 |
 | [troubleshooting.md](./troubleshooting.md) | 排查与常见问题：错误语义、停用围栏、连接问题、已知限制 | 完成 |
-| [manual-test-checklist.md](./manual-test-checklist.md) | **手动验收清单**：只列自动化测不到、必须真人在 GUI 里做的部分——13 组（主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11），每条注明为何必须手测 | 完成 |
-| [FF/README.md](./FF/README.md) | **工作流索引**：01–12 已完成（方案页已删、索引指向落点）；13–20 为**待实施的功能任务书**（逐文件变更捕获、Git 操作闭环、目录传输加速、命令 allowlist、后台任务面板、监视后端、Windows 远端、默认登录 shell）；保留 client chunk 宿主事实与「不再做」判定摘要 | 完成 |
-| [FX/README.md](./FX/README.md) | **问题任务书索引**：P1–P11 的问题总表（证据 + 处置 + 落点），其中 P2/P10、P3/P4、P5/P9 各合为一份修复任务书（接缝契约、客户端模块系统、两处小修），其余指向对应 FF | 完成 |
+| [manual-test-checklist.md](./manual-test-checklist.md) | **手动验收清单**：只列自动化测不到、必须真人在 GUI 里做的部分——15 组（主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11），每条注明为何必须手测 | 完成 |
+| [FF/README.md](./FF/README.md) | **工作流索引**：01–12 已完成（方案页已删、索引指向落点）；13、15、20 已完成并删除任务书，实现记录见 [implemented-notes.md](./FF/implemented-notes.md)；14、16–19、21 为待实施任务书（Git 操作闭环、命令确认策略、后台任务面板、监视后端、Windows 远端、文件夹拖入上传）；保留 client chunk 宿主事实与「判定不做」摘要 | 完成 |
+| [FX/README.md](./FX/README.md) | **问题任务书索引**：P1–P11 的问题总表（证据 + 处置 + 落点）；FX/01–03 已完成并删除任务书，实现记录见 [implemented-notes.md](./FX/implemented-notes.md)，其余指向对应 FF | 完成 |
 
-状态取值：初稿 = 主要内容已成；完成 = 已校对；待实施 = 任务书已成、尚未动工（FF 13–20；FX 01–03 已完成）。
+状态取值：初稿 = 主要内容已成；完成 = 已校对；待实施 = 任务书已成、尚未动工（FF 14、16–19、21）。
 
 ## 阅读顺序
 

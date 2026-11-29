@@ -44,7 +44,7 @@
 
 ### 文档
 
-- 新增 `docs/FF/implemented-notes.md` 与 `docs/FX/implemented-notes.md`：13 / 15 / 20 与 FX/01–03 落地时定下的取舍、反向验证与未验证清单（这几份任务书本身已按约定在实施后删除）。
+- 新增 `docs/FF/implemented-notes.md` 与 `docs/FX/implemented-notes.md`：已落地任务的取舍、反向验证与未验证清单。
 - `architecture.md`（接缝状态表、chunk 声明、内建桥接表）、`features.md`、`development.md`（套件表）、`troubleshooting.md`（新建会话失败、后台任务、变更面板无记录、命令超时）与 `ui.md` 同步更新。
 
 ## [0.4.0] - 2026-11-24
