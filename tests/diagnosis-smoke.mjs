@@ -199,6 +199,22 @@ console.log('\n[a real problem is red, and says which one]')
   check('a command cut off mid-flight is a finding', report.findings.some(f => /may or may not have run/u.test(f.detail)), JSON.stringify(report.findings.map(f => f.detail)))
 }
 
+{
+  // The audit ring outlives the process that wrote it, so a timeout from
+  // yesterday is history, not a current problem: the dot used to stay red until
+  // three hundred newer rows pushed it out.
+  const now = Date.now()
+  const row = (seq, ageMs) => ({ seq, at: now - ageMs, alias: 'box', command: 'sleep 1', exitCode: null, timedOut: true, durationMs: 1500 })
+  const mixed = diagnose({ pluginVersion: '1', commands: [row(8, 5 * 60 * 1000), row(9, 26 * 60 * 60 * 1000)] })
+  const timeouts = mixed.findings.filter(f => f.id === 'command')
+  check('a timeout inside the window is a finding', timeouts.length === 1, JSON.stringify(mixed.findings))
+  check('...naming the row and how long it ran', timeouts[0] !== undefined && timeouts[0].detail.includes('#8') && timeouts[0].detail.includes('1500 ms'), JSON.stringify(timeouts))
+  const stale = diagnose({ pluginVersion: '1', commands: [row(9, 26 * 60 * 60 * 1000)] })
+  check('a timeout from yesterday no longer turns the dot', stale.state === STATE.ok && stale.findings.length === 0, JSON.stringify(stale))
+  const undated = diagnose({ pluginVersion: '1', commands: [{ alias: 'box', command: 'sleep 1', timedOut: true }] })
+  check('a row without a timestamp is judged as current', undated.findings.length === 1, JSON.stringify(undated.findings))
+}
+
 // ---------------------------------------------------------------------------
 console.log('\n[unknown is neither green nor red]')
 
