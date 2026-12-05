@@ -55,10 +55,19 @@ export const MANIFEST_FILE = 'client.chunks.js'
  */
 export const GENERATED_FILES = new Set(['client.editor-engine.js'])
 
-/** Every hand-written chunk file, sorted. */
+/**
+ * Files that look like chunks but are served to a Worker, not the loader.
+ *
+ * `client.markdown-worker.js` is fetched directly by `new Worker(...)`. It has
+ * no `__ModuleLoader__.load` registration and no borrow declarations, so the
+ * chunk checks would read it as a broken module.
+ */
+export const WORKER_FILES = new Set(['client.markdown-worker.js'])
+
+/** Every hand-written loader chunk file, sorted. */
 export function clientChunkFiles () {
   return readdirSync(clientDir)
-    .filter((name) => CHUNK_RE.test(name) && !GENERATED_FILES.has(name) && name !== MANIFEST_FILE)
+    .filter((name) => CHUNK_RE.test(name) && !GENERATED_FILES.has(name) && !WORKER_FILES.has(name) && name !== MANIFEST_FILE)
     .filter((name) => name !== 'client.js')
     .sort()
 }
