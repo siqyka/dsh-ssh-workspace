@@ -5,6 +5,7 @@
 > 11、12 是**调查文档**（11 = fork 审阅 + 待建功能调查；12 = 会话窗查看文件 + 两个设置项）。两份都已实施，11 的 ①–⑤ 与 12 的全部内容都落在下表与各文档里；按本页约定，方案页在实施后删除——**两份指针页已于 2026-11-27 删除**，落点只由下表给出。
 > **14、16–19、21 是待实施的功能任务书**（13–20 为 2026-11-27 架构审查产出，21 为 2026-11-29 可行性调查产出；每份自带背景、复用、改造、步骤、约束、验收、风险）。与它们配套的**问题**任务书在 [docs/FX](../FX/README.md)；两边的依赖关系见 FX 索引的「依赖关系」一节。
 > **13、15、20 已完成**，任务书已于 2026-11-29 删除（同 01–12 的约定）：落点见下表，实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)；FX/01–03 的同类记录在 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)。
+> **22 为待实施的工程优化与 Future Roadmap**（2026-12-05 审查产出）：阶段 0 先完成 FX/04–07，再按 1–2 周、3–6 周与需求触发三个阶段推进；方案与任务书分别见 [22-optimization-roadmap.md](./22-optimization-roadmap.md) 与 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)。
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
 ## 已完成的工作流
@@ -27,7 +28,7 @@
 | 15 | **已实施**：目录传输加速——`engine.execStream` 流式通道 + 远端 `tar` 单流打包（packed）/ 无 `tar` 时按 `大小:mtime` 增量跳过（incremental）/ 都不成立回 per-file；`tar` 探测多验 `--version` 家族，BusyBox 不算可用 | `docs/features.md` 的「目录树的快路（`mode`）」一行；`tests/exec-stream-smoke.mjs`（26 项）、`tests/transfer-packed-smoke.mjs`（70 项）、`tests/transfer-incremental-smoke.mjs`（38 项）；取舍与真机修正见 [implemented-notes.md](./implemented-notes.md#ff15-目录传输加速packed-incremental2026-11-28) |
 | 20 | **已实施**：不选 shell 时启动远端默认登录 shell——解析顺序 完全相等 → `loginShell` → 家族 → `sh -l`，只读探测缓存（开终端不发往返），`loginShell` / `exactShellProfile` 两个新方法 | `docs/architecture.md` 的「接管 `ctx.terminalController.shells()`」一节；`tests/remote-shells-smoke.mjs`（83 项）；取舍见 [implemented-notes.md](./implemented-notes.md#ff20-远端默认登录-shell2026-11-28) |
 
-## 功能任务书（14、16–19、21 待实施）
+## 功能与优化任务书（14、16–19、21、22 待实施）
 
 | # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
 | --- | --- | --- | --- | --- |
@@ -37,9 +38,10 @@
 | 18 | 变更监视后端抽象：`inotifywait` → `fswatch` → 轮询 | P2 / 中低 | 无 | [18-watch-backends-prompt.md](./18-watch-backends-prompt.md) |
 | 19 | 非 POSIX 远端（Windows OpenSSH）：只做挂载 / 列目录 / `pwsh` 终端 / 读写 | P3 / 高 | FX/01（已实施）、18 | [19-non-posix-remote-prompt.md](./19-non-posix-remote-prompt.md) |
 | 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传（`path` 带相对目录、`name` 只放基名，服务端零改动） | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
+| 22 | 工程优化与 Future Roadmap：先修访问边界/传输完整性/存储生命周期/客户端可靠性，再收敛 boundary、byte window、operation controller，中期重构 storage transaction、transfer backend、operation journal 与 Markdown worker | P1 / 高（分阶段） | FX/04–07 | [方案](./22-optimization-roadmap.md) · [任务书](./22-optimization-roadmap-prompt.md) |
 
 
-路线图口径：**近期** 14、21（13、20 已完成；[FX/03](../FX/README.md) 等小修已落地）；**中期** 16、17（15 已完成，前置只剩 FX/02 —— 也已实施）；**远期** 18、19。
+路线图口径：**近期** 14、21（13、20 已完成；[FX/03](../FX/README.md) 等小修已落地），并以 FX/04–07 作为 FF/22 的阶段 0 门槛；**中期** 16、17、22 的契约收敛与子系统重构（15 已完成，前置只剩 FX/02 —— 也已实施）；**远期** 18、19 与 FF/22 的需求触发项。
 
 ## 客户端 chunk 的宿主事实（04 的方案摘要）
 
