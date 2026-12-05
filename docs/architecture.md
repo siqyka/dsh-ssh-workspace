@@ -874,7 +874,9 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
 
 存储侧把重复的协议收回 core：`lib/core/file-lock.js` 提供 fail-closed 的跨进程锁（owner token、超时不写入、过期锁只报错不自动删除），`lib/core/atomic-write.js` 提供随机暂存名 + rename 的原子替换。HostStore 与 `CommandLog` 都走这两个模块；`update()` 的读-改-写仍在锁内。
 
-客户端行操作由 `createOperationController`（`client.kernel.js`）持有局部 id 与 AbortSignal；旧任务只能在 `isCurrent()` 为真时更新界面。FF/22 的 M2.2 transfer backend、M2.3 operation journal、M2.4 Markdown worker 还未实施。
+客户端行操作由 `createOperationController`（`client.kernel.js`）持有局部 id 与 AbortSignal；旧任务只能在 `isCurrent()` 为真时更新界面。
+
+传输统一由 `selectTreeBackend()` 描述 packed / incremental / per-file 后端（probe、uploadTree、downloadTree、run、abort），`transferTree` 只是兼容前门。文件写入通过 `lib/engine/operation-journal.js` 记录：开始时写 `prepared`，结束时写结果并删文件；启动时残留的 `prepared` 转为 `unknown`，`/status.operations` 可读。Markdown 预览在文档超过 64 KiB 时把解析交给 `client.markdown-worker.js`，worker 启动、消息或超时失败都回退到受限的同步解析。
 
 ## 客户端半边
 

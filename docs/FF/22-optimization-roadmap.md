@@ -1,6 +1,6 @@
 # FF/22 · 工程优化与 Future Roadmap
 
-> 状态：**实施中**（2026-12-05：阶段 1 与阶段 2.1 已完成；2.2–2.4 待实施）。优先级 **P1**（架构演进基座）。复杂度：高（跨多个迭代）。前置：FX/04–FX/07。
+> 状态：**阶段 0–2 已完成**（2026-12-05）；阶段 3 保持按需求触发。优先级 **P1**（架构演进基座）。复杂度：高（跨多个迭代）。前置：FX/04–FX/07。
 > 本文是路线图，不是一次性功能方案；可执行任务见 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)。
 
 ## 背景
@@ -34,9 +34,9 @@
 | 1.3 客户端操作控制器 | 已完成（基础版） | `createOperationController`（`client.kernel.js`）；行操作对话框使用局部 id + AbortSignal |
 | 1.4 错误出口 | 已完成（基础版） | FX/07 P30 的 `refreshError`、转发失败提示与 stale 数据标记 |
 | 2.1 Storage Transaction Service | 已完成（基础版） | `lib/core/file-lock.js`、`lib/core/atomic-write.js`；HostStore 与 CommandLog 共用 |
-| 2.2 Transfer Backend | 待实施 | 现有 `transferTree` 仍是选择器，尚未抽 backend 接口 |
-| 2.3 Operation Journal | 待实施 | — |
-| 2.4 Markdown Worker | 待实施 | 当前只有 512 KiB / 32 层上限与降级 |
+| 2.2 Transfer Backend | 已完成 | `selectTreeBackend()`（`lib/transfer/packed.js`）：probe / uploadTree / downloadTree / run / abort；`transferTree` 保留为兼容前门 |
+| 2.3 Operation Journal | 已完成 | `lib/engine/operation-journal.js`：per-operation 文件、启动恢复为 unknown、覆盖 replace / rename / delete / mkdir / create / transfer；`/status.operations` 可读 |
+| 2.4 Markdown Worker | 已完成 | `client.markdown-worker.js` + 64 KiB 阈值；worker 失败/超时回退受限同步解析 |
 
 ## 阶段 0：先修正确性
 
@@ -84,20 +84,20 @@
 - 第一版保持本机文件系统，不引入数据库。
 - 验收：多进程竞争、崩溃残留锁、旧格式兼容、无丢失更新。
 
-### 2.2 Transfer Backend
+### 2.2 Transfer Backend（已完成 2026-12-05）
 
 - 在现有 packed / incremental / per-file 之上定义统一 backend 接口：`probe`、`uploadTree`、`downloadTree`、`abort`。
 - 暂存、backup/restore、累计字节上限、围栏解析进入公共层。
 - 不改变 FF/15 的自动选择规则，不承诺断线恢复运行中命令。
 - 验收：同一组完整性用例对三种模式都成立；1000 文件真实链路测量后记录基线。
 
-### 2.3 Operation Journal / 幂等写入
+### 2.3 Operation Journal / 幂等写入（已完成 2026-12-05）
 
 - 对 create、rename、replace、批量传输记录短生命周期 operation journal。
 - 目标不是分布式事务，而是让崩溃后能判断「可能已生效」，并提供安全重试入口。
 - 与 SECURITY 中「断线后结果未知」原则一致：未知不能伪装失败或成功。
 
-### 2.4 Markdown Worker
+### 2.4 Markdown Worker（已完成 2026-12-05）
 
 - 把 `parseMarkdown` 移到 worker，主线程只接收渲染树或纯文本降级结果。
 - 沿用 FX/02 的 chunk 声明规范；worker 失败时回退到有限深度的同步解析。

@@ -11,7 +11,7 @@
 
 ### 变更
 
-- **FF/22 阶段 1 与 2.1 的公共契约落地**：路由统一从 `lib/routes/boundary.js` 取本机/远端读解析器；shell 与 subprocess 共用 `lib/core/byte-window.js` 的字节窗口；行操作改用局部 operation controller（id + AbortSignal）。HostStore 与命令审计共用 `lib/core/file-lock.js` 的 fail-closed 跨进程锁和 `lib/core/atomic-write.js` 的原子替换。
+- **FF/22 阶段 0–2 落地**：路由统一从 `lib/routes/boundary.js` 取本机/远端读解析器；shell 与 subprocess 共用 `lib/core/byte-window.js`；行操作改用局部 operation controller。HostStore 与命令审计共用 `lib/core/file-lock.js` 的 fail-closed 锁和 `lib/core/atomic-write.js` 的原子替换。目录传输新增 `selectTreeBackend()`（probe / uploadTree / downloadTree / run / abort）；写入新增 per-operation journal，崩溃残留记录在启动时转成 `unknown`；大 Markdown 文档（>64 KiB）交给 worker 解析，失败回退受限同步解析。
 - **面板状态会自己变新**：面板可见时每 10 s 取一次 `/status`（有主机在连接 / 重连时 5 s），命令超时或连接断开后圆点与卡片不用切 tab 就会更新；页面隐藏时不发请求。
 
 ## [0.4.1] - 2026-11-29
