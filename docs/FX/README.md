@@ -7,7 +7,7 @@
 > 编号与 FF 同一套风格：`NN-<topic>-prompt.md`。文件头的「依赖」一节写清楚它必须排在哪个 FF / FX 之后。
 >
 > **01–03 已完成**（2026-11-28），三份任务书已于 2026-11-29 删除（与 FF 02–10 同一约定）；实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)。
-> **04–07 待实施**（2026-12-05 全仓静态审查产出）：访问边界、传输完整性、存储/生命周期、客户端可靠性四组已确认问题。
+> **04–07 已实施**（2026-12-05，本地逐条提交；未运行测试、未打包）：访问边界、传输完整性、存储/生命周期、客户端可靠性四组已确认问题。提交号、取舍与未验证范围见 [implemented-notes.md](./implemented-notes.md#fx04fx07-审查修复2026-12-05)。
 
 ## 问题总表
 
@@ -24,26 +24,26 @@
 | P9 | `lib/routes/routes.js` 从 `lib/engine/engine.js` 导入 `shellQuote`，而该函数实际在 `lib/core/shared.js`；路由层因此依赖引擎模块初始化（含 `requirePeer('ssh2')`） | `lib/routes/routes.js` 的 import；`lib/engine/engine.js` 顶部从 `../core/shared.js` 转发 | 已完成（2026-11-28） | `lib/routes/routes.js`、`scripts/lint.mjs`、`tests/routes-smoke.mjs` |
 | P10 | 测试分层导致「绿但坏」：裸检出下 peer 层与真实主机层 SKIP；仓库自述两次事故 | `CONTRIBUTING.md`「三种测试」的历史陷阱段 | 已完成（2026-11-28） | `tests/host-shapes-smoke.mjs`、`tests/boot-smoke.mjs`、`tests/support/peer-mode.mjs` |
 | P11 | 命令确认策略是浅匹配：子串 + 不锚定正则，易误报/漏报；文档承认 "shallow in what they promise" | `lib/surface/tools.js` 的 `RULE_SETS` 与其注释 | 功能：FF/16 | [16-command-allowlist](../FF/16-command-allowlist-prompt.md) |
-| P12 | 传输路由可读取任意本机路径，`/download-tree` 只检查 detached | `lib/routes/transfers.js` 的 `openByteSource`、`/transfer`、`/download-tree` | 待实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
-| P13 | 远端字节/文本读取只检查主机启用，不检查 mounted root | `lib/routes/transfer-bytes.js` 的 `openRemoteRead`；`lib/routes/text.js` 远端读路径 | 待实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
-| P14 | 本地文本读取只做词法 root 检查，跟随 symlink/junction 可越界 | `lib/routes/text.js` 的 `readLocalRaw`、`readLocalRange`、`contextFor` | 待实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
-| P15 | 下载可指定任意 `inline`/`Content-Type`，`/html` 无 sandbox CSP | `lib/routes/transfers.js` 的 `/download`；`lib/routes/view.js` 的 `/html` | 待实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
-| P16 | shell/subprocess 把全部合法环境变量导出到远端 | `lib/patch/patch-shell.js` 的 `remoteScript`；`lib/patch/patch-subprocess.js` 的 `buildScript` | 待实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
-| P17 | TAR 成员反斜杠可在 Windows 解包时穿越暂存目录 | `lib/transfer/tar-entries.js` 的 `assertMemberPath`；`lib/transfer/packed.js` 的 `packedDownload` | 待实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
-| P18 | packed 上传/下载未完整复用 mounted-root 与 realpath 围栏 | `lib/transfer/packed.js` 的 `packedUpload`、`packedDownload` | 待实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
-| P19 | 确定性 staging/sidecar 名可被预置符号链接利用 | `lib/routes/transfer-bytes.js`；`lib/transfer/transfer.js` resumable 暂存路径 | 待实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
-| P20 | 非 POSIX rename 回退先删旧目标，第二次 rename 失败后不可恢复 | `lib/fs/remote-fs.js` 的 `publishRename` | 待实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
-| P21 | 上传/下载只在初始 stat 检查大小，运行中增长可突破上限 | `lib/transfer/transfer.js` 的 `uploadFile`、`downloadFile` | 待实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
-| P22 | known_hosts 读取异常被当成未记录；probe 可能向未固定主机发送密码 | `lib/hosts/hosts.js` 的 `knownHostKey`；`lib/engine/engine.js` 的 host key verifier/probe | 待实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
-| P23 | 首次创建加密密钥存在跨进程竞态 | `lib/hosts/store.js` 的 `SecretCodec.#loadKey` | 待实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
-| P24 | HostStore 文件锁超时后 fail-open，过期锁接管不安全 | `lib/hosts/store.js` 的 `withFileLock` | 待实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
-| P25 | `update()` 在锁外预计算，多进程写回互相覆盖 | `lib/hosts/store.js` 的 `update` | 待实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
-| P26 | 命令审计整文件替换，多进程丢失记录 | `lib/engine/command-log.js` 的 `CommandLog.flush` | 待实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
-| P27 | engine 释放依赖 fs seam；重连 dispose 不取消 in-flight attempt | `lib/index.js` 的 engine 创建/cleanup；`lib/engine/reconnect.js` 的 `dispose` | 待实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
-| P28 | shell 输出窗口按字符截断，却按字节偏移读取 | `lib/patch/patch-shell.js` 的 `makeWindow` 与 offset 维护 | 待实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
-| P29 | 下载缺少端到端取消，`createWritable()` 提前截断旧文件 | `lib/client/client.kernel.js`；`lib/client/client.js` 下载调用 | 待实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
-| P30 | 行操作/toast/队列/面板错误处理会污染新状态或吞错 | `lib/client/client.js`、`client.queue.js`、`client.panel.js` | 待实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
-| P31 | Markdown 递归解析无深度限制且阻塞主线程 | `lib/client/client.markdown.js` 的 blockquote 解析与 `useMemo` 调用 | 待实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
+| P12 | 传输路由可读取任意本机路径，`/download-tree` 只检查 detached | `lib/routes/transfers.js` 的 `openByteSource`、`/transfer`、`/download-tree` | 已实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
+| P13 | 远端字节/文本读取只检查主机启用，不检查 mounted root | `lib/routes/transfer-bytes.js` 的 `openRemoteRead`；`lib/routes/text.js` 远端读路径 | 已实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
+| P14 | 本地文本读取只做词法 root 检查，跟随 symlink/junction 可越界 | `lib/routes/text.js` 的 `readLocalRaw`、`readLocalRange`、`contextFor` | 已实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
+| P15 | 下载可指定任意 `inline`/`Content-Type`，`/html` 无 sandbox CSP | `lib/routes/transfers.js` 的 `/download`；`lib/routes/view.js` 的 `/html` | 已实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
+| P16 | shell/subprocess 把全部合法环境变量导出到远端 | `lib/patch/patch-shell.js` 的 `remoteScript`；`lib/patch/patch-subprocess.js` 的 `buildScript` | 已实施（FX/04） | [04-access-boundaries](./04-access-boundaries-prompt.md) |
+| P17 | TAR 成员反斜杠可在 Windows 解包时穿越暂存目录 | `lib/transfer/tar-entries.js` 的 `assertMemberPath`；`lib/transfer/packed.js` 的 `packedDownload` | 已实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
+| P18 | packed 上传/下载未完整复用 mounted-root 与 realpath 围栏 | `lib/transfer/packed.js` 的 `packedUpload`、`packedDownload` | 已实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
+| P19 | 确定性 staging/sidecar 名可被预置符号链接利用 | `lib/routes/transfer-bytes.js`；`lib/transfer/transfer.js` resumable 暂存路径 | 已实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
+| P20 | 非 POSIX rename 回退先删旧目标，第二次 rename 失败后不可恢复 | `lib/fs/remote-fs.js` 的 `publishRename` | 已实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
+| P21 | 上传/下载只在初始 stat 检查大小，运行中增长可突破上限 | `lib/transfer/transfer.js` 的 `uploadFile`、`downloadFile` | 已实施（FX/05） | [05-transfer-integrity](./05-transfer-integrity-prompt.md) |
+| P22 | known_hosts 读取异常被当成未记录；probe 可能向未固定主机发送密码 | `lib/hosts/hosts.js` 的 `knownHostKey`；`lib/engine/engine.js` 的 host key verifier/probe | 已实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
+| P23 | 首次创建加密密钥存在跨进程竞态 | `lib/hosts/store.js` 的 `SecretCodec.#loadKey` | 已实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
+| P24 | HostStore 文件锁超时后 fail-open，过期锁接管不安全 | `lib/hosts/store.js` 的 `withFileLock` | 已实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
+| P25 | `update()` 在锁外预计算，多进程写回互相覆盖 | `lib/hosts/store.js` 的 `update` | 已实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
+| P26 | 命令审计整文件替换，多进程丢失记录 | `lib/engine/command-log.js` 的 `CommandLog.flush` | 已实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
+| P27 | engine 释放依赖 fs seam；重连 dispose 不取消 in-flight attempt | `lib/index.js` 的 engine 创建/cleanup；`lib/engine/reconnect.js` 的 `dispose` | 已实施（FX/06） | [06-storage-lifecycle](./06-storage-lifecycle-prompt.md) |
+| P28 | shell 输出窗口按字符截断，却按字节偏移读取 | `lib/patch/patch-shell.js` 的 `makeWindow` 与 offset 维护 | 已实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
+| P29 | 下载缺少端到端取消，`createWritable()` 提前截断旧文件 | `lib/client/client.kernel.js`；`lib/client/client.js` 下载调用 | 已实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
+| P30 | 行操作/toast/队列/面板错误处理会污染新状态或吞错 | `lib/client/client.js`、`client.queue.js`、`client.panel.js` | 已实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
+| P31 | Markdown 递归解析无深度限制且阻塞主线程 | `lib/client/client.markdown.js` 的 blockquote 解析与 `useMemo` 调用 | 已实施（FX/07） | [07-client-reliability](./07-client-reliability-prompt.md) |
 
 ## 为什么这样分组
 
@@ -67,10 +67,10 @@ FF/16  命令确认 allowlist           （待实施；无前置）
 FF/17  后台任务面板                 （待实施；前置 FF/15 与 FX/02 均已实施）
 FF/18  监视后端抽象                 （待实施；无前置；排在性能项之后）
 FF/19  非 POSIX 远端                （待实施；依赖 FX/01 的方言探测位，已实施；最后做）
-FX/04  访问边界与不可信内容         （待实施；无前置）
-FX/05  传输与替换完整性             （待实施；前置 FF/15，已实施）
-FX/06  存储并发与生命周期           （待实施；前置 FX/01，已实施）
-FX/07  客户端状态与资源可靠性       （待实施；前置 FX/02、FF/15，均已实施）
+FX/04  访问边界与不可信内容         （已实施 2026-12-05；无前置）
+FX/05  传输与替换完整性             （已实施 2026-12-05；前置 FF/15，已实施）
+FX/06  存储并发与生命周期           （已实施 2026-12-05；前置 FX/01，已实施）
+FX/07  客户端状态与资源可靠性       （已实施 2026-12-05；前置 FX/02、FF/15，均已实施）
 FF/22  工程优化与 Future Roadmap    （待实施；阶段 0 前置 FX/04–07）
 ```
 

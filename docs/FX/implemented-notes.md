@@ -58,3 +58,30 @@ P9：`shellQuote` 改为从 `lib/core/shared.js` 取（`lib/routes/routes.js`、
 验收里「用一个 SKIP 条件的放宽数来证明」的做法改了：本仓库 `node_modules` 里有 `ssh2`，`requirePeer()` 会先走本地解析，所以「最小 peer 树里跑 routes」证明不了什么。改成两条更强的断言（都在 `routes-smoke`、跑在 `npm test` 里）：静态——从 `lib/routes/*.js` 走完整 import 图不得到达 `lib/engine/engine.js`（`tests/support/module-graph.mjs`，能走出具体链条）；动态——子进程里用 `module.registerHooks` 让 `ssh2` **解析即抛**，再 import 路由族必须成功（Node 20 没有该 API 时打印 `NOTE` 说明动态那半没跑，不假装验过）。
 
 真实收益：路由层的 import 图从 38 个模块、含引擎初始化，降到不含引擎——不再有人为了测路由去满足 `ssh2`。
+
+---
+
+## FX/04–07 审查修复（2026-12-05，未运行测试）
+
+落点与提交（每条一个本地提交）：
+
+- FX/04：`abd1718` P14 本地文本 realpath；`845e31b` P16 远端环境变量白名单；`96ec17f` P12 传输本地/归档围栏；`0b402cc` P13 远端读 realpath；`4e08971` P15 活动内容响应策略。
+- FX/05：`a3f54d2` P17 TAR 反斜杠；`04bdb60` P18 packed 根围栏；`4c3e9fb` P19 暂存符号链接；`0d0bc87` P20 rename backup/restore；`5d9d842` P21 运行期大小上限。
+- FX/06：`2bc9da2` P22 信任存储 fail-closed；`e62e18f` P23 密钥排他创建；`44c1225` P24 锁 fail-closed；`9c29938` P25 update 锁内合并；`538e942` P26 审计合并；`de7fdce` P27 生命周期与重连取消。
+- FX/07：`20fdf90` P28 shell 字节窗口；`175573f` P29 下载取消与 staging；`8eab9f7` P30 客户端状态；`6c234a0` P31 Markdown 上限。
+- 任务书基线：`32b3636`。
+
+有意偏差：
+
+1. P12 的宿主路径下载需要 `sessionId` 才能围栏；批量下载客户端已携带。工作区外的宿主目录现在会被拒绝，这是行为变化。
+2. P13 的文本远端读多一次 SFTP realpath 探测；`readRemoteSlice` 增加可选 `router` 参数，生产调用全部传入。
+3. P18 只在 `roots` 是 `Set` 时加围栏，保留无根集的单元调用路径；生产工具与路由都传根集。
+4. P19 仍然存在 check/open 之间的 TOCTOU；SFTP 没有通用 `O_NOFOLLOW`，本轮只做打开前拒绝。
+5. P22 在探测未固定密钥且认证方式为密码时直接拒绝，要求先正常连接完成 TOFU。
+6. P24 不自动接管过期锁：无法原子 compare-and-delete，改为明确报错并保留锁文件。
+7. P26 用整行 JSON 作为合并身份，按 `at`、`seq` 排序；未引入全局唯一 id。
+8. P27 的 AbortSignal 贯穿 `acquire` 与最终 `#dial`；ProxyJump 只在跳点之间检查取消，没有逐跳 abort。
+9. P29 使用 `createWritable({ keepExistingData: true })` 并以 `truncate(total)` 提交；不支持该选项的浏览器回退到旧行为，平台原子性仍是浏览器能力边界。
+10. P31 上限为 512 KiB 正文与 32 层嵌套，超限降级为纯文本并复用 `preview.clipped` 文案。
+
+未验证：按交付约束未运行 `npm run check`、未做真实 SSH 主机、真实浏览器或并发多进程验证；上述提交是静态实现，验证与回退以提交边界为单位。
