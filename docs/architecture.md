@@ -868,6 +868,14 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
    `app.asar.unpacked/dsh/node_modules`（由 `process.resourcesPath` /
    `execPath` 推出；普通 Node 下这些路径不存在，探测即跳过）。
 
+## 公共契约层（FF/22 阶段 1 / 2.1）
+
+路由不再各自拼装路径围栏：`lib/routes/boundary.js` 是本机 read/source/destination 与远端 read realpath 的唯一入口，transfer、view、text 路由都从这里取。字节窗口抽到 `lib/core/byte-window.js`，shell 与 subprocess 共用同一份 `total / windowStart / lossy` 语义。
+
+存储侧把重复的协议收回 core：`lib/core/file-lock.js` 提供 fail-closed 的跨进程锁（owner token、超时不写入、过期锁只报错不自动删除），`lib/core/atomic-write.js` 提供随机暂存名 + rename 的原子替换。HostStore 与 `CommandLog` 都走这两个模块；`update()` 的读-改-写仍在锁内。
+
+客户端行操作由 `createOperationController`（`client.kernel.js`）持有局部 id 与 AbortSignal；旧任务只能在 `isCurrent()` 为真时更新界面。FF/22 的 M2.2 transfer backend、M2.3 operation journal、M2.4 Markdown worker 还未实施。
+
 ## 客户端半边
 
 `lib/client/client.js` 是手写的主包（无构建步骤），由 DSH 客户端加载器执行；十八个

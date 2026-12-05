@@ -1,6 +1,6 @@
 # FF/22 · 工程优化与 Future Roadmap
 
-> 状态：待实施。优先级 **P1**（架构演进基座）。复杂度：高（跨多个迭代）。前置：FX/04–FX/07。
+> 状态：**实施中**（2026-12-05：阶段 1 与阶段 2.1 已完成；2.2–2.4 待实施）。优先级 **P1**（架构演进基座）。复杂度：高（跨多个迭代）。前置：FX/04–FX/07。
 > 本文是路线图，不是一次性功能方案；可执行任务见 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)。
 
 ## 背景
@@ -24,6 +24,20 @@
 | 2 | 3–6 周 | 子系统重构 | storage transaction、transfer backend、operation journal、Markdown worker |
 | 3 | 按需求触发 | Future Architecture | host capability adapters、隔离预览、append-only audit、可重复性能基线 |
 
+### 实施进度（2026-12-05）
+
+| 项 | 状态 | 落点 |
+| --- | --- | --- |
+| 阶段 0 | 已完成 | FX/04–07，20 个本地提交；见 [FX 实施记录](../FX/implemented-notes.md) |
+| 1.1 统一访问边界 | 已完成 | `lib/routes/boundary.js`；transfer / view / text 路由统一从这里取本机与远端读解析器 |
+| 1.2 统一字节流语义 | 已完成 | `lib/core/byte-window.js`；shell 与 subprocess 共用 |
+| 1.3 客户端操作控制器 | 已完成（基础版） | `createOperationController`（`client.kernel.js`）；行操作对话框使用局部 id + AbortSignal |
+| 1.4 错误出口 | 已完成（基础版） | FX/07 P30 的 `refreshError`、转发失败提示与 stale 数据标记 |
+| 2.1 Storage Transaction Service | 已完成（基础版） | `lib/core/file-lock.js`、`lib/core/atomic-write.js`；HostStore 与 CommandLog 共用 |
+| 2.2 Transfer Backend | 待实施 | 现有 `transferTree` 仍是选择器，尚未抽 backend 接口 |
+| 2.3 Operation Journal | 待实施 | — |
+| 2.4 Markdown Worker | 待实施 | 当前只有 512 KiB / 32 层上限与降级 |
+
 ## 阶段 0：先修正确性
 
 本阶段不新增抽象，直接执行：
@@ -37,25 +51,25 @@
 
 ## 阶段 1：短期优化（1–2 周）
 
-### 1.1 统一访问边界
+### 1.1 统一访问边界（已完成 2026-12-05）
 
 - 现状：`local-bytes.js`、`remote-fs.js`、各路由分别做一部分检查。
 - 目标：一个 `resolveReadTarget()` / `resolveWriteTarget()` 前门，本机与远端只委托现有最强实现。
 - 收益：新增路由时默认继承围栏，不再依赖审查发现漏用。
 
-### 1.2 统一字节流语义
+### 1.2 统一字节流语义（已完成 2026-12-05）
 
 - 现状：shell 用字符窗口，subprocess 用字节窗口，传输各自计算 offset。
 - 目标：抽出无 DOM、无时钟的 byte-window/stream counter 纯函数或小模块。
 - 收益：中文/emoji、截断、续传、限流使用同一口径。
 
-### 1.3 客户端操作控制器
+### 1.3 客户端操作控制器（基础版已完成 2026-12-05）
 
 - 现状：全局节点、Promise 回调和队列项共同决定 UI 状态。
 - 目标：每次操作生成局部 `operationId` + `AbortController`，完成/失败只允许更新对应 id 的状态。
 - 收益：快速切换、取消、重试不再串线。
 
-### 1.4 错误出口
+### 1.4 错误出口（基础版已由 FX/07 P30 落地）
 
 - 现状：面板多处静默 catch，首次失败与空数据无法区分。
 - 目标：统一非阻塞错误提示与「stale data」标记；秘密脱敏沿用审计规则。
@@ -63,7 +77,7 @@
 
 ## 阶段 2：中期重构（3–6 周）
 
-### 2.1 Storage Transaction Service
+### 2.1 Storage Transaction Service（基础版已完成 2026-12-05）
 
 - 抽取 HostStore、known_hosts、SecretCodec、CommandLog 共用的锁与原子替换协议。
 - 输入是「读-改-写」回调，输出是提交结果或明确冲突；锁超时默认失败。
