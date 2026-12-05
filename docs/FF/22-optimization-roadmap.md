@@ -1,6 +1,6 @@
 # FF/22 · 工程优化与 Future Roadmap
 
-> 状态：**阶段 0–2 已完成**（2026-12-05）；阶段 3 保持按需求触发。优先级 **P1**（架构演进基座）。复杂度：高（跨多个迭代）。前置：FX/04–FX/07。
+> 状态：**已完成（当前范围：阶段 0–2）**，2026-12-05；阶段 3 是 Future，只在文档列出的触发条件出现时立项，不计入本次完成范围。优先级 **P1**（架构演进基座）。复杂度：高（跨多个迭代）。前置：FX/04–FX/07。
 > 本文是路线图，不是一次性功能方案；可执行任务见 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)。
 
 ## 背景
@@ -37,6 +37,8 @@
 | 2.2 Transfer Backend | 已完成 | `selectTreeBackend()`（`lib/transfer/packed.js`）：probe / uploadTree / downloadTree / run / abort；`transferTree` 保留为兼容前门 |
 | 2.3 Operation Journal | 已完成 | `lib/engine/operation-journal.js`：per-operation 文件、启动恢复为 unknown、覆盖 replace / rename / delete / mkdir / create / transfer；`/status.operations` 可读 |
 | 2.4 Markdown Worker | 已完成 | `client.markdown-worker.js` + 64 KiB 阈值；worker 失败/超时回退受限同步解析 |
+
+**完成判定**：阶段 0–2 的代码与文档已落地；M3 不会仅因路线图存在而启动。需要 Windows OpenSSH 真机、隔离预览需求、多进程审计长期化、真实性能瓶颈或宿主契约漂移之一时，另立任务。
 
 ## 阶段 0：先修正确性
 

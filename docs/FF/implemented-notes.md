@@ -72,3 +72,29 @@
 - 未真机手点：本机没有远端 fish 主机；用例用假 engine 覆盖同一条解析路径。
 
 反向验证：解析顺序里去掉 `loginShell` 一步 → 4 红；「完全相等」换成家族匹配 → 2 红。
+
+---
+
+## FF/22 M1–M2（2026-12-05，未运行测试）
+
+分支 `ff-22-optimization-roadmap`，基线 `main@ea53068`。提交：
+
+- `db3c300` M2.1 公共文件锁 + 原子写；`lib/core/file-lock.js`、`lib/core/atomic-write.js`，HostStore / CommandLog 共用。
+- `cb64d02` M1.1 路由 boundary 前门；`lib/routes/boundary.js`，transfer / view / text 统一取解析器。
+- `b918791` M1.2 共享 `ByteWindow`；shell 与 subprocess 使用 `lib/core/byte-window.js`。
+- `50f01c8` M1.3 operation controller；行操作持有局部 id + AbortSignal。
+- `d6ba347` M2.2 `selectTreeBackend()`：probe / uploadTree / downloadTree / run / abort；`transferTree` 保留兼容入口。
+- `5b218ea` M2.3 operation journal：per-operation 文件、启动恢复 `unknown`、覆盖 replace/rename/delete/mkdir/create/transfer，`/status.operations` 可读。
+- `02a863e` M2.4 Markdown worker：64 KiB 阈值，worker 加载/消息/超时失败回退受限同步解析。
+- `b18abfc` 构建排除 worker 文件，避免被 loader chunk 检查误读。
+- 文档：`8b1b0b3`、`5b968a9` 与本次收口。
+
+有意偏差：
+
+1. M2.2 仍留在 `packed.js`，因为现有套件从该模块导入 `transferTree`；`selectTreeBackend()` 是正式接口，`transferTree` 是薄兼容层。
+2. M2.3 为每个操作写一个 JSON 文件而不是共享 JSON 文档：唯一文件名避免跨进程锁，完成即删，崩溃残留由 `recover()` 转为 `unknown`。已完成的记录保留在内存供 `/status` 查看，不落盘留存。
+3. `withOperationJournal` 把已知拒绝码记为 `failed`，其余异常记为 `unknown`；不做“可能已生效”之外的推断。
+4. M2.4 worker 通过 loader shim 复用 `client.markdown.js` 的解析器，不复制第二份实现；worker 文件名故意匹配 chunk 形态，因此在 `scripts/client-deps.mjs` 的 `WORKER_FILES` 中排除。
+5. M3 不在本次完成范围：Windows OpenSSH、独立 origin 预览、append-only 审计、性能基线、契约测试扩展都要等对应触发条件。
+
+未验证：未运行 `npm run check`/套件，未做真实 Windows 主机、浏览器 worker、性能链路或多进程写入验证；以上是静态实现。
