@@ -29,6 +29,13 @@ import { clientSource } from './support/client-source.mjs'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+// The fence resolves the deepest EXISTING ancestor and requires it to sit
+// inside the mount, so the double must know the mount root exists: on a real
+// host `/srv` is a directory whether or not anything has been uploaded under
+// it yet. Only the root is implied — deeper directories still get created,
+// which is exactly what the `mkdirs` assertions check.
+const mountedEngine = (files, dirs = new Set()) => fakeUploadEngine(files, new Set(['/srv', ...dirs]))
+
 let passed = 0
 let failures = 0
 function check (label, ok, detail) {
@@ -244,12 +251,24 @@ function fakeReq (options = {}) {
 
 console.log('\n=== routes smoke ===\n')
 
-const engine = fakeUploadEngine(new Map([
+const engine = mountedEngine(new Map([
   ['/srv/report.txt', Buffer.from('hello from the remote host')],
 ]), new Set(['/srv/subdir']))
 const forwards = { list: () => [], open: async () => ({}), close: () => false }
 const shells = { list: () => [], run: async () => ({}), close: () => 0 }
-const routes = makeRoutes({ engine, router: {}, forwards, shells, ctx: { get: () => undefined } })
+
+// Every remote read proves the target resolves inside a mounted root
+// (`0b402cc`), and production always has the router because the filesystem
+// bridge installs it at startup. The route tests therefore mount the same
+// `/srv` tree the fake host serves, so a valid request proves the fence PASSES
+// rather than merely that the answer is not 403.
+const mountedRouter = (roots = ['ssh://a/srv']) => ({
+  roots: new Set(roots),
+  listRoots: () => roots.slice(),
+  listDisabled: () => [],
+  assertEnabled () {},
+})
+const routes = makeRoutes({ engine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined } })
 const download = routes.find(route => route.path === ROUTES.download)
 
 check('the download route is registered', download !== undefined)
@@ -318,8 +337,8 @@ check('the transfer route is registered', routes.some(route => route.path === RO
   const name = 'dzfp_20260602_戚盈凯_发票.pdf'
   const payload = Buffer.from('%PDF-1.4\n% remote invoice\n')
   const files = new Map([[`/srv/${name}`, payload]])
-  const localEngine = fakeUploadEngine(files)
-  const localRoutes = makeRoutes({ engine: localEngine, router: {}, forwards, shells, ctx: { get: () => undefined } })
+  const localEngine = mountedEngine(files)
+  const localRoutes = makeRoutes({ engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined } })
   const route = localRoutes.find(entry => entry.path === ROUTES.download)
   const server = createHttpServer((req, res) => {
     // The handler answers its own failures; a throw here would be the bug.
@@ -546,9 +565,9 @@ check('the upload route is registered', upload !== undefined)
     ['application/json (the JSON guard is not the raw guard)', 'application/json'],
   ]) {
     const files = new Map()
-    const localEngine = fakeUploadEngine(files)
+    const localEngine = mountedEngine(files)
     const localRoutes = makeRoutes({
-      engine: localEngine, router: {}, forwards, shells, ctx: { get: () => undefined },
+      engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined },
     })
     const localUpload = localRoutes.find(route => route.path === ROUTES.upload)
     const { res, state } = fakeRes()
@@ -569,9 +588,9 @@ check('the upload route is registered', upload !== undefined)
   // The control: the same request WITH the right type succeeds, so the refusals
   // above are caused by the media type and not by a broken fixture.
   const files = new Map()
-  const localEngine = fakeUploadEngine(files)
+  const localEngine = mountedEngine(files)
   const localRoutes = makeRoutes({
-    engine: localEngine, router: {}, forwards, shells, ctx: { get: () => undefined },
+    engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined },
   })
   const localUpload = localRoutes.find(route => route.path === ROUTES.upload)
   const { res, state } = fakeRes()
@@ -621,9 +640,9 @@ function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST',
 // directory created when it does not exist yet.
 {
   const files = new Map()
-  const localEngine = fakeUploadEngine(files)
+  const localEngine = mountedEngine(files)
   const localRoutes = makeRoutes({
-    engine: localEngine, router: {}, forwards, shells, ctx: { get: () => undefined },
+    engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined },
   })
   const localUpload = localRoutes.find(route => route.path === ROUTES.upload)
   const { res, state } = fakeRes()
@@ -657,9 +676,9 @@ function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST',
 // reach the publish step instead of falling through as "nothing to send".
 {
   const files = new Map()
-  const emptyEngine = fakeUploadEngine(files)
+  const emptyEngine = mountedEngine(files)
   const emptyRoutes = makeRoutes({
-    engine: emptyEngine, router: {}, forwards, shells, ctx: { get: () => undefined },
+    engine: emptyEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined },
   })
   const emptyUpload = emptyRoutes.find(route => route.path === ROUTES.upload)
   const { res, state } = fakeRes()
@@ -702,8 +721,8 @@ async function postChunk (route, body, chunks = []) {
 }
 {
   const files = new Map()
-  const chunkEngine = fakeUploadEngine(files)
-  const chunkRoutes = makeRoutes({ engine: chunkEngine, router: {}, forwards, shells, ctx: { get: () => undefined } })
+  const chunkEngine = mountedEngine(files)
+  const chunkRoutes = makeRoutes({ engine: chunkEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined } })
   const route = chunkRoutes.find(entry => entry.path === ROUTES.uploadChunk)
   const dir = '/srv/chunked'
   const name = 'three-chunks.bin'
@@ -785,8 +804,8 @@ async function postChunk (route, body, chunks = []) {
 {
   const server = { requestTimeout: 300_000, setTimeout () {} }
   const gated = makeRoutes({
-    engine: fakeUploadEngine(new Map()),
-    router: {},
+    engine: mountedEngine(new Map()),
+    router: mountedRouter(),
     forwards,
     shells,
     ctx: createHost({ services: { webServer: { server } } }).ctx,
@@ -862,8 +881,8 @@ async function postChunk (route, body, chunks = []) {
     const { res, state } = fakeRes()
     res.socket = { server: socketServer }
     const viaSocket = makeRoutes({
-      engine: fakeUploadEngine(new Map()),
-      router: {},
+      engine: mountedEngine(new Map()),
+      router: mountedRouter(),
       forwards,
       shells,
       ctx: { get: () => undefined },
@@ -883,8 +902,8 @@ async function postChunk (route, body, chunks = []) {
     // deliberately absent, turning a working deployment into a failing one.
     const disabled = { requestTimeout: 0, setTimeout () {} }
     const routesFor = makeRoutes({
-      engine: fakeUploadEngine(new Map()),
-      router: {},
+      engine: mountedEngine(new Map()),
+      router: mountedRouter(),
       forwards,
       shells,
       ctx: createHost({ services: { webServer: { server: disabled } } }).ctx,
@@ -899,8 +918,8 @@ async function postChunk (route, body, chunks = []) {
     // must still serve the upload — the window is an optimisation, not a
     // requirement.
     const headless = makeRoutes({
-      engine: fakeUploadEngine(new Map()),
-      router: {},
+      engine: mountedEngine(new Map()),
+      router: mountedRouter(),
       forwards,
       shells,
       ctx: { get: () => undefined },
@@ -931,9 +950,9 @@ async function postChunk (route, body, chunks = []) {
   // from offset 0, because the second chunk IS the whole answer. So the payload
   // here is deliberately several DISTINCT chunks of unequal length.
   const files = new Map()
-  const localEngine = fakeUploadEngine(files)
+  const localEngine = mountedEngine(files)
   const localRoutes = makeRoutes({
-    engine: localEngine, router: {}, forwards, shells, ctx: { get: () => undefined },
+    engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined },
   })
   const localUpload = localRoutes.find(route => route.path === ROUTES.upload)
   const { res, state } = fakeRes()
@@ -960,9 +979,9 @@ async function postChunk (route, body, chunks = []) {
 {
   // A root-level destination must not produce a doubled slash.
   const files = new Map()
-  const localEngine = fakeUploadEngine(files)
+  const localEngine = mountedEngine(files)
   const localRoutes = makeRoutes({
-    engine: localEngine, router: {}, forwards, shells, ctx: { get: () => undefined },
+    engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined },
   })
   const localUpload = localRoutes.find(route => route.path === ROUTES.upload)
   const { res, state } = fakeRes()
@@ -970,8 +989,15 @@ async function postChunk (route, body, chunks = []) {
     url: `${ROUTES.upload}?alias=a&path=${encodeURIComponent('/')}&name=top.txt`,
     chunks: [Buffer.from('x')],
   }), res)
-  check('an upload into the remote root joins without a doubled slash',
-    JSON.parse(state.body).remotePath === '/top.txt', state.body)
+  // `/top.txt` sits OUTSIDE the mounted `/srv`, so the fence refuses it —
+  // what this block still pins is that the join produced one slash, which the
+  // refusal quotes back. A doubled slash would read `ssh://a//top.txt`.
+  const rootBody = JSON.parse(state.body)
+  check('an upload into the remote root is refused as outside the mount',
+    state.status === 403, `${state.status} ${state.body}`)
+  check('...and the refusal quotes the joined path, not a doubled slash',
+    String(rootBody.error).includes('ssh://a/top.txt') && !String(rootBody.error).includes('ssh://a//top.txt'),
+    state.body)
 }
 
 // --- the browser's upload answers to the mounted-root fence ----------------
@@ -985,7 +1011,7 @@ async function postChunk (route, body, chunks = []) {
 {
   const servedDirs = new Set(['/srv', '/srv/app', '/etc', '/tmp', '/tmp/build'])
   const inRoots = new Map()
-  const inRootsEngine = fakeUploadEngine(inRoots, servedDirs)
+  const inRootsEngine = mountedEngine(inRoots, servedDirs)
   const fencedRoutes = makeRoutes({
     engine: inRootsEngine,
     router: { assertEnabled () {}, roots: new Set(['ssh://a/srv/app']) },
@@ -1106,7 +1132,7 @@ async function postChunk (route, body, chunks = []) {
     close: (id) => id === 'rfwd-1',
   }
   const reverseRoutes = makeRoutes({
-    engine, router: {}, forwards: { list: () => [], open: async () => ({}), close: () => false }, reverseForwards, shells, ctx: { get: () => undefined },
+    engine, router: mountedRouter(), forwards: { list: () => [], open: async () => ({}), close: () => false }, reverseForwards, shells, ctx: { get: () => undefined },
   })
   const find = (routePath) => reverseRoutes.find(route => route.path === routePath)
   const postTo = async (routePath, body) => {
@@ -1154,7 +1180,7 @@ async function postChunk (route, body, chunks = []) {
     // Without the manager the route must say so rather than silently report
     // success: an unreachable feature that answers 200 is indistinguishable
     // from a working one until the user checks the remote host.
-    const noReverse = makeRoutes({ engine, router: {}, forwards: { list: () => [], open: async () => ({}), close: () => false }, shells, ctx: { get: () => undefined } })
+    const noReverse = makeRoutes({ engine, router: mountedRouter(), forwards: { list: () => [], open: async () => ({}), close: () => false }, shells, ctx: { get: () => undefined } })
     const route = noReverse.find(candidate => candidate.path === ROUTES.forward)
     const { res, state } = fakeRes()
     await route.handler(fakeReq({ method: 'POST', url: ROUTES.forward, headers: { host: 'localhost:4074', 'content-type': 'application/json' }, body: { alias: 'a', direction: 'reverse', localPort: 9000, remotePort: 0 } }), res)
@@ -1185,7 +1211,7 @@ async function postChunk (route, body, chunks = []) {
     const forwards = new ForwardManager({ engine: { async acquire () { throw new Error('no connection in this test') } } })
     const saved = new SavedForwardManager({ forwards, store })
     const savedRoutes = makeRoutes({
-      engine, router: {}, forwards, savedForwards: saved, shells, ctx: { get: () => undefined },
+      engine, router: mountedRouter(), forwards, savedForwards: saved, shells, ctx: { get: () => undefined },
     })
     const find = (routePath) => savedRoutes.find(route => route.path === routePath)
 
@@ -1200,7 +1226,7 @@ async function postChunk (route, body, chunks = []) {
       const { res, state } = fakeRes()
       const statusRoutes = makeRoutes({
         engine: { ...engine, pool: new Map() },
-        router: { listRoots: () => [], listDisabled: () => [] },
+        router: { roots: new Set(['ssh://a/srv']), listRoots: () => [], listDisabled: () => [], assertEnabled () {} },
         forwards,
         savedForwards: saved,
         shells,
@@ -1792,7 +1818,7 @@ async function postChunk (route, body, chunks = []) {
 {
   const doubles = () => ({
     engine: { pool: new Map(), store: { rows: () => [] } },
-    router: { listRoots: () => [], listDisabled: () => [] },
+    router: { roots: new Set(['ssh://a/srv']), listRoots: () => [], listDisabled: () => [], assertEnabled () {} },
     forwards: { list: () => [] },
     shells: { list: () => [] },
     ctx: { get: () => undefined },
@@ -1801,7 +1827,7 @@ async function postChunk (route, body, chunks = []) {
   // The engine behind the streaming routes must be able to serve a file, so
   // the download assertions prove the fence PASSES and the bytes flow — not
   // merely that the answer is not 403.
-  const lanEngine = Object.assign(fakeUploadEngine(new Map([
+  const lanEngine = Object.assign(mountedEngine(new Map([
     ['/srv/report.txt', Buffer.from('hello from the remote host')],
   ])), { pool: new Map() })
   const lanRoutes = makeRoutes({
@@ -1968,12 +1994,17 @@ async function postChunk (route, body, chunks = []) {
       async acquire () { throw Object.assign(new Error('host unreachable'), { code: 'EHOSTUNREACH' }) },
       async withSftp () { throw Object.assign(new Error('no such file'), { code: 'FS_NOT_FOUND' }) },
     }
+    // One owned session, so a local path can be fenced the way the browser
+    // fences it: the transfer route resolves the destination first, and only a
+    // path inside this root reaches the remote read that answers 404.
+    const session = { id: 's-contract', header: { cwd: dir } }
+    const sessions = { get: (id) => (id === session.id ? session : undefined), list: () => [session] }
     const contractRoutes = makeRoutes({
       engine: contractEngine,
       router: { assertEnabled () {}, roots: new Set(['ssh://a/srv']) },
       forwards: { list: () => [], open: async () => { throw new Error('cannot bind') }, close: () => false },
       shells,
-      ctx: { get: () => undefined },
+      ctx: { get: (name) => (name === 'sessions' ? sessions : undefined) },
     })
     const findRoute = (routePath) => contractRoutes.find(route => route.path === routePath)
 
@@ -2216,7 +2247,7 @@ async function postChunk (route, body, chunks = []) {
       await findRoute(ROUTES.transfer).handler(fakeReq({
         method: 'POST',
         headers: { host: 'localhost:4074', 'content-type': 'application/json' },
-        body: { alias: 'alpha', direction: 'download', localPath: '/tmp/x', remotePath: '/srv/x' },
+        body: { alias: 'alpha', direction: 'download', sessionId: 's-contract', localPath: path.join(dir, 'out.bin'), remotePath: '/srv/x' },
       }), res)
       check('a missing remote file in a transfer answers 404, not 200',
         state.status === 404, `${state.status} ${state.body}`)
@@ -2276,7 +2307,7 @@ async function postChunk (route, body, chunks = []) {
   const listingEngine = makeListingEngine(big)
   const listingRoutes = makeRoutes({
     engine: listingEngine,
-    router: {},
+    router: mountedRouter(),
     forwards: { list: () => [], open: async () => ({}), close: () => false },
     shells,
     ctx: { get: () => undefined },
@@ -2394,7 +2425,7 @@ async function postChunk (route, body, chunks = []) {
       }
       const routes = makeRoutes({
         engine: listingEngine,
-        router: {},
+        router: mountedRouter(),
         forwards: { list: () => [], open: async () => ({}), close: () => false },
         shells,
         ctx: { get: () => undefined },
@@ -2540,7 +2571,7 @@ async function postChunk (route, body, chunks = []) {
     const small = makeListingEngine([{ name: 'a.txt', type: 'file' }, { name: 'd', type: 'directory' }])
     const smallRoutes = makeRoutes({
       engine: small,
-      router: {},
+      router: mountedRouter(),
       forwards: { list: () => [], open: async () => ({}), close: () => false },
       shells,
       ctx: { get: () => undefined },
@@ -2571,7 +2602,7 @@ async function postChunk (route, body, chunks = []) {
 // dependency, because there are no undefined dependencies.
 {
   const full = makeRoutes({
-    engine: Object.assign(fakeUploadEngine(new Map(), new Set()), {
+    engine: Object.assign(mountedEngine(new Map(), new Set()), {
       store: { listing: () => ({ rows: [], skipped: [] }), rows: () => [] },
       pool: new Map(),
       generations: new Map(),

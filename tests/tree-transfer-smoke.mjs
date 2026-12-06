@@ -127,7 +127,9 @@ check('a directory download is a real action, not an apology',
     !clientSource.includes('downloadDirUnsupported'))
 check('the browser reuses the streaming download route',
   clientSource.includes('const route = isDir ? API.downloadTree : API.download') &&
-    clientSource.includes('fetch(`${route}${query}`)'))
+    // The fetch now carries an abort signal, so the call is `fetch(url, init)`.
+    // Pin the URL expression — the route the browser reuses — not the arity.
+    clientSource.includes('fetch(`${route}${query}`, '))
 check('a directory download goes to the archive route',
   clientSource.includes('const route = isDir ? API.downloadTree : API.download') &&
     clientSource.includes('isDir ? API.downloadTree : API.download'))

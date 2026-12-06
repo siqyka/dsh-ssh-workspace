@@ -14,7 +14,7 @@
 | HTTP routes | 43 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 83 | recursive listing |
+| modules under `lib/` | 90 | recursive listing |
 | test suites | 91 | `tests/run.mjs` |
 | passing assertions (sampled) | 6190 | measured 2026-11-27 |
 
