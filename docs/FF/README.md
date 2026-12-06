@@ -5,7 +5,7 @@
 > 11、12 是**调查文档**（11 = fork 审阅 + 待建功能调查；12 = 会话窗查看文件 + 两个设置项）。两份都已实施，11 的 ①–⑤ 与 12 的全部内容都落在下表与各文档里；按本页约定，方案页在实施后删除——**两份指针页已于 2026-11-27 删除**，落点只由下表给出。
 > **14、16–19、21 是待实施的功能任务书**（13–20 为 2026-11-27 架构审查产出，21 为 2026-11-29 可行性调查产出；每份自带背景、复用、改造、步骤、约束、验收、风险）。与它们配套的**问题**任务书在 [docs/FX](../FX/README.md)；两边的依赖关系见 FX 索引的「依赖关系」一节。
 > **13、15、20 已完成**，任务书已于 2026-11-29 删除（同 01–12 的约定）：落点见下表，实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)；FX/01–03 的同类记录在 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)。
-> **22 已完成（当前范围：阶段 0–2）**（2026-12-05）：M0（FX/04–07）、M1、M2.1–M2.4 均已落地；M3 保持 Future，只在触发条件出现时另立任务。方案与任务书分别见 [22-optimization-roadmap.md](./22-optimization-roadmap.md) 与 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)，实施取舍见 [implemented-notes.md](./implemented-notes.md#ff22-m1m2-2026-12-05)。
+> **22 已完成（当前范围：阶段 0–2）**（2026-12-05）：M0（FX/04–07）、M1、M2.1–M2.4 均已落地；M3 保持 Future，只在触发条件出现时另立任务。方案与任务书分别见 [22-optimization-roadmap.md](./22-optimization-roadmap.md) 与 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)，实施取舍见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证)。
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
 ## 已完成的工作流
@@ -27,7 +27,7 @@
 | 13 | **已实施**：逐文件变更捕获补全——`fs-shim` 认识「已学习的裸远端路径」（`lib/fs/capture-paths.js`），变更面板在远端也有 before / after 文本；命中不扩权（挂载根 / 停用围栏照旧）、不为捕获拨号、超 256 KiB 按 `EFBIG` 缺席处理、跨主机歧义不猜 | `docs/architecture.md` 的内建桥接表与「学习到的裸远端路径」两行；`docs/features.md` 的「逐文件文本对比是远端盲区」改写；`tests/capture-bridge-smoke.mjs`（43 项）；取舍见 [implemented-notes.md](./implemented-notes.md#ff13-逐文件变更捕获补全2026-11-28) |
 | 15 | **已实施**：目录传输加速——`engine.execStream` 流式通道 + 远端 `tar` 单流打包（packed）/ 无 `tar` 时按 `大小:mtime` 增量跳过（incremental）/ 都不成立回 per-file；`tar` 探测多验 `--version` 家族，BusyBox 不算可用 | `docs/features.md` 的「目录树的快路（`mode`）」一行；`tests/exec-stream-smoke.mjs`（26 项）、`tests/transfer-packed-smoke.mjs`（70 项）、`tests/transfer-incremental-smoke.mjs`（38 项）；取舍与真机修正见 [implemented-notes.md](./implemented-notes.md#ff15-目录传输加速packed-incremental2026-11-28) |
 | 20 | **已实施**：不选 shell 时启动远端默认登录 shell——解析顺序 完全相等 → `loginShell` → 家族 → `sh -l`，只读探测缓存（开终端不发往返），`loginShell` / `exactShellProfile` 两个新方法 | `docs/architecture.md` 的「接管 `ctx.terminalController.shells()`」一节；`tests/remote-shells-smoke.mjs`（83 项）；取舍见 [implemented-notes.md](./implemented-notes.md#ff20-远端默认登录-shell2026-11-28) |
-| 22 | **已完成（当前范围：阶段 0–2）**：统一 access boundary、共享 byte window、operation controller、错误出口；共享 file lock/atomic write；transfer backend、operation journal、Markdown worker。M3 保留为 Future，按触发条件立项 | `lib/routes/boundary.js`、`lib/core/{file-lock,atomic-write,byte-window}.js`、`lib/engine/operation-journal.js`、`lib/transfer/packed.js` 的 `selectTreeBackend()`、`lib/client/client.markdown-worker.js`；取舍与未验证项见 [implemented-notes.md](./implemented-notes.md#ff22-m1m2-2026-12-05) |
+| 22 | **已完成（当前范围：阶段 0–2）**：统一 access boundary、共享 byte window、operation controller、错误出口；共享 file lock/atomic write；transfer backend、operation journal、Markdown worker。M3 保留为 Future，按触发条件立项 | `lib/routes/boundary.js`、`lib/core/{file-lock,atomic-write,byte-window}.js`、`lib/engine/operation-journal.js`、`lib/transfer/packed.js` 的 `selectTreeBackend()`、`lib/client/client.markdown-worker.js`；取舍与未验证项见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证) |
 
 ## 功能任务书（14、16–19、21 待实施）
 

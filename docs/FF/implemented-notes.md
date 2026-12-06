@@ -75,7 +75,7 @@
 
 ---
 
-## FF/22 M1–M2（2026-12-05，未运行测试）
+## FF/22 M1–M2（2026-12-05，2026-12-06 验证）
 
 分支 `ff-22-optimization-roadmap`，基线 `main@ea53068`。提交：
 
@@ -97,4 +97,6 @@
 4. M2.4 worker 通过 loader shim 复用 `client.markdown.js` 的解析器，不复制第二份实现；worker 文件名故意匹配 chunk 形态，因此在 `scripts/client-deps.mjs` 的 `WORKER_FILES` 中排除。
 5. M3 不在本次完成范围：Windows OpenSSH、独立 origin 预览、append-only 审计、性能基线、契约测试扩展都要等对应触发条件。
 
-未验证：未运行 `npm run check`/套件，未做真实 Windows 主机、浏览器 worker、性能链路或多进程写入验证；以上是静态实现。
+验证（2026-12-06，同日补齐测试后重跑）：`node tests/run.mjs` 96 套件、86 通过 / 2 partial / 8 SKIP / 0 失败、7238 项通过断言。**补测改变了此前的结论**：本轮新增的五个纯模块套件把原先只有静态检查的接口钉成了行为断言——`state-primitives-smoke`（40 项）覆盖 M2.1 的 `writeFileAtomic()` 与 `withFileLock()`（活锁 fail closed、陈旧锁拒绝而不接管、只有持有者能删锁），`operation-journal-smoke`（62 项）覆盖 M2.3 的 `withOperationJournal()`（`FS_*` 按「拒绝」记 `failed`、恢复出的行一律 `unknown`、日志在 `lib/index.js` 组装且在任何路由可用前 `recover()`）。仍未补的是 `selectTreeBackend()`（M2.2）——`transfer-packed` / `transfer-incremental` 只覆盖三条快路的**正常路径**，接口形状仍没有用例断言；`createOperationController()`（1.3）在 `tests/` 里依旧零引用；`client-deps-smoke`（194 项）证明 worker 文件被排除在 loader chunk 检查之外，`phase6-smoke` 断言 `ByteWindow` 的 `lossy` 标记与 `nextOffset` 是总偏移。`scripts/lint.mjs` 的依赖方向规则（`lib/routes/**` 不得 import `lib/engine/engine.js`）通过，说明 boundary 前门没有引入反向边。
+
+**仍未验证**：真实 Windows OpenSSH 主机（M3 的触发条件之一）、真实浏览器里 worker 的实际调度（`client-chunk` 缺装配树 SKIP，本机无法加载该插件的页面）、多进程同时争锁与 journal 文件的真实交错（替身只覆盖单线程与一次两进程竞速）、以及 100/1000/10000 文件的性能基线（M3.4，本轮没有测量工具）。

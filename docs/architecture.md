@@ -309,9 +309,18 @@ runnerFailureRules }`，调用方据此判定 runner 失败与拒绝信号，所
 是有效结果，仍按 completed 结算并保留 `exitCode`。
 
 命令组装为 `export <env/dshEnv>; cd '<远端路径>' && <命令>`，由远端登录 shell
-按 POSIX 语义执行——远端不是 PowerShell，公告已向模型说明。**沙箱边界**：
-本机文件沙箱不跨 SSH，spec 上的 `sandboxPolicy` 对远端 workdir 不适用，远端
-命令以远端登录用户的完整权限运行。
+按 POSIX 语义执行——远端不是 PowerShell，公告已向模型说明。
+
+**哪些环境变量会过去**：`lib/core/remote-env.js` 的白名单说了算，shell 与
+subprocess 两条通道共用同一个 `remoteEnvEntries()`。放行的是 `DSH_`、`GIT_`、
+`LC_` 三个前缀，加上 `LANG`、`LANGUAGE`、`TERM`、`COLORTERM`、`NO_COLOR`、
+`FORCE_COLOR`、`CLICOLOR`、`CLICOLOR_FORCE` 八个具名变量；其余一律不导出，
+值为 `undefined` 的也跳过（本地 spawn 把 `undefined` 当「不设置」，远端
+`export KEY='undefined'` 恰好相反）。这不是「过滤敏感名字」的拒绝列表——新
+增的环境变量默认**不**越过 SSH 边界，要过去必须先进清单。
+
+**沙箱边界**：本机文件沙箱不跨 SSH，spec 上的 `sandboxPolicy` 对远端 workdir
+不适用，远端命令以远端登录用户的完整权限运行。
 
 > **文件写入与命令执行不同**：`ctx.fs` 的远端分支**会**读取 `sandboxPolicy.mode`
 > （见「沙箱模式与挂载根是两件事」）。这里的「不适用」只指 `ctx.shell` /
@@ -665,11 +674,23 @@ shell。接管后，`spec.cwd` 是 `ssh://` 就改开 SSH PTY 通道，返回满
 
 `transferTree` 是这三条路的前门，结果里的 `mode` 说明实际走了哪条；`resume` 在 packed 下不支持，回合结果用 `resumeSupported: false` 直说。`execStream`（`engine.js`）为下载提供「一个命令一个通道」的流：stdout 是真 `Readable`（背压生效）、stderr 只留尾窗、非零退出是结果而不是异常、没报退出状态必须 reject。
 
-单文件上限 1 GiB（`DEFAULT_MAX_BYTES`），超限直接拒绝而不是尝试分配。
+单文件上限 1 GiB（`DEFAULT_MAX_BYTES`），超限直接拒绝而不是尝试分配。上限在传输**运行中**也守：
+`uploadFile` / `downloadFile` 的读写循环累计实际字节，一旦越过就 `abort` / `destroy`，而不是等到
+开始前那一次 `stat` 说了算——文件在检查后被追加、或远端报的大小不准，都不会突破上限。下载侧如果
+响应头已经发出，终止连接并记一条明确错误，不伪装成功。
 
 浏览器端另有一条 `GET /download` 流式路由（`lib/routes/transfers.js`），把字节直接写进响应
 而不是编码成 JSON：base64 会放大三分之一、且受 4 MiB 请求体上限约束，而下载的
 文件本来就可能远大于此。因为它不回答 JSON，所以不复用共享的 `guard()`，而是自己它同时是**预览的字节通道**：`inline=1` 时返回真实 media type 并支持单区间 `Range`（206/416，窗口上限 16 MiB），客户端因此能把图片、音视频与 PDF 直接喂给 `<img>/<video>/<audio>/<embed>`；`inline` 之外仍走体积围栏，保存的语义没有被预览放松。
+
+**活动内容不按调用方说的来**：`lib/routes/byte-range.js` 的 `contentPolicyFor()` 是两条出口
+（`/download` 与 `/html`）共用的唯一判定点。`ACTIVE_TYPES`（`text/html`、`application/xhtml+xml`、
+`image/svg+xml`、`text/xml`、`application/xml`、`text/javascript`、`application/javascript`、
+`application/ecmascript`、`text/ecmascript`，以及任何 `+xml` 后缀）与 `ACTIVE_EXTENSIONS`
+（`html` `htm` `xhtml` `svg` `xml` `xsl` `xslt` `js` `mjs` `cjs`）任一命中，就不能 `inline`——
+即使调用方在查询串里声明了别的 `type`。理由是这些内容会与插件的管理路由**同源**执行：工作区里
+谁写进一个 HTML，预览时就拿到了调用 `/hosts` `/status` 的身份。显式 HTML 预览加 `SANDBOX_CSP`
+（`sandbox; default-src 'none'; img-src * data: blob:; …`），`nosniff` 始终保留。
 重新施加回环来源 + `Host` 头双重校验，并只接受 GET。
 
 ## 目录选择器：一轮往返的列表与跟随输入的路径栏

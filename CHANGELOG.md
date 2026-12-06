@@ -4,17 +4,39 @@
 
 ## [未发布]
 
+访问围栏与存储并发。这一版把读、传、存三条路径上「看着拦住了、其实没拦住」的地方逐个补上，可感知的三处变化：工作区外的宿主目录下载被拒绝；远端命令的继承环境变量改为白名单；锁拿不到时写操作失败而不是继续。
+
+### 新增
+
+- 面板状态自己刷新：可见时每 10 s 取一次 `/status`（有主机在连接 / 重连时 5 s），超时与断连后圆点与卡片不用切 tab 就更新；页面隐藏时不发请求。
+
 ### 修复
 
-- **Markdown 列表不再让文件预览整体失败**：`client.markdown.js` 的 `parseList` 引用了没有传进函数的嵌套深度，任何带列表的文档渲染时都抛 `ReferenceError`；现在深度随递归传下去，嵌套过深时按段落降级。
-- **插件在部分构建上无法启用**：`lib/fs/remote-fs.js` 的 `sftpAssertRegularOrAbsent` 既用 `export async function` 导出，又留在文件末尾的 `export { … }` 桶里，宿主加载时报 `SyntaxError: Duplicate export`；去掉桶里的重复项。
-- **诊断不再把昨天的命令问题算成当前问题**：`timed out` 与「连接中断、结果未知」都只在最近一小时内计入判定，更早的仍留在「recent commands」里带状态标记；条目带 `#序号` 与耗时，便于回到列表定位。
-- **重复的命令问题合成一条**：同一主机、同一类问题（超时 / 连接中断）聚合为一条，带次数与行号（如 `2 times (#72, #99)`）；`warn` 从此数**问题种类**而不是审计条数，点旁不再因为同一条命令反复超时把数字撑大。
+- 读路径统一过真实路径围栏：本机文本读只做词法前缀判定、远端读只查「主机启用了没有」、`/transfer` 接受任意 `localPath`——symlink、NTFS junction 与任意本机路径都能出去。现在本机与远端各一次 realpath 裁决，越界即 `FS_PERMISSION_DENIED`，目录下载在创建响应之前判定。
+- 活动内容不再与插件管理接口同源：`/html` 以 `text/html` 返回且无 CSP，`/download` 还接受调用方指定的 `inline` 与 `type`，一个 HTML 文件被预览时其脚本就能调管理路由。现在 HTML / SVG / XML / JS 一律 `attachment`，显式预览加 `sandbox; default-src 'none'`。
+- 远端命令的环境变量改为白名单：shell 与 subprocess 桥原先凡名字合法就 `export`，环境里的凭据会变成远端进程状态与审计文本。现在只放行 `DSH_` / `GIT_` / `LC_` 三前缀与 `LANG`、`TERM`、`NO_COLOR` 等八个具名项。
+- 传输与暂存名复用同一条围栏：TAR 成员名的反斜杠在 Windows 上把 `..\outside` 解成父目录跳转，packed 快路绕过逐文件解析器，暂存名确定因而可被预置符号链接。现在反斜杠 / UNC / 盘符 / 越界段一律拒绝，暂存与 sidecar 打开前 `lstat`；检查与打开之间的竞态记为已知残余。
+- 信任存储与密钥 fail closed：`knownHostKey()` 原把「读不出来」当成「没有记录」走进 TOFU，存储损坏即可放行中间人；两个进程首次读同一密钥会互相覆盖。现在三态返回且 `error` 一律拒绝，密钥用 `wx` 排他创建。
+- 非原子 rename 失败后不再同时丢新旧两个文件：回退路径先把旧目标改名成 `.dsh-bak-<12 hex>`，任一步失败都恢复，恢复不了在错误里点名 backup 路径；上传下载的 1 GiB 上限改为运行期累计，不再只在开始前 `stat` 一次。
+- 存储并发写不再静默互相覆盖：锁拿不到即失败、过期锁报错并保留而不是自动接管、`update()` 的读改写整链在锁内重跑、命令审计按行合并后原子替换。
+- engine 释放与接缝解耦：fs 服务缺席或插件热重载时，定时器、连接与回调在卸载后继续跑。现在创建即注册插件级 disposer，重连调度器可取消在飞的尝试。
+- shell 输出按字节截断、下载可真正取消：UTF-16 下标与字节偏移对不上（中文 / emoji 下会重复或漏内容）；取消时 `createWritable()` 已替换目标、旧内容回不来。现在两者共用同一个字节窗口，下载先落临时位置再提交。
+- 客户端旧操作不再污染新状态：行操作共用全局节点、toast 节点移除后仍被持有、队列 `resume` 不重置进度、面板静默 `catch` 把首次刷新失败显示成「没有主机」。现在每次操作一个局部 controller，toast 按 id 驱动，面板错误进非阻塞提示并保留上次数据。
+- Markdown 解析有上限：嵌套引用递归无深度限制且解析在渲染线程同步跑。现在 512 KiB 正文 / 32 层嵌套封顶，超限按纯文本降级，大文档交给 worker；顺带修掉列表解析里一个未定义变量——此前任何带列表的文档都整页渲染失败。
+- 插件在部分构建上无法启用：`sftpAssertRegularOrAbsent` 同时用 `export async function` 与末尾的 `export { … }` 导出，宿主加载时报 `Duplicate export`。
 
 ### 变更
 
-- **FF/22 阶段 0–2 落地**：路由统一从 `lib/routes/boundary.js` 取本机/远端读解析器；shell 与 subprocess 共用 `lib/core/byte-window.js`；行操作改用局部 operation controller。HostStore 与命令审计共用 `lib/core/file-lock.js` 的 fail-closed 锁和 `lib/core/atomic-write.js` 的原子替换。目录传输新增 `selectTreeBackend()`（probe / uploadTree / downloadTree / run / abort）；写入新增 per-operation journal，崩溃残留记录在启动时转成 `unknown`；大 Markdown 文档（>64 KiB）交给 worker 解析，失败回退受限同步解析。
-- **面板状态会自己变新**：面板可见时每 10 s 取一次 `/status`（有主机在连接 / 重连时 5 s），命令超时或连接断开后圆点与卡片不用切 tab 就会更新；页面隐藏时不发请求。
+- 围栏收敛成共用入口：本机与远端读解析器、shell 与 subprocess 的字节窗口、主机存储与命令审计的锁和原子替换，各自只有一份实现；目录传输新增后端选择（`transferTree` 保留为兼容入口）；写入新增操作日志（上限 200 条，崩溃残留的记录在启动时转成 `unknown`），已接在改名 / 删除 / 新建目录 / 新建文件 / 目录传输五处。
+- 诊断不再把昨天的命令问题算成当前问题，同类问题（超时 / 连接中断）聚合成一条带次数与行号，告警数从「审计条数」改为「问题种类」。
+
+### 测试
+
+这一版的修复此前都没有带测试，本轮补了五个纯模块套件（无主机、无 fixture 树）并给 `markdown-smoke` 加了一节：`content-policy-smoke`（47）、`remote-env-smoke`（28）、`tar-entries-smoke`（56）、`state-primitives-smoke`（40）、`operation-journal-smoke`（62），`markdown-smoke` 54 → 75。仍没有用例会红的是读围栏的远端侧、packed 根围栏、暂存名 `lstat`、运行期字节闸门、密钥排他创建、锁内合并链、engine 释放、下载取消、客户端操作隔离，以及 rename 回退的失败恢复分支。裸检出 96 套件 7238 项。
+
+### 文档
+
+- `docs/features.md` 的原子写降级路径与符号链接裁决、`docs/architecture.md` 的环境变量白名单与活动内容策略、`docs/troubleshooting.md` 的 backup / restore 语义、`docs/manual-test-checklist.md` 的对应两行，都与代码同步。
 
 ## [0.4.1] - 2026-11-29
 

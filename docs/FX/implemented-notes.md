@@ -61,7 +61,7 @@ P9：`shellQuote` 改为从 `lib/core/shared.js` 取（`lib/routes/routes.js`、
 
 ---
 
-## FX/04–07 审查修复（2026-12-05，未运行测试）
+## FX/04–07 审查修复（2026-12-05，2026-12-06 验证）
 
 落点与提交（每条一个本地提交）：
 
@@ -84,4 +84,10 @@ P9：`shellQuote` 改为从 `lib/core/shared.js` 取（`lib/routes/routes.js`、
 9. P29 使用 `createWritable({ keepExistingData: true })` 并以 `truncate(total)` 提交；不支持该选项的浏览器回退到旧行为，平台原子性仍是浏览器能力边界。
 10. P31 上限为 512 KiB 正文与 32 层嵌套，超限降级为纯文本并复用 `preview.clipped` 文案。
 
-未验证：按交付约束未运行 `npm run check`、未做真实 SSH 主机、真实浏览器或并发多进程验证；上述提交是静态实现，验证与回退以提交边界为单位。
+未验证（分两段）：**2026-12-06 已跑完全量冒烟**——`node tests/run.mjs` 96 个套件、86 通过 / 2 partial / 8 SKIP / 0 失败，7238 项通过断言；`scripts/lint.mjs`（239 模块）、`check:editor`、`check:doc-links`、`doc-numbers --check`、`client-map --check-deps` 全绿。
+
+但要说清一件事：**这 20 个修复提交当时都没有带测试**（`git show --name-only` 逐条核对，`tests/` 命中数为 0）。当天补了五个纯模块套件，把下列条目从「只有静态检查」变成行为断言：P15 的 `contentPolicyFor()`（`content-policy-smoke`，47 项）、P16 的 `remoteEnvEntries()`（`remote-env-smoke`，28 项）、P17 的 `assertMemberPath` 与 TAR 解析（`tar-entries-smoke`，56 项）、P24 的锁语义（`state-primitives-smoke`，40 项）、P31 的解析上限（`markdown-smoke` 54 → 75 项）。此前已有的行为断言仍在：P20 的侧车改名（正常路径，恢复分支仍无用例）、P22 的未固定主机拒发密码、P14 的本地 realpath 围栏、P28 的 `ByteWindow` 偏移语义。
+
+**仍没有行为断言**：P12、P13、P18、P19、P21、P23、P25–P27、P29、P30——packed 的根围栏、暂存名 `lstat`、运行期字节闸门与 `createOperationController()` 都没有用例会红（后三者所在的模块依赖宿主包，纯模块套件导不进来）。
+
+**仍未验证**：真实 SSH 主机（`DSH_WS_TEST_ALIAS` 未设，`live` / `acceptance` 两个套件 SKIP）、真实浏览器实点（`client-chunk` 缺装配树 SKIP）、并发多进程争锁（替身只覆盖单线程与一次两进程竞速）、`npm pack` 之后装进宿主的行为。

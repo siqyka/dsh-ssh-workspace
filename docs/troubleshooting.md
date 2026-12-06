@@ -501,7 +501,7 @@ exporter，`debug` 又被默认级别丢弃），见 [development.md](./developm
   但只在还有消费者时进行（已挂载工作区、已保存且开启的转发）。进程退出后没有后台循环，重启 DSH
   才会重新连接。策略可用插件配置 `engine.reconnect` 调整（见根 README 的配置表），
   设 `engine.reconnect: false` 可退回「只在操作时重连一次」的旧行为。
-- **原子写的降级**：远端写入采用「同目录暂存文件 + rename 原子替换」。当 SFTP 服务端未广告 `posix-rename@openssh.com` 扩展时，先删除目标再重命名，存在极小的非原子窗口——写入内容不会损坏，但极短时间窗内该路径可能短暂不存在。
+- **原子写的降级**：远端写入采用「同目录暂存文件 + rename 原子替换」。当 SFTP 服务端未广告 `posix-rename@openssh.com` 扩展时，回退路径先把已有目标改名成唯一 backup（`<目标>.dsh-bak-<12 位十六进制>`），再把暂存改名到位，最后删掉 backup；第二次改名失败会把 backup 恢复回原路径。因此旧目标**不会**在失败时消失，极短时间窗内该路径可能短暂不存在。若恢复也失败（权限或断连），错误文案会点名 backup 路径——那个文件还在远端，手工改名回来即可。
 - **重启后需重新插上插头**：已登记（register）的 `ssh://` 工作区在重启后自动重新挂载（见 [architecture.md](./architecture.md) 的「工作区登记」）；但如果注册表记录已被清理而挂载仅存在于内存，需重新 `ssh_workspace_mount`。
 
 ### `run_in_background` 报 `session "[object Object]" has no live agent`

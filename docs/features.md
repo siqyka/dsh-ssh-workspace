@@ -46,8 +46,8 @@
 | 功能 | 说明 |
 | --- | --- |
 | 完整错误语义 | 与本地同一套 `FS_*` 码，另加一个远端专用的 `FS_OUTSIDE_WORKSPACE`（详见下文与 [troubleshooting.md](./troubleshooting.md)） |
-| 原子写入 | 先落**同目录**暂存文件再 `rename` 发布；优先 `posix-rename@openssh.com`，服务器不支持时退化为「先删后改名」（此时不再原子） |
-| 符号链接裁决 | 写入围栏在词法前缀之外补一次**父目录 `realpath`** 裁决，堵住「中间目录或末级是 symlink 指向围栏外」的绕过；读取不加此限制 |
+| 原子写入 | 先落**同目录**暂存文件再 `rename` 发布；服务器广告 `posix-rename@openssh.com` 时本身原子。扩展缺席时退化为「旧目标先改名成唯一 backup → 暂存 rename 到位 → 删 backup」，任一步失败都把 backup 恢复回去，所以不再有「先删后改名、第二次失败两个文件都没了」的窗口 |
+| 符号链接裁决 | 写路径在词法前缀之外补一次**父目录 `realpath`** 裁决，堵住「中间目录或末级是 symlink 指向围栏外」的绕过；读路径同样过 `assertFencedRealpath`——字节与目录下载经 `lib/routes/boundary.js` 的 `resolveRemoteRead()`，文本与预览走 `text.js` 自己的等价入口，两条都是先 `realpath` 再开句柄 |
 | 换行符保真 | 编辑 CRLF 文件不会把它改写成 LF |
 | 文本编码识别 | 采样前 8 KiB 按 **BOM → NUL 只是提示 → 严格 UTF-8 → 严格 GB18030** 判定：带 BOM 的 UTF-16（两字节序）、不提 BOM 但 16 位读法像文本的 UTF-16、含中文的 GB18030 都能读；GB18030 还要求真解出中日韩字符，否则 Latin-1 文件会当乱码打开。都不成立才 `FS_NOT_TEXT` |
 | 编码原样写回 | 保存按读到的编码写回（UTF-8 / UTF-16LE / UTF-16BE），`#publish` 收**字节**而不是字符串，所以一次编辑不会把 UTF-16 文件整份转成 UTF-8；GB18030 能看不能改（Node 无编码器），`probe` 直接给 `not-encodable`、按钮不出现 |
@@ -529,7 +529,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | `git` | 「变更」面板的回合快照与 diff | 按「无仓库」降级：只列文件工具改动，每回合一条 warn，**不阻断会话** |
 | `inotifywait` | 文件树 / 预览的变更自动刷新 | 回退到轮询（基础 2 s，空闲退避至 10 s），几秒延迟 |
 | `tar`（GNU tar 或 bsdtar） | 目录传输的快路（`recursive: true`） | `command -v tar` 之外还验 `tar --version` 的**家族**：BusyBox 的 `tar` 应答探测却吃不下 GNU 参数形状，所以它不算「有 tar」；缺失或不可用时回退到 incremental（一次身份扫描 + 逐文件），再不行才是原来的逐文件遍历 |
-| `posix-rename@openssh.com`（服务器扩展） | 原子写入 | 退化为「先删后改名」，此时写入不再原子 |
+| `posix-rename@openssh.com`（服务器扩展） | 原子写入 | 退化为「backup → 改名 → 删 backup」，失败时恢复旧文件；写入仍然完整，只是极短时间窗内该路径可能短暂不存在 |
 
 前三项在挂载时探测，缺失项在挂载结果与面板里直接提示。全部**本地**工作区不受任何影响。
 
@@ -542,7 +542,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | 文件名编码 | SFTP 只给字节，`readdir` 默认按 UTF-8 解出名字；传 `encoding: 'buffer'` 或具体编码时按该编码转换。非 UTF-8 文件名（如 GBK 主机的历史文件）在所有显示路径上都按 UTF-8 解读，可能出现乱码 |
 | 远端命令的沙箱 | 远端命令以远端登录用户权限运行，**本机沙箱策略不适用**——这是设计取舍，不是缺口 |
 | 下载整个目录 | 两条路都可以：浏览器端走 `/download-tree`（默认一个 zip 归档，`?format=tar` 可回退，见上），工具端用 `recursive: true` 落到本机的一个目录。浏览器端**不**给出解压后的目录——它拿不到目录，只拿得到文件 |
-| 读取不受围栏限制 | 写入围栏只约束写与删；读取任何路径都允许（与部署本地后端的口径一致） |
+| 读取也受围栏限制 | 写入围栏约束写与删；读路径同样过 `realpath` 裁决（远端经 `assertFencedRealpath`，本机经 `resolveLocalRead()`），被种下的符号链接不会把读取带出工作区。宿主侧 `readText` 的原生路由不经过插件，因此不在这一条内 |
 | `inspectForeground` 精度 | 远端 PTY 无法廉价读等价信息，宁可答「未知」也不猜 |
 
 ## 相关
