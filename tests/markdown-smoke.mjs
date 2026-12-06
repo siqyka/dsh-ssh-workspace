@@ -353,7 +353,99 @@ check('an empty document renders an empty article',
   markdown.MarkdownDocument({ text: '', t: (key) => key }).props.children.length === 0)
 
 // ---------------------------------------------------------------------------
-// [9] Wiring in the bundle
+// [9] Parse limits
+// ---------------------------------------------------------------------------
+//
+// A document opened from a remote host is attacker-adjacent input: the size is
+// whatever is on the other side, and the nesting is whatever the author typed.
+// Both used to reach the parser unbounded, so one 50 MB log or one line of 5000
+// `>` characters could freeze the renderer. The caps below are the fix; these
+// assertions pin the exact boundary so a later "small optimisation" cannot
+// quietly remove them.
+{
+  const LIMIT = 512 * 1024
+
+  const over = markdown.parseMarkdown('a'.repeat(LIMIT + 10))
+  check('a document past the cap is cut, not parsed whole',
+    over.truncated === true && over.blocks.length === 1 && over.blocks[0].type === 'paragraph',
+    JSON.stringify({ truncated: over.truncated, blocks: over.blocks.length }))
+  check('...and the cut keeps the first 512 KiB rather than dropping the body',
+    over.blocks[0].inline[0].value.length === LIMIT,
+    String(over.blocks[0].inline[0].value.length))
+
+  // Exactly at the cap is still a normal parse: an off-by-one here would show
+  // the "only the beginning is rendered" banner on a file that is fully there.
+  const exact = markdown.parseMarkdown('a'.repeat(LIMIT))
+  check('a document exactly at the cap parses normally, with no banner',
+    exact.truncated === undefined, String(exact.truncated))
+
+  const withFront = markdown.parseMarkdown(`---\ntitle: big\n---\n${'b'.repeat(LIMIT + 5)}`)
+  check('frontmatter survives the cut, so the title still renders',
+    withFront.frontmatter === 'title: big' && withFront.truncated === true,
+    JSON.stringify({ frontmatter: withFront.frontmatter, truncated: withFront.truncated }))
+
+  // 40 nested quotes used to recurse 40 deep. The parser stops descending past
+  // MAX_BLOCK_DEPTH and renders the rest as one paragraph of the original text.
+  const depthOf = (block) =>
+    block !== undefined && block.type === 'quote' && block.blocks.length > 0
+      ? 1 + depthOf(block.blocks[0])
+      : 0
+  const deep = markdown.parseMarkdown(`${'>'.repeat(40)} x\n`)
+  check('forty nested quotes stop at the depth cap instead of recursing',
+    depthOf(deep.blocks[0]) === 33, String(depthOf(deep.blocks[0])))
+  check('...and the deepest block is a paragraph, not another quote',
+    deep.blocks[0].blocks.length > 0 && (() => {
+      let block = deep.blocks[0]
+      while (block.type === 'quote' && block.blocks.length > 0) block = block.blocks[0]
+      return block.type === 'paragraph'
+    })())
+  check('a document inside the cap still nests to its real depth',
+    depthOf(markdown.parseMarkdown(`${'>'.repeat(3)} x\n`).blocks[0]) === 3)
+
+  // Deeply indented lists nest rather than recurse: one list block, items
+  // inside it, so the depth guard is not the only thing keeping this cheap.
+  const deepList = markdown.parseMarkdown(
+    Array.from({ length: 40 }, (_, i) => `${' '.repeat(i * 2)}- i${i}`).join('\n') + '\n')
+  check('forty indent levels stay one list block',
+    deepList.blocks.length === 1 && deepList.blocks[0].type === 'list',
+    JSON.stringify(deepList.blocks.map(block => block.type)))
+
+  // Unterminated markers are the cheap way to make a naive inline parser
+  // quadratic. This must simply finish.
+  const started = Date.now()
+  markdown.parseMarkdown('*a'.repeat(20000))
+  const elapsed = Date.now() - started
+  check('unterminated emphasis does not hang the parser', elapsed < 2000, `${elapsed}ms`)
+}
+
+{
+  const source = clientSource(pluginRoot)
+  const fileview = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')
+
+  // Two different caps, and the order matters: the read stops at 400 KiB, so the
+  // parser's 512 KiB cut can only fire on input that arrived some other way. If
+  // the read cap ever exceeded the parse cap the banner would lie (it would say
+  // "only the beginning" about a document that had been silently truncated).
+  check('the read cap stops before the parse cap can silently cut',
+    /const DOCUMENT_RENDER_LIMIT = 400 \* 1024/u.test(fileview) &&
+      /const MAX_MARKDOWN_CHARS = 512 \* 1024/u.test(readFileSync(
+        path.join(pluginRoot, 'lib', 'client', 'client.markdown.js'), 'utf8')))
+
+  const markdownSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.markdown.js'), 'utf8')
+  check('the depth cap is a constant, not a magic number inline',
+    /const MAX_BLOCK_DEPTH = 32/u.test(markdownSource) &&
+      /if \(depth > MAX_BLOCK_DEPTH\)/u.test(markdownSource))
+  check('the truncated flag reaches the reader as a banner',
+    /if \(parsed\.truncated === true\)/u.test(markdownSource) &&
+      /t\('preview\.clipped'\)/u.test(markdownSource) &&
+      /className: 'sshwsp-warn'/u.test(markdownSource))
+  check('the banner is not dismissed by the tier above it',
+    /const clipped = text\.length > DOCUMENT_RENDER_LIMIT/u.test(fileview) &&
+      /clipped,/u.test(fileview))
+}
+
+// ---------------------------------------------------------------------------
+// [10] Wiring in the bundle
 // ---------------------------------------------------------------------------
 {
   const source = clientSource(pluginRoot)

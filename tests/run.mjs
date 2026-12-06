@@ -144,6 +144,15 @@ const SUITES = [
   'tool-schemas',
   'tool-results',
   'live',
+  // The FX/04–07 hardening wave (P15–P19, P24, P25) and FF/22 M1–M2 landed
+  // with no behaviour assertions at all: the fixes were checked by reading the
+  // diff. These five suites are the coverage those commits should have had,
+  // and they are pure module tests — no host, no peer stub, no fixture tree.
+  'content-policy',
+  'remote-env',
+  'tar-entries',
+  'state-primitives',
+  'operation-journal',
   'acceptance',
 ]
 
