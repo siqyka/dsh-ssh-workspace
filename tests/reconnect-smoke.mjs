@@ -391,7 +391,7 @@ console.log('\n[engine wiring]')
   check('only a record still in the pool may arm it (deliberate closes are excluded)', /this\.pool\.get\(alias\) !== record\) return/u.test(engineSource))
   check('forget() cancels the background loop', /reconnector\?\.cancel\(alias/u.test(engineSource))
   check('a foreground acquire failure hands the alias to the loop', /reconnector\.noteLost\(alias/u.test(engineSource))
-  check('the background attempt passes background: true', /acquire\(alias, \{ background: true \}\)/u.test(engineSource))
+  check('the background attempt passes background: true', /acquire\(alias, \{ background: true[,}]/u.test(engineSource))
   check('descriptor errors are classified as fatal', /fatal\.fatal = true|error\.fatal === true/u.test(engineSource))
   // Behavioural requirement, not a comment: the error the verifier raises must
   // carry `fatal`, or the background loop retries a connection the user has not
@@ -412,7 +412,7 @@ console.log('\n[engine wiring]')
   check('a successful background connect no longer fires the hook itself',
     !/async #backgroundConnect[\s\S]{0,600}this\.onReconnected\?\./u.test(engineSource))
   check('a manual retry also restores (it is a recovery too)',
-    /await this\.attempt\(target\)[\s\S]{0,200}onRestored\?\./u.test(readFileSync(path.join(pluginRoot, 'lib', 'engine', 'reconnect.js'), 'utf8')))
+    /await this\.attempt\(target,[\s\S]{0,200}?onRestored\?\./u.test(readFileSync(path.join(pluginRoot, 'lib', 'engine', 'reconnect.js'), 'utf8')))
 }
 
 {

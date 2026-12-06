@@ -39,7 +39,7 @@ requireFromCore('@deepseek-ai/dsh-tools')
 
 const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-shell.js')).href)
 const { RemoteFileSystem, sftpPublishRename } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
-const { StreamTail } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-subprocess.js')).href)
+const { ByteWindow } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/byte-window.js')).href)
 
 let passed = 0
 let failures = 0
@@ -124,9 +124,18 @@ const FROM = '/root/.dsh-tmp-ab/staged.txt'
 const TO = '/root/target.txt'
 const FILE_STATS = { size: 7, ino: 1, mtime: 5, mode: 0o100644, isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false }
 
-function fakeSftpRename ({ destExists, statError, renameSucceedsAfterUnlink = false }) {
+/**
+ * A server that refuses a rename ONTO an existing name, the way OpenSSH does
+ * without `posix-rename@openssh.com`.
+ *
+ * The flag is the destination's occupancy, not a canned sequence: once the
+ * occupying file has been moved away the same rename succeeds, which is exactly
+ * the property the park-then-publish fallback depends on.
+ */
+function fakeSftpRename ({ destExists, statError, renameError }) {
   const events = []
   let renames = 0
+  let occupied = destExists === true
   return {
     events,
     _extensions: {},
@@ -134,14 +143,24 @@ function fakeSftpRename ({ destExists, statError, renameSucceedsAfterUnlink = fa
       events.push(['stat', p])
       if (p !== TO) return cb(err(NO_SUCH_FILE))
       if (statError) return cb(statError)
-      return destExists ? cb(undefined, FILE_STATS) : cb(err(NO_SUCH_FILE))
+      return occupied ? cb(undefined, FILE_STATS) : cb(err(NO_SUCH_FILE))
     },
-    unlink (p, cb) { events.push(['unlink', p]); cb(undefined) },
+    unlink (p, cb) {
+      events.push(['unlink', p])
+      if (p === TO) occupied = false
+      cb(undefined)
+    },
     rename (from, to, cb) {
       renames += 1
       events.push(['rename', from, to])
-      if (renameSucceedsAfterUnlink && events.some(([n]) => n === 'unlink')) cb(undefined)
-      else cb(err('FAILURE'))
+      // A rename that fails for a reason OTHER than the destination being in
+      // the way (a dead connection, a permission error) must not trigger the
+      // fallback: `renameError` models exactly that.
+      if (renameError !== undefined) return cb(renameError)
+      if (to === TO && occupied) return cb(err('FAILURE'))
+      if (from === TO) occupied = false
+      if (to === TO) occupied = true
+      cb(undefined)
     },
     renames: () => renames,
   }
@@ -151,27 +170,36 @@ const targetUnlinks = (sftp) => sftp.events.filter(([n, p]) => n === 'unlink' &&
 
 console.log('\n[6.2] rename fallback and the destination file')
 {
-  const absent = fakeSftpRename({ destExists: false })
+  const absent = fakeSftpRename({ destExists: false, renameError: err('FAILURE') })
   let absentError
   try { await sftpPublishRename(absent, FROM, TO, true) } catch (e) { absentError = e }
   check('a failed rename with no destination keeps the destination untouched', targetUnlinks(absent).length === 0)
   check('the destination is probed before any unlink', absent.events.some(([n, p]) => n === 'stat' && p === TO))
   check('the original rename error is what surfaces', absentError?.message === 'FAILURE', String(absentError?.message))
 
-  const present = fakeSftpRename({ destExists: true, renameSucceedsAfterUnlink: true })
+  const present = fakeSftpRename({ destExists: true })
   let presentError
   try { await sftpPublishRename(present, FROM, TO, true) } catch (e) { presentError = e }
-  check('an existing destination IS unlinked and retried', targetUnlinks(present).length === 1)
-  check('the retry ran', present.renames() === 2, String(present.renames()))
+  // Deleting the destination before retrying left neither file when the second
+  // rename failed. It is PARKED as a sidecar instead, republished into place,
+  // and the sidecar is dropped only after the staging file landed.
+  check('an existing destination is never deleted before the retry', targetUnlinks(present).length === 0,
+    JSON.stringify(present.events))
+  check('a backup sidecar takes the destination\'s name first',
+    present.events.filter(([n, from, to]) => n === 'rename' && from === TO && /\.dsh-bak-/u.test(to)).length === 1,
+    JSON.stringify(present.events))
   check('the retry published successfully', presentError === undefined, presentError?.message)
+  check('the sidecar is dropped after the publish',
+    present.events.filter(([n, path]) => n === 'unlink' && /\.dsh-bak-/u.test(path)).length === 1,
+    JSON.stringify(present.events))
 
-  const unprobeable = fakeSftpRename({ destExists: false, statError: err('PERMISSION_DENIED') })
+  const unprobeable = fakeSftpRename({ destExists: false, statError: err('PERMISSION_DENIED'), renameError: err('FAILURE') })
   let probeError
   try { await sftpPublishRename(unprobeable, FROM, TO, true) } catch (e) { probeError = e }
   check('an unprobeable destination is never unlinked', targetUnlinks(unprobeable).length === 0)
   check('the probe failure surfaces', probeError !== undefined)
 
-  const noReplace = fakeSftpRename({ destExists: true })
+  const noReplace = fakeSftpRename({ destExists: true, renameError: err('FAILURE') })
   let noReplaceError
   try { await sftpPublishRename(noReplace, FROM, TO, false) } catch (e) { noReplaceError = e }
   check('replace=false never unlinks', targetUnlinks(noReplace).length === 0)
@@ -246,9 +274,9 @@ console.log('\n[6.3] listDir round trips')
     statless.calls.filter(([n]) => n === 'stat').length >= 1)
 }
 
-console.log('\n[6.5] StreamTail caches its joined window')
+console.log('\n[6.5] ByteWindow caches its joined window')
 {
-  const tail = new StreamTail(1024)
+  const tail = new ByteWindow(1024)
   tail.push('alpha ')
   tail.push('beta')
   const first = tail.readFrom(0)
@@ -267,7 +295,7 @@ console.log('\n[6.5] StreamTail caches its joined window')
   check('the next read sees the new chunk', tail.readFrom(0).text === 'alpha beta gamma', JSON.stringify(tail.readFrom(0).text))
 
   // Offsets and the lossy flag must be unaffected by the caching.
-  const capped = new StreamTail(5)
+  const capped = new ByteWindow(5)
   capped.push('12345')
   capped.push('67890')
   const lossyRead = capped.readFrom(0)

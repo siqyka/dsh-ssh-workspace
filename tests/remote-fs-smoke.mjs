@@ -278,8 +278,15 @@ const inside = (relative) => `ssh://${ALIAS}/srv/app/${relative}`
   check('the fallback still reports an update', result.operation === 'update', JSON.stringify(result.operation))
   check('the fallback still lands the content', tree.read('/srv/app/f.txt') === 'after', tree.read('/srv/app/f.txt'))
   check('the fallback never used the extension', !tree.calls.some(call => call.method === 'ext_openssh_rename'))
-  check('the fallback removed the old destination before renaming',
-    tree.unlinks.includes('/srv/app/f.txt'), JSON.stringify(tree.unlinks))
+  // The fallback no longer unlinks the destination first: it would be gone for
+  // good if the publish then failed. The old file is parked as a sidecar, the
+  // staging file takes its name, and the sidecar is dropped after the publish.
+  check('the fallback parks the old destination as a sidecar before publishing',
+    tree.renames.some(([from, to]) => from === '/srv/app/f.txt' && /\.dsh-bak-[0-9a-f]+$/u.test(to)) &&
+      tree.renames.some(([from, to]) => from !== '/srv/app/f.txt' && to === '/srv/app/f.txt'),
+    JSON.stringify(tree.renames))
+  check('...and drops the parked copy after the publish',
+    tree.unlinks.some(bak => /\.dsh-bak-[0-9a-f]+$/u.test(bak)), JSON.stringify(tree.unlinks))
   check('the fallback cleaned its staging directory',
     [...tree.dirs].every(dir => !dir.includes('.dsh-tmp-')), JSON.stringify([...tree.dirs]))
 }

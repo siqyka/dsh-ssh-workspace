@@ -8,7 +8,7 @@
 import path from 'node:path'
 import { HostStore } from '../lib/hosts/hosts.js'
 import { HostConfigStore, SecretCodec, isEncrypted, keyPath } from '../lib/hosts/store.js'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -69,33 +69,62 @@ console.log('\n=== store lock smoke ===\n')
     check('a foreign top-level section survives a rewrite',
       readDoc(file).foreignSection?.keep === true)
 
-    // A stale lock (dead writer) is taken over rather than blocking forever.
+    // A stale lock is a REFUSAL, not a takeover. Without an atomic
+    // compare-and-delete, two contenders can both decide a lock is stale and
+    // the slower one then deletes the winner's fresh lock — so the protocol is
+    // deliberately fail-closed and tells the operator which file to remove.
     writeFileSync(`${file}.lock`, 'stale')
     const old = new Date(Date.now() - 60_000)
     utimesSync(`${file}.lock`, old, old)
-    const started = Date.now()
+    let refused
+    try {
+      store.save([...store.load(), entry('delta')])
+    } catch (error) {
+      refused = error
+    }
+    check('a stale lock is refused, not silently taken over',
+      refused?.code === 'STORE_UNREADABLE' && /stale lock/u.test(String(refused?.message)),
+      String(refused?.message))
+    check('...the refusal names the lock file to remove',
+      String(refused?.message).includes(`${file}.lock`), String(refused?.message))
+    check('...and the stale lock is left in place for the operator', existsSync(`${file}.lock`))
+    rmSync(`${file}.lock`)
     store.save([...store.load(), entry('delta')])
-    const elapsed = Date.now() - started
-    check('a stale lock is taken over instead of deadlocking', elapsed < 3000, `${elapsed}ms`)
-    check('the takeover still wrote the entry', aliasesOf(file).includes('delta'), JSON.stringify(aliasesOf(file)))
-    check('the lock is gone after the takeover write', !existsSync(`${file}.lock`))
+    check('removing the lock by hand unblocks the next write',
+      aliasesOf(file).includes('delta'), JSON.stringify(aliasesOf(file)))
 
-    // A fresh lock is respected: the writer waits, then still completes.
+    // A fresh lock is respected: a concurrent writer WAITS for it instead of
+    // clobbering, and completes once the holder releases. `spawnSync` would
+    // block this process and make "release while waiting" impossible, so the
+    // child runs asynchronously and the release happens inside its wait window.
     writeFileSync(`${file}.lock`, 'held')
     const waitStart = Date.now()
-    const worker = spawnSync(process.execPath, [
+    const child = spawn(process.execPath, [
       '-e',
       `import(${JSON.stringify(new URL('../lib/hosts/store.js', import.meta.url).href)}).then(m => {
          const s = new m.HostConfigStore(${JSON.stringify(file)});
          s.save([...s.load(), ${JSON.stringify(entry('waited'))}]);
        })`,
-    ], { encoding: 'utf8', timeout: 20_000 })
+    ], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let childStderr = ''
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', chunk => { childStderr += chunk })
+    const childExit = new Promise((resolve) => {
+      child.on('exit', (code) => resolve(code ?? 1))
+      child.on('error', () => resolve(1))
+      setTimeout(() => resolve(child.kill() ? 1 : 1), 15_000).unref?.()
+    })
+    // Released just after the child has started waiting, still inside
+    // LOCK_WAIT_MS (2 s), so the child must acquire and write.
+    await new Promise(resolve => setTimeout(resolve, 600))
+    rmSync(`${file}.lock`, { force: true })
     const waitElapsed = Date.now() - waitStart
+    const childCode = await childExit
     check('a live lock makes the writer wait rather than clobber',
-      waitElapsed >= 300, `${waitElapsed}ms`)
+      waitElapsed >= 500, `${waitElapsed}ms`)
     check('the waiting writer still completed',
-      worker.status === 0 && aliasesOf(file).includes('waited'),
-      `${worker.status} ${worker.stderr?.slice(0, 200)}`)
+      childCode === 0 && aliasesOf(file).includes('waited'),
+      `${childCode} ${childStderr.slice(0, 200)}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

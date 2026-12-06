@@ -227,14 +227,14 @@ const ITEMS = [
     (source.match(/pickDirTarget\(ctx\)/gu) ?? []).length === 1,
     'the batch surface stopped asking for a single destination')
   check('...and routes it through the one shared batch enqueue',
-    /function requestBatchDownload \(chosen, skipped, ctx\)[\s\S]{0,2600}?enqueueDownloadsInto\(/u.test(source),
+    /function requestBatchDownload \(chosen, skipped, ctx, sessionId\)[\s\S]{0,2600}?enqueueDownloadsInto\(/u.test(source),
     'a surface grew its own per-item destination handling')
   // One entry point decides between "a save dialog for this one file" and "one
   // folder for the whole selection". Both the row menu and the keyboard resolve
   // their targets first and then call THIS, so no second batch path can pick a
   // different set than the one the confirmation named.
   check('one gesture entry decides between a single file and a batch',
-    /async function downloadRows \(items, ctx\)[\s\S]{0,1200}?requestBatchDownload\(chosen, skipped, ctx\)/u.test(source),
+    /async function downloadRows \(items, ctx, sessionId\)[\s\S]{0,1200}?requestBatchDownload\(chosen, skipped, ctx, sessionId\)/u.test(source),
     'the single-file and batch paths forked again')
   check('...and the old separate batch function is gone',
     !/function downloadTreeItems/u.test(source),
@@ -321,7 +321,7 @@ const ITEMS = [
   const routes = readFileSync(path.join(here, '..', 'lib', 'routes', 'transfers.js'), 'utf8')
   const kit = readFileSync(path.join(here, '..', 'lib', 'routes', 'kit.js'), 'utf8')
   check('the transfer route walks a remote tree down when recursive is set',
-    /recursive && direction === 'download'/u.test(routes) && /await downloadTree\(engine, \{/u.test(routes),
+    /recursive && direction === 'download'/u.test(routes) && /withOperationJournal\(engine,[\s\S]{0,200}?downloadTree\(engine, \{/u.test(routes),
     'a recursive download still falls through to the single-file branch')
   check('...and a cancelled request aborts the walk instead of finishing it',
     /abortOnClientGone/u.test(routes) && /signal,\s*\n\s*onConflict/u.test(routes),

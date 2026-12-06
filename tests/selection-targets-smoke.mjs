@@ -99,8 +99,8 @@ const counterSrc = clientRegion(pluginRoot, {
 })
 if (counterSrc === '') throw new Error('client.kernel.js no longer marks the delete counters')
 const requestRowDeleteSrc = functionText('    async function requestRowDelete (request) {')
-const requestBatchDownloadSrc = functionText('    function requestBatchDownload (chosen, skipped, ctx) {')
-const downloadRowsSrc = functionText('    async function downloadRows (items, ctx) {')
+const requestBatchDownloadSrc = functionText('    function requestBatchDownload (chosen, skipped, ctx, sessionId) {')
+const downloadRowsSrc = functionText('    async function downloadRows (items, ctx, sessionId) {')
 
 // ---- doubles ---------------------------------------------------------------
 
@@ -600,7 +600,7 @@ console.log('\n[download destination]')
     pickDirTarget: async () => { picked += 1; return { kind: 'path', path: '/tmp/out' } },
   })
   const rows = [row('a.txt'), row('b.txt'), row('c.txt')]
-  api.requestBatchDownload(rows, 0, {})
+  api.requestBatchDownload(rows, 0, {}, 's-sel')
   const dialog = api.dialogs.at(-1)
   check('a batch download states the count BEFORE a folder is chosen',
     dialog.buildBody().allText().includes(translate('transfer.downloadTargetSubtitle', { count: 3 })),
@@ -621,7 +621,7 @@ console.log('\n[download destination]')
   const api = build({
     pickDirTarget: async () => ({ kind: 'path', path: '/tmp/out' }),
   })
-  api.requestBatchDownload([row('a.txt'), row('b.txt')], 2, {})
+  api.requestBatchDownload([row('a.txt'), row('b.txt')], 2, {}, 's-sel')
   const dialog = api.dialogs.at(-1)
   check('rows that are not remote are counted out loud, not dropped',
     dialog.buildBody().allText().includes(translate('transfer.skippedLocal', { count: 2 })),
@@ -634,7 +634,7 @@ console.log('\n[download destination]')
 
 {
   const api = build({ pickDirTarget: async () => ({ kind: 'canceled' }) })
-  api.requestBatchDownload([row('a.txt'), row('b.txt')], 0, {})
+  api.requestBatchDownload([row('a.txt'), row('b.txt')], 0, {}, 's-sel')
   const dialog = api.dialogs.at(-1)
   await dialog.onSubmit()
   check('cancelling the folder picker enqueues nothing and says so',
@@ -649,7 +649,7 @@ console.log('\n[downloadRows]')
 
 {
   const api = build({})
-  await api.downloadRows([row('only.txt')], {})
+  await api.downloadRows([row('only.txt')], {}, 's-sel')
   check('a single remote row keeps the per-file save dialog',
     api.downloads.length === 1 && api.downloads[0].absPath === 'ssh://h/only.txt' && api.dialogs.length === 0,
     JSON.stringify(api.downloads))
@@ -657,14 +657,14 @@ console.log('\n[downloadRows]')
 
 {
   const api = build({})
-  await api.downloadRows([row('a.txt'), row('b.txt')], {})
+  await api.downloadRows([row('a.txt'), row('b.txt')], {}, 's-sel')
   check('two rows ask for ONE folder instead of two save dialogs',
     api.downloads.length === 0 && api.dialogs.length === 1, JSON.stringify(api.downloads))
 }
 
 {
   const api = build({})
-  await api.downloadRows([{ path: 'C:\\u\\local.txt', name: 'local.txt', isDir: false }], {})
+  await api.downloadRows([{ path: 'C:\\u\\local.txt', name: 'local.txt', isDir: false }], {}, 's-sel')
   check('an all-local target is refused with the reason, not silently ignored',
     api.notices.some(notice => notice.kind === undefined && String(notice.input?.text ?? '').includes(translate('transfer.notRemote'))) ||
       api.notices.some(notice => String(notice.input).includes(translate('transfer.notRemote'))),
@@ -673,7 +673,7 @@ console.log('\n[downloadRows]')
 
 {
   const api = build({})
-  await api.downloadRows([row('a.txt'), { path: 'C:\\u\\l.txt', isDir: false }], {})
+  await api.downloadRows([row('a.txt'), { path: 'C:\\u\\l.txt', isDir: false }], {}, 's-sel')
   const dialog = api.dialogs.at(-1)
   check('a mixed selection downloads the remote rows and counts the skipped ones',
     dialog.buildBody().allText().includes(translate('transfer.skippedLocal', { count: 1 })),

@@ -6,6 +6,7 @@
 
 ### 修复
 
+- **Markdown 列表不再让文件预览整体失败**：`client.markdown.js` 的 `parseList` 引用了没有传进函数的嵌套深度，任何带列表的文档渲染时都抛 `ReferenceError`；现在深度随递归传下去，嵌套过深时按段落降级。
 - **插件在部分构建上无法启用**：`lib/fs/remote-fs.js` 的 `sftpAssertRegularOrAbsent` 既用 `export async function` 导出，又留在文件末尾的 `export { … }` 桶里，宿主加载时报 `SyntaxError: Duplicate export`；去掉桶里的重复项。
 - **诊断不再把昨天的命令问题算成当前问题**：`timed out` 与「连接中断、结果未知」都只在最近一小时内计入判定，更早的仍留在「recent commands」里带状态标记；条目带 `#序号` 与耗时，便于回到列表定位。
 - **重复的命令问题合成一条**：同一主机、同一类问题（超时 / 连接中断）聚合为一条，带次数与行号（如 `2 times (#72, #99)`）；`warn` 从此数**问题种类**而不是审计条数，点旁不再因为同一条命令反复超时把数字撑大。

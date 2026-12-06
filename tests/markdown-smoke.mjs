@@ -60,6 +60,11 @@ function element (type, props) {
 const reactStub = {
   useMemo: (factory) => factory(),
   useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+  // `MarkdownDocument` re-parses in an effect so a long document can move to the
+  // worker; effects only run inside a real reconciler, and these assertions call
+  // the component as a plain function, so the stub records nothing and the
+  // state initializer (which always parses once) is what the render reflects.
+  useEffect: () => {},
   createElement: element,
 }
 const jsxRuntimeStub = {

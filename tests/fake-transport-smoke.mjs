@@ -510,10 +510,22 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   const before = server.connections
   const storeFile = engine.store.entryStore.path
   const storeBefore = readFileSync(storeFile, 'utf8')
-  const probe = await engine.probeDescriptor(resolved)
-  check('the probe reports the handshake time', Number.isFinite(probe.durationMs) && probe.durationMs >= 0,
-    JSON.stringify(probe))
-  check('...over a real socket', server.connections > before, `${before} → ${server.connections}`)
+  // A saved PASSWORD must not leave the machine before the user has trusted the
+  // key: a probe is a question, and pinning a key is a decision only a real
+  // connection makes. (A key-based form carries no secret to leak and is still
+  // dialed; this one carries a password, so it is refused up front.)
+  let unpinnedRefusal = null
+  try {
+    await engine.probeDescriptor(resolved)
+  } catch (error) {
+    unpinnedRefusal = error
+  }
+  check('an unpinned host key refuses to send the saved password',
+    unpinnedRefusal !== null && unpinnedRefusal.fatal === true, String(unpinnedRefusal?.message))
+  check('...and tells the user how to unblock it',
+    /Connect once to record the key/u.test(String(unpinnedRefusal?.message)), String(unpinnedRefusal?.message))
+  check('...after a real handshake attempt on a real socket',
+    server.connections > before, `${before} → ${server.connections}`)
   check('...and pools nothing: a probe is not a connection',
     engine.pool.size === 0, String(engine.pool.size))
   check('...and arms no reconnect loop', engine.reconnector?.stateOf?.('fake') === undefined,
@@ -544,7 +556,7 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   // The refusal is the whole point of the button: a wrong password must come
   // back as the server's answer, not as a green tick.
   const wrong = engine.store.descriptorForForm({
-    alias: '',
+    alias: 'fake',
     host: '127.0.0.1',
     port: server.port,
     user: 'tester',
