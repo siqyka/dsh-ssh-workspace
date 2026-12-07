@@ -10,6 +10,7 @@
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [features.md](./features.md) | 功能说明：按能力域列出的完整功能清单——每项写清做什么、怎么用、依赖什么、缺依赖时如何降级 | 完成 |
+| [architecture_less.md](./architecture_less.md) | **架构速览**：一页看完的分层模型、seam 清单、路径分类、三道写入围栏与运行模型——不含推导与真实故障记录 | 完成 |
 | [architecture.md](./architecture.md) | 架构与实现要点：`ctx.fs` / `ctx.shell` / `ctx.subprocess` 接管、变更监视与流式读取、内建桥接、引擎与连接模型 | 完成 |
 | [protocol.md](./protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 | 完成 |
 | [hosts.md](./hosts.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 | 完成 |
