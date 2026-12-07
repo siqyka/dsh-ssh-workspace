@@ -228,5 +228,5 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — ...
 ## 相关
 
 - [upstream-workarounds.md](./upstream-workarounds.md) — 本仓库唯一实例的完整登记、判据与删除步骤
-- [development.md](./development.md) — 测试套件与「语义相反的断言」的约定
+- [development_less.md](./development_less.md) — 测试套件与「语义相反的断言」的约定
 - [architecture_less.md](./architecture_less.md) — 内建桥接与投影校验的机制，以及本部署的诊断通道

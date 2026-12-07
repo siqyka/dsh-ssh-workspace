@@ -18,7 +18,7 @@
 | 浏览器 HTTP 路由 | 42 条（前缀 `/api/dsh-ssh-workspace/`，仅回环 + Host 头校验） |
 | 接管的服务 seam | 7 个 `installSeam()`（`lib/index.js`）：`PATCH-fs` → `ctx.fs`、`PATCH-sandbox` → `ctx.sandbox.confine`、`PATCH-shell` → `ctx.shell`、`PATCH-subprocess` → `ctx.subprocess.spawn`、`PATCH-ptc` → `ctx.ptcRuntime.resolve`、`PATCH-terminal` → `spawnTerminal`、`PATCH-shell-discovery` → `ctx.terminalController.shells`（远端 shell 发现，实现在 `lib/surface/shell.js`）。另有 `ctx.slots` 上的一组 UI 槽位（面板 `sidebar.panellist`、侧栏文件树与预览的动作条、`conversation.input.dock`、新增工作区的 `directoryFlow`、宿主的 `sidebar.right.pane.tab`）与 `projection` schema 放宽，它们不经 `installSeam`——前者是客户端注册、后者走 `upstreamWorkarounds` 通道 |
 | 桥接的宿主内建模块 | 2 个：`node:fs/promises`、`node:path` |
-| 冒烟测试套件 | 87 个（多数可在裸检出上直跑；少数需要真实主机、完整 DSH 树或 POSIX `sh`，以 SKIP / partial 计）。套件数以 [development.md](./development.md) 的套件表为准，断言数看各自的收尾行（该页有一次 2026-11-24 的完整采样说明） |
+| 冒烟测试套件 | 87 个（多数可在裸检出上直跑；少数需要真实主机、完整 DSH 树或 POSIX `sh`，以 SKIP / partial 计）。套件数以 [development_less.md](./development_less.md) 的套件表为准，断言数看各自的收尾行（该页有一次 2026-11-24 的完整采样说明） |
 
 设计前提：**不注册第二个 fs 服务**。远端方法装在部署已挂载的那一个 `ctx.fs` 实例上，
 `ssh://` 路径走 SFTP，其余路径原样转发给原后端——因此本地工作区的一切行为不受影响。

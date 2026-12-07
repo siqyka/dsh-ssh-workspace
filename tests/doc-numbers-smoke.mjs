@@ -106,15 +106,17 @@ console.log('\n[3] the generated region is well formed')
 }
 
 console.log('\n[4] a stale document is detected, not silently accepted')
-{
-  const document = readFileSync(path.join(pluginRoot, 'docs', 'development.md'), 'utf8')
+for (const file of numbers.documentTargets()) {
+  if (!existsSync(file)) continue
+  const label = path.relative(pluginRoot, file).replace(/\\/gu, '/')
+  const document = readFileSync(file, 'utf8')
   // The assertion total is the one figure that cannot be computed from source —
   // it needs a full test run — so it is STAMPED into the document and `--check`
   // replays that stamp. Comparing a stamped document against the placeholder
   // would report it stale forever the moment anyone measured it, which is the
   // bug this suite caught when the sample was first written.
   const stamped = /^\| passing assertions \(sampled\) \| (\d+) \| measured ([^|]+?) \|/mu.exec(document)
-  check('the document stamps a measured assertion total', stamped !== null,
+  check(`${label} stamps a measured assertion total`, stamped !== null,
     'no stamp row — the sampled figure exists to be measured, not guessed')
   const region = stamped === null
     ? numbers.renderNumbers()
@@ -124,17 +126,31 @@ console.log('\n[4] a stale document is detected, not silently accepted')
         sampledAt: stamped[2].trim(),
       })
   const current = numbers.spliceRegion(document, region)
-  check('splicing the current numbers is a no-op (the doc is up to date)',
-    current === document, 'docs/development.md is stale — run node scripts/doc-numbers.mjs')
+  check(`${label}: splicing the current numbers is a no-op (up to date)`,
+    current === document, `${label} is stale — run node scripts/doc-numbers.mjs`)
 
   // Simulate drift: change one generated figure and confirm the splice differs,
   // which is exactly what `--check` compares.
   const stale = document.replace(/\| HTTP routes \| \d+ \|/u, '| HTTP routes | 999 |')
   const regenerated = numbers.spliceRegion(stale, region)
-  check('a changed figure is detected as drift', regenerated !== stale, 'drift not detected')
-  check('the regenerated text restores the real number',
+  check(`${label}: a changed figure is detected as drift`, regenerated !== stale, 'drift not detected')
+  check(`${label}: the regenerated text restores the real number`,
     regenerated.includes(`| HTTP routes | ${numbers.routeSources().reduce((total, source) => total + numbers.countRoutes(source), 0)} |`),
     regenerated.split('\n').find(line => line.includes('HTTP routes')) ?? '(no row)')
+  // The two copies must state the same figures — one number, one computation.
+  // A page that repeats a figure by hand would pass every check above while
+  // disagreeing with the other copy. The row list is counted rather than merely
+  // `every`-checked: `every` on an empty list is vacuously true, so a regex that
+  // stopped matching would report a pass while comparing nothing.
+  const generated = numbers.spliceRegion('<!-- doc-numbers:begin -->\n<!-- doc-numbers:end -->',
+    numbers.renderNumbers({ assertions: 1, sampledAt: 'x' }))
+  const figureRows = [...document.matchAll(/^\| (?:HTTP routes|model-facing tools|upstream patch modules|modules under `lib\/`|test suites) \| \d+ \|/gmu)]
+    .map(match => match[0])
+  check(`${label}: the figure table is present (${figureRows.length} rows compared)`,
+    figureRows.length >= 4, `only ${figureRows.length} generated figure rows found`)
+  const disagreeing = figureRows.filter(row => !generated.includes(row))
+  check(`${label}: every figure row matches a fresh generation`,
+    disagreeing.length === 0, JSON.stringify(disagreeing))
 }
 
 console.log('\n[5] splicing refuses a document with no markers')
@@ -163,14 +179,44 @@ console.log('\n[5] splicing refuses a document with no markers')
 //      described a suite list the runner did not have (and omitted two).
 //
 // Both are the same missing invariant, so it is asserted once: the suite list
-// in `run.mjs`, the rows in `docs/development.md`, and the generated table's
+// in `run.mjs`, the rows in the development page, and the generated table's
 // suite count must agree. A new suite therefore cannot be added by creating a
 // file, and cannot be added to the runner without being documented.
-console.log('\n[6] the runner, the document table and the generated count agree')
+//
+// WHICH page: every document the generator owns that lists suites is checked,
+// and each must agree with the runner on its own. They are read from the
+// generator rather than hardcoded, because a page can be renamed or retired and
+// a hardcoded name turns that into a suite that reads a path which no longer
+// exists. Several pages may carry the table — that is a documenting choice, not
+// an error — but every one of them is a separate copy that can drift, so the
+// same invariant is asserted against each.
+console.log('\n[6] the runner and each document table agree')
 {
   const suites = numbers.suiteNames()
-  const document = readFileSync(path.join(pluginRoot, 'docs', 'development.md'), 'utf8')
-  const documented = [...document.matchAll(/^\| `([a-z0-9-]+)-smoke` \|/gmu)].map(match => match[1])
+  const tablePages = numbers.documentTargets()
+    .filter(file => existsSync(file))
+    .map(file => ({ file: path.relative(pluginRoot, file).replace(/\\/gu, '/'), text: readFileSync(file, 'utf8') }))
+    .filter(entry => /^\| `[a-z0-9-]+-smoke` \|/mu.test(entry.text))
+  check('at least one generated document carries the suite table', tablePages.length > 0,
+    'no document lists the suites — the table has nowhere to live')
+
+  for (const { file: label, text: document } of tablePages) {
+    const documented = [...document.matchAll(/^\| `([a-z0-9-]+)-smoke` \|/gmu)].map(match => match[1])
+    const undocumented = suites.filter(name => !documented.includes(name))
+    check(`${label}: every suite in the runner has a row`,
+      undocumented.length === 0, JSON.stringify(undocumented))
+
+    const phantom = documented.filter(name => !suites.includes(name))
+    check(`${label}: the table names no suite the runner does not run`,
+      phantom.length === 0, JSON.stringify(phantom))
+
+    check(`${label}: the generated suite count equals the runner length`,
+      document.includes(`| test suites | ${suites.length} |`), `runner has ${suites.length}`)
+
+    check(`${label}: the table lists no suite twice`,
+      new Set(documented).size === documented.length,
+      `${documented.length} rows, ${new Set(documented).size} distinct`)
+  }
 
   // A suite FILE that is not in the runner: 72 assertions existed that way
   // (`ssh-config`, `redact`) and `npm test` never executed them. This is the
@@ -185,17 +231,6 @@ console.log('\n[6] the runner, the document table and the generated count agree'
   // confusing "not found"; catching it here names the problem.
   const missingFiles = suites.filter(name => !existsSync(path.join(pluginRoot, 'tests', `${name}-smoke.mjs`)))
   check('every listed suite has a file', missingFiles.length === 0, JSON.stringify(missingFiles))
-
-  const undocumented = suites.filter(name => !documented.includes(name))
-  check('every suite in the runner has a row in the development table',
-    undocumented.length === 0, JSON.stringify(undocumented))
-
-  const phantom = documented.filter(name => !suites.includes(name))
-  check('the development table names no suite the runner does not run',
-    phantom.length === 0, JSON.stringify(phantom))
-
-  check('the generated suite count equals the runner length',
-    document.includes(`| test suites | ${suites.length} |`), `runner has ${suites.length}`)
 
   check('the runner list has no duplicate entries',
     new Set(suites).size === suites.length,

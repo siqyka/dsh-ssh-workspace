@@ -55,7 +55,7 @@ ssh://<主机别名>/<远端绝对路径>
    `workspace-write` **比较会话自己的 workspace root**：本地后端用 `writableRoots(policy)` 判定，第一项
    就是 `policy.workspaceRoot`，远端给出同样的答案。这个 root 由 `SandboxPolicyService.resolve` 返回
    `session.header.cwd` 原样得到——远端会话就是那个 `ssh://` 拼写，可以直接比较（实测确认，见
-   `docs/features.md` 的「工作区内的修改算不算数」）。落在会话工作区**且 `/tmp` 之外**的目标是
+   `docs/features_less.md` 的「写入围栏与命令执行」）。落在会话工作区**且 `/tmp` 之外**的目标是
    `FS_SANDBOX_DENIED`，文案点名会话工作区与出路。挂载围栏是另一道：它问的是「这个目录被服务吗」。
    **命令执行面**（`ssh_workspace_exec` / 持久 shell / workdir 为 `ssh://` 的 bash、pwsh / cwd 为
    `ssh://` 的终端）另走 `lib/core/mode-gate.js`：`read-only` 与**任何读不懂的模式**下直接拒绝，不做围栏尝试——本机内核边界跨不过
@@ -69,7 +69,7 @@ ssh://<主机别名>/<远端绝对路径>
 
 三者判定时机不同——停用最先作答，随后是模式，最后是挂载根；且停用对
 `ssh_workspace_exec` / 持久 shell / glob / grep / git / 传输一并生效
-（判据是 `engine.isDisabledTarget`）。详见 [features.md](./features.md) 的「工作区」一节。
+（判据是 `engine.isDisabledTarget`）。详见 [features_less.md](./features_less.md) 的「工作区」一节。
 
 ## 显示规则
 
@@ -101,7 +101,7 @@ ssh://<主机别名>/<远端绝对路径>
 | `minLength` | 前缀名最短长度（当前 **3**）。1 个字符会让 `parseLocalScheme('c:/x','c')` 剥成 `/x`，与 Windows 盘符抢同一段文本 |
 | `pattern` | 前缀名语法：小写字母开头，其余字母 / 数字 / `+` `-` `.` |
 | `caseInsensitiveName` | 恒 `true`——`Local:` / `LOCAL:` 等价于 `local:` |
-| `caseInsensitivePath` | 冒号后的**路径**是否折叠大小写，等于 `process.platform === 'win32'`（darwin 不折叠是决定，见 [features.md](./features.md)） |
+| `caseInsensitivePath` | 冒号后的**路径**是否折叠大小写，等于 `process.platform === 'win32'`（darwin 不折叠是决定，见 [features_less.md](./features_less.md)） |
 | `reserved` | 保留名整表 `[{name, group, reason}]`，`reason` 原样进拒绝文案 |
 
 保留名含 `ssh`（远端语法，永远优先）、`file`（见上一节：本插件为**远端**路径写出

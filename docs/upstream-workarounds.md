@@ -167,4 +167,4 @@ DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1   # 重启 DSH
 
 - [architecture_less.md](./architecture_less.md) — 内建桥接与投影校验的机制
 - [troubleshooting.md](./troubleshooting.md) — 用户侧的「历史加载失败」排查
-- [development.md](./development.md) — 测试套件与发布流程
+- [development_less.md](./development_less.md) — 测试套件与发布流程

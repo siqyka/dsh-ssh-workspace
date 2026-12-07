@@ -3,7 +3,7 @@
  *
  * ## Why this exists
  *
- * `docs/development.md` states the route count, the tool count, the patch
+ * `docs/development_less.md` states the route count, the tool count, the patch
  * count, the suite count and the assertion totals. Those numbers were typed by
  * hand, and the repository's own history shows what that costs: several of them
  * were corrected more than once, each time after a release had already shipped
@@ -37,8 +37,19 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The document this script owns. */
-const TARGET = path.join(root, 'docs', 'development.md')
+/**
+ * The documents this script owns, in the order they are reported.
+ *
+ * Two documents carry the same generated block: the development guide and the
+ * one-page overview beside it. A second copy of a hand-typed number is exactly
+ * the problem this script exists to remove, so both are GENERATED from one
+ * computation rather than the overview repeating figures by hand.
+ *
+ * A listed document that is absent is skipped: the overview is optional, and a
+ * deleted page should not take the gate down with it. A listed document that
+ * EXISTS without markers is still a hard error — see `spliceRegion`.
+ */
+const TARGETS = ['development.md', 'development_less.md'].map(name => path.join(root, 'docs', name))
 
 const BEGIN = '<!-- doc-numbers:begin -->'
 const END = '<!-- doc-numbers:end -->'
@@ -301,6 +312,20 @@ function readStamp (document) {
 }
 
 /**
+ * The documents that carry a generated block, as absolute paths.
+ *
+ * Exported so the suite that checks these documents does not hardcode a file
+ * name: renaming or retiring a page should not turn into a suite that reads a
+ * path that no longer exists, and a suite listing documents by hand is a second
+ * copy of this list waiting to drift.
+ *
+ * @returns {string[]} the documents this script owns.
+ */
+export function documentTargets () {
+  return [...TARGETS]
+}
+
+/**
  * Splice the generated region into a document.
  *
  * The region is replaced in place, so surrounding prose survives. A document
@@ -321,6 +346,30 @@ export function spliceRegion (document, region) {
   return document.slice(0, begin) + region + document.slice(end + END.length)
 }
 
+/**
+ * Report a document whose generated region drifted, row by row.
+ *
+ * Say WHICH figure drifted: "the docs are stale" without the number is a
+ * search, not an error message.
+ *
+ * @param {string} file - the drifted document.
+ * @param {string} document - its current text.
+ * @param {string} region - what a fresh generation produces.
+ */
+function reportDrift (file, document, region) {
+  const current = document.slice(document.indexOf(BEGIN), document.indexOf(END) + END.length)
+  const currentRows = current.split('\n')
+  const expectedRows = region.split('\n')
+  console.error(`doc-numbers: ${path.relative(root, file)} is STALE — regenerate with \`node scripts/doc-numbers.mjs\``)
+  for (let index = 0; index < Math.max(currentRows.length, expectedRows.length); index += 1) {
+    if (currentRows[index] !== expectedRows[index]) {
+      console.error(`  line ${index + 1}:`)
+      console.error(`    now:       ${currentRows[index] ?? '(missing)'}`)
+      console.error(`    expected:  ${expectedRows[index] ?? '(missing)'}`)
+    }
+  }
+}
+
 /** The suite names, for the summary line. */
 function main () {
   const args = process.argv.slice(2)
@@ -330,46 +379,55 @@ function main () {
   const sampledAtIndex = args.indexOf('--sampled-at')
   const sampledAt = sampledAtIndex >= 0 ? args[sampledAtIndex + 1] : undefined
 
-  let document
-  try {
-    document = fs.readFileSync(TARGET, 'utf8')
-  } catch (error) {
-    console.error(`doc-numbers: cannot read ${path.relative(root, TARGET)} (${error.code ?? error.message})`)
-    process.exit(1)
-  }
-  // A sampled number cannot be regenerated from the source — it comes from a
-  // test run. `--check` must therefore REPLAY the stamped sample instead of
-  // comparing against the placeholder, or the moment someone stamps a count
-  // every subsequent `--check` would call the document stale. The stamp is read
-  // back out of the document itself, which is the only place it exists.
-  const stamped = assertions === undefined ? readStamp(document) : undefined
-  const region = renderNumbers(stamped === undefined ? { assertions, sampledAt } : stamped)
-  const expected = spliceRegion(document, region)
-
-  if (check) {
-    if (expected === document) {
-      console.log(`doc-numbers: ${path.relative(root, TARGET)} is up to date`)
-      process.exit(0)
+  const written = []
+  const drifted = []
+  for (const file of TARGETS) {
+    let document
+    try {
+      document = fs.readFileSync(file, 'utf8')
+    } catch (error) {
+      // A document that is simply not there is skipped (see `TARGETS`); any
+      // other read failure is still fatal, because the alternative is a gate
+      // that quietly checks nothing.
+      if (error.code === 'ENOENT') continue
+      console.error(`doc-numbers: cannot read ${path.relative(root, file)} (${error.code ?? error.message})`)
+      process.exit(1)
     }
-    // Say WHICH figure drifted: "the docs are stale" without the number is a
-    // search, not an error message.
-    const current = document.slice(document.indexOf(BEGIN), document.indexOf(END) + END.length)
-    const currentRows = current.split('\n')
-    const expectedRows = region.split('\n')
-    console.error(`doc-numbers: ${path.relative(root, TARGET)} is STALE — regenerate with \`node scripts/doc-numbers.mjs\``)
-    for (let index = 0; index < Math.max(currentRows.length, expectedRows.length); index += 1) {
-      if (currentRows[index] !== expectedRows[index]) {
-        console.error(`  line ${index + 1}:`)
-        console.error(`    now:       ${currentRows[index] ?? '(missing)'}`)
-        console.error(`    expected:  ${expectedRows[index] ?? '(missing)'}`)
+    // A sampled number cannot be regenerated from the source — it comes from a
+    // test run. `--check` must therefore REPLAY the stamped sample instead of
+    // comparing against the placeholder, or the moment someone stamps a count
+    // every subsequent `--check` would call the document stale. The stamp is read
+    // back out of THAT document, which is the only place it exists, so each copy
+    // replays its own sample rather than inheriting the other's.
+    const stamped = assertions === undefined ? readStamp(document) : undefined
+    const region = renderNumbers(stamped === undefined ? { assertions, sampledAt } : stamped)
+    const expected = spliceRegion(document, region)
+    if (expected !== document) {
+      if (check) drifted.push({ file, document, region, expected })
+      else {
+        fs.writeFileSync(file, expected)
+        written.push(file)
       }
     }
+  }
+
+  if (check) {
+    if (drifted.length === 0) {
+      for (const file of TARGETS) {
+        if (fs.existsSync(file)) console.log(`doc-numbers: ${path.relative(root, file)} is up to date`)
+      }
+      process.exit(0)
+    }
+    for (const { file, document, region } of drifted) reportDrift(file, document, region)
     process.exit(1)
   }
 
-  fs.writeFileSync(TARGET, expected)
   const suites = suiteNames()
-  console.log(`doc-numbers: wrote ${path.relative(root, TARGET)} (${suites.length} suites, ${routeSources().reduce((total, source) => total + countRoutes(source), 0)} routes)`)
+  const routes = routeSources().reduce((total, source) => total + countRoutes(source), 0)
+  for (const file of written) {
+    console.log(`doc-numbers: wrote ${path.relative(root, file)} (${suites.length} suites, ${routes} routes)`)
+  }
+  if (written.length === 0) console.log(`doc-numbers: no document needed changing (${suites.length} suites, ${routes} routes)`)
 }
 
 // Only run when invoked directly, so the exports stay importable by a suite.

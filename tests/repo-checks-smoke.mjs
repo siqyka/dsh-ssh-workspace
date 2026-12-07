@@ -416,8 +416,13 @@ console.log('\n[3] no reader is left that turns a missing file into an empty str
   check('the generator declares no readOrEmpty', declared === null, String(declared?.[0]))
   check('nothing in the generator calls readOrEmpty', !/\breadOrEmpty\s*\(/u.test(generator),
     (/\breadOrEmpty\s*\([^\n]*/u.exec(generator) ?? [])[0])
+  // The message must name the file THROUGH `path.relative(root, …)`, which is
+  // what turns an absolute path into one the reader can find. The variable it
+  // reads is deliberately not pinned: the generator loops over several
+  // documents, so the loop variable (`file`) or a single-target name (`TARGET`)
+  // are both honest, and pinning one makes a refactor look like a regression.
   check('the generator reads its document with a named error',
-    /cannot read \$\{path\.relative\(root, TARGET\)\}/u.test(generator),
+    /cannot read \$\{path\.relative\(root, (?:TARGET|file)\)\}/u.test(generator),
     'the document read does not name the file it wanted')
 
   // `lint` walks three roots; a published tarball has `lib/` only. Skipping an

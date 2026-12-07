@@ -78,7 +78,7 @@ npm run check        # lint + 文档 + 测试 + tarball 校验，提交前跑这
 
 ## 提交与发布
 
-提交信息用 `fix:` / `docs:` / `chore:` 前缀，一个提交做一件事。发布流程见 [docs/development.md](./docs/development.md#打包与安装)，打包细节与 tag 校验都在那里。
+提交信息用 `fix:` / `docs:` / `chore:` 前缀，一个提交做一件事。发布流程见 [docs/development_less.md](./docs/development_less.md#打包与安装)，打包细节与 tag 校验都在那里。
 
 ## 行为准则
 

@@ -426,7 +426,7 @@ node scripts/reverse-verify-presentation.mjs
 
 ### 传输性能测量
 
-目录传输的两条快路（`packed` / `incremental`，见 [features.md](./features.md#四本机-远端传输与文件树操作)）是为了回答一个具体问题：**一趟传输里有多少时间在搬字节，多少时间在等往返**。改变它之前先量，不要凭感觉：
+目录传输的两条快路（`packed` / `incremental`，见 [features_less.md](./features_less.md#六传输与文件树操作)）是为了回答一个具体问题：**一趟传输里有多少时间在搬字节，多少时间在等往返**。改变它之前先量，不要凭感觉：
 
 1. 在 100 ms 以上的链路上准备一个有几千文件的目录（`node_modules` 就够）。
 2. 用默认设置跑一次 `ssh_workspace_transfer({recursive: true})`，记下结果里的 `mode` 与耗时——`packed` 是一次流，`per-file` 是每文件四次往返。

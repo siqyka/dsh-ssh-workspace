@@ -2,21 +2,22 @@
 
 [根 README](../README.md) 面向「快速了解、安装、能力概览」；本目录存放展开的
 专题文档。内容已从 README 迁移并对照源码展开，**数字与清单均按当前源码核对**
-（路由 43 条、Agent 工具 11 个、冒烟套件 91 个）。如发现与实现不符之处，
+（路由 43 条、Agent 工具 11 个、冒烟套件 97 个）。如发现与实现不符之处，
 以源码为准并欢迎修订。
 
 ## 目录
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [features.md](./features.md) | 功能说明：按能力域列出的完整功能清单——每项写清做什么、怎么用、依赖什么、缺依赖时如何降级 | 完成 |
+| [features_less.md](./features_less.md) | 功能说明：按能力域列出的完整功能清单——每项写清做什么、怎么用、依赖什么、缺依赖时如何降级 | 完成 |
+| [features.md](./features.md) | 早期版本的功能长文，按修复顺序记录了每个能力背后的故障现场，内容与上一页重叠 | 待删 |
 | [architecture_less.md](./architecture_less.md) | 架构：两个半边与加载方式、为什么必须打补丁、路径分类、三道写入围栏、命令执行与内建桥、运行模型、传输、客户端半边、已知边界 | 完成 |
 | [architecture.md](./architecture.md) | 早期版本的架构长文，按修复顺序记录了大量故障现场，内容与上一页重叠 | 待删 |
 | [protocol.md](./protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 | 完成 |
 | [hosts.md](./hosts.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 | 完成 |
 | [tools.md](./tools.md) | Agent 工具参考：11 个 `ssh_workspace_*` 工具（含 `ssh_workspace_reverse_forward`） | 完成 |
 | [ui.md](./ui.md) | 界面指南：面板、添加工作区双入口、远程工作区标记、端口转发与持久会话区、文件引用设置 | 完成 |
-| [development.md](./development.md) | 开发、调试与发布：源码结构、依赖解析、测试套件、打包流程 | 完成 |
+| [development_less.md](./development_less.md) | 开发、调试与发布：源码结构、依赖解析、测试套件、检查与 CI、打包流程 | 完成 |
 | [upstream-workarounds.md](./upstream-workarounds.md) | 上游临时补丁登记：宿主缺陷、一行修法、自动退役信号与删除步骤 | 完成 |
 | [upstream-workaround-pattern.md](./upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——适用判定、七件套、三态探测、可达的信号通道、四条反模式与成本边界 | 完成 |
 | [troubleshooting.md](./troubleshooting.md) | 排查与常见问题：错误语义、停用围栏、连接问题、已知限制 | 完成 |
@@ -28,9 +29,9 @@
 
 ## 阅读顺序
 
-- **想确认某功能有没有** → [features.md](./features.md)
+- **想确认某功能有没有** → [features_less.md](./features_less.md)
 - **想用起来** → 根 README 的快速开始 → [ui.md](./ui.md) → [tools.md](./tools.md)
-- **想改代码** → [architecture_less.md](./architecture_less.md) → [development.md](./development.md)
+- **想改代码** → [architecture_less.md](./architecture_less.md) → [development_less.md](./development_less.md)
 - **想规划下一步** → [FF/README.md](./FF/README.md)（09 只剩需真机的 R-11，其余判定与索引保留）
 - **出问题了** → [troubleshooting.md](./troubleshooting.md)
 

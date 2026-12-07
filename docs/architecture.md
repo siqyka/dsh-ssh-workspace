@@ -950,5 +950,5 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
 ## 相关
 
 - [protocol.md](./protocol.md)
-- [development.md](./development.md)
+- [development_less.md](./development_less.md)
 - [根 README](../README.md)

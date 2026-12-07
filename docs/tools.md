@@ -383,10 +383,10 @@ redirect URI），需要一并放行 localhost。
 - 挂载时探测 `rg` / `git` / `inotifywait`，缺失项在挂载结果与面板里直接提示；
   远端有 `inotifywait` 时变更监视走事件推送，否则回落到轮询。
 - **已停用的工作区**对所有读写 / 命令 / 传输一律拒绝，错误信息会点名
-  "the remote workspace is detached"；详见 [features.md](./features.md) 的「工作区」一节。
+  "the remote workspace is detached"；详见 [features_less.md](./features_less.md) 的「工作区」一节。
 
 ## 相关
 
 - [protocol.md](./protocol.md)
-- [features.md](./features.md)
+- [features_less.md](./features_less.md)
 - [根 README](../README.md)

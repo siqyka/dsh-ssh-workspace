@@ -454,7 +454,7 @@ DSH 自己的 store 重新收集身份，而那个 store **不知道**本插件�
 - **动态文案不进来**：端口探测结果（`.sshwsp-porthint`）说的是「刚才那一秒端口占用情况」，
   一次保存的结果是刚发生的事——这些必须常驻，藏起来等于让人看见后果而看不见原因。
 
-规则本身（前缀语法、未启用前缀的拒绝、回退的三道闸门）见 [features.md](./features.md) 的
+规则本身（前缀语法、未启用前缀的拒绝、回退的三道闸门）见 [features_less.md](./features_less.md) 的
 「本机路径直通」，读不到时的排查步骤见 [troubleshooting.md](./troubleshooting.md)。
 
 ## 面板：诊断报告

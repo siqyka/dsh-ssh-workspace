@@ -292,7 +292,7 @@ cannot read "ssh://myserver/Users/me/.dsh/attachments/v1/files/…": not found
 `@/Volumes/SSD/x.md` 被点名，模型写 `/volumes/ssd/x.md` 时两者不是同一个引用，回退闸门判
 false。这是已决定保留的取舍（折叠会让大小写敏感的 APFS 卷上出现误放行），失败方向是
 fail closed。**自救**：用显式前缀拼出真实大小写，`local:/Volumes/SSD/x.md`；或者把 `@` 点名的
-拼写改成与文件一致的大小写。见 [features.md](./features.md) 的「本机路径直通」。
+拼写改成与文件一致的大小写。见 [features_less.md](./features_less.md) 的「本机路径直通」。
 
 ## 变更请求面板在远端工作区报 `cannot run "…DeepSeek Harness.exe" with a remote cwd`
 
@@ -447,7 +447,7 @@ worker 的 bootstrap 在宿主包里，远端主机既没有它、也不一定�
 面板 `/status` 路由、`diagnosticsText` 与「诊断报告」都是 20 条。容量与导出条数是两回事，
 别把它们当成同一个数。它通常是「刚才发生了什么」最快的答案：一条 `disconnect`
 带时间戳，比读日志快得多——何况这个部署里 `ctx.logger` 根本没有出口（宿主不装 console
-exporter，`debug` 又被默认级别丢弃），见 [development.md](./development.md#日志与诊断)。
+exporter，`debug` 又被默认级别丢弃），见 [development_less.md](./development_less.md#日志与诊断)。
 
 `degraded` 尤其值得注意，它表示功能悄悄降级了：
 
