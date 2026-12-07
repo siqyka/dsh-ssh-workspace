@@ -164,7 +164,7 @@ blank while editing keeps the current value. Deleting a
 host does not automatically unmount its mounted workspaces, but those workspaces
 become inaccessible since the host no longer exists.
 
-> See [docs/hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md) for the storage format, `~/.ssh/config` parsing
+> See [docs/hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) for the storage format, `~/.ssh/config` parsing
 > rules, and the credential policy.
 
 ## Configuration
@@ -235,7 +235,7 @@ See [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY
 
 ## Capabilities
 
-> The complete inventory by domain (dependencies, degradation, limits included) is in [docs/features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md); UI details are in [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md).
+> The per-domain feature reference (dependencies, degradation and limits included) is in [docs/features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md); UI details are in [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md).
 
 ### Remote files
 
@@ -319,11 +319,11 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 
 | Doc | Contents |
 | --- | --- |
-| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **Feature list**: what exists and how to use it, by domain, plus "not done" and "extra requirements" (dependencies / config / write fences) |
+| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **Feature reference**: what the plugin provides, described domain by domain (file I/O / execution / transfer / forwarding / UI / security), plus "not done" and "extra requirements" |
 | [features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md) | The previous feature long-form, ordered by fix chronology; superseded by features_less.md, pending removal |
 | [architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md) | Architecture: the two halves, the patching technique and seam inventory, path classification, the three write fences, command execution, runtime model, known limits |
 | [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | The `ssh://` path protocol: syntax, normalization, display rules, `file:` URIs, the write fence and the detached fence |
-| [hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md) | Host configuration & auth: storage format, `~/.ssh/config` fallback, panel management |
+| [hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) | Host configuration & auth: storage format, `~/.ssh/config` fallback, panel management |
 | [tools.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools.md) | Agent tool reference: the 11 `ssh_workspace_*` tools (including `reverse_forward`) |
 | [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md) | UI guide: the panel, the dual "Add workspace" entry, remote-workspace marks, the port-forward and persistent-shell sections, the file-reference section |
 | [development_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development_less.md) | Development, debugging & release: source layout, dependency resolution, test suites, checks & CI, packaging |

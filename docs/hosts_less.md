@@ -1,0 +1,278 @@
+# 主机配置与认证
+
+主机列表有两个来源：插件自己可编辑的存储文件（优先），以及只读的 `~/.ssh/config`（回退）。
+下面依次是：两个来源如何合并、文件里存了什么、凭据如何加密、主机密钥如何信任，以及面板上每个开关背后实际发生了什么。
+
+## 一、两个来源与优先级
+
+| 来源 | 位置 | 可编辑 |
+| --- | --- | --- |
+| 主机存储（优先） | `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` | 是（面板增删改） |
+| OpenSSH 配置（回退） | `~/.ssh/config` | 否，只读 |
+
+`$DSH_HOME` 取环境变量，缺省 `~/.dsh`。
+
+**别名同时出现在两处时，存储胜出，但那条记录不再可编辑、不可删除。** 列表给该行打 `configAlias: true`，
+面板据此不渲染「编辑 / 删除」。两条写路由都会拒绝：`POST /hosts/save` 与 `POST /hosts/delete` 对同名
+`Host` 块一律回 **409**，保存的检查对**新建和编辑都生效**。理由是两种改法都会骗人——删掉存储记录只是露出
+原来的 `Host` 块（主机「自己回来」），改它会遮蔽那个块，让本机其它 ssh 客户端解析到的东西悄悄变样。
+唯一的出路是把记录改名到一个空闲别名（保存放行），或者去改 `~/.ssh/config`。
+
+存储文件读不出来时降级为「零条存储主机」，`~/.ssh/config` 的主机照常列出；但这不等于「没有主机」：
+`GET /hosts` 会在 `storeError` 里带上原因，`/hosts` 的每一行跳过项也会在 `skipped` 里带 `reason`。
+
+## 二、存储文件
+
+`dsh-ssh.json` 是 DSH 的 SSH 工具链共用的主机列表格式，插件只是其中一个写者，因此**不认识的顶层段与不认识的条目字段一律保留**。
+写入是「同目录暂存文件 + rename」的原子替换（暂存名随机，`mode` 默认 `0600`），目录 `0700`；
+整段读-改-写跑在 `${path}.lock` 的跨进程锁里，锁**失败即拒绝**（fail closed），陈旧锁**不自动接管**——
+需要人工确认没有活着的写者后自行删除。
+
+| 位置 | 说明 |
+| --- | --- |
+| 存储 | `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` |
+| 旧存储 | `$DSH_HOME/dsh-ssh.json`，仍可读；首次写盘落到新路径 |
+| 密钥 | `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key`（`0600`） |
+| 旧密钥 | `$DSH_HOME/dsh-ssh.key`，仍被读来解旧密文 |
+
+迁移是纯读取侧的：老安装不改任何东西也能用，第一次保存把文档写到新路径，旧位置从此不再被写。
+不需要手工搬文件，也不会丢主机。
+
+### 顶层段
+
+| 段 | 内容 |
+| --- | --- |
+| `version` | 缺省 1，写入时补上 |
+| `hosts` | 主机条目数组 |
+| `secrets` | 按别名的加密凭据（见第四节） |
+| `knownHosts` | 按别名的主机密钥记录（见第五节） |
+| `autoConnect` | 「开机自动连接」的别名数组（见第六节） |
+| `disabledAliases` | 被电源开关停用的 `~/.ssh/config` 主机别名 |
+| `recent` | 别名 → 最近使用时间戳，最多 100 条 |
+| `forwards` | 已存端口映射与其开关意图 |
+| `workspaces` | 被卸载（detach）的远端工作区路径 |
+| `preferences` | 文件在哪打开、是否隐藏输入框、编辑器字号 |
+| `passthrough` | 本机路径直通的两个设置 |
+| `audit` | 命令审计环的保留条数 |
+
+### 条目字段
+
+| 字段 | 含义 |
+| --- | --- |
+| `alias` | 别名，`ssh://<别名>/…` 与工具参数都用它 |
+| `host` / `port` / `user` | 连接目标，端口缺省 22 |
+| `auth` | 认证方式与**非机密**输入，见第四节 |
+| `description` / `tags` | 备注与标签，`ssh_workspace_hosts` 的 `query` 会匹配 |
+| `agentForward` | 布尔，逐通道转发本机 ssh-agent |
+| `compress` | 布尔，传输压缩 |
+| `proxyJump` | 跳板机链，字符串或数组 |
+| `enabled` | 布尔，**opt-out**：缺省为开，只有显式 `false` 才是「停用」 |
+| `createdAt` / `updatedAt` | 时间戳 |
+
+`agentForward` / `compress` 是**可选布尔**：缺省等于 ssh2 默认，所以老版本写的条目与新版本字节级兼容；
+面板里勾掉即**删除该键**，不会残留 `false`。`enabled` 同理：重新启用时删键而不是写 `true`。
+
+`proxyJump` 是唯一**面板改不了**的字段——主机编辑器没有跳板机输入框，新建条目一律写 `[]`，
+而编辑走的是字段级合并，所以手工写进文件的链在面板保存后仍然保留。要加跳板机，手改文件。
+
+### 校验与错误码
+
+别名必须非空、≤64 字符、不以 `-` 开头，且不含空白、`/`、`\`、引号与 `*?`；
+`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`。
+
+| 错误码 | HTTP | 含义 |
+| --- | --- | --- |
+| `STORE_INVALID` | 400 | 请求表达不了（别名非法、缺字段、缺密码、别名不存在） |
+| `STORE_CONFLICT` | 409 | 与已存内容冲突（别名已被占用） |
+| `STORE_UNREADABLE` | 500 | 文档本身不可用（JSON 坏了、密文解不开、锁被占） |
+
+文档损坏时报错会点名文件与修法，而不是静默重建：
+`host store file <path> is not valid JSON; fix or remove it before editing hosts here`。
+
+写入 API 有两种：`save(entries)` 用调用方在锁外读到的列表整体替换，**会覆盖并发的另一进程的写入**；
+`mutateHosts(transform)` 在锁内拿快照再改，是「只改我自己那条」的正确入口。
+
+## 三、`~/.ssh/config` 回退
+
+目标不是完整解析器，而是「够用的回退」。规则按 OpenSSH 的 first-wins：同名关键字以最先出现的为准。
+
+| 读什么 | 从哪个块读 |
+| --- | --- |
+| 身份：`HostName` `Port` `User` `IdentityFile` `Password` `IdentityAgent` `ForwardAgent` `Compression` | **只从精确的 `Host <别名>` 块** |
+| 传输：`ProxyJump` `ProxyCommand` | 从**所有匹配的块**，含通配符 |
+
+两套范围是刻意的：通配符块改写某个主机的身份会让「从 `Host *` 连成别人的账号」静默发生，所以身份只认字面块；
+但跳板机正常就写在 `Host *` 里，只认字面块会把「经堡垒机」降级成「直连」——同一种静默降级，只是往外一层。
+
+- `Include` **被跟随**：被包含文件的内容在指令位置**原样拼接**，而不是追加到末尾——追加会把 first-wins 的胜负反过来。
+  相对路径按 `~/.ssh` 解析，支持段内 `*` / `?` / `[...]`（`**` 当字面量，匹配不到而不是静默加深），深度上限 8。
+  环（包含自己的祖先）、被两次拼接（同一文件经不同路径或符号链接到达）、缺失、glob 无匹配、不可读，都记为**问题**并继续；
+  唯独**顶层的配置文件**读不了是真错误，会抛给调用方——把它降级成空文本，正是「配置读不出来」变成「你没有主机」的那条路。
+- `Match` **被求值**：`host` / `originalhost` / `all` 可由别名判定；`exec` 明确**拒绝**（它会执行本地命令，
+  而配置文件可能来自仓库）；`user` / `localuser` / `address` / `localaddress` / `port` / `final` 需要活连接，判定为「不选中任何人」；
+  未知条件同样不选中任何人。这个默认是整个安全性的来源：一个判不出的合取永不为真。
+- **通配符 `Host` 块不贡献身份**，只参与代理扫描。
+
+`Match` 块会**结束**上一个 `Host` 块。早先的实现只在 `Host` 行重置，于是 `Host web` 之后的 `Match host db`
+把 `User` / `Port` / `IdentityFile` 当成了 `web` 的——主机名对，凭据来自另一台机器。
+
+缺省值：`host` 取别名本身，`user` 依次取 `$USER` / `$USERNAME` / `root`，`port` 取 22。
+认证优先级：`IdentityFile`（`%d` 展开为家目录）→ `Password` → `IdentityAgent`（值不是 `none` 时）→ 默认 agent。
+`ForwardAgent` / `Compression` 只有显式 `yes` 才算开。
+
+别名两处都没有时的错误是
+`unknown SSH host "x": no entry in the host store and no matching Host block in <path>`。
+
+**配置改动的检测**用文件**内容的 sha256**（缺文件时是 `'absent'`），不是 mtime + size：
+同一时间刻度内的等长改写，stat 看不出来。池化连接记录着连上时的戳记，戳记变了下一次取用就会重连，
+所以你在编辑器里把 `Port 22` 改成 `2222` 之后不必重启。
+
+配置里插件不采纳的设置会**逐主机**报告（`unsupported`），判定分三种：`lost`（支持但只在字面块生效，
+例如 `Host *` 里写的 `IdentityFile`）、`refused`（`ProxyCommand`，整台主机被拒）、`ignored`（与本插件无关）。
+
+## 四、认证与凭据
+
+`auth` 只记录**方式**与非机密输入：
+
+| kind | 条目里存什么 | 机密存哪 |
+| --- | --- | --- |
+| `key` | `keyPath` | 私钥口令（`passphrase`，可选） |
+| `password` | 仅 `{ kind: "password" }` | 密码（必填） |
+| `agent` | 可选的 `agentPath` | 无 |
+
+密码与私钥口令加密后存在 **`secrets` 段**，按别名组织：`{ "<别名>": { "password": "enc:v1:…", "passphrase": "enc:v1:…" } }`。
+算法 AES-256-GCM，密钥是密钥文件里的 32 字节随机值（`enc:v1:<base64(iv|tag|ciphertext)>`，IV 12 字节、tag 16 字节）。
+密钥文件首次保存凭据时用 `wx` 独占创建，并发创建中落败的进程会在有限次重试内等到完整内容。
+
+为什么密文不写进 `auth.password`：这是共享格式，DSH 其它 SSH 工具会把 `auth.password` 当明文密码直接用。
+它们读不到本插件保存的密码，但同一主机仍可用密钥 / agent / `~/.ssh/config` 连接。
+
+- 没有 `enc:v1:` 前缀的值**原样透传**，所以老版本的明文凭据仍能用；启动时 `encryptStoredSecrets()` 把它们
+  搬进 `secrets` 段并加密回写，没有明文就**不写文件**（不惊动 mtime）。
+- 密钥文件丢了或被换掉，已有密文解不开，连接会明确报
+  `cannot read the stored secret for host "x": …`（`STORE_UNREADABLE`）；在面板重新保存该主机即可恢复。
+- **密文从不回传浏览器**：编辑时密码 / 口令框永远为空，**留空表示保持原值**。
+  这也是「测试」按钮需要 `originalAlias` 的原因——编辑模式下的空密码框不等于没有密码。
+- 切换认证方式（key ↔ password ↔ agent）带不过旧凭据：切到 password 必须有新密码（`a password is required for password auth`），
+  切到 key 必须有 `keyPath`（`switching to key auth requires a key path`）。
+- `~/.ssh/config` 的 `Password` 关键字是只读回退，永不被改写。
+
+每行带 `keyReady`：key 认证且 `keyPath` 在本机不存在时为 `false`，面板显示「密钥缺失」而不是「就绪」。
+数据里还带 `keyPath` / `agentPath` 供编辑器预填，只有机密从不出现。
+
+## 五、主机密钥校验（TOFU）
+
+每次连接都用 ssh2 的 `hostVerifier` 校验服务器出示的主机密钥，等价于 ssh 的 known_hosts：
+
+| 情形 | 行为 |
+| --- | --- |
+| 首次连接 | 把 `{host, port, keyType, fingerprint(SHA256), recordedAt}` 记进 `knownHosts[别名]`，放行 |
+| 指纹一致 | 放行 |
+| 指纹不一致 | **拒绝连接**，消息同时给出已记录与本次出示的指纹（含记录时间）和下一步怎么办；标记为 fatal，**不武装后台重连** |
+| 已记录但读不出来 | **拒绝**——读不出来不等于没记录，重跑 TOFU 等于把信任丢掉 |
+| 新键写不进存储 | 连接照常，但记一条 `degraded` 诊断并在 `unpinnedHostKeys` 里留痕：下次连接会再次首次信任 |
+
+记录按**别名**归属，存储主机与 `~/.ssh/config` 主机一视同仁。升级后的首次连接静默记录、没有确认弹窗——
+这是有意取舍（在面板流程里插入确认对话框成本太高），所以指纹变化时若要放行，先与主机管理员核对再动手。
+
+面板每张卡片都有「忘记主机密钥」（就地确认，次级操作）：清掉该别名的记录并丢弃既有连接，下次连接重新 TOFU。
+它只清密钥记录，不动主机条目。
+
+**「测试」按钮不参与信任建立**：探测用临时连接，校验但**不写**记录。所以密码认证的主机在尚未固定指纹时
+会被拒绝测试并说明「先连一次把密钥记下来，再测」——不会把已保存的密码发到一台还没被信任的主机上。
+跳板机链上**每一跳**各自认证、各自固定自己的密钥；堡垒机换了键就拒绝，不会因为目标机的键没问题而放行。
+
+## 六、面板上的动作与它们的真实语义
+
+### 增删改
+
+保存（新建或编辑）后插件会丢弃该别名的旧连接，下一次操作按新配置重连。改名时「开机自动连接」的意图跟着搬到新名，
+旧名上的意图被清掉；删除时意图一并清除（否则重新添加同名主机会悄悄连回用户从没打开过的服务器）。
+删除主机**不会**自动卸载已挂载的远端工作区，但那些工作区会因主机不存在而无法访问。
+
+### 测试（`POST /test`）
+
+两个分支：带 `form` 时用**屏幕上未保存的表单**真拨一次（不新增/修改记录、不固定主机密钥），回答的是
+「现在这一屏填的东西连得上吗」；带 `alias` 时探测已保存的那台。探测成功后**只在自己开的连接上**收工：
+本来就池化的、或者上面挂着端口转发（`holds`）的，会保留并回 `heldBy` 说明原因。探测失败也是 **200**，
+带 `ok: false` 与服务端原话——「连不上」是答案，不是服务器故障。
+
+### 断开（`POST /hosts/disconnect`）
+
+有在途操作时回 **409**（`the connection has N operation(s) in flight`），等空闲再断——硬拆会把它们连根拔掉。
+没有任何连接时不报错：仍然清掉 `autoConnect` 意图（否则下次启动又连回来），回 `disconnected: false`。
+有已存映射时走映射管理器（关意图、不记失败），否则直接关该别名的活转发。
+
+### 开机自动连接（意图，不是开关）
+
+勾选框只写 `autoConnect` 数组：**勾选不拨号，取消不断开**。勾选态只读意图、不读 socket，所以一台连着但从未勾过的主机显示未勾选。
+DSH 下次启动在稍后的 tick 上**串行**连回这些主机，单个失败只记一条诊断、不打断其余；
+用的是引擎的 `acquire` 而不是 `retryNow`——后者会顺带打开已存端口转发，绕过「启动时自动开启隧道」的总开关。
+
+同一意图还登记为引擎的两个谓词：掉线后后台循环把该主机当作「还有人要」继续重拨；空闲回收（30 分钟）**豁免**它，
+否则自动连回的连接会在安静半小时后被回收，重启恢复等于白做。引擎记住每个别名**最后一次连接失败**并下发到
+`/status` 的 `failures`：fatal 失败不武装重试，卡片上只能靠这一项显示「连接失败」+ 原因。
+`/status` 与 `ssh_workspace_status` 同时下发 `autoConnect` / `connecting` / `failures`，面板与机器工具因此不会互相矛盾。
+
+### 硬停用（电源开关）
+
+左滑 / 拨动开关不是「隐藏这一行」，而是**让这台主机现在什么都不做**（`POST /hosts/toggle`）。顺序是固定的：
+
+1. 持久化意图（写失败即整体失败，避免拆完却记不住、下次启动又开回来）；
+2. 关引擎闸门（`disabledHosts`：`acquire` / `probeDescriptor` / `exec` / `openChannel` 一律报 `HOST_DISABLED`），
+   先关闸门是为了让后台重连或正在重试的路径不能在拆卸过程中插进来开新连接；
+3. 中止在途命令 → 关持久 shell → 关已存 / 活转发 → 关反向转发 → 关变更监视 → 关远端终端；
+4. 最后才丢池化连接——上面每一步都可能需要它道别。
+
+每一步单独 try/catch，一步失败不会让整次拆卸停下。**打开只写回并开闸，绝不拨号**：开关是许可，不是连接。
+
+两类主机都有开关，但状态存在两个地方：存储主机写自己的 `enabled: false`（开启时删键）；
+`~/.ssh/config` 主机没有可写记录，别名记进 `disabledAliases`。**两者都不修改 `~/.ssh/config`**。
+两处都没有的别名回 **404**，避免把拼错的别名悄悄记成永久停用。停用期间 `/hosts/test` 与 `/hosts/reconnect` 回 **409**。
+
+`/hosts` 的每行带 `resources`（连接 / 在途命令 / shell / 转发 / 已存转发 / 反向 / 监视 / 终端），
+确认框展示的是点击那一刻的实时数字，不是缓存。会话与工作区属于宿主，插件不关它们：
+`/status.disabledHosts` 让客户端把该主机的行置灰，真去用时由路由报原因——这是有意留下的边界。
+
+### 路由
+
+| 路由 | 作用 | 拒绝 |
+| --- | --- | --- |
+| `GET /hosts` | 列表 + `skipped` + `storeError` + 每行 `resources` | — |
+| `POST /hosts/save` | 新建或编辑 | 与 `~/.ssh/config` 同名 409 |
+| `POST /hosts/delete` | 删除存储条目并清意图 | 与 `~/.ssh/config` 同名 409 |
+| `POST /hosts/forget-key` | 忘记主机密钥并丢连接 | — |
+| `POST /hosts/disconnect` | 断开 | 在途操作 409 |
+| `POST /hosts/toggle` | 电源开关 | 无 disabler 501；别名不在列表 404 |
+| `POST /hosts/intent` | 只写开机自动连接意图 | 别名两处都没有 404 |
+| `POST /hosts/reconnect` | 立刻重连（先写意图再拨） | 无重连器 501；已停用 409；失败 502 |
+| `POST /test` | 探测已保存主机或未保存表单 | 已停用 409 |
+
+所有路由前缀 `/api/dsh-ssh-workspace/`，只接受回环地址并校验 `Host` 头（防 DNS rebinding）。
+
+## 七、连接方式支持面
+
+| 方式 | 状态 |
+| --- | --- |
+| 直连 | 支持 |
+| `ProxyJump` | **支持**：字符串与数组都接受，`a,b` 逐跳建独立连接（最多 8 跳），每跳在上一跳的 TCP 通道上拨下一跳；`[::1]:22` 方括号 IPv6、`user@host:port`、`none`（任意大小写、必须是整值）表示强制直连 |
+| `ProxyCommand` | **拒绝**：它是任意本地命令执行，而配置文件是数据，不能变成「读配置 = 执行程序」。错误信息点名主机并建议改用 `ProxyJump` |
+
+`ProxyJump` 的几条硬规则：链里混进 `none` 是错误（`ProxyJump mixes \`none\` into a list of hops`），
+不是「忽略这一跳」；自引用（`lists itself as a ProxyJump hop`）与重复跳（按主机名去重，`a` 与 `a:22` 是同一台）都拒绝；
+超过 8 跳拒绝。**所有跳在拨第一跳之前先全部解析完**——既让缺省端口的跳继承它自己的条目 / `Host` 块的端口，
+也让第三跳写错时不会留下两条已认证的会话。凭据不跨跳复用，`ProxyJump deploy@bastion` 因此能与认证方式不同的目标并存。
+
+`agentForward` 是**逐通道**生效的：ssh2 只认 exec / shell 通道上的转发请求，连接级的同名字段会被当成整条连接的许可
+（无 agent 时 `connect()` 直接抛，且会给只读 SFTP 也请求转发），本插件**不使用**它。转发的实际条件是连接上挂着可解析的本机 agent
+（`SSH_AUTH_SOCK` / `pageant`，或 agent 认证自带的 `agentPath`）：key / password 认证的主机勾选后若本机有 agent 会自动挂上，
+本机没有时转发空转、连接照常；agent 认证却找不到 agent 仍会在连接时报错。
+服务端若用 `AllowAgentForwarding no` 拒绝，命令通道会退回一次不带转发的方式重试，而不是让命令失败。
+
+`compress` 是真正的连接级选项（以 CPU 换带宽），慢链路下明显更快。
+
+## 相关
+
+- [features_less.md](./features_less.md) — 这些能力在界面上怎么用
+- [architecture_less.md](./architecture_less.md) — 连接池、接缝与围栏
+- [troubleshooting.md](./troubleshooting.md) — 主机密钥不匹配、认证失败、别名找不到

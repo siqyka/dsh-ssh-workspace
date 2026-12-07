@@ -873,7 +873,7 @@ Ctrl-C 丢弃、回车成条，CSI/SS3 与 OSC 序列整体跳过（否则方向
 原始 ssh2 / SFTP 失败会被映射为稳定的 `FsError` 错误码
 （`ENOENT` / `EACCES` / `EIO` 等），消费方只按码分支，不解析报错文本。
 每次连接握手都做**主机密钥校验**：首次 TOFU 记录 SHA256 指纹到共享存储的
-`knownHosts` 段，之后指纹不一致直接拒绝连接（详见 [hosts.md](./hosts.md)
+`knownHosts` 段，之后指纹不一致直接拒绝连接（详见 [hosts_less.md](./hosts_less.md)
 的「主机密钥校验」）。
 
 ## peer 解析

@@ -270,7 +270,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `host-intent-smoke` | 无 | 41 | 主机密钥固定与意图可见性：首次连接记指纹、不一致拒绝、写不进 `knownHosts` 仍成功但记 `degraded`；`autoConnect` 去重去空、同值不写 |
 | `host-listing-smoke` | 无 | 61 | 把「真的空」与「读不出来」分开：空配置不带提示、被跳过的块带原因列在 `skipped`、存储读失败带 `storeError`——两种完全不同的问题不能都长成「没有主机」 |
 | `host-disable-smoke` | 无 | 58 | 硬停用的编排：`enabled` 是 opt-out（缺省为开），关时写 `false`、开时**删掉该键**（保持字节与旧版本一致）；顺序是「持久化 → 关闸 → 中断 → shell → 转发 → 反向 → 监视 → 终端 → 丢弃池化连接」；开开关只持久化 + 开闸，**绝不拨号** |
-| `ssh-config-smoke` | 无 | 159 | 读 `~/.ssh/config` 的四问共用一个解析器：`Match` 结束上一个 section、identity 只从精确块读；不支持的 keyword 被**报告**而不是丢弃，ignored / refused / unknown 三种判定不得合并；`Include` 的顺序、glob、环与深度上限 |
+| `ssh-config-smoke` | 无 | 163 | 读 `~/.ssh/config` 的四问共用一个解析器：`Match` 结束上一个 section、identity 只从精确块读；不支持的 keyword 被**报告**而不是丢弃，ignored / refused / unknown 三种判定不得合并；`Include` 的顺序、glob、环与深度上限 |
 
 **诊断、流式通道与本地化**
 
@@ -284,7 +284,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `store-secrets-smoke` | 无 | 67 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序 |
+| `store-secrets-smoke` | 无 | 79 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序 |
 | `state-primitives-smoke` | 无 | 40 | 原子写与文件锁：暂存名不可预测、mode 默认 0600；锁 **fail closed**、**陈旧锁拒绝而不接管**（要求人工确认） |
 | `command-log-smoke` | 无 | 81 | 审计落盘的形状与四层上界、`restore()` 走与 live 相同的清洗、容量与保留条数、终端击键状态机 |
 | `operation-journal-smoke` | 无 | 62 | begin / commit / abort 三段与落盘；`FS_*` 一族按「拒绝」记而非 `unknown`；恢复出的行一律 `unknown`（宁可说不知道也不能谎报失败） |

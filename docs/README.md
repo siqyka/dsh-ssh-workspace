@@ -9,12 +9,13 @@
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [features_less.md](./features_less.md) | 功能清单：按能力域列出「有什么功能、怎么用」，外加「不做的」与「额外要求」（依赖、配置、写入围栏） | 完成 |
+| [features_less.md](./features_less.md) | 功能说明：按能力域逐项说明插件提供什么，含参数语义、上限、降级与拒绝条件，外加「不做的」与「额外要求」 | 完成 |
 | [features.md](./features.md) | 早期版本的功能长文，按修复顺序记录了每个能力背后的故障现场，内容与上一页重叠 | 待删 |
 | [architecture_less.md](./architecture_less.md) | 架构：两个半边与加载方式、为什么必须打补丁、路径分类、三道写入围栏、命令执行与内建桥、运行模型、传输、客户端半边、已知边界 | 完成 |
 | [architecture.md](./architecture.md) | 早期版本的架构长文，按修复顺序记录了大量故障现场，内容与上一页重叠 | 待删 |
 | [protocol.md](./protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 | 完成 |
-| [hosts.md](./hosts.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 | 完成 |
+| [hosts_less.md](./hosts_less.md) | 主机配置与认证：两个来源与优先级、存储格式与校验、`~/.ssh/config` 回退（`Include` / `Match` / 精确块）、凭据加密、TOFU 主机密钥、面板三条命令语义与电源开关、`ProxyJump` / `agentForward` 支持面 | 完成 |
+| [hosts.md](./hosts.md) | 同一主题的早期版本，内容已被上一页覆盖 | 待删 |
 | [tools.md](./tools.md) | Agent 工具参考：11 个 `ssh_workspace_*` 工具（含 `ssh_workspace_reverse_forward`） | 完成 |
 | [ui.md](./ui.md) | 界面指南：面板、添加工作区双入口、远程工作区标记、端口转发与持久会话区、文件引用设置 | 完成 |
 | [development_less.md](./development_less.md) | 开发、调试与发布：源码结构、依赖解析、测试套件、检查与 CI、打包流程 | 完成 |

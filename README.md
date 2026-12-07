@@ -150,7 +150,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 且不会回传到浏览器，编辑时留空表示保持原值。
 删除主机不会自动卸载已挂载的工作区，但那些工作区会因主机不存在而无法访问。
 
-> 存储格式、`~/.ssh/config` 解析规则与凭据策略细节见 [docs/hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md)。
+> 存储格式、`~/.ssh/config` 解析规则与凭据策略细节见 [docs/hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md)。
 
 ## 配置
 
@@ -214,7 +214,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ## 能力一览
 
-> 按域的完整清单（含依赖、降级与边界）见 [docs/features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md)；界面细节见 [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)。
+> 按域的功能说明（含依赖、降级与边界）见 [docs/features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md)；界面细节见 [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)。
 
 ### 远端文件
 
@@ -296,11 +296,11 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 | 文档 | 内容 |
 | --- | --- |
-| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **功能清单**：按能力域列出有什么功能、怎么用，外加「不做的」与「额外要求」（依赖 / 配置 / 写入围栏） |
+| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **功能说明**：按能力域逐项说明插件提供什么（文件读写 / 执行 / 传输 / 转发 / 界面 / 安全），外加「不做的」与「额外要求」 |
 | [features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md) | 上一版功能长文，按修复顺序记录每个能力背后的故障现场；内容已并入 features_less.md，待删除 |
 | [architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md) | 架构：两个半边、打补丁的手法与 seam 清单、路径分类、三道写入围栏、命令执行、运行模型、已知边界 |
 | [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 |
-| [hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 |
+| [hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 |
 | [tools.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools.md) | Agent 工具参考：11 个 `ssh_workspace_*` 工具（含 `reverse_forward`） |
 | [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md) | 界面指南：面板、添加工作区双入口、远程工作区标记、端口转发与持久会话区、文件引用设置 |
 | [development_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development_less.md) | 开发、调试与发布：源码结构、依赖解析、测试套件、检查与 CI、打包流程 |

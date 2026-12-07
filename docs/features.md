@@ -487,7 +487,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | 连接复用与回收 | 每别名一条长连接；空闲 **30 分钟**回收，有操作在飞的连接不回收；握手超时 **15 s**、keepalive **15 s**、扫描周期 **60 s** |
 | 能力探测 | 挂载时一次往返探测 `rg` / `git` / `inotifywait`，只把**已知缺失**的项报成提示（探测不出来不算失败）；经**原始连接**探测，绕开停用围栏 |
 
-详见 [hosts.md](./hosts.md) 与 [protocol.md](./protocol.md)。
+详见 [hosts_less.md](./hosts_less.md) 与 [protocol.md](./protocol.md)。
 
 ## 八、配置项
 
@@ -550,6 +550,6 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 - [architecture_less.md](./architecture_less.md) — 这些功能是怎么实现的
 - [tools.md](./tools.md) — 十一个工具的参数与返回
 - [ui.md](./ui.md) — 界面上的出入口与交互
-- [hosts.md](./hosts.md) — 主机配置与认证
+- [hosts_less.md](./hosts_less.md) — 主机配置与认证
 - [troubleshooting.md](./troubleshooting.md) — 出问题时怎么查
 - [根 README](../README.md)

@@ -124,4 +124,4 @@ ssh://<主机别名>/<远端绝对路径>
 ## 相关
 
 - [architecture_less.md](./architecture_less.md)
-- [hosts.md](./hosts.md)
+- [hosts_less.md](./hosts_less.md)
