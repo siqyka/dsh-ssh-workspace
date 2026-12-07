@@ -55,7 +55,7 @@ ssh://<主机别名>/<远端绝对路径>
    `workspace-write` **比较会话自己的 workspace root**：本地后端用 `writableRoots(policy)` 判定，第一项
    就是 `policy.workspaceRoot`，远端给出同样的答案。这个 root 由 `SandboxPolicyService.resolve` 返回
    `session.header.cwd` 原样得到——远端会话就是那个 `ssh://` 拼写，可以直接比较（实测确认，见
-   `docs/features_less.md` 的「写入围栏与命令执行」）。落在会话工作区**且 `/tmp` 之外**的目标是
+   `docs/features_less.md` 的「写入围栏」）。落在会话工作区**且 `/tmp` 之外**的目标是
    `FS_SANDBOX_DENIED`，文案点名会话工作区与出路。挂载围栏是另一道：它问的是「这个目录被服务吗」。
    **命令执行面**（`ssh_workspace_exec` / 持久 shell / workdir 为 `ssh://` 的 bash、pwsh / cwd 为
    `ssh://` 的终端）另走 `lib/core/mode-gate.js`：`read-only` 与**任何读不懂的模式**下直接拒绝，不做围栏尝试——本机内核边界跨不过

@@ -175,7 +175,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 > `engine` 下各项均为可选（非法值回落默认），通常无需配置。
 
-> `localPassthrough` 三项的完整规则（前缀匹配、`@` 引用、显式 scheme、远端优先回退、以及「直通边界是 `ctx.fs`」）见 [docs/features_less.md 的「本机路径直通」](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#三本机路径直通localpassthrough)。
+> `localPassthrough` 三项的完整规则（前缀匹配、`@` 引用、显式 scheme、远端优先回退、以及「直通边界是 `ctx.fs`」）见 [docs/features_less.md 的「本机路径直通」](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#本机路径直通)。
 
 ### 局域网部署（`allowLan`）
 
@@ -218,7 +218,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 远端文件
 
-详见 [features_less.md → 二、文件读写](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#二文件读写)
+详见 [features_less.md → 文件读写](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#文件读写)
 
 - **完整错误语义**：`read` / `write` / `edit` 全程走 SFTP，含版本冲突、类型、越界等明确错误码
 - **原子写入**：同目录暂存再替换，优先 `posix-rename@openssh.com`，不支持时退化为先删后改名
@@ -231,7 +231,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 远端执行
 
-详见 [features_less.md → 五、远端执行](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#五远端执行)
+详见 [features_less.md → 远端执行](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#远端执行)
 
 - **shell 命令远端化**：`ssh://` 会话的 `pwsh` / `bash` 在远端以 POSIX 语义执行
 - **glob / grep 远端搜索**：调用远端 ripgrep，未装时带安装提示明确失败
@@ -240,7 +240,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 界面集成
 
-详见 [features_less.md → 十、界面](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#十界面)、[ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
+详见 [features_less.md → 面板与界面](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#面板与界面)、[ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
 
 - **新建会话可用**：宿主的 `node:fs/promises` 对 `ssh://` 同样走 SFTP，可直接在远端新建会话
 - **重启后自动重新挂载**：已登记工作区下次启动时从 registry 恢复
@@ -261,11 +261,11 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 多选、重命名与删除
 
-多选就做在宿主「文件」标签那棵树里，不另开对话框或标签。选中行高亮加描边，无复选框、无「选择模式」开关、无批量条；菜单文案固定、作用范围由选择决定。单击 / Ctrl / Shift / 右键 / 方向键 / F2 / Delete 的完整手势与 `resolveTargets` 规则见 [ui.md → 交互细节](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) 与 [features_less.md → 六、传输与文件树操作](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#六传输与文件树操作)。
+多选就做在宿主「文件」标签那棵树里，不另开对话框或标签。选中行高亮加描边，无复选框、无「选择模式」开关、无批量条；菜单文案固定、作用范围由选择决定。单击 / Ctrl / Shift / 右键 / 方向键 / F2 / Delete 的完整手势与 `resolveTargets` 规则见 [ui.md → 交互细节](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) 与 [features_less.md → 传输与文件树](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#传输与文件树)。
 
 ### 连接模型
 
-每别名一条长连接（常开 SFTP 通道 + shell 的 exec 通道），空闲 30 分钟回收、有操作在飞不回收；首连记录主机密钥指纹（TOFU），变更即拒绝连接，重装后可在面板「忘记主机密钥」重新信任。详见 [features_less.md → 十一、主机与安全](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#十一主机与安全)。
+每别名一条长连接（常开 SFTP 通道 + shell 的 exec 通道），空闲 30 分钟回收、有操作在飞不回收；首连记录主机密钥指纹（TOFU），变更即拒绝连接，重装后可在面板「忘记主机密钥」重新信任。详见 [features_less.md → 主机与安全](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#主机与安全)。
 
 ## 限制
 
@@ -296,7 +296,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 | 文档 | 内容 |
 | --- | --- |
-| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **功能说明**：按能力域列出的完整功能清单（工作区 / 文件 / 执行 / 传输 / 转发 / 界面 / 安全 / 配置 / 降级矩阵 / 边界） |
+| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **功能清单**：按能力域列出有什么功能、怎么用，外加「不做的」与「额外要求」（依赖 / 配置 / 写入围栏） |
 | [features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md) | 上一版功能长文，按修复顺序记录每个能力背后的故障现场；内容已并入 features_less.md，待删除 |
 | [architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md) | 架构：两个半边、打补丁的手法与 seam 清单、路径分类、三道写入围栏、命令执行、运行模型、已知边界 |
 | [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 |

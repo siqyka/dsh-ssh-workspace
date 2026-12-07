@@ -190,7 +190,7 @@ become inaccessible since the host no longer exists.
 
 > All `engine` entries are optional (invalid values fall back to the defaults) and rarely need tuning.
 
-> The full rules for the `localPassthrough` fields above (prefix matching, `@` references, explicit schemes, remote-first fallback, and the "`ctx.fs` boundary") are in [docs/features_less.md → "Host-path passthrough"](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#三本机路径直通localpassthrough).
+> The full rules for the `localPassthrough` fields above (prefix matching, `@` references, explicit schemes, remote-first fallback, and the "`ctx.fs` boundary") are in [docs/features_less.md → "Host-path passthrough"](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#本机路径直通).
 
 ### LAN deployments (`allowLan`)
 
@@ -239,7 +239,7 @@ See [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY
 
 ### Remote files
 
-See [features_less.md → II. File reads and writes](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#二文件读写)
+See [features_less.md → File reads and writes](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#文件读写)
 
 - **Full error semantics** — `read` / `write` / `edit` run entirely over SFTP, with explicit codes for stale versions, type errors, out-of-root writes, and so on
 - **Atomic writes** — A staging file in the same directory is replaced in place; `posix-rename@openssh.com` is preferred, degrading to delete-then-rename where unsupported
@@ -252,7 +252,7 @@ See [features_less.md → II. File reads and writes](https://github.com/siqyka/d
 
 ### Remote execution
 
-See [features_less.md → V. Remote execution](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#五远端执行)
+See [features_less.md → Remote execution](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#远端执行)
 
 - **Shell commands follow the workspace** — `pwsh` / `bash` run on the remote host under POSIX semantics in an `ssh://` session
 - **glob / grep search the remote** — They invoke ripgrep on the remote host and fail clearly with an install hint when it is absent
@@ -261,7 +261,7 @@ See [features_less.md → V. Remote execution](https://github.com/siqyka/dsh-ssh
 
 ### UI integration
 
-See [features_less.md → X. UI](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#十界面) and [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
+See [features_less.md → Panel and UI](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#面板与界面) and [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
 
 - **New sessions work** — The host's `node:fs/promises` routes `ssh://` paths over SFTP, so a session can be created directly in a remote workspace
 - **Automatic remount after restart** — Registered workspaces are restored from the persisted registry on next launch
@@ -282,11 +282,11 @@ See [features_less.md → X. UI](https://github.com/siqyka/dsh-ssh-workspace/blo
 
 ### Selection, rename and delete
 
-Multi-select lives directly in the host's own "Files" tree — no extra dialog or tab. Selected rows get a background fill and cursor outline; there are no checkboxes, no "selection mode" switch and no batch bar, and menu labels stay fixed while their scope follows the selection. The full gesture set (click, Ctrl/Cmd, Shift, right-click, arrow keys, F2/Delete) and the `resolveTargets` rule are in [ui.md → interaction details](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) and [features_less.md → VI. Transfer and file-tree actions](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#六传输与文件树操作).
+Multi-select lives directly in the host's own "Files" tree — no extra dialog or tab. Selected rows get a background fill and cursor outline; there are no checkboxes, no "selection mode" switch and no batch bar, and menu labels stay fixed while their scope follows the selection. The full gesture set (click, Ctrl/Cmd, Shift, right-click, arrow keys, F2/Delete) and the `resolveTargets` rule are in [ui.md → interaction details](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) and [features_less.md → Transfer and file tree](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#传输与文件树).
 
 ### Connection model
 
-One long-lived connection per alias — an always-open SFTP channel plus exec channels for shell commands — recycled after 30 minutes idle, never mid-operation. The first connection records the host-key fingerprint (TOFU); a later mismatch is refused, and a legitimate reinstall re-trusts via "Forget host key" in the panel. See [features_less.md → XI. Hosts and security](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#十一主机与安全).
+One long-lived connection per alias — an always-open SFTP channel plus exec channels for shell commands — recycled after 30 minutes idle, never mid-operation. The first connection records the host-key fingerprint (TOFU); a later mismatch is refused, and a legitimate reinstall re-trusts via "Forget host key" in the panel. See [features_less.md → Hosts and security](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#主机与安全).
 
 ## Limitations
 
@@ -319,7 +319,7 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 
 | Doc | Contents |
 | --- | --- |
-| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **Feature reference**: the complete capability inventory by domain (workspaces / files / execution / transfer / forwarding / UI / security / config / degradation matrix / limits) |
+| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **Feature list**: what exists and how to use it, by domain, plus "not done" and "extra requirements" (dependencies / config / write fences) |
 | [features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md) | The previous feature long-form, ordered by fix chronology; superseded by features_less.md, pending removal |
 | [architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md) | Architecture: the two halves, the patching technique and seam inventory, path classification, the three write fences, command execution, runtime model, known limits |
 | [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | The `ssh://` path protocol: syntax, normalization, display rules, `file:` URIs, the write fence and the detached fence |
