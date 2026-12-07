@@ -19,11 +19,11 @@
 | P4 | 客户端巨石：`client.js` 5471 行、`client.editor.js` 3112 行、`client.panel.js` 2609 行；chunk 边界由「是否碰到模块级 `let`」决定而非领域；渲染层无单测 | 文件行数；`CONTRIBUTING.md`「改完之后」承认客户端只能手点 | 已完成（2026-11-28） | `lib/client/client.forwards.js`、`lib/client/client.panel-audit.js` |
 | P5 | 能力表与实现漂移：`KNOWN_UNSUPPORTED.remoteforward` 仍写 "reverse tunnels are not supported"，但 0.4.0 已有 `ssh_workspace_reverse_forward`（只是不解析 ssh_config 里的 `RemoteForward`） | `lib/report/report.js` 的 `KNOWN_UNSUPPORTED`；`lib/surface/tools.js` 的 `reverse_forward` 工具 | 已完成（2026-11-28） | `lib/report/report.js` |
 | P6 | 目录传输逐文件 SFTP，`rsync` / `tar` 明确「任何层级都未实现」；大目录在 WAN 上成本高 | `lib/report/capabilities.js` 的 `UNPROBED_CAPABILITIES`；`lib/transfer/transfer.js` 的 `uploadTree` | 已完成（FF/15，2026-11-28） | `lib/transfer/packed.js`、`lib/transfer/tar-entries.js`、`lib/engine/engine.js` 的 `execStream`；`tests/transfer-packed-smoke.mjs`（70 项）、`tests/transfer-incremental-smoke.mjs`（38 项）；取舍与真机修正见 [FF/implemented-notes.md](../FF/implemented-notes.md#ff15-目录传输加速packed-incremental2026-11-28) |
-| P7 | 变更监视只认 `inotifywait`，macOS / BSD 主机一律退化为 2–10 s 轮询 | `lib/fs/remote-watch.js` 的 `inotifywait === true ? startPushWatch : poll` 分叉 | 功能：FF/18 | [18-watch-backends](../FF/18-watch-backends-prompt.md) |
+| P7 | 变更监视只认 `inotifywait`，macOS / BSD 主机一律退化为 2–10 s 轮询 | `lib/fs/remote-watch.js` 的 `inotifywait === true ? startPushWatch : poll` 分叉 | 判定不做（FF/18 已废弃，见 [FF 索引](../FF/README.md#判定不做保留理由不重开)） | — |
 | P8 | 终端「不选 shell 直接开」不认远端默认登录 shell，按本机家族匹配 | `docs/architecture.md`「接管 `ctx.terminalController.shells()`」一节末尾的「已知残留」 | 已完成（FF/20，2026-11-28） | `lib/surface/shell.js` 的 `loginShell` / `exactShellProfile`、`lib/patch/patch-terminal.js`；`tests/remote-shells-smoke.mjs`（83 项）；取舍见 [FF/implemented-notes.md](../FF/implemented-notes.md#ff20-远端默认登录-shell2026-11-28) |
 | P9 | `lib/routes/routes.js` 从 `lib/engine/engine.js` 导入 `shellQuote`，而该函数实际在 `lib/core/shared.js`；路由层因此依赖引擎模块初始化（含 `requirePeer('ssh2')`） | `lib/routes/routes.js` 的 import；`lib/engine/engine.js` 顶部从 `../core/shared.js` 转发 | 已完成（2026-11-28） | `lib/routes/routes.js`、`scripts/lint.mjs`、`tests/routes-smoke.mjs` |
 | P10 | 测试分层导致「绿但坏」：裸检出下 peer 层与真实主机层 SKIP；仓库自述两次事故 | `CONTRIBUTING.md`「三种测试」的历史陷阱段 | 已完成（2026-11-28） | `tests/host-shapes-smoke.mjs`、`tests/boot-smoke.mjs`、`tests/support/peer-mode.mjs` |
-| P11 | 命令确认策略是浅匹配：子串 + 不锚定正则，易误报/漏报；文档承认 "shallow in what they promise" | `lib/surface/tools.js` 的 `RULE_SETS` 与其注释 | 功能：FF/16 | [16-command-allowlist](../FF/16-command-allowlist-prompt.md) |
+| P11 | 命令确认策略是浅匹配：子串 + 不锚定正则，易误报/漏报；文档承认 "shallow in what they promise" | `lib/surface/tools.js` 的 `RULE_SETS` 与其注释 | 判定不做（FF/16 已废弃，见 [FF 索引](../FF/README.md#判定不做保留理由不重开)） | — |
 | P12 | 传输路由可读取任意本机路径，`/download-tree` 只检查 detached | `lib/routes/transfers.js` 的 `openByteSource`、`/transfer`、`/download-tree` | 已实施（FX/04） | `lib/routes/local-bytes.js` 的 `resolveLocalSource` / `resolveLocalDestination`、`lib/routes/transfers.js` |
 | P13 | 远端字节/文本读取只检查主机启用，不检查 mounted root | `lib/routes/transfer-bytes.js` 的 `openRemoteRead`；`lib/routes/text.js` 远端读路径 | 已实施（FX/04） | `lib/routes/boundary.js` 的 `resolveRemoteRead`（内部 `assertFencedRealpath`） |
 | P14 | 本地文本读取只做词法 root 检查，跟随 symlink/junction 可越界 | `lib/routes/text.js` 的 `readLocalRaw`、`readLocalRange`、`contextFor` | 已实施（FX/04） | `lib/routes/local-bytes.js` 的 `resolveLocalRead` |
@@ -50,7 +50,7 @@
 - **P2 与 P10 写在一起**：两者回答同一个问题——「宿主升级后，我凭什么相信插件还活着」。接缝契约探测负责**运行时**给出 `failed`，CI 的 peer 树负责**提交前**给出红灯；分开写会出现两套互相不知道的宿主形状清单。
 - **P3 与 P4 写在一起**：`republishBootNames()` 的问题是巨石拆分的**直接后果**（拆 chunk 时按「是否碰到模块级 `let`」切，而不是按依赖图切）；只修其一，另一个会把它拉回去。合在一起的任务书要求先立「显式依赖声明」，再按领域继续拆。
 - **P5 与 P9 写在一起**：都是半天以内的小修，各自单独成文不值得，放同一份任务书里作为两个独立提交。
-- **P1 / P6 / P8 已随 FF/13、FF/15、FF/20 落地**（方案在对应 FF 里，这里只留问题与落点）；**P7 / P11 的正解仍是功能**（FF/18、FF/16），方案在对应 FF 里——这里只登记问题与指针，避免同一件事两处描述、日后不同步。
+- **P1 / P6 / P8 已随 FF/13、FF/15、FF/20 落地**（方案在对应 FF 里，这里只留问题与落点）；**P7 / P11 判定不做**（FF/18、FF/16 已于 2026-12-07 废弃），问题描述保留为已知边界，不再有方案指针。
 - **P12–P31 按修复主题分组**：FX/04 管访问边界，FX/05 管传输完整性，FX/06 管存储与生命周期，FX/07 管客户端状态。每份任务书可独立实施，但都是 FF/22 的阶段 0 门槛。
 
 ## 依赖关系
@@ -58,14 +58,11 @@
 ```
 FX/01  接缝契约 + CI 信号          （已完成 2026-11-28；无前置）
 FX/03  小修                       （已完成 2026-11-28；无前置）
-FX/02  客户端模块系统               （已完成 2026-11-28；无前置，FF/17 依赖它的 chunk 规范）
+FX/02  客户端模块系统               （已完成 2026-11-28；无前置）
 FF/20  默认登录 shell              （已完成 2026-11-28；无前置）
 FF/13  逐文件变更捕获               （已完成 2026-11-28；无前置）
-FF/15  目录传输加速                 （已完成 2026-11-28；新增 engine.execStream，是 FF/17 的前置）
+FF/15  目录传输加速                 （已完成 2026-11-28；新增 engine.execStream）
 FF/14  Git 操作闭环                 （待实施；无前置）
-FF/16  命令确认 allowlist           （待实施；无前置）
-FF/17  后台任务面板                 （待实施；前置 FF/15 与 FX/02 均已实施）
-FF/18  监视后端抽象                 （待实施；无前置；排在性能项之后）
 FF/19  非 POSIX 远端                （待实施；依赖 FX/01 的方言探测位，已实施；最后做）
 FX/04  访问边界与不可信内容         （已实施 2026-12-05；无前置）
 FX/05  传输与替换完整性             （已实施 2026-12-05；前置 FF/15，已实施）

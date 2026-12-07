@@ -3,7 +3,8 @@
 > 这个目录原先放的是**待实施的设计方案 + 一次性任务书**：`NN-<topic>.md` 是方案，`NN-<topic>-prompt.md` 是任务书。
 > 01–10 全部完成后，按约定**方案与任务书均已删除**；本页只留一行索引，指向每个工作流最终沉淀下来的文档位置。
 > 11、12 是**调查文档**（11 = fork 审阅 + 待建功能调查；12 = 会话窗查看文件 + 两个设置项）。两份都已实施，11 的 ①–⑤ 与 12 的全部内容都落在下表与各文档里；按本页约定，方案页在实施后删除——**两份指针页已于 2026-11-27 删除**，落点只由下表给出。
-> **14、16–19、21 是待实施的功能任务书**（13–20 为 2026-11-27 架构审查产出，21 为 2026-11-29 可行性调查产出；每份自带背景、复用、改造、步骤、约束、验收、风险）。与它们配套的**问题**任务书在 [docs/FX](../FX/README.md)；两边的依赖关系见 FX 索引的「依赖关系」一节。
+> **14、19、21 是待实施的功能任务书**（13–20 为 2026-11-27 架构审查产出，21 为 2026-11-29 可行性调查产出；每份自带背景、复用、改造、步骤、约束、验收、风险）。与它们配套的**问题**任务书在 [docs/FX](../FX/README.md)；两边的依赖关系见 FX 索引的「依赖关系」一节。
+> **16、17、18 已于 2026-12-07 废弃**，任务书删除，判定记在下方「判定不做」表；它们对应的 FX 问题条目（P7、P11）保留诊断描述，但不再以这三份方案为出路。
 > **13、15、20 已完成**，任务书已于 2026-11-29 删除（同 01–12 的约定）：落点见下表，实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)；FX/01–03 的同类记录在 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)。
 > **22 已完成（当前范围：阶段 0–2）**（2026-12-05）：M0（FX/04–07）、M1、M2.1–M2.4 均已落地；M3 保持 Future，只在触发条件出现时另立任务。方案与任务书分别见 [22-optimization-roadmap.md](./22-optimization-roadmap.md) 与 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)，实施取舍见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证)。
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
@@ -29,19 +30,16 @@
 | 20 | **已实施**：不选 shell 时启动远端默认登录 shell——解析顺序 完全相等 → `loginShell` → 家族 → `sh -l`，只读探测缓存（开终端不发往返），`loginShell` / `exactShellProfile` 两个新方法 | `docs/architecture.md` 的「接管 `ctx.terminalController.shells()`」一节；`tests/remote-shells-smoke.mjs`（83 项）；取舍见 [implemented-notes.md](./implemented-notes.md#ff20-远端默认登录-shell2026-11-28) |
 | 22 | **已完成（当前范围：阶段 0–2）**：统一 access boundary、共享 byte window、operation controller、错误出口；共享 file lock/atomic write；transfer backend、operation journal、Markdown worker。M3 保留为 Future，按触发条件立项 | `lib/routes/boundary.js`、`lib/core/{file-lock,atomic-write,byte-window}.js`、`lib/engine/operation-journal.js`、`lib/transfer/packed.js` 的 `selectTreeBackend()`、`lib/client/client.markdown-worker.js`；取舍与未验证项见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证) |
 
-## 功能任务书（14、16–19、21 待实施）
+## 功能任务书（14、19、21 待实施）
 
 | # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
 | --- | --- | --- | --- | --- |
 | 14 | 远端 Git 操作闭环：stage / unstage / discard / commit，固定 argv、路径过围栏、只做面板 | P0 / 中高 | 无 | [14-git-ops-prompt.md](./14-git-ops-prompt.md) |
-| 16 | 命令确认策略 v2：每主机 `allowlist`（argv 结构化匹配）+ 会话级「不再询问」 | P1 / 中 | 无 | [16-command-allowlist-prompt.md](./16-command-allowlist-prompt.md) |
-| 17 | 远端后台任务面板：列出插件自己开的远端通道、看输出尾窗、终止 | P1 / 中 | 15（已实施）、FX/02（已实施） | [17-jobs-panel-prompt.md](./17-jobs-panel-prompt.md) |
-| 18 | 变更监视后端抽象：`inotifywait` → `fswatch` → 轮询 | P2 / 中低 | 无 | [18-watch-backends-prompt.md](./18-watch-backends-prompt.md) |
-| 19 | 非 POSIX 远端（Windows OpenSSH）：只做挂载 / 列目录 / `pwsh` 终端 / 读写 | P3 / 高 | FX/01（已实施）、18 | [19-non-posix-remote-prompt.md](./19-non-posix-remote-prompt.md) |
+| 19 | 非 POSIX 远端（Windows OpenSSH）：只做挂载 / 列目录 / `pwsh` 终端 / 读写 | P3 / 高 | FX/01（已实施） | [19-non-posix-remote-prompt.md](./19-non-posix-remote-prompt.md) |
 | 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传（`path` 带相对目录、`name` 只放基名，服务端零改动） | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
 
 
-路线图口径：**近期** 14、21（13、20、22 已完成；[FX/03](../FX/README.md) 等小修已落地）；**中期** 16、17（15 已完成，前置只剩 FX/02 —— 也已实施）；**远期** 18、19 与 FF/22 的 M3 Future 触发项。
+路线图口径：**近期** 14、21（13、20、22 已完成；[FX/03](../FX/README.md) 等小修已落地）；**远期** 19 与 FF/22 的 M3 Future 触发项。
 
 ## 客户端 chunk 的宿主事实（04 的方案摘要）
 
@@ -59,7 +57,9 @@
 
 **拆分边界（踩过的坑）**：渲染期就要调用的纯函数留在主包；chunk 失败要自己包 `Suspense fallback: null`；遮蔽组件（`ForgeTabWithHistory`）不能进 chunk；`apply()` 期安装在 `document` 上的桥不能进 chunk；`apply` 可以是 async，但 `await` 之后一切都可能还没到；宿主无条件渲染的空洞要先判 `open`；启动 chunk 的名字要在 `loadBootChunks()` 末尾用 `republishBootNames()` 重发布（`Object.assign` 拷的是值，模块求值时还是占位符）。
 
-## 判定不做（09 的方案摘要，保留理由，不重开）
+## 判定不做（保留理由，不重开）
+
+> 前十二行是 09 的方案摘要；最后三行是 2026-12-07 废弃的 16、17、18。
 
 | 方向 | 理由 | 何时可重开 |
 | --- | --- | --- |
@@ -75,6 +75,9 @@
 | SOCKS / 动态转发 | 需求未出现；ProxyJump 与反向转发已做 | 真实需求 + 测试夹具 |
 | 照抄「无围栏 fs 写路由」 | 三道写围栏是测试钉住的边界 | 不重开 |
 | `working-directory/access` 短路 `resolve`/`stat` | 复核 `0.2.2-rc.5`：`set()` 的 `commit()` 在默认 `next()` 内，短路会丢提交；`ensure()` 短路会丢「恢复原目录」；`resolve` 对 `ssh://` 本来就是本地解析，唯一往返 `stat` 省不掉 | 宿主把 `commit` 移出 `next`，或提供不牺牲恢复语义的校验入口 |
+| 命令确认 allowlist（原 FF/16） | 2026-12-07 废弃。确认策略保持 `off` / `all` / `rules` 三档；既不排期也不维护对应方案 | 不重开 |
+| 后台任务面板（原 FF/17） | 2026-12-07 废弃。不做第五个 tab，后台通道的可见性不做插件侧汇总 | 不重开 |
+| 监视后端抽象（原 FF/18） | 2026-12-07 废弃。监视保持 `inotifywait` 推送 + 轮询两分叉，不为 macOS / BSD 引入 `fswatch` 后端链 | 不重开 |
 
 ## 与 01–03 的关系
 
