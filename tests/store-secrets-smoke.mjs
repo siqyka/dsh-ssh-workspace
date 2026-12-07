@@ -538,6 +538,188 @@ console.log('\n[6] a broken store does not break the listing')
   check('noteHostUsed does not throw', (entryStore.noteHostUsed('x', 1), true))
 }
 
+// ---------------------------------------------------------------------------
+// 7. Concurrent first use creates ONE key, and every ciphertext opens
+// ---------------------------------------------------------------------------
+console.log('\n[7] two processes creating the key at once still agree')
+{
+  // The failure this pins is silent and unrecoverable: if each process writes
+  // its own key, the loser's ciphertext is decryptable only by the process that
+  // wrote it. Nothing errors at write time — the secret is stored, the file
+  // looks fine, and the value becomes garbage on the next start. An assertion
+  // about "the key file exists" passes in both worlds, so the checks below
+  // decrypt what each process produced.
+  //
+  // ROUNDS, not one race. A single barrier makes the six children enter
+  // `#loadKey()` together, but which of them loses the `wx` and has to wait is
+  // still up to the scheduler: measured against a build with the retry's helper
+  // removed, one round caught it about a third of the time. A suite that fires
+  // one round would therefore be a flaky assertion rather than a check — it
+  // would pass two runs out of three and fail CI on the third for no reason a
+  // reader could see. Independent rounds multiply the chance of reaching the
+  // loser path (1 - 0.66^8 ≈ 96%) while keeping each round itself honest.
+  const ROUNDS = 8
+  const secrets = ['s0', 's1', 's2', 's3']
+  const storeUrl = new URL('../lib/hosts/store.js', import.meta.url).href
+  const { spawn } = await import('node:child_process')
+
+  const cleanExits = []
+  const encrypted = []
+  const opened = []
+  const strayKeys = []
+  const barriers = []
+
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const dir = mkdtempSync(path.join(tmpdir(), `dsh-key-race-${round}-`))
+    const keyFile = path.join(dir, 'secret.key')
+    const gate = path.join(dir, 'go')
+    try {
+      // Every child does all the slow work first — module load, codec
+      // construction — announces it is ready, then waits for a file the parent
+      // creates once all of them are ready. Only `#loadKey()` runs after the
+      // release, so they enter "key missing → generate" together.
+      const script = `(async () => {
+        const fs = await import('node:fs');
+        const m = await import(${JSON.stringify(storeUrl)});
+        const codec = new m.SecretCodec({ path: ${JSON.stringify(keyFile)} });
+        fs.writeFileSync(${JSON.stringify(path.join(dir, 'ready-'))} + process.pid, '');
+        while (!fs.existsSync(${JSON.stringify(gate)})) {
+          await new Promise(resolve => setTimeout(resolve, 1));
+        }
+        process.stdout.write(codec.encrypt(process.argv[1]) + '\\n');
+      })()`
+
+      const ready = new Set()
+      const running = secrets.map(secret => new Promise((resolve) => {
+        const child = spawn(process.execPath, ['-e', script, secret], { stdio: ['ignore', 'pipe', 'pipe'] })
+        let stdout = ''
+        let stderr = ''
+        child.stdout.setEncoding('utf8')
+        child.stdout.on('data', (chunk) => { stdout += chunk })
+        child.stderr.setEncoding('utf8')
+        child.stderr.on('data', (chunk) => { stderr += chunk })
+        child.on('close', (status) => resolve({ secret, status, stdout, stderr }))
+      }))
+
+      const deadline = Date.now() + 15_000
+      while (ready.size < secrets.length && Date.now() < deadline) {
+        for (const name of readdirSync(dir)) {
+          if (name.startsWith('ready-')) ready.add(name)
+        }
+        if (ready.size < secrets.length) await new Promise(resolve => setTimeout(resolve, 5))
+      }
+      barriers.push(ready.size === secrets.length)
+      writeFileSync(gate, '', 'utf8')
+
+      const results = await Promise.all(running)
+      cleanExits.push(...results.map(result => result.status === 0
+        ? true
+        : `round ${round} ${result.secret} (exit ${result.status}):\n${result.stderr.trim()}`))
+      encrypted.push(...results.map(result => isEncrypted(result.stdout.trim())
+        ? true
+        : `round ${round} ${result.secret}: "${result.stdout.trim().slice(0, 20)}"`))
+
+      // THE assertion: one key per round, so a fresh codec opens everything
+      // that round wrote.
+      const reader = new SecretCodec({ path: keyFile })
+      opened.push(...results.map(result => {
+        try { return reader.decrypt(result.stdout.trim()) === result.secret ? true : `round ${round} wrong value` } catch (error) { return `round ${round} ${result.secret}: ${error.message}` }
+      }))
+      strayKeys.push(...readdirSync(dir).filter(name => name === 'secret.key').map(() => true))
+      const keyBytes = Buffer.from(readFileSync(keyFile, 'utf8').trim(), 'base64')
+      opened.push(keyBytes.length === 32 ? true : `round ${round} key is ${keyBytes.length} bytes`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const failuresOf = list => list.filter(entry => entry !== true)
+
+  check(`every racer reached the barrier in all ${ROUNDS} rounds`,
+    barriers.every(Boolean), `${barriers.filter(Boolean).length}/${ROUNDS}`)
+  check('every concurrent first-use process exited cleanly',
+    failuresOf(cleanExits).length === 0,
+    failuresOf(cleanExits).slice(0, 4).join(' | '))
+  check('every process produced ciphertext',
+    failuresOf(encrypted).length === 0,
+    failuresOf(encrypted).slice(0, 4).join(' | '))
+  check('one key decrypts every ciphertext written during the race',
+    failuresOf(opened).length === 0,
+    failuresOf(opened).slice(0, 4).join(' | '))
+  check('each race left exactly one key file',
+    strayKeys.length === ROUNDS, `${strayKeys.length}/${ROUNDS}`)
+}
+
+// ---------------------------------------------------------------------------
+// 8. A key file that exists but is still empty is waited out, not called corrupt
+// ---------------------------------------------------------------------------
+console.log('\n[8] a half-written key file is read after its write lands')
+{
+  // This is the deterministic form of the race above, and it pins the window
+  // the multi-round test can only reach by luck. `wx` is an exclusive CREATE,
+  // not an atomic PUBLISH: the file appears with zero bytes first and the
+  // content follows. A process that runs `existsSync` inside that window used to
+  // read zero bytes and report "does not hold a 32-byte key" — on the path that
+  // never took the `wx` branch at all, so the retry written for the `EEXIST`
+  // loser never ran. It looked exactly like a corrupt key file, which is the
+  // one thing a user cannot diagnose from the message.
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-key-partial-'))
+  const keyFile = path.join(dir, 'secret.key')
+  const storeUrl = new URL('../lib/hosts/store.js', import.meta.url).href
+  const keyText = `${Buffer.alloc(32, 9).toString('base64')}\n`
+  try {
+    // A: the write lands while the reader is waiting.
+    writeFileSync(keyFile, '', 'utf8')
+    const script = `(async () => {
+      const m = await import(${JSON.stringify(storeUrl)});
+      const codec = new m.SecretCodec({ path: ${JSON.stringify(keyFile)} });
+      process.stdout.write(codec.encrypt(process.argv[1]) + '\\n');
+    })()`
+    const { spawn: spawnChild } = await import('node:child_process')
+    const child = spawnChild(process.execPath, ['-e', script, 'late-write'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    const closed = new Promise(resolve => child.on('close', resolve))
+
+    // Long enough that the child has constructed the codec and entered the
+    // retry loop, short enough to sit well inside the 500 ms budget.
+    await new Promise(resolve => setTimeout(resolve, 60))
+    writeFileSync(keyFile, keyText, 'utf8')
+
+    const status = await closed
+    check('the reader survives a key file that was empty when it looked',
+      status === 0, `exit ${status}: ${stderr.trim().slice(0, 240)}`)
+    check('...and produces ciphertext once the write lands',
+      isEncrypted(stdout.trim()), JSON.stringify(stdout.trim().slice(0, 40)))
+    const opened = (() => {
+      try { return new SecretCodec({ path: keyFile }).decrypt(stdout.trim()) } catch (error) { return `!!${error.message}` }
+    })()
+    check('...that the completed file\'s key opens', opened === 'late-write', String(opened))
+
+    // B: a genuinely short file still fails, and fails with the message a user
+    // can act on. The wait must not turn corruption into a hang or a silent
+    // re-generate — a fresh key would make every stored ciphertext garbage.
+    const shortFile = path.join(dir, 'short.key')
+    writeFileSync(shortFile, Buffer.alloc(10, 1).toString('base64'), 'utf8')
+    let shortError
+    const startedAt = Date.now()
+    try { new SecretCodec({ path: shortFile }).encrypt('x') } catch (error) { shortError = String(error.message) }
+    const waited = Date.now() - startedAt
+    check('a file that stays short still reports corruption',
+      typeof shortError === 'string' && /does not hold a 32-byte key/u.test(shortError), shortError)
+    check('...after waiting rather than immediately',
+      waited >= 100, `${waited} ms`)
+    check('...but not for long enough to look hung',
+      waited < 3_000, `${waited} ms`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 for (const cleanup of cleanups.reverse()) {
   try { cleanup() } catch { /* best effort */ }
 }
