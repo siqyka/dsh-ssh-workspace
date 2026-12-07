@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clientSource } from './support/client-source.mjs'
+import { clientPartSource, clientRegion, clientSource } from './support/client-source.mjs'
 
 let totalPassed = 0
 let totalFailures = 0
@@ -251,6 +251,62 @@ console.log('\n[fallback reuses the same span]')
     /const at = dropOffsetFromEvent\(event, card\)\s*\n\s*addPathsToTask\(ctx, payload\.items, payload\.root, card, at\)/u.test(source.slice(source.indexOf('      const onDrop = (event) => {'), source.indexOf('      const onDragEnd = (event) => {'))))
   check('the row menu uses the same target set and inserter without a drop point',
     /run: \(\) => addPathsToTask\(ctx, targets, root\),/u.test(source))
+}
+
+// The drop handler reads `dragPayload` (the closure's copy) and falls back to
+// parsing the event when that copy is null. The fallback is not decoration:
+// `dragPayload` is cleared by whoever handles the gesture first, and HMR
+// re-materialization gives each instance its own closure — so the instance that
+// receives the `drop` is routinely NOT the one that saw the `dragstart`. Before
+// the fallback existed, a re-materialized tree silently dropped the batch.
+//
+// It was also broken for a while in a way nothing noticed: `client.js` called
+// `dragPayloadFromEvent(event)` while the kernel defines (and only defines)
+// `dragPayloadFrom`. Both the name and the export were missing, so the fallback
+// read a free identifier and threw a ReferenceError — precisely on the path it
+// existed to cover, and only there, which is why the suite stayed green. These
+// checks run the real function, so the name has to resolve.
+console.log('\n[the drag fallback parses the event]')
+{
+  const region = clientRegion(pluginRoot, {
+    text: clientPartSource(pluginRoot, 'client.kernel.js'),
+    start: '    /** Parse the multi-row payload carried by a drag, when the closure lost it. */',
+    end: '    /** A browser text selection left in a tree row by the drag gesture. */',
+  })
+  check('the kernel still defines the drag-payload parser', region !== '')
+  if (region !== '') {
+    const dragPayloadFrom = new Function(`${region}\nreturn dragPayloadFrom`)()
+    // The `type` handed to `getData` is recorded rather than compared against a
+    // constant here: the constant lives inside the lifted region, so a test-side
+    // reference to it would be a ReferenceError thrown inside the parser's own
+    // `try` — a null result that looks like a refusal instead of a broken test.
+    let asked = null
+    const event = (raw) => ({ dataTransfer: { getData: (type) => { asked = type; return raw } } })
+
+    const parsed = dragPayloadFrom(event(JSON.stringify({ v: 1, items: ['/work/a'], root: '/work' })))
+    check('a versioned payload comes back as the object the drag start wrote',
+      parsed !== null && parsed.v === 1 && parsed.items[0] === '/work/a',
+      JSON.stringify(parsed))
+    check('...read from the plugin\'s own drag type',
+      asked === 'application/x-dsh-ssh-workspace-file', String(asked))
+
+    check('a missing payload is null, not a throw', dragPayloadFrom(event('')) === null)
+    check('malformed JSON is null, not a throw', dragPayloadFrom(event('{oh no')) === null)
+    check('an unversioned payload is refused', dragPayloadFrom(event(JSON.stringify({ items: [] }))) === null)
+    check('a payload with no items array is refused', dragPayloadFrom(event(JSON.stringify({ v: 1 }))) === null)
+    check('an event with no dataTransfer is null, not a throw', dragPayloadFrom({}) === null)
+
+    // The side that actually broke: the shipped code must call the name the
+    // kernel defines, and the kernel must export it. A rename on either side
+    // alone reproduces the ReferenceError.
+    check('the drop handler calls the parser the kernel defines',
+      source.includes('dragPayload ?? dragPayloadFrom(event)') &&
+      !source.includes('dragPayloadFromEvent'))
+    const kernelSource = clientPartSource(pluginRoot, 'client.kernel.js')
+    check('...and the bundle actually receives it',
+      /dragPayloadFrom,?\s*$/mu.test(kernelSource) || /\bdragPayloadFrom,\n/u.test(kernelSource),
+      'the kernel export block does not list dragPayloadFrom')
+  }
 }
 
 
