@@ -145,7 +145,7 @@ DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1   # 重启 DSH
    并从 `tests/run.mjs` 的 `SUITES` 里去掉 `projection-relax`、`projection-real`；
 4. 删本页，并从 [docs/README.md](./README.md)、根 `README.md` / `README.en.md`
    的文档索引里去掉这一行；
-5. 更新 `docs/architecture.md` 的「一处补丁打不到的地方：按值捕获的 schema」一节——
+5. 更新 `docs/architecture_less.md` 的「一处补丁打不到的地方：按值捕获的 schema」一节——
    该节描述的是缺陷本身，删掉补丁后可以整节移除，或改成「宿主已修复」的一行说明；
 6. `lib/engine/engine.js`：删掉 `upstreamWorkarounds` 字段与 `noteUpstreamWorkaround()`；
    `lib/surface/tools.js` 的 status 输出与 `lib/routes/workspaces.js` 的 status 路由去掉 `upstreamWorkarounds`，
@@ -165,6 +165,6 @@ DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1   # 重启 DSH
 
 ## 相关
 
-- [architecture.md](./architecture.md) — 内建桥接与投影校验的机制
+- [architecture_less.md](./architecture_less.md) — 内建桥接与投影校验的机制
 - [troubleshooting.md](./troubleshooting.md) — 用户侧的「历史加载失败」排查
 - [development.md](./development.md) — 测试套件与发布流程

@@ -1,57 +1,54 @@
-# 架构速览
+# 架构
 
-> 精简版架构说明。完整推导、真实故障与实测数据见 [architecture.md](./architecture.md)。
+**不修改 DSH 源码，在部署已经挂好的 seam 上打补丁**，把 SFTP 远端接进 `ctx.fs`、
+`ctx.shell`、`ctx.subprocess`、`ctx.terminalController` 与浏览器界面。
 
-一句话：**不修改 DSH 源码，在部署已经挂好的那些 seam 上打补丁**，把 SFTP 远端接进
-`ctx.fs`、`ctx.shell`、`ctx.subprocess`、`ctx.terminalController` 和浏览器界面。
+## 总体结构
 
-## 1. 两半各自加载
-
-| 半边 | 入口 | 加载方式 |
+| 半边 | 入口 | 加载 |
 | --- | --- | --- |
-| 宿主 | [lib/index.js](../lib/index.js) | 普通 Cordis ESM 插件，`ctx.inject([...])` 按服务出现时机接管 |
-| 客户端 | [lib/client/client.js](../lib/client/client.js) | DSH 客户端模块加载器执行，无构建步骤 |
+| 宿主 | [lib/index.js](../lib/index.js) | Cordis 插件，`ctx.inject([...])` 在服务出现时接管，与安装顺序无关 |
+| 客户端 | [lib/client/client.js](../lib/client/client.js) | DSH 客户端加载器执行，无构建步骤 |
 
-宿主半边**不静态依赖** `fs`：`ctx.inject(['fs'], …)` 在本地后端出现的那一刻才接管，
-所以安装顺序无关。
-
-客户端半边拆成多个手写 chunk：`client.chunks.js` 是启动清单，7 个启动期 chunk、若干
-按需 chunk（面板、对话框、编辑器、文件预览、Markdown 等），外加一个构建产物
-`client.editor-engine.js`。**启动顺序是一份可校验的声明**（`CHUNKS` 的 `borrows` /
-`after`），由 `scripts/client-map.mjs --check-deps` 与源码双向比对——不是写死的批次，
-也不是注释里的约定。
-
-一次远端读取：
+宿主注入点：`fs`、`shell`、`subprocess`、`ptcRuntime`、`fs + workspaceRegistry`（重启恢复）、
+`fs + webServer`（路由）。客户端是多份手写 chunk，`client.chunks.js` 是启动清单（7 个启动期
++ 若干按需 + 产物 `client.editor-engine.js`），`borrows` / `after` 与源码真实读名双向校验——
+chunk 在**自己 factory 执行期间**就解构借来的名字，漏一个不报错、只在运行时拿到 `undefined`。
 
 ```
-read 工具 → ctx.fs.readText(target)          target.targetKey = ssh://alias/abs/path
+read 工具 → ctx.fs.readText(target)   targetKey = ssh://alias/abs/path
           → RemoteFileSystem（lib/fs/remote-fs.js）按拼写分派
-          → 远端走 SFTP；其余拼写原样转发给部署自己的本地后端
+          → 远端走 SFTP，其余转发给部署的本地后端
 ```
 
-## 2. 补丁的通用手法
+## 为什么是打补丁
 
-所有 seam 都是同一个套路（[patch-fs.js](../lib/patch/patch-fs.js) 是模板）：
+Cordis 拒绝第二次 `provide('fs')`（实现按服务的隔离符号登记，会撞键），`ctx.set` 也被拒
+——只有提供该服务的 fiber 能覆盖它，而部署已经挂了本地后端。统一四步
+（[patch-fs.js](../lib/patch/patch-fs.js) 是模板）：不重新注册服务 → 远端行为装成实例的
+**自有属性**（覆盖原型链）→ 其余方法**绑定原始 receiver** 转发（本地围栏完全不变）→ 装
+`Symbol.for(...installed)` 标记，卸载时删属性即复原。
 
-1. **不重新 `provide` 服务**——Cordis 不允许，且部署已经挂了本地实现；
-2. 远端方法装成实例的**自有属性**（自有属性覆盖原型链）；
-3. 其余方法**绑定原始 receiver** 转发——本地的沙箱围栏、版本守卫完全不变；
-4. 装 `Symbol.for('dsh-ssh-workspace.installed')` 标记，卸载时删自有属性即复原。
-
-| seam | 文件 | 接管后做什么 |
+| seam | 文件 | 接管后 |
 | --- | --- | --- |
 | `ctx.fs` | [patch-fs.js](../lib/patch/patch-fs.js) | `ssh://` 走 SFTP，其余转发 |
-| `ctx.sandbox.confine` | [patch-sandbox.js](../lib/patch/patch-sandbox.js) | 把 `ssh://` 的 workspaceRoot 换成真实存在的本机替身根 |
+| `ctx.sandbox.confine` | [patch-sandbox.js](../lib/patch/patch-sandbox.js) | 远端 `workspaceRoot` 换成本机替身根 |
 | `ctx.shell` | [patch-shell.js](../lib/patch/patch-shell.js) | `workdir` 是 `ssh://` 就在远端执行 |
-| `ctx.subprocess` | [patch-subprocess.js](../lib/patch/patch-subprocess.js) | `cwd` 是 `ssh://` 时远端跑 rg / git；另接 `spawnTerminal` |
-| `ctx.terminalController.shells()` | [surface/shell.js](../lib/surface/shell.js) | 菜单问远端主机，不问本机 |
+| `ctx.subprocess` | [patch-subprocess.js](../lib/patch/patch-subprocess.js) | 远端跑 rg / git；另接 `spawnTerminal` |
+| `ctx.terminalController.shells()` | [surface/shell.js](../lib/surface/shell.js) | shell 菜单问远端主机 |
 | `ctx.ptcRuntime.resolve` | [patch-ptc.js](../lib/patch/patch-ptc.js) | 远端 cwd 换成本机 scratch 根 |
-| `node:fs` / `node:path` | [fs-shim.js](../lib/fs/fs-shim.js) | 宿主内部直接调内建模块的那批调用 |
-| `sessionProjections` | [patch-projection.js](../lib/patch/patch-projection.js) | 放宽 `isAbsolute` 的按值捕获（上游临时补丁） |
+| `node:fs` / `node:path` | [fs-shim.js](../lib/fs/fs-shim.js) | 宿主绕过 `ctx.fs` 的那批调用 |
+| `sessionProjections` | [patch-projection.js](../lib/patch/patch-projection.js) | 上游临时补丁 |
 
-## 3. 路径怎么分类（`ctx.fs`）
+一处例外：`ctx.terminalController` 是 traceable proxy，普通赋值会落到 shadow 上（读不到），
+所以用 `Object.defineProperty` 覆盖；加的是自有属性、没新建端点，不撞网关的
+`ambiguous-endpoint`。
 
-`resolve` / `lstat` 的第一实参是**路径字符串**，所以路由只能看拼写。判定顺序：
+## 接管 ctx.fs
+
+### 路径怎么分类
+
+`resolve` / `lstat` 的第一实参是**路径字符串**，路由只能看拼写：
 
 | 输入 | 归属 |
 | --- | --- |
@@ -61,95 +58,127 @@ read 工具 → ctx.fs.readText(target)          target.targetKey = ssh://alias/
 | 命中本机直通前缀 / `@` 引用表 | **本机**（判定先于远端分类） |
 | `<scheme>:<abs>` | 剥成裸绝对路径后走上面同一套 |
 
-两条必须记住的坑：
+三个坑：远端半边的 `resolve` / `lstat` **必须自己消化裸拼写**，再转发给本地后端会被同一个
+`ssh://` cwd 判成远端、无限互相委派（表现为栈溢出）；交回本地后端时**必须去掉 `opts.cwd`**；
+本机直通**不做 `stat`**，是词法前缀匹配，只改变"哪个世界"、不扩大本地可写根。
 
-- **远端半边的 `resolve` / `lstat` 必须自己消化裸拼写**。转发给本地后端会被同一个
-  `ssh://` cwd 再判一次远端，递归到 `Maximum call stack size exceeded`。
-- **交回本地后端时必须去掉 `opts.cwd`**，否则同一个递归。
+直通的三类输入共用一个 matcher：**前缀**（默认 `$DSH_HOME/attachments` 与 `/plugins`）、
+**`@` 引用**（宿主把 `@` 提插成普通文本、元数据没了，所以意图只能从消息恢复：`session/created`
+扫派生历史、`session/event` 逐条提取，把盘符 / UNC 拼写喂进引用表，上限 256）、**显式 scheme**
+（把"属于本机"从推断变成声明，唯一真相在插件设置里，改动直接写穿）。
 
-本机直通（[passthrough.js](../lib/fs/passthrough.js)）是词法前缀匹配，**不做 `stat`**；
-它只改变「哪个世界」，不扩大本地可写根。唯一例外是**回退**：远端先答、missing 才试
-本机拷贝，且受三道闸门（有本机后端 / 开关打开 / 被前缀或 `@` 点名）与一个方向约束，
-只挂在读动词上——写、`glob`、`grep`、`listDir` 永不回退。
+唯一与"不做 stat"相反的是**回退**：远端先答、missing 才试本机同名文件。三道闸门（有本机
+后端 / 开关打开 / 被前缀或 `@` 点名）+ 一个方向约束，且只挂在读动词上——写、`glob`、
+`grep`、`listDir` 永不回退，否则一次远端缺文件会被静默改写成"用户想读本机"。
 
-作用域只有 `ctx.fs`。绕过它、把路径直接交给子进程的调用（典型是 dsh-ops 的本机
-worker）碰不到判定，会以 `EXECUTOR_UNAVAILABLE` 失败。这是结构性限制，插件不假装
-覆盖，只在系统提示里说明边界与替代入口。
+**作用域只有 `ctx.fs`，这是有意的边界**：绕过它把路径交给子进程的读取碰不到判定。典型是
+dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 git / rg，于是报
+`EXECUTOR_UNAVAILABLE`。"本地进程 + 远端根"是结构性问题，插件不假装覆盖，只在系统提示里
+说明边界与替代入口。
 
-## 4. 写入围栏：三个问题，三个错误码
+### 写入围栏、沙箱模式与符号链接裁决
 
 | 围栏 | 问的是 | 错误码 |
 | --- | --- | --- |
 | 沙箱模式 | 这个会话允许写吗 | `FS_SANDBOX_DENIED` |
-| 挂载根（+ 该主机 `/tmp`） | 这个目录被服务吗 | `FS_OUTSIDE_WORKSPACE` |
+| 挂载根（含该主机 `/tmp`） | 这个目录被服务吗 | `FS_OUTSIDE_WORKSPACE` |
 | 工作区停用 | 用户把它关了吗 | `FS_PERMISSION_DENIED` |
 
-几个容易写错的地方：
+- **模式要在远端重做一次**：本机的 `checkedTarget` 是**原型上的方法**，被自有属性覆盖后从不
+  执行。少了它 `read-only` 会话照样能改写远端文件，而模型的系统提示还要求它"不要仅凭策略就
+  拒绝、先试"，越权在它看来完全合规。
+- 模式取自 `writeText` / `editText` 的**第 5 个参数**，缺席时回落到后端默认——缺席不等于
+  "不限制"。读不懂的模式字符串一律拒绝，只有 `undefined` 才不受限。
+- `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），与本地一致。
+- **词法围栏只是快路径**：写 / 删落盘前还要看目标**父目录**的服务器 `realpath`，否则围栏内
+  一个指向外部的符号链接就能越界。
+- 读取不受围栏限制，也不吃缓存。
+- **命令约束不了**：限制进程需要内核边界，它跨不过 SSH。
 
-- **模式必须在远端重做一次**。本机的 `checkedTarget` 是原型上的方法，被本插件的自有
-  属性覆盖后从不执行——少了这一步，`read-only` 会话照样能改写远端文件，且毫无提示。
-- **模式取自 `writeText` / `editText` 的第 5 个参数**，缺席时回落到后端默认值。缺席
-  不等于「不限制」。
-- **`workspace-write` 比较会话自己的工作区根**（就是那个 `ssh://` 拼写），与本地一致；
-  读不懂的模式字符串一律拒绝，`undefined` 才是不受限。
-- **词法围栏只是快路径**：写 / 删落盘前还要做服务器 `realpath` 裁决
-  （`assertFencedRealpath`），否则围栏内一个指向外部的符号链接就能越界。
-- **读取不受围栏限制**，也不吃元数据缓存。
-- **命令约束不了**：限制一个进程需要内核边界，它跨不过 SSH。`workspace-write` 下远端
-  命令仍以远端登录用户权限运行——如实记录，不粉饰。
+写围栏用**原始挂载根 + 该主机 `/tmp`**（与本地把 `/tmp` 列为可写根一致）；放宽只在写围栏
+生效，读探针、`node:fs` 桥、停用围栏仍按原始根作答。
 
-插件自己的工具不经 `ctx.fs`，所以各自解析一次策略：`ssh_workspace_transfer` 的**上传**
-四道围栏与 `write` / `edit` 完全同步，**下载**不门禁。浏览器面板的上传过挂载根与
-realpath 两道，但不过模式——那是用户自己的动作，模式管的是 agent。
+插件工具**不经 `ctx.fs`**，各自解析一次策略：`ssh_workspace_transfer` 的**上传**四道围栏与
+`write` / `edit` 完全同步、**下载**不门禁；浏览器面板的上传过挂载根与 realpath、不过模式
+（那是用户自己的动作）。`node:fs` 桥刻意不看模式：它服务宿主的记账调用，本地同一批调用同样
+不受沙箱约束，而且它只看得到部署默认。
 
-## 5. 其余 seam 的关键约束
+### 远端变更监视与流式读取
 
-### `ctx.sandbox.confine`
+- **监听**：探测到 `inotifywait` 走推送（目录加 `-r`、文件不加，先 stat 判断类型），否则轮询
+  （文件一次 `stat`、目录一次 `readdir` 快照）。基础间隔 2 秒，连续 15 轮无变更退避到 5 s、
+  30 轮到 10 s，**任一变更立即回到 2 s**。推送的两条降级：建立期失败静默回落轮询；运行期
+  断掉通过 `onError` 上报——失效的通知通道要降级，不能静默沉默。
+- **元数据短 TTL**：`stat` / `lstat` / `readdir` 读路径缓存 1.5 秒（略小于最小轮询间隔），
+  失败不缓存；写删、watch 检测到变更、mount/unmount 主动失效。写前版本校验、围栏裁决与
+  watch 轮询**永不吃缓存**。
+- **`listDir` 直接消费 readdir 的条目属性**：响应本就为每条带回 `attrs`，N 条目目录由 1 + N
+  次串行往返降为 1 次。
+- **`streamText`**：逐 256 KiB 读取、增量严格 UTF-8 解码、首 8 KiB 做 NUL 抽样；消费方提前
+  `.return()` 即关句柄，`inFlight` 全程钉住连接。
 
-`resolve()` 把远端会话的 cwd 原样返回，而 `confine()` 把它当**主机路径** realpath，
-Windows ACL 提供方直接 ENOENT，命令根本没起来，本插件的 seam 一次都没被问到。
-补丁把 policy 里 `ssh://` 的 `workspaceRoot` 换成一个真实存在的本机目录再调原实现。
+## 接管 ctx.sandbox.confine
 
-替身根有三条硬约束：
+这一层在 `ctx.shell` / `ctx.subprocess` **之前**，也是唯一一个"不属于本插件的 seam 却必须
+先解决"的地方。宿主的命令通路是 **`resolve()` 拿 policy → `confine()` 包一层 runner → 才轮到
+`spawn`**。而 `resolve()` 把远端会话 cwd **原样**返回，`confine()` 却把它当**主机路径**
+realpath：Windows ACL 提供方直接 ENOENT、包成 `SANDBOX_PREPARATION_FAILED`，**命令根本
+没起来**，本插件的 seam 一次都没被问到。
 
-- **必须是 `tmpdir()` 的子目录**，不能是它本身（相等时提供方会判「temp 在 workspace 内」）；
-- **必须稳定**（提供方按 root 缓存 ACL 授权，换目录就是每条命令泄一个 ACE）；
-- **绝不动 `sandboxPolicy.resolve`**（`workspace-write` 的会话级收窄正是拿那个拼写比较的）。
+补丁把 policy 里 `ssh://` 的 `workspaceRoot` 换成真实存在的本机目录，其余字段原样带过。替身
+根三条硬约束：
 
-这不是放行：这条路本来就完全跑不起来；替身根是插件自己的空目录，对远端进程没有任何作用。
+- **必须是 `tmpdir()` 的子目录**，不能是它本身——相等时 `relative(root, tmpdir) === ''`，
+  提供方会判"temp 在 workspace 内"并抛 `SANDBOX_INVALID_TEMP_ROOT`；
+- **必须稳定**——提供方按 root 缓存 ACL 授权，换目录就是每条命令泄一个常驻 ACE；
+- **绝不动 `sandboxPolicy.resolve`**——`workspace-write` 的会话级收窄正是拿那个拼写比较。
 
-### `ctx.shell`
+这不是放行：这条路本来就完全跑不起来；替身根是插件自己的空目录，真正执行远端命令的是后面
+几个补丁（它们重建 argv）。包装层还要把返回值与同步/异步形态原样透传，调用方据此判定 runner
+失败与拒绝信号。
 
-- 命令组装成 `export <env>; cd '<远端路径>' && <命令>`，由远端登录 shell 按 POSIX 执行。
-- **环境变量是白名单**：`DSH_` / `GIT_` / `LC_` 三个前缀 + 八个具名变量。新增变量默认
-  **不**越过 SSH 边界；值为 `undefined` 的跳过（本地视作「不设置」，远端
-  `export KEY='undefined'` 恰好相反）。
-- **退出状态**：ssh2 的退出码初始是 `undefined`，只有收到 `exit-signal` 才置 `null`，
-  两者都表示「命令从未上报状态」，必须报连接丢失。真正的非零退出是有效结果。
-- 输出按 UTF-8 流式解码、按**字节**记账；未产生输出且未超时的断连可重试一次。
+## 接管 ctx.shell
 
-### `ctx.subprocess`
+- 命令组装成 `export <白名单变量>; cd '<远端路径>' && <命令>`，远端登录 shell 按 POSIX 执行。
+- **环境变量是白名单不是黑名单**：`DSH_` / `GIT_` / `LC_` 三前缀 + 八个具名变量；新增变量默认
+  **不**越过 SSH。值为 `undefined` 的跳过——本地视作"不设置"，远端 `export KEY='undefined'`
+  恰好相反（曾让远端 git 去读 `./undefined`、以 128 退出）。
+- **退出状态**：ssh2 退出码初始是 `undefined`，只有 `exit-signal` 才置 `null`，两者都表示
+  "从未上报状态"、必须报连接丢失（只判 `=== null` 会把断连当正常完成）；真正的非零退出是
+  有效结果。
+- 输出 UTF-8 流式解码、按**字节**记账；未产生输出且未超时的断连可重试一次，已产生输出的
+  不重试（避免副作用命令重放）。`kill()` 5 秒宽限后丢弃整条连接，保证 handle 不挂死。
 
-- **命令白名单**：`rg` / `git` 之外**同步抛错**——静默在本机跑会给远端 cwd 一个悄悄
-  错误的答案。
-- **运行器包装先剥掉**：`workspace-write` 下 argv 可能是 `[landlock-run …]`、
-  `[node, runner.js …]` 或 `[DeepSeek Harness.exe, runner.js …]`。不剥就等于把官方
-  「变更请求」面板整条拒掉。只剥**已认出运行器**的分支，用户自己的 `git -- status`
-  不会被误伤。
-- **scratch 镜像**：变更追踪的 `GIT_OBJECT_DIRECTORY` / `GIT_INDEX_FILE` 指向本机临时
-  目录，远端看不见，路由层改写成远端 `/tmp` 下的同后缀镜像。
+## 接管 ctx.subprocess
 
-### `ctx.ptcRuntime.resolve`
+- **白名单**：`argv[0]` 按 basename 翻译，其余**同步抛错**——静默在本机跑会给远端 cwd 一个
+  悄悄错误的答案。
+- **运行器包装先剥掉**：`workspace-write` 下 argv 可能是 `[landlock-run …, git…]`、
+  `[node, runner.js, …]`，打包版更是 `[DeepSeek Harness.exe, runner.js, …]`。不剥就等于把官方
+  "变更请求"面板整条拒掉。只在**已认出运行器**的分支里找 `--`，且打包可执行文件必须与本进程
+  `process.execPath` 同名同身份——用户自己的 `git -- status` 不会被误伤。
+- **scratch 镜像**：变更追踪把本机 `mkdtemp` 快照通过 `GIT_OBJECT_DIRECTORY` /
+  `GIT_INDEX_FILE` 交给 git，远端看不见，路由层改写成远端 `/tmp` 下的同后缀镜像。
+- handle 契约与本地子进程一致：`done`（掉线而进程未报状态也要 reject）、字节尾窗
+  （`lossy` / `truncated`）、`terminate()` 走 TERM → 宽限 → KILL。
 
-`run_code` 的 worker 是**宿主自己的进程**，cwd 只能是本机目录。远端拼写会同时炸掉
-两处：spawn 被远端桥拒绝、以及每次求值的 `process.chdir('ssh://…')`。补丁只把返回
-spec 里**远端**的 `cwd` 换成本机替身根，`sandboxPolicy`、`program`、`timeoutMs` 原样带过。
+## 接管 ctx.ptcRuntime.resolve
 
-### `node:fs` / `node:path` 桥
+PTC 程序由**宿主自己的 Node worker** 执行，cwd 只能是本机目录。provider 却把 cwd 默认成
+`ssh://` 的工作区根，后果两层都在这一个字符串里：spawn 被远端桥拒绝（那条 argv 前没有沙箱
+命名空间，不会被当运行器剥掉），以及每次求值的 `process.chdir('ssh://…')` 在 Windows 上被当
+相对路径、`:` 非法。补丁只把返回 spec 里**远端**的 `cwd` 换成替身根，其余字段原样带过。
 
-宿主很多子系统在 agent 存在之前就直接调内建模块。桥只拦截 `ssh://` 拼写（以及已学习
-的 scratch 镜像与裸远端路径），其余逐字节转发，`syncBuiltinESMExports()` 让 ESM 绑定
-也生效。
+**边界**：程序**调用的**工具仍走会话的远端目录；程序**自身**的 `process.cwd()` 与相对
+`import()` 从本地 scratch 解析——worker 的 bootstrap 在宿主包里，远端既没有它、也不一定有
+Node。
+
+## 内建桥接（node:fs / node:path）
+
+大量宿主子系统在 agent 存在之前就直接调内建模块（建会话前 `mkdir`、注册表 `realpath` +
+`stat`、写 header 前 `isAbsolute` 校验、变更追踪折叠 git 输出、`@` 补全 `readdir`）。桥只拦截
+`ssh://`（以及已学习的 scratch 镜像与裸远端路径），其余逐字节转发，再用
+`syncBuiltinESMExports()` 让 ESM 绑定也生效。
 
 | 桥 | 行为 |
 | --- | --- |
@@ -158,115 +187,165 @@ spec 里**远端**的 `cwd` 换成本机替身根，`sandboxPolicy`、`program`�
 | `copyFile` / `open` / `readFile` | 走 SFTP，单次读封顶 256 KB |
 | `isAbsolute` | `ssh://` 恒真 |
 | `resolve` / `join` | 折叠成规范远端拼写 |
-| `relative` | 同别名给 POSIX 相对段，混合操作数判「不在内部」 |
+| `relative` | 同别名给 POSIX 相对段（变更面板的显示路径） |
 
-**身份探针不得拨号**：`stat` / `lstat` / `realpath` 是宿主在用户操作之前主动调的，
-而 `acquire()` 就是建立连接——照直写，启动 DSH 就会把所有已挂载主机连上。规则按
-「池里有没有活连接」分岔：有就取真实属性；没有但路径在挂载根内就给合成的目录
-答案；在根外给 `ENOENT`。中间那行是刻意的：抛错会让 registry 把会话从记账里剪掉。
+**身份探针不得拨号**——这张表里最重要的一条。这些方法由宿主在用户操作**之前**主动调用，而
+`acquire()` **就是建立连接**：照直写，"启动 DSH"就等于"把所有已挂载主机连上"。
 
-### 上游临时补丁 `UPSTREAM-1`
+| 情况 | 行为 |
+| --- | --- |
+| 有活连接 | 走 SFTP 取真实属性（仍能报出"远端已删除"） |
+| 无活连接、在已挂载根内 | 合成一个目录 `Stats`；`realpath` 返回词法规范拼写 |
+| 无活连接、在根外 | `ENOENT` |
 
-`@deepseek-ai/dsh-working-directory` 把 `isAbsolute` 当**值**交给 zod 的 `refine`，
-`syncBuiltinESMExports()` 救不了它，于是读历史时 `viewSchema.parse` 失败，浏览器显示
-与真正原因无关的「历史加载失败」。插件替换已注册单元的两个 schema 为惰性判定，
-只放宽 `ssh://`。
+中间那行是刻意的：DSH 用这些探针判断"会话是否仍属于某个工作区"，抛错会让注册表把会话从
+记账里剪掉。同一原则适用于**已学习的裸远端路径**（某条 `ssh://` 命令的 cwd 被记下，让变更
+追踪拿到的裸路径也能读）：命中**不是授权**，仍要求落在挂载根内；无活连接时内容读 `ENOENT`；
+超过 256 KB 抛 `EFBIG` 让宿主按"缺席"处理；同一路径被两台主机声明则 `ENOENT`——宁可读不到，
+不可读错机器。
 
-这是临时补丁，不是能力：补丁安装时先探测结论（`fixed` / `broken` / `pending` /
-`already` / `unprobeable` / `disabled`）——「探不到宿主」与「宿主仍然是坏的」必须能
-区分，否则它静默失效时没有任何信号。
+### 一处补丁打不到的地方：按值捕获的 schema
 
-### 接缝结果表（`seams`）
+`dsh-working-directory` 把 `isAbsolute` 当**值**交给 zod 的 `refine`，而
+`syncBuiltinESMExports()` 只更新 ESM **绑定**——按值捕获的那份永远是原函数。后果：会话头
+校验能过，但**读历史**时 `viewSchema.parse(header.cwd)` 失败，浏览器显示"历史加载失败：
+Invalid input"。插件把已注册单元的两个 schema 换成惰性判定，只放宽 `ssh://`。
+
+这是**临时补丁不是能力**，上游改成就地调用后它就该消失。所以安装时先探测宿主状态，结论记成
+显式状态（`fixed` / `broken` / `pending` / `already` / `unprobeable` / `disabled`）而不是布尔
+——"探不到"与"仍然是坏的"必须能区分。结论进 `ssh_workspace_status`，**不走 `ctx.logger`**
+（本部署没有 console exporter，写进 logger 等于写进注释）。
+
+### 接缝接管的结果表（seams）
 
 | 状态 | 含义 | 算问题 |
 | --- | --- | --- |
-| `installed` | 装上并验证过形状 | 否 |
+| `installed` | 装上并通过形状验证 | 否 |
 | `absent` | 这份组装根本没有该服务 | 否 |
-| `failed` | 形状被**证伪** | 是 |
+| `failed` | 服务在，但**形状被证伪** | 是 |
 
-三条设计要点：
+- **形状是第三件事**：方法名还在、类型还是 function，不代表它还在读那个参数位。形状在
+  [host-shapes.js](../lib/core/host-shapes.js) 成表，安装**之前**逐条纯读探测——装完再探读到
+  的是我们自己的 rest 参数，检查会变成自证。
+- **证伪才拒绝**：Cordis 把方法包成 traceable Proxy，`toString` 只答 `[native code]`；代理
+  转发 `.length`，所以"下界 ≥ 要求"能证参数位存在、"下界 < 要求"什么也证不了。读不到只是
+  `unprobeable`，接缝照装并记 `shape unverified`。曾把它当 `failed`，结果 7 个接缝全"失败"、
+  `node:fs` 桥没装，新建会话时报 `failed to ensure project directory "ssh://…"`。
+- **失败不能升级成插件下线**：安装函数形状不对时是 `throw` 的，而它跑在 `ctx.inject` 回调里。
+  `installSeam()` 把抛出改成记录 + 退化成 `undefined`，代价限制在受影响的那一项能力上。
 
-- **形状是第三件事**。「方法还在、类型还是 function」不代表它还在读那个参数位。形状
-  在 [host-shapes.js](../lib/core/host-shapes.js) 成表，安装**之前**逐条纯读探测——
-  装完再探读到的是我们自己的 rest 参数，检查会变成自证。
-- **证伪才拒绝**。Cordis 把每个方法包成 traceable Proxy，`toString` 只答
-  `[native code]`；读不到只是 `unprobeable`，接缝**照常安装**并记
-  `shape unverified`。曾把 `unprobeable` 当 `failed`，结果真宿主上 7 个接缝全「失败」。
-- **失败不能升级成插件下线**。`installSeam()` 把抛出改成记录 + 退化成 `undefined`，
-  代价被限制在受影响的那一项能力上。
+## 工作区登记
 
-## 6. 运行模型
+`WorkspaceRegistry.create()` 内部用 `fs.realpath` 规范化路径，`ssh://` 永远过不了。插件改用
+同一份持久化路径的 `createCanonical()`：保留完整持久化与顺序写入，只跳过 realpath 断言。被
+服务的根在内存里、登记是持久的，所以重启后 `ctx.inject(['fs', 'workspaceRegistry'])` 会把
+所有 `ssh://` 项重新 `addRoot`——否则会出现"UI 里有、文件却打不开"。
 
-**连接池**：每个别名一条 ssh2 长连接 + 一个常开 SFTP 通道；远程命令在同一条连接上另开
-exec 通道；大文件流式读取按需开第二条 SFTP 通道，互不排队。默认值（连接 15 s / keepalive
-15 s / 空闲 30 min 回收）可在配置的 `engine` 段覆盖。
+## 远端技能发现（lib/surface/remote-skills.js）
 
-**后台重连**：每个别名一台状态机，由**连接意外关闭**驱动。停止规则比延迟阶梯更重要——
-每次尝试前重问「还有人要这条连接吗」（已挂载根 / `holds > 0` / 已保存的转发），三者皆无
-就停；不可恢复的错误标记 `fatal` 后立刻停止。
+注册的 provider rank **250**，夹在项目级（100 / 200）与用户级（400 / 500）之间：同名远端技能
+压过用户级、让位给项目级。三处不能复用宿主代码：`discoverRoot` 用 `node:path.join` 拼
+`SKILL.md`，Windows 上得到 `.\ssh:\box\…`，候选被**静默丢弃**（所以自建循环、全程
+`normalizeRemotePath`）；frontmatter 解析是宿主私有函数（自写子集解析器）；`validateCandidate`
+在 `list()` 的 `try` 之外且会 `throw`，一个非法候选会让整个会话的技能目录读取失败（所以返回
+前就滤掉）。读取围栏是自己的：`readText` 只判停用，所以 `get()` 加载正文前先
+`assertFencedRealpath`。
 
-**主机硬停用**是一道准入闸门 + 一次拆除，不是 UI 状态：先 `assertHostEnabled()` 拦在
-`acquire` / `exec` / `openChannel` 入口，再**先持久化**、关闸、按「在途命令 → 池化连接 →
-shell → 转发 → 监视 → 终端」收尾。顺序不是风格：闸门必须早于拆除，池化连接必须最后丢。
-`enable()` 只持久化并开闸，**不拨号**。会话与工作区属于宿主，插件不关它们，只在客户端置灰。
+## 引擎与连接模型
 
-**命令审计**：环在内存里，落盘是它的外围——订阅 `onChange`、500 ms 防抖后原子替换整份
-文档。四条上界各管一层：条数、字段截断、脱敏只在两条出口做、文档 512 KB 封顶（超了丢最旧）。
-写入失败只记一条 warn：一份日志不能让它描述的那条命令失败。终端捕获是最不精确的通道，
-用状态机把击键重建成行，明确**不是**行编辑器模拟器。
+每别名一条 ssh2 长连接 + 一个常开 SFTP 通道（一次工具调用会发很多小操作）；命令在同一条连接
+上另开 exec 通道；大文件流式读取按需开**第二条** SFTP 通道，让统计、列表与监视不排队。默认：
+连接 15 s / keepalive 15 s / 空闲 30 分钟回收（有请求在飞不回收）/ 重连 1 s 起指数退避、60 s
+封顶，均可在配置 `engine` 段覆盖。握手做 TOFU 主机密钥校验，指纹不一致直接拒绝；ssh2 失败
+映射为稳定 `FsError` 错误码，消费方只按码分支。
 
-**停用工作区围栏**横跨所有缝，判据是「没有任何仍在服务的根覆盖它」——所以嵌套的已挂载
-子目录不会被父目录的停用牵连。
+### 后台重连（lib/engine/reconnect.js）
 
-## 7. 传输
+别名一台状态机，由**连接意外关闭**驱动（所有主动路径都先摘池再 `end()`，所以"仍在池中"等价于
+"不是我们关的"）。**停止规则比延迟阶梯更重要**：每次尝试前重问"还有人要这条连接吗"（已挂载
+根 / `holds > 0` / 有 enabled 的保存转发），三者皆无就停——所以卸载最后一个工作区不会引起
+后台拨号。不可恢复的错误标 `fatal` 后立刻停。恢复回调只由后台循环调用，否则每次首次连接都
+像一次"恢复"，会重开用户关掉的隧道。
 
-单文件双向 256 KiB 分块。上传**先写同级暂存名、成功后 rename 发布**，所以目标在任何
-时刻都是旧内容或完整新内容。
+### 主机硬停用（lib/hosts/disable.js）
 
-目录传输有三级快路，`transferTree` 是前门，结果里的 `mode` 说明实际走了哪条：
+准入门 + 拆除，不是 UI 状态：`acquire` / `exec` / `openChannel` 一进来就 `assertHostEnabled()`，
+被拒的 `exec` 仍写审计（`refused: true`）。拆除顺序：**先持久化**（写失败就整体失败）→
+**关闸** → 在途命令 → 池化连接 → shell → 转发 → 监视 → 终端。闸门必须早于拆除（否则后台重连
+能在这几步之间重新拨上），池化连接必须最后丢（前面每一步还要用它道别）。`enable()` 只持久化
+并开闸、**不拨号**——开关是权限，拨号是另一件事。会话与工作区属于宿主，插件不关它们。
+
+### 命令审计的落盘与终端捕获（lib/engine/command-log.js）
+
+环在内存里，落盘是外围（订阅 `onChange`、500 ms 防抖后原子替换）。上界各管一层：条数
+1–2000、字段写入时就截断、脱敏只在两条出口做、文档 512 KB 封顶。写入失败只记一条 warn——
+一份日志不能让它描述的那条命令失败。终端捕获用状态机把击键重建成行，明确**不是**行编辑器
+模拟器；馈入点在通道接受**之后**，被闸门拒绝的字节没到远端。
+
+## peer 解析（lib/core/peers.js）
+
+宿主包（`ssh2` 之外的 `@deepseek-ai/*`）不写进本插件依赖，运行时按序解析并记忆化：本包自己的
+`node_modules`（profile 安装时即 profile 的依赖树）→ `DSH_PEER_ROOT`（可用路径分隔符列多个）
+→ `DSH_PROFILE_DIR/node_modules` → `$DSH_HOME/profiles/<DSH_PROFILE>/node_modules` 及常见
+profile 名 → 部署自带树（`app.asar/dsh/node_modules` 等，由 `process.resourcesPath` /
+`execPath` 推出；普通 Node 下这些路径不存在，探测即跳过）。
+
+## 本机 ↔ 远端传输
+
+单文件双向 256 KiB 分块。上传**先写同级暂存名、成功后 rename 发布**，所以任何时刻目标要么是
+旧内容、要么是完整新内容；下载读至 EOF 而不依赖 stat 时的长度。目录传输三级快路，
+`transferTree` 是前门，结果里的 `mode` 说明实际走了哪条：
 
 | 模式 | 条件 | 做法 |
 | --- | --- | --- |
-| `packed` | 宿主有可用 `tar` | 整棵树打成一条流写远端暂存，宿主的 `tar` 解开 |
+| `packed` | 有可用 `tar` | 整棵树打成一条流（边写边算 SHA-256）写远端暂存，宿主的 `tar` 解开 |
 | `incremental` | 没有 `tar` | 一条 `find -printf` 取远端身份，`大小:mtime` 相同就不传 |
-| `per-file` | 上面两条都不成立 | 原来的遍历 |
+| `per-file` | 都不成立 | 原来的逐文件遍历 |
 
-其余约定：
+`incremental` 的形状不是预期就返回 `per-file` 而**不是猜**——`-printf` 是 GNU 专有。上限
+（单文件 1 GiB、成员数、解包字节）在**运行中**也守：循环累计实际字节，越过就中止。
 
-- 上限（单文件 1 GiB、成员数、解包字节）在**传输运行中**也守，不靠开始前那一次 `stat`。
-- 浏览器下载走 `GET /download` 流式路由（不编码成 JSON），同时是**预览的字节通道**：
-  `inline=1` 返回真实 media type 并支持单区间 `Range`。
-- **活动内容不按调用方说的来**：`contentPolicyFor()` 是两条出口共用的唯一判定点，
-  HTML / SVG / XML / JS 一律不许 inline——它们会与插件的管理路由**同源**执行。
-- 目录选择器改成**一轮往返**（`ls -1ap` 过一层 `awk`，上限在远端生效），任何形状不符
-  都回退 SFTP。这是优化，不是第二套实现；解析器一开始猜，两种列法就会悄悄分叉。
+**下载与预览是同一条路由**：`GET /download` 直接写字节（base64 会放大三分之一、且受 4 MiB
+请求体上限约束），`inline=1` 时支持单区间 `Range`，图片、音视频与 PDF 能直接喂给
+`<img>/<video>/<embed>`。**活动内容不按调用方说的来**：`contentPolicyFor()` 是 `/download` 与
+`/html` 共用的唯一判定点，HTML / SVG / XML / JS 一律不许 inline——它们会与插件的管理路由
+**同源**执行，工作区里谁写进一个 HTML，预览时就拿到了调用 `/hosts` `/status` 的身份。
 
-## 8. 客户端半边
+**目录选择器改成一转往返**：`readdir` 对每条都要服务器 `lstat`，几万条的目录在慢链路上几十秒
+不返回。选择器只要名字、只要目录，于是改走一次 `ls -1ap` 过 `awk`，上限在远端就生效。任何
+形状不符都回退 SFTP——这是优化不是第二套实现，解析器一开始猜，两种列法就会悄悄分叉。这条
+exec 带 `audit: false`：界面读取和 `readdir` 同性质，记进去只会把真跑过的命令冲走。
 
-- 通过 `slots` 挂面板、锚定菜单（`priority: -100` 遮蔽原生入口）与目录对话框。
-- 工作区标记是 **DOM 装饰**：不删改 React 节点，隐藏原生图标、插入自有 svg，
+## 客户端半边
+
+- 通过 `slots` 挂面板、锚定菜单（`priority: -100` 遮蔽原生双入口）与目录对话框。
+- **工作区标记是 DOM 装饰**：不删改 React 节点，隐藏原生图标、插入自有 svg，
   MutationObserver 自愈重扫。
-- 文件树右键菜单是**模型 + 一个渲染器**。曾经有第二个渲染器（交给宿主去画），结果是同一
-  手势在本地与远部长成两张脸——那条路已删。策略答案后到，命中就把写动作就地 `disabled`。
-- 43 条路由，**只服务回环请求**：除回环地址外还要求 `Host` 头精确为本机监听端口——仅凭
-  回环地址挡不住 DNS rebinding。POST 额外要求 `content-type: application/json`。
-  `upload`（原始字节）与 `download` 是少数自行施加双重校验的例外；桌面版 `dsh-app://`
-  承载不了 Blob 请求体，所以真正可用的是 JSON 分片的 `upload-chunk`。
-- 行操作由 `createOperationController` 持有局部 id 与 AbortSignal，旧任务只能在
-  `isCurrent()` 为真时更新界面。
+- **右键菜单是"模型 + 一个渲染器"**：曾经有第二个渲染器（交给宿主的 `ctx.contextMenus`），
+  结果同一手势在本地与远部长成两张脸，那条路已删。模型不发请求，打开永不等网络；只读策略
+  后到，命中就把写动作就地 `disabled`。
+- **接口安全**：路由只服务**回环请求**，且要求 `Host` 头精确为本机监听端口——仅凭回环地址
+  挡不住 DNS rebinding。POST 额外要求 `content-type: application/json`，把整类跨站表单写
+  请求挡在门外。
+- **桌面里的上传是分片那条**：`dsh-app://` 承载不了 Blob 请求体，原始字节的 `upload` 在网络
+  层就失败；JSON 分片的 `upload-chunk` 才是可用路径，客户端按 `location.protocol` 二选一。
+- **行操作有身份**：`createOperationController` 持有局部 id 与 AbortSignal，`await` 之后必须
+  重新 `isCurrent()` 才能改界面。
 
-## 9. 两种「空」不是一回事
+## 判据与边界
 
-贯穿全项目的判据：**「没问到」不等于「没有」**。
+**"没问到"不等于"没有"**——它决定了上面很多看起来啰嗦的形态：能力探测没有完成标记就是
+"未知"而**不是**"工具缺失"；远端技能读失败给 `complete: false` 并保留已读候选，宿主据此不
+缓存；接缝探不到形状是 `unprobeable`、照装并标注，不是判失败；被闸门拒绝的命令审计仍留一行；
+后台重连"放弃"与"还没试"是两种状态。
 
-- 能力探测没有完成标记 → 未知，不是「工具缺失」；
-- 远端技能读失败 / 超时 → `complete: false` 且保留已读候选，宿主据此不缓存；
-- 接缝探不到形状 → `unprobeable`，照装并标注；
-- 命令审计「被拒」也留一行，否则「为什么没跑」在审计里是一片空白。
+**已知边界（不是 bug）**：命令不受沙箱收窄（跨不过 SSH）；绕过 `ctx.fs` 的读取碰不到直通与
+围栏（dsh-ops 的 worker）；远端是 POSIX 方言，`inspectForeground` 返回 `undefined`（拿不到
+前台进程组，给错答案更糟）；同一秒内等长的连续改写可能不触发刷新（元数据没有亚秒时间戳）；
+主机上新装 shell 而连接从没断过时菜单看不到它（缓存无 TTL，重连即刷新）；会话与工作区属于
+宿主，停用主机不关闭它们。
 
 ## 相关
 
-- [architecture.md](./architecture.md) — 完整版，含真实故障与实测数据
-- [features.md](./features.md) — 面向用户的能力与边界
-- [protocol.md](./protocol.md) — 路由与错误码
-- [development.md](./development.md) — 测试套件与开发约定
+[features.md](./features.md) · [protocol.md](./protocol.md) ·
+[development.md](./development.md) · [upstream-workarounds.md](./upstream-workarounds.md)

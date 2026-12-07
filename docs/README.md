@@ -10,8 +10,8 @@
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [features.md](./features.md) | 功能说明：按能力域列出的完整功能清单——每项写清做什么、怎么用、依赖什么、缺依赖时如何降级 | 完成 |
-| [architecture_less.md](./architecture_less.md) | **架构速览**：一页看完的分层模型、seam 清单、路径分类、三道写入围栏与运行模型——不含推导与真实故障记录 | 完成 |
-| [architecture.md](./architecture.md) | 架构与实现要点：`ctx.fs` / `ctx.shell` / `ctx.subprocess` 接管、变更监视与流式读取、内建桥接、引擎与连接模型 | 完成 |
+| [architecture_less.md](./architecture_less.md) | 架构：两个半边与加载方式、为什么必须打补丁、路径分类、三道写入围栏、命令执行与内建桥、运行模型、传输、客户端半边、已知边界 | 完成 |
+| [architecture.md](./architecture.md) | 早期版本的架构长文，按修复顺序记录了大量故障现场，内容与上一页重叠 | 待删 |
 | [protocol.md](./protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 | 完成 |
 | [hosts.md](./hosts.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 | 完成 |
 | [tools.md](./tools.md) | Agent 工具参考：11 个 `ssh_workspace_*` 工具（含 `ssh_workspace_reverse_forward`） | 完成 |
@@ -24,13 +24,13 @@
 | [FF/README.md](./FF/README.md) | **工作流索引**：01–13、15、20、22 已完成（22 的完成范围为阶段 0–2，M3 按触发条件另立）；14、19、21 为待实施任务书；16–18 已废弃并归入「判定不做」；保留 client chunk 宿主事实 | 完成 |
 | [FX/README.md](./FX/README.md) | **问题任务书索引**：P1–P31 的问题总表（证据 + 处置 + 落点）；FX/01–03 已完成并删除任务书，FX/04–07 已于 2026-12-05 实施、2026-12-07 补齐测试并随 0.4.2 发布（97 套件 87 通过 / 0 失败），任务书已删除，实现记录见 [implemented-notes.md](./FX/implemented-notes.md) | 完成 |
 
-状态取值：初稿 = 主要内容已成；完成 = 已校对；待实施 = 任务书已成、尚未动工（FF 14、19、21）。
+状态取值：初稿 = 主要内容已成；完成 = 已校对；待实施 = 任务书已成、尚未动工（FF 14、19、21）；待删 = 已被替代、等删除。
 
 ## 阅读顺序
 
 - **想确认某功能有没有** → [features.md](./features.md)
 - **想用起来** → 根 README 的快速开始 → [ui.md](./ui.md) → [tools.md](./tools.md)
-- **想改代码** → [architecture.md](./architecture.md) → [development.md](./development.md)
+- **想改代码** → [architecture_less.md](./architecture_less.md) → [development.md](./development.md)
 - **想规划下一步** → [FF/README.md](./FF/README.md)（09 只剩需真机的 R-11，其余判定与索引保留）
 - **出问题了** → [troubleshooting.md](./troubleshooting.md)
 

@@ -68,7 +68,7 @@
 | 截断即不可写 | 超限读只回头部且 `revision: null`——截断内容算出的哈希是假证据，而写路由要求 revision 是字符串，所以截断的文件在协议层面无法保存 |
 | 分页读（只读） | 超过 **2 MiB** 的文件不是死路：probe 回 `paged: true`，读路由接受 `offset`，每次一页 **128 KiB**，`nextOffset` 说明下一页从哪开始（页按固定字节数切开，最后一个字符可能被切断，切下的字节留在下一页，不丢也不补）。编码与行尾**只在第一页决定**，之后由客户端回传——中间页按自己的字节重新嗅探会把同一个文件解成两种文字（GB18030 的一页很可能恰好也是合法 UTF-8）。分页一律只读：`revision: null`，没有保存路径，预览里那一个「太大不能编辑」的拒绝会变成可点的「只读分页查看（大小）」，点开是**只读面板**（`FilePagerPanel`）：按 `offset` 取页、`nextOffset` 前进，没有任何保存入口 |
 
-详见 [architecture.md](./architecture.md) 的「接管 ctx.fs」。
+详见 [architecture_less.md](./architecture_less.md) 的「接管 ctx.fs」。
 
 ### 本机路径直通（localPassthrough）
 
@@ -331,7 +331,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | 审计落盘 | 环同时写到 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh-commands.json`（`{version:1, entries:[…]}`）：变更后 500 ms 防抖、暂存文件 + rename 原子替换、0600、目录 0700、内容未变不重写；重启时读回并按容量裁剪，读回的行走与实时行**同一个清洗器**（脱敏与字段上界一致）。四条上界：条数（保留条数设置）、字段、无输出、**文件 512 KB**——超了丢最旧的行，而不是改形状 |
 | 保留条数与审计 tab | 面板第四个 tab「审计」按时间倒序列出全部保留命令（时间、主机、通道、状态、命令、错误），可按工作区过滤（用 `/status` 已下发的 `sessionIds` 做本地投影，不多发请求），并有「刷新」。保留条数 1–2000（默认 200）在同一个 tab 里改：`POST /audit/settings` 先落 store 再改环，改小立刻裁剪；坏值落回默认而不是报错。行数据来自独立的 `GET /audit`（不挤进每两秒一次的 `/status`） |
 
-详见 [architecture.md](./architecture.md) 与 [tools.md](./tools.md)。
+详见 [architecture_less.md](./architecture_less.md) 与 [tools.md](./tools.md)。
 
 ## 四、本机 ↔ 远端传输与文件树操作
 
@@ -404,8 +404,8 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | 可关闭 | `engine.reconnect: false` 退回旧的「只在操作时重连一次」 |
 | 接缝接管可查 | 每个 `patch-*.js` 的安装结果记成 `seams[]`（`installed` / `absent` / `failed`）。`failed` 会在 `ssh_workspace_status` 里显式打印 `SEAM NOT INSTALLED`、进诊断报告，并把状态胶囊变红——宿主改名导致某个包装装不上，代价被限制在那项功能上，而不是整个插件 |
 
-实现见 [architecture.md](./architecture.md#后台重连libenginereconnectjs)；接缝接管的落盘位置见
-[architecture.md](./architecture.md#接缝接管的结果表seams)。
+实现见 [architecture_less.md](./architecture_less.md#后台重连libenginereconnectjs)；接缝接管的落盘位置见
+[architecture_less.md](./architecture_less.md#接缝接管的结果表seams)。
 
 ## 五之三、远端 Skills 发现
 
@@ -440,7 +440,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 | 跨主机的技能聚合 | 一次只用当前会话那台主机。聚合会让 A 主机的技能在 B 主机上生效，而用户以为自己只连了 B |
 | 给远端技能提升权限 | 技能不能改变会话 mode、不能绕过写围栏。它是文本，不是能力 |
 
-配置见 §八 的 `remoteSkills` 一节，实现见 [architecture.md](./architecture.md#远端技能发现libsurfaceremote-skillsjs)。
+配置见 §八 的 `remoteSkills` 一节，实现见 [architecture_less.md](./architecture_less.md#远端技能发现libsurfaceremote-skillsjs)。
 ## 六、界面集成
 
 | 功能 | 说明 |
@@ -547,7 +547,7 @@ Windows 可执行文件，它的 `is_absolute` + `canonicalize` 也消化不了 
 
 ## 相关
 
-- [architecture.md](./architecture.md) — 这些功能是怎么实现的
+- [architecture_less.md](./architecture_less.md) — 这些功能是怎么实现的
 - [tools.md](./tools.md) — 十一个工具的参数与返回
 - [ui.md](./ui.md) — 界面上的出入口与交互
 - [hosts.md](./hosts.md) — 主机配置与认证
