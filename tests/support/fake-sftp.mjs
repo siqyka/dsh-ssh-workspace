@@ -116,10 +116,10 @@ function parentOf (target) {
 }
 
 /** A Node-ish stats object, with the fields `remote-fs.js` reads. */
-function statsFor (entry) {
+function statsFor (entry, override) {
   return {
     ino: entry.ino,
-    size: entry.kind === "file" ? entry.bytes.length : 0,
+    size: entry.kind === "file" ? (typeof override === "number" ? override : entry.bytes.length) : 0,
     mode: entry.mode,
     mtime: entry.mtime,
     atime: entry.mtime,
@@ -139,6 +139,11 @@ function statsFor (entry) {
  * @param {Array<[string, string]>} [options.links] - symbolic links.
  * @param {boolean} [options.extensions] - advertise the atomic-rename
  *   extension (default true: the atomic path is the one that must be proven).
+ * @param {Record<string, number>} [options.statSize] - report this size for
+ *   `stat` of one path, regardless of its bytes. A remote file that grows
+ *   between the stat and the read is the gap the running-total check closes,
+ *   and it cannot be reproduced by seeding the bytes alone: the double's stat
+ *   is derived from the content, so a larger read is also a larger stat.
  * @returns {{sftp: object, tree: object, snapshot: () => object}} the channel,
  *   its controls, and a plain-data view for assertions.
  */
@@ -172,6 +177,16 @@ export function createFakeSftp (options = {}) {
   // A write budget: allow this many writes, then refuse. `Infinity` disables it.
   let writeBudget = Number.POSITIVE_INFINITY
   let writeBudgetError = { code: SFTP_STATUS.FAILURE, message: 'Failure: no space left on device' }
+  /**
+   * `stat` sizes that differ from the bytes actually stored.
+   *
+   * The double derives every size from the content, which is the right default:
+   * a test that seeds bytes and reads them back must not fight a second source
+   * of truth. But ONE property needs the two to disagree — a remote file that
+   * grew between the stat and the read. Without this the "running total" check
+   * can only ever be exercised against a file that was already oversized.
+   */
+  const statSizes = new Map(Object.entries(options.statSize ?? {}))
 
   /** Advance the clock for one path, unless the suite froze it. */
   const stamp = (target) => {
@@ -310,7 +325,7 @@ export function createFakeSftp (options = {}) {
       if (reject("stat", normalize(target), callback)) return
       const entry = entryAt(target)
       if (entry === undefined) { callback(sftpError(SFTP_STATUS.NO_SUCH_FILE, "No such file")); return }
-      callback(null, statsFor(entry))
+      callback(null, statsFor(entry, statSizes.get(normalize(target))))
     },
 
     lstat (target, callback) {

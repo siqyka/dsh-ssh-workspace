@@ -84,10 +84,31 @@ P9：`shellQuote` 改为从 `lib/core/shared.js` 取（`lib/routes/routes.js`、
 9. P29 使用 `createWritable({ keepExistingData: true })` 并以 `truncate(total)` 提交；不支持该选项的浏览器回退到旧行为，平台原子性仍是浏览器能力边界。
 10. P31 上限为 512 KiB 正文与 32 层嵌套，超限降级为纯文本并复用 `preview.clipped` 文案。
 
-未验证（分两段）：**2026-12-06 已跑完全量冒烟**——`node tests/run.mjs` 96 个套件、86 通过 / 2 partial / 8 SKIP / 0 失败，7238 项通过断言；`scripts/lint.mjs`（239 模块）、`check:editor`、`check:doc-links`、`doc-numbers --check`、`client-map --check-deps` 全绿。
+未验证（分两段）：**2026-12-07 已跑完全量冒烟**——`node tests/run.mjs` 97 个套件、87 通过 / 2 partial / 8 SKIP / 0 失败，7313 项通过断言；`scripts/lint.mjs`（240 模块）、`check:editor`、`check:doc-links`、`doc-numbers --check`、`client-map --check-deps`、`npm pack --dry-run`（98 files）全绿。
 
 但要说清一件事：**这 20 个修复提交当时都没有带测试**（`git show --name-only` 逐条核对，`tests/` 命中数为 0）。当天补了五个纯模块套件，把下列条目从「只有静态检查」变成行为断言：P15 的 `contentPolicyFor()`（`content-policy-smoke`，47 项）、P16 的 `remoteEnvEntries()`（`remote-env-smoke`，28 项）、P17 的 `assertMemberPath` 与 TAR 解析（`tar-entries-smoke`，56 项）、P24 的锁语义（`state-primitives-smoke`，40 项）、P31 的解析上限（`markdown-smoke` 54 → 75 项）。此前已有的行为断言仍在：P20 的侧车改名（正常路径，恢复分支仍无用例）、P22 的未固定主机拒发密码、P14 的本地 realpath 围栏、P28 的 `ByteWindow` 偏移语义。
 
-**仍没有行为断言**：P12、P13、P18、P19、P21、P23、P25–P27、P29、P30——packed 的根围栏、暂存名 `lstat`、运行期字节闸门与 `createOperationController()` 都没有用例会红（后三者所在的模块依赖宿主包，纯模块套件导不进来）。
+**后来补上的五组**（2026-12-07），每一条都做过反向验证——把被测代码改坏，确认断言会红：
 
-**仍未验证**：真实 SSH 主机（`DSH_WS_TEST_ALIAS` 未设，`live` / `acceptance` 两个套件 SKIP）、真实浏览器实点（`client-chunk` 缺装配树 SKIP）、并发多进程争锁（替身只覆盖单线程与一次两进程竞速）、`npm pack` 之后装进宿主的行为。
+| 条目 | 断言所在 | 怎么让它红 |
+| --- | --- | --- |
+| P18 packed 根围栏 | `transfer-packed-smoke`（84 项） | 删掉 `packedUpload` / `packedDownload` 里的 `if (roots instanceof Set)` 两段 → 8 项红，其中「a refused packed upload wrote nothing」直接点名 `/srv/elsewhere/a.txt` |
+| P19 暂存名 `lstat` | `transfer-smoke`（157 项） | 注释掉两行 `sftpAssertRegularOrAbsent` → 4 项红，「the link target is untouched — ABCDEFGH」即写入被跟随到了链接目标 |
+| P21 运行期字节闸门 | `transfer-smoke` | 把两处 `> maxBytes` 改成恒假 → 3 项红 |
+| P23 密钥双进程竞态 | `store-secrets-smoke`（79 项） | 去掉密钥写入的 `flag: 'wx'` → 1 项红，`cannot decrypt the stored secret`；把 `#keyWhenComplete` 换回 `#keyFrom` → 4 项红，即读到写了一半的文件 |
+| P30 客户端操作隔离 | `operation-controller-smoke`（新建，20 项） | `begin()` 不再 `cancel()` → 3 项红；陈旧的 `end()` 清掉当前中止器 → 1 项红 |
+
+P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中各发现一个真实缺陷，见下。
+
+**补断言时修掉的四个缺陷**（都随本组一起改）：
+
+- **下载在字节上限处留下暂存文件。** 上限在第一个分块上就会触发，而 `createWriteStream` 的 `open` 是异步的：清理先跑，删的是还不存在的路径，文件随后才被创建，此后没有任何东西会认领它。现在先 `settleWriteStream()` 等流关闭再删。这个分支此前从未被覆盖，因为没有任何用例在第一个分块上失败过。
+- **密钥重试分支调用了不存在的 `sleepSync`。** `#loadKey` 在 `wx` 写入撞上 EEXIST 后要等对手写完，那一步写的是 `sleepSync(10)`，而这个标识符在 `lib/hosts/store.js` 里既没有定义也没有 import（`git log -S` 定位到引入排他创建的 e62e18f 就没带上）。后果是竞态的**输家**直接 `ReferenceError`，比它本来要处理的竞态更糟，且只有两个进程真的重叠时才会出现——上面第二行那次完整的重复运行就是撞上它才发现的。
+- **读到「刚创建、还没写完」的密钥文件时误报损坏。** `wx` 是排他**创建**，不是原子**发布**：文件先以 0 字节出现，内容随后才写进去。原本只有 `EEXIST` 那条分支带重试，而 `existsSync` 命中的读路径只看一眼就下结论，于是撞进那个窗口的进程会拿到「不是 32 字节的 key」——与真正损坏时一模一样，用户无法从消息里区分。现在两条读路径共用 `#keyWhenComplete()`（50 × 10 ms 有界等待），真正短小的文件仍然报损坏，并有「等过、但没等到卡住」的双向断言。这个缺陷是一次全量运行偶发红才暴露的，单独跑二十余次都复现不出来。
+- **`prefers-reduced-motion` 里的 `.sshwsp-docmode` 规则一条声明都没生效。** 媒体查询不增加特异性，同选择器同属性、位置更靠后的基础规则照常胜出；那条规则写在基础规则之前约 330 行处。现在连同短窗口的两条 `max-height` 查询一起移到样式表末尾。`presentation-tokens-smoke` 新增的层叠检查就是为此写的（它当时在 HEAD 上是红的）。
+
+**拖放兜底也在这轮修掉一处**（不在上面 20 条内）：`lib/client/client.js` 的落点处理器在闭包载荷为空时调用 `dragPayloadFromEvent(event)`，而 `client.kernel.js` 里真正的解析函数叫 `dragPayloadFrom`，并且从未出现在导出名单里。名字与导出两处都对不上，所以这条兜底一旦被走到就是 `ReferenceError`——而它恰恰只在 HMR 重新挂载（新实例没见过 `dragstart`）时才会被走到，正是它存在的理由。现在两处对齐，并新增 8 项断言：6 项跑真实解析函数（版本化载荷、空载荷、坏 JSON、缺 `v`、缺 `items`、无 `dataTransfer`），2 项结构性断言分别盯住调用名与导出名。
+
+**仍没有行为断言**：P12、P13、P25–P27、P29。其中 P12/P13 的围栏由 P14 的同类用例间接覆盖同一组解析器，P25–P27 是锁与合并语义、P29 是浏览器端写盘路径。
+
+**仍未验证**：真实 SSH 主机（`DSH_WS_TEST_ALIAS` 未设，`live` / `acceptance` 两个套件 SKIP）、真实浏览器实点（`client-chunk` 缺装配树 SKIP）、`npm pack` 之后装进宿主的行为。

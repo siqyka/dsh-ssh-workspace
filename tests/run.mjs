@@ -153,6 +153,7 @@ const SUITES = [
   'tar-entries',
   'state-primitives',
   'operation-journal',
+  'operation-controller',
   'acceptance',
 ]
 

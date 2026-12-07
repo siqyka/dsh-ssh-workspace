@@ -565,6 +565,64 @@ check('...and they are ordered narrow-last, so the tighter one wins',
   containerBlocks.every((block, index) =>
     index === 0 || Number(block[1]) < Number(containerBlocks[index - 1][1])))
 
+// ---- 5h. a conditional rule is not dead on arrival ------------------------
+//
+// A media or container query adds NO specificity: it only decides whether its
+// declarations are considered at all. A base rule for the same selector and
+// property that appears LATER in the sheet therefore wins even when the query
+// matched, and the query silently does nothing — a failure with no symptom and
+// no lint error. Three short-window dialog rules and one reduced-motion rule
+// had exactly this shape, so the check is structural rather than a list.
+
+/** Every rule in the sheet, with its conditional context and source position. */
+function collectCascade (text, context, base, into) {
+  let index = 0
+  while (index < text.length) {
+    const brace = text.indexOf('{', index)
+    if (brace < 0) return
+    const head = text.slice(index, brace).trim()
+    let depth = 0
+    let close = -1
+    for (let cursor = brace; cursor < text.length; cursor += 1) {
+      const char = text[cursor]
+      if (char === '{') depth += 1
+      else if (char === '}') {
+        depth -= 1
+        if (depth === 0) { close = cursor; break }
+      }
+    }
+    if (close < 0) return
+    const body = text.slice(brace + 1, close)
+    if (head.startsWith('@')) {
+      if (/^@(media|container)\b/u.test(head)) collectCascade(body, [...context, head], base + brace + 1, into)
+    } else {
+      const properties = body.split(';')
+        .map(part => part.split(':')[0].trim())
+        .filter(property => property !== '')
+      into.push({ selectors: head.split(',').map(part => part.trim()).filter(Boolean), properties, context, position: base + brace })
+    }
+    index = close + 1
+  }
+}
+
+const cascade = []
+collectCascade(rules.replace(/\/\*[\s\S]*?\*\//gu, ''), [], 0, cascade)
+const shadowedConditionals = []
+for (const conditional of cascade.filter(rule => rule.context.length > 0)) {
+  const later = cascade.filter(rule => rule.context.length === 0 && rule.position > conditional.position)
+  for (const selector of conditional.selectors) {
+    for (const base of later) {
+      if (!base.selectors.includes(selector)) continue
+      const clash = conditional.properties.filter(property => base.properties.includes(property))
+      if (clash.length > 0) shadowedConditionals.push(`${conditional.context[0]} ${selector} {${clash.join(',')}}`)
+    }
+  }
+}
+check('the sheet has conditional rules, so this check has a subject',
+  cascade.some(rule => rule.context.length > 0))
+check('no conditional declaration is overridden by a later base rule',
+  shadowedConditionals.length === 0, [...new Set(shadowedConditionals)].join(' | '))
+
 // ---- 6. the dead rules stayed dead ----------------------------------------
 
 check('the passthrough hint rule is gone',

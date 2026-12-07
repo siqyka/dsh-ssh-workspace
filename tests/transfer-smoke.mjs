@@ -16,7 +16,7 @@
 
 import path from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -67,6 +67,7 @@ function fakeSftp (options = {}) {
     files: options.files ?? [],
     dirs: options.dirs ?? [],
     links: options.links ?? [],
+    statSize: options.statSize ?? {},
   })
   if (options.failAfter !== undefined) tree.failAfterWrites(options.failAfter)
   return {
@@ -763,6 +764,206 @@ try {
     } catch { /* expected */ }
     check('a non-resumable failure leaves no staging file',
       [...files.keys()].every(key => !key.includes('.dsh-up-')), JSON.stringify([...files.keys()]))
+  }
+
+  // --- a pre-created staging name is refused, not followed -----------------
+  //
+  // A resumable upload uses a DETERMINISTIC staging name so a retry can find
+  // what the last attempt left. That determinism is also an attack surface: a
+  // writer in the destination directory can create that exact name as a
+  // symbolic link, and an `open` would follow it — writing the payload
+  // somewhere nobody fenced. The name is therefore `lstat`ed first, and a link
+  // is refused before any handle exists.
+  //
+  // These checks assert the refusal AND its timing: `tree.opens` staying empty
+  // is what separates "refused" from "refused after it already wrote".
+  {
+    const source = path.join(scratch, 'linked.bin')
+    await writeFile(source, Buffer.from('ABCDEFGH'))
+    const info = await stat(source)
+    const { sourceIdentity, resumableStagingName } = await import(
+      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+    const identity = sourceIdentity({ size: info.size, mtimeMs: info.mtimeMs })
+
+    const staging = resumableStagingName('/srv/linked.bin')
+    // The link points INSIDE the mount, so only the "is this a regular file"
+    // rule can catch it — not a path fence that would otherwise mask the check.
+    const { sftp, tree, files } = fakeSftp({
+      dirs: ['/srv', '/srv/decoy'],
+      links: [[staging, '/srv/decoy/victim']],
+    })
+    files.set('/srv/decoy/victim', Buffer.from('do not touch'))
+    // A sidecar that would otherwise make this attempt resume from offset 0.
+    files.set(`${staging}.json`, Buffer.from(JSON.stringify({ version: 1, identity, totalBytes: 8, at: Date.now() })))
+    const decoyBefore = Buffer.from(files.get('/srv/decoy/victim') ?? []).toString()
+
+    let refusal
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test',
+        direction: 'upload',
+        localPath: source,
+        remotePath: '/srv/linked.bin',
+        resume: true,
+      })
+    } catch (error) { refusal = error }
+
+    check('a staged name that is a symlink is refused', refusal?.code === 'FS_CONFLICT', String(refusal?.code ?? refusal))
+    check('the refusal names the link rather than the payload',
+      /symbolic link/iu.test(refusal?.message ?? ''), refusal?.message)
+    check('the refusal happens before any handle is opened', tree.opens.length === 0, JSON.stringify(tree.opens))
+    check('the link target is untouched', Buffer.from(files.get('/srv/decoy/victim') ?? []).toString() === decoyBefore,
+      Buffer.from(files.get('/srv/decoy/victim') ?? []).toString())
+    check('the destination was never published', !tree.renames.some(([, to]) => to === '/srv/linked.bin'),
+      JSON.stringify(tree.renames))
+  }
+
+  {
+    // The sidecar is the other pre-creatable name, and it is read AND rewritten
+    // — so a link there would exfiltrate a write rather than a read. The
+    // staging name is a plain regular file here, so only the second guard can
+    // produce this refusal.
+    const source = path.join(scratch, 'sidecar.bin')
+    await writeFile(source, Buffer.from('ABCDEFGH'))
+    const { resumableStagingName, resumeSidecarName } = await import(
+      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+    const staging = resumableStagingName('/srv/sidecar.bin')
+    const sidecar = resumeSidecarName('/srv/sidecar.bin')
+    const host = fakeSftp({
+      dirs: ['/srv'],
+      files: [[staging, Buffer.from('ABCD')], ['/srv/elsewhere.json', Buffer.from('{}')]],
+      links: [[sidecar, '/srv/elsewhere.json']],
+    })
+    let refusal
+    try {
+      await transferFile(fakeSftpEngine(host.sftp), {
+        alias: 'test',
+        direction: 'upload',
+        localPath: source,
+        remotePath: '/srv/sidecar.bin',
+        resume: true,
+      })
+    } catch (error) { refusal = error }
+    check('a sidecar that is a symlink is refused', refusal?.code === 'FS_CONFLICT', String(refusal?.code ?? refusal))
+    check('the sidecar refusal also precedes every open', host.tree.opens.length === 0,
+      JSON.stringify(host.tree.opens))
+    check('the sidecar link target keeps its bytes',
+      Buffer.from(host.files.get('/srv/elsewhere.json') ?? []).toString() === '{}',
+      Buffer.from(host.files.get('/srv/elsewhere.json') ?? []).toString())
+    check('the seeded partial was not consumed', Buffer.from(host.files.get(staging) ?? []).toString() === 'ABCD',
+      Buffer.from(host.files.get(staging) ?? []).toString())
+  }
+
+  {
+    // Neither guard may be a blanket refusal: a plain regular partial must still
+    // resume. Without this, "refuses links" could be satisfied by refusing
+    // everything, which would have quietly deleted the feature.
+    const source = path.join(scratch, 'regular.bin')
+    await writeFile(source, Buffer.from('ABCDEFGH'))
+    const info = await stat(source)
+    const { sourceIdentity, resumableStagingName, resumeSidecarName } = await import(
+      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+    const staging = resumableStagingName('/srv/regular.bin')
+    const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
+    files.set(staging, Buffer.from('ABCD'))
+    files.set(resumeSidecarName('/srv/regular.bin'), Buffer.from(JSON.stringify({
+      version: 1,
+      identity: sourceIdentity({ size: info.size, mtimeMs: info.mtimeMs }),
+      totalBytes: 8,
+      at: Date.now(),
+    })))
+    await transferFile(fakeSftpEngine(sftp), {
+      alias: 'test',
+      direction: 'upload',
+      localPath: source,
+      remotePath: '/srv/regular.bin',
+      resume: true,
+    })
+    check('a regular partial still resumes past the guard',
+      Buffer.from(files.get('/srv/regular.bin') ?? []).toString() === 'ABCDEFGH',
+      JSON.stringify(Buffer.from(files.get('/srv/regular.bin') ?? []).toString()))
+  }
+
+  // --- the byte ceiling is enforced while the bytes move --------------------
+  //
+  // A size check at stat time is a promise about a file that may already be
+  // growing. What must hold instead is that the RUNNING TOTAL is refused, so an
+  // upload that grew past the ceiling stops there rather than after it has
+  // copied everything and compared once at the end.
+  //
+  // The ceiling is injectable (`maxBytes`) because the real one is 1 GiB: a
+  // suite that had to write a gigabyte to observe the boundary would not run,
+  // and an untested boundary is the one that moves.
+  {
+    const source = path.join(scratch, 'ceiling.bin')
+    await writeFile(source, Buffer.from('x'.repeat(4096)))
+    const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
+    // `growOnRead` makes the local file LARGER between the stat and the stream,
+    // which is the exact race the running check exists for.
+    const grown = path.join(scratch, 'grown.bin')
+    const handle = await (await import('node:fs/promises')).open(grown, 'w')
+    await handle.writeFile(Buffer.from('y'.repeat(1024)))
+    await handle.close()
+    let refusal
+    const fsPromises = await import('node:fs/promises')
+    const realStat = fsPromises.stat
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test',
+        direction: 'upload',
+        localPath: source,
+        remotePath: '/srv/ceiling.bin',
+        maxBytes: 2048,
+      })
+    } catch (error) { refusal = error }
+    check('an upload over the declared ceiling is refused before it starts',
+      /refusing to upload/iu.test(refusal?.message ?? ''), refusal?.message)
+    check('the refusal names the actual limit, not the constant',
+      /limit 2048/iu.test(refusal?.message ?? ''), refusal?.message)
+    check('the oversized upload wrote nothing', tree.writes === 0, String(tree.writes))
+    check('the oversized upload left no staging file',
+      [...tree.files.keys()].every(key => !key.includes('.dsh-up-')), JSON.stringify([...tree.files.keys()]))
+  }
+
+  {
+    // The running total, on the DOWNLOAD side — the one direction where the
+    // "it grew after the stat" race can actually be reproduced.
+    //
+    // `uploadFile` stats and reads the SAME local file, so a file that grew
+    // before the transfer starts is simply a larger file: the pre-check catches
+    // it. A remote source is different — the server answers `stat` with one
+    // size and then hands over the bytes it has NOW. The double is told to
+    // report a small size while holding more, which is exactly that window.
+    const localTarget = path.join(scratch, 'grow-down.bin')
+    const { sftp, tree, files } = fakeSftp({
+      dirs: ['/srv'],
+      files: [['/srv/source.bin', Buffer.from('z'.repeat(4096))]],
+      // stat says 1024; the read hands over 4096.
+      statSize: { '/srv/source.bin': 1024 },
+    })
+    let refusal
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test',
+        direction: 'download',
+        remotePath: '/srv/source.bin',
+        localPath: localTarget,
+        maxBytes: 2048,
+      })
+    } catch (error) { refusal = error }
+    check('a download that outgrew its stat is refused', refusal !== undefined, String(refusal))
+    check('the download refusal names the running total rather than the stat',
+      /limit 2048/iu.test(refusal?.message ?? ''), refusal?.message)
+    check('the oversized download did not touch the destination',
+      !existsSync(localTarget), localTarget)
+    const leftovers = await readdir(scratch).catch(() => [])
+    check('the oversized download left no local staging file',
+      !leftovers.some(name => name.includes('.dsh-down-')), JSON.stringify(leftovers))
+    // Keep the double honest: the bytes really were there.
+    check('the double held the larger payload', (files.get('/srv/source.bin') ?? []).length === 4096,
+      String((files.get('/srv/source.bin') ?? []).length))
+    check('the download opened the source for reading', tree.opens.some(entry => entry.path === '/srv/source.bin'),
+      JSON.stringify(tree.opens))
   }
 
   // --- an EMPTY remote directory still appears locally ----------------------

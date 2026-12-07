@@ -309,6 +309,85 @@ try {
     await rm(destination, { recursive: true, force: true })
   }
 
+  // --- the mounted-root fence, on both directions ------------------------
+  //
+  // A fast path is exactly where a fence gets forgotten: the per-file walk
+  // checked every member, the packed path hands one command to `tar` and has to
+  // re-establish the same guarantee on the ROOT instead. Two things must hold,
+  // and neither is about the archive's contents:
+  //
+  //  - a root outside every mount is refused before `tar` ever runs, and
+  //  - a root inside the mount whose link resolves outside it is refused too,
+  //    because the lexical check cannot see a symlink.
+  {
+    const local = await caseTree({ 'a.txt': 'alpha' })
+    const host = createPackedHost({ dirs: ['/srv', '/srv/dest', '/srv/elsewhere'] })
+    const error = await refusal(packedUpload(host.engine, {
+      alias: 'packed',
+      localPath: local,
+      remotePath: '/srv/elsewhere',
+      roots: new Set(['ssh://packed/srv/dest']),
+    }))
+    check('a packed upload outside the mount is refused', error?.code === 'FS_OUTSIDE_WORKSPACE', String(error?.code ?? error))
+    check('the refusal is about the mount, not the sandbox mode', !/sandbox/iu.test(error?.message ?? ''), error?.message)
+    check('a refused packed upload ran no remote command',
+      host.execCommands().length === 0 && host.streamCommands().length === 0,
+      JSON.stringify([host.execCommands(), host.streamCommands()]))
+    check('a refused packed upload wrote nothing', host.files.size === 0 && !host.tree.has('/srv/elsewhere/a.txt'),
+      JSON.stringify([...host.files.keys()]))
+    await rm(local, { recursive: true, force: true })
+  }
+
+  {
+    // The link is INSIDE the mounted root and points outside it. Every spelling
+    // of the destination is legal; only the resolved shape is not.
+    const local = await caseTree({ 'a.txt': 'alpha' })
+    const host = createPackedHost({
+      dirs: ['/srv', '/srv/dest', '/srv/outside'],
+      links: [['/srv/dest/sneaky', '/srv/outside']],
+    })
+    const error = await refusal(packedUpload(host.engine, {
+      alias: 'packed',
+      localPath: local,
+      remotePath: '/srv/dest/sneaky',
+      roots: new Set(['ssh://packed/srv/dest']),
+    }))
+    check('a link that resolves out of the mount is refused', error?.code === 'FS_OUTSIDE_WORKSPACE', String(error?.code ?? error))
+    check('the link refusal names the symbolic link', /symbolic link/iu.test(error?.message ?? ''), error?.message)
+    check('a link-refused upload ran no remote command', host.execCommands().length === 0, JSON.stringify(host.execCommands()))
+    check('a link-refused upload left the target empty', !host.tree.has('/srv/outside/a.txt'))
+    await rm(local, { recursive: true, force: true })
+  }
+
+  {
+    // Same fence, download direction: the source tree must live inside a mount
+    // before a single byte is pulled from it.
+    const destination = await caseTree({})
+    const host = createPackedHost({ dirs: ['/srv', '/srv/dest', '/srv/outside'] })
+    const error = await refusal(packedDownload(host.engine, {
+      alias: 'packed',
+      remotePath: '/srv/outside',
+      localPath: destination,
+      roots: new Set(['ssh://packed/srv/dest']),
+    }))
+    check('a packed download outside the mount is refused', error?.code === 'FS_OUTSIDE_WORKSPACE', String(error?.code ?? error))
+    check('a refused packed download ran no remote command',
+      host.streamCommands().length === 0 && host.execCommands().length === 0,
+      JSON.stringify([host.streamCommands(), host.execCommands()]))
+    check('a refused packed download created no files', (await names(destination)).size === 0, JSON.stringify([...(await names(destination))]))
+    await rm(destination, { recursive: true, force: true })
+  }
+
+  {
+    // And the fence is not a blanket refusal: with no root set supplied the
+    // module keeps its unit-call behaviour, which the suites above rely on.
+    const local = await caseTree({ 'a.txt': 'alpha' })
+    const host = createPackedHost({ dirs: ['/srv', '/srv/dest'] })
+    const result = await packedUpload(host.engine, { alias: 'packed', localPath: local, remotePath: '/srv/dest' })
+    check('without a root set the packed upload still runs', result.mode === 'packed', String(result.mode))
+    await rm(local, { recursive: true, force: true })
+  }
+
   // --- mode selection is one function, not a branch in the caller --------
   {
     check('the mode vocabulary is pinned', TREE_MODES.join(',') === 'packed,incremental,per-file', TREE_MODES.join(','))

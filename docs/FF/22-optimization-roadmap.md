@@ -44,10 +44,10 @@
 
 本阶段不新增抽象，直接执行：
 
-- [FX/04](../FX/04-access-boundaries-prompt.md)：访问边界与不可信内容。
-- [FX/05](../FX/05-transfer-integrity-prompt.md)：归档、传输与替换完整性。
-- [FX/06](../FX/06-storage-lifecycle-prompt.md)：信任存储、并发与生命周期。
-- [FX/07](../FX/07-client-reliability-prompt.md)：输出、取消与客户端状态。
+- FX/04 访问边界与不可信内容（已完成，见 [FX 记录](../FX/implemented-notes.md)）。
+- FX/05 归档、传输与替换完整性（已完成，见 [FX 记录](../FX/implemented-notes.md)）。
+- FX/06 信任存储、并发与生命周期（已完成，见 [FX 记录](../FX/implemented-notes.md)）。
+- FX/07 输出、取消与客户端状态（已完成，见 [FX 记录](../FX/implemented-notes.md)）。
 
 **门槛**：任何 P0 未关闭前，不开始阶段 2 的大范围重构。
 
