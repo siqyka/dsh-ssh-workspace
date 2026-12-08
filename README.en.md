@@ -276,7 +276,7 @@ See [features_less.md → Panel and UI](https://github.com/siqyka/dsh-ssh-worksp
 - **Remote workspaces wear a dedicated mark** — Sidebar rows, the picker, and the session's workspace button show the remote mark
 - **Host management panel** — Add / edit / delete hosts, test connection with a 7-second toast, inline connection state, and forwards torn down on disconnect
 - **Directory browser dialog** — Walk the remote tree level by level and mount in place; browse and mount only
-- **Row menu: new folder / rename / delete** — Remote and local rows can be renamed or deleted; remote directory rows also offer "New folder"
+- **Row menu: new file / new folder / rename / delete** — Directory rows (remote and local alike) can create a file or a folder, and any row can be renamed or deleted; a purely local row carries no "Download to this machine" item
 - **Blank-space menu (local workspaces)** — Exactly two items, "New folder" and "Copy path", targeting the directory the blank space belongs to
 - **Uploads / downloads from the file panel** — Upload lives in the remote row menu; the panel header's tray icon opens the progress popover
 

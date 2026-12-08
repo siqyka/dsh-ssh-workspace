@@ -85,8 +85,8 @@ console.log('\n=== mutations smoke ===\n')
     routes.includes('async function mkdirRemoteEntry (engine, router, ctx, body)') &&
       routes.includes("assertMutationAllowed(ctx, body, child.displayPath, 'create a folder')") &&
       routes.includes('assertRemoteFence(router, child)'))
-  check('the row menu offers new folder only for a remote directory',
-    client.includes('remote !== null && isDir') &&
+  check('the row menu offers new folder for any directory row',
+    client.includes('if (isDir) {') &&
       client.includes("translate('rowmenu.newFolder')"))
   check('...and the successful action re-lists and selects the new row',
     client.includes('fetchJson(API.mkdir') &&

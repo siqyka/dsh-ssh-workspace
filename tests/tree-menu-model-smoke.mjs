@@ -194,14 +194,35 @@ check('...and its destructive group still opens with a rule',
 const modelLocal = rowRun.api.rowMenuModel({ ctx: {}, absPath: LOCAL_FILE, isDir: false, root: ROOT, sessionId: 's1' })
 check('a local row drops upload and copy-path',
   !modelLocal.some((e) => e.id === 'upload') && !modelLocal.some((e) => e.id === 'copy-path'))
-check('...keeps download on screen, disabled with its reason',
-  modelLocal.find((e) => e.id === 'download').disabled === true &&
-  modelLocal.find((e) => e.id === 'download').reason === 'transfer.notRemote')
+// Download is about the REMOTE side of the transfer: a local row has no
+// counterpart to fetch from, so the verb is absent rather than present and
+// greyed out with an explanation of why it can never apply.
+check('...and has no download verb at all',
+  !modelLocal.some((e) => e.id === 'download'),
+  modelLocal.map((e) => e.id).join(','))
 check('...and cannot be added to the task either',
   modelLocal.find((e) => e.id === 'add-to-task').disabled === true &&
   modelLocal.find((e) => e.id === 'add-to-task').reason === 'mention.unrepresentable')
 check('a remote directory row offers new file', modelDir.some((e) => e.id === 'new-file'))
-check('a local row does not offer new file', !modelLocal.some((e) => e.id === 'new-file'))
+check('a local FILE row does not offer new file', !modelLocal.some((e) => e.id === 'new-file'))
+
+// A local DIRECTORY row can be created in: `POST /create-file` and `POST
+// /mkdir` branch on the spelling of `path`, so the two verbs are one dialog
+// each on both sides of the tree.
+const LOCAL_DIR = 'C:\\Users\\me\\project'
+const modelLocalDir = rowRun.api.rowMenuModel({ ctx: {}, absPath: LOCAL_DIR, isDir: true, root: ROOT, sessionId: 's1' })
+check('a local directory row offers both create verbs, in the destructive group',
+  modelLocalDir.map((e) => e.id).join(',') === 'add-to-task,new-file,new-folder,rename,delete',
+  modelLocalDir.map((e) => e.id).join(','))
+check('...carrying the local directory as their path',
+  (() => {
+    modelLocalDir.find((e) => e.id === 'new-file').run()
+    const fileCall = rowRun.calls.filter((c) => c.name === 'requestRowNewFile').at(-1)
+    modelLocalDir.find((e) => e.id === 'new-folder').run()
+    const folderCall = rowRun.calls.filter((c) => c.name === 'requestRowNewFolder').at(-1)
+    return fileCall.args[0].path === LOCAL_DIR && folderCall.args[0].path === LOCAL_DIR
+  })(),
+  'a local create verb still names a remote path')
 
 // ---- one target set, decided once -------------------------------------------
 

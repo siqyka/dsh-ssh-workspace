@@ -707,13 +707,16 @@ check('the delete action runs over the resolved array, not the clicked row',
 check('there is no second, selection-sized verb left in the menu',
   !/downloadSelected/u.test(menuSource) && !/batch/u.test(menuSource),
   'a batch-only verb survived the merge')
-check('the download item stays on screen for a local row, disabled with a reason',
-  /disabled: downloadable\.length === 0,/u.test(menuSource) &&
-    /reason: downloadable\.length === 0 \? translate\('transfer\.notRemote'\) : ''/u.test(menuSource),
-  'the download item vanishes for local rows instead of explaining itself')
-check('...and the reason is withheld from an item that is ENABLED',
-  !/^\s*reason: translate\('transfer\.notRemote'\),$/mu.test(menuSource),
-  'an enabled remote row still claims it is not on the host')
+// Download belongs to the remote side of the transfer. A purely local row used
+// to keep it on screen, disabled with "not in a remote workspace" as its
+// reason — an offer whose whole content is why it can never apply. The item is
+// now absent when the resolved target set holds no remote row at all.
+check('the download item exists only while the resolved set has a remote row',
+  /if \(downloadable\.length > 0\) \{\s*items\.push\(\{\s*id: 'download',/u.test(menuSource),
+  'the item is unconditional, or keyed on the clicked row instead of the set')
+check('...and carries no disabled flag, because there is no enabled case to contrast with',
+  !/id: 'download',[\s\S]{0,200}?disabled:/u.test(menuSource),
+  'a local row can still see a greyed-out download verb')
 check('the download action filters to remote rows before asking for a folder',
   /const downloadable = targets\.filter\(item => remoteTargetOf\(item\.path\) !== null\)/u.test(menuSource),
   'a local row would reach the folder picker')
