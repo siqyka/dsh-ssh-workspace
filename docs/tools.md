@@ -32,6 +32,11 @@
 "not lossless JSON" 并拒绝调用。`description` 缺席与「用户没写描述」在语义上相同，所以缺席
 是更诚实的编码。
 
+返回体另有两个用于区分「一台都没有」与「看不见主机」的字段，同样只在有内容时出现：
+`skipped[]`（`~/.ssh/config` 里被跳过的 Host 块及原因）与 `storeError`（主机存储读不出来）。
+一台主机都没列出来，与列表本身读失败，是两件不同的事；把它们合并成空数组会让一次
+存储故障看起来像「你还没配主机」。
+
 ## ssh_workspace_mount
 
 把远端目录挂载为工作区。挂载前会先 `stat` 验证目录**真实存在且是目录**，
@@ -111,16 +116,24 @@ registry 拒绝（这是它的文档化行为，本工具不传 `stopActivity`�
 `unarchiveFailed[{ sessionId, error }]`、`error`。
 
 启用前会先 `stat` 验证远端目录仍然存在——否则会得到一个「看起来在服务、实际
-ENOENT」的工作区。工作区记录若已被 `deregister` 模式删掉，会重新
-`createCanonical` 建一条。
+ENOENT」的工作区。
+
+**启用不重建工作区记录。** `registered` 只回答「registry 里现在是否还有这个路径」：
+`true` 表示记录本就在（停用保留了它），`false` 表示记录已被 `deregister` 删掉——
+这时启用仍然解开围栏、重新服务该目录，但**不会**替用户建一条他没有要求过的侧栏条目。
+那条记录会在真有东西要用它的时候出现。这跟路由 `/enable` 是同一条规则：一次点击
+不该顺手造出一个新工作区。
 
 ## ssh_workspace_status
 
 无参数。返回当前挂载点 `mounted[]`、**已停用**的工作区 `disabled[]`、活动连接
-`connections[{ alias, state, inFlight }]`（`state` 为 `connected` / `broken`）、
-打开中的端口转发 `forwards[]`、持久会话 `shells[{ alias, session, alive, startedIn?, reopens }]`、
+`connections[{ alias, state, inFlight, generation, generationNote }]`（`state` 为 `connected` / `broken`）、
+后台重连中 `reconnecting[{ alias, phase, attempts, nextAt, lastError, reason }]`、
+持久化的「保持连接」意图 `autoConnect[]`、正在拨号的 `connecting[]`、每台主机的最后一次失败
+`failures[{ alias, error }]`、打开中的端口转发 `forwards[]` 与反向转发 `reverseForwards[]`、
+持久会话 `shells[{ alias, session, alive, startedIn?, reopens }]`、
 最近的诊断事件 `events[{ seq, at, kind, message, alias? }]`，
-以及 `fsPatched`（远端服务是否在役）。
+以及 `fsPatched`（恒 `true`，表示远端服务在役）。
 
 返回体另带 `provenance`：`connections` / `forwards` / `shells` / `capabilities` / `events`
 各自是 `{ kind, at }`，`kind` 为 `live` 或 `cached`，`at` 是这份数据被采集/建模时刻。
@@ -129,11 +142,22 @@ ENOENT」的工作区。工作区记录若已被 `deregister` 模式删掉，会
 
 `mounted` 与 `disabled` 是互斥的两个集合：停用会把路径从前者移到后者。
 
-`events` 是最多 10 条、最新的在后的状态转换记录（`kind` 为 `connect` / `disconnect` /
-`reconnect` / `degraded` / `forward` / `upstream` / `seam`）。它存在的理由是这个部署里 `ctx.logger` 没有出口：
+`reconnecting` / `autoConnect` / `connecting` / `failures` 是四件不同的事，别互相代入：
+`autoConnect` 是**存下来的意图**（勾了开关不等于此刻连着），`connecting` 是**此刻正在拨号**
+（含开机恢复排队的那些），`reconnecting` 是**后台重连循环正在处理**的一次掉线，
+`failures` 是**最后一次失败**——一次致命失败（被拒的主机密钥、坏描述符）不会武装重连，
+它只能在这里被看见。四个字段都在「没有内容」时**缺席**，常见的回复因此保持短小。
+
+`events` 是**最多 10 条**、最新的在后的状态转换记录（面板的 `/status` 发 20 条；环本身保留
+最近 40 条，见 `lib/core/diagnostics.js` 的 `CAPACITY`）。`kind` 是封闭集合，当前有
+`connect` / `disconnect` / `reconnect` / `degraded` / `forward` / `upstream` / `seam` /
+`ownership` / `remote-skills` / `write` 十种。它存在的理由是这个部署里 `ctx.logger` 没有出口：
 宿主不装 console exporter，`debug` 级别又低于所有 exporter 的默认级别，所以**这是唯一
 能被用户读到的连接历史**。排查「为什么刚才断了」「为什么文件树不刷新」先看这里——
-`degraded` 表示 `inotifywait` 推送失效退回轮询，或大文件读取退回了共享 SFTP 通道。
+`degraded` 表示 `inotifywait` 推送失效退回轮询，或大文件读取退回了共享 SFTP 通道；
+`write` 是浏览器编辑器里的一次保存（只记路径、字节数与结果，**从不记内容**）；
+`ownership` 是一次会话归属修复（那一刻没人会注意到，而修复本来就该被看见）；
+`remote-skills` 是一次远端技能发现（「0 个技能」与「根目录不存在」在别处长得一样）。
 
 `remoteSkills` 只在注册了 provider 时出现（`enabled` / `hosts[]` / `last{alias, at, skills, skipped, complete}`）；
 它回答的是「这次发现读了哪台主机、拿到几个、有没有跳过」，**不含技能正文也不含描述**——那些会进
@@ -220,6 +244,10 @@ durationMs / exitCode / timedOut`，以及可选的 `outcomeUnknown`、`refused`
 `job_output` / `job_kill` 收集与终止。部署没有 `ctx.jobs`（或该 owner 无控制器）
 时自动内联执行，不会返回无人能读的 id。
 
+连接在命令执行途中断掉时，返回带 `outcome: 'unknown'`——命令**可能已经在远端跑过**，
+所以不会重放：先自己确认，再决定要不要重新发。这是这个工具唯一会出现的三态答案，
+`success: false` 在这里不等于「没跑」。
+
 **`cwd` 落在已停用的工作区内时调用被拒绝**；不带 `cwd`（登录目录）或 cwd 在工作区
 之外照常执行——这正是「停用工作区但保留 SSH 连接」的含义。
 
@@ -241,7 +269,12 @@ PowerShell），无法驱动远端主机，因此本插件单独提供这个工�
 | `timeoutMs` | 否 | 等待命令结束的毫秒（默认 60000） |
 
 返回 `ok`、`output`、`exitCode`、`session`、`reused`（本次调用是否复用了已有
-会话）；关闭时返回 `closed`（关闭的会话数）。
+会话）、`reopened`（原来的 shell 随连接死掉、这次是**重开**的：导出过的变量与改过的
+目录都不在了，只有启动目录被放回）、`startedIn`、`error`；关闭时返回 `closed`（关闭的会话数）。
+
+`reused` 与 `reopened` 是两件事，也都不是「连续」：前者说「还是上次那个 shell」，
+后者说「上次那个已经不在了」。把 `reopened` 读成继续用同一个终端，会让下一句
+`cd` 落在一个你以为还在的目录里。
 
 退出码通过命令行末尾追加的标记行取回：PTY 没有独立退出通道，`$?` 被立即
 捕获并随标记一起打印，因此输出里的标记行不会混进 `output`。
@@ -259,12 +292,16 @@ PowerShell），无法驱动远端主机，因此本插件单独提供这个工�
 | `localPath` | 是 | 本机绝对路径（上传的源 / 下载的目标） |
 | `remotePath` | 是 | 远端绝对路径（上传的目标 / 下载的源） |
 | `recursive` | 否 | 整个目录树，任方向都支持（下载时树内的 symlink 只列出不跟随）。走哪条快路由宿主能力决定，见下 |
-| `mode` | 否 | 目录树的传输模式：`packed`（一条 tar 流）、`incremental`（一次身份扫描后只传变化）、`per-file`（逐文件）。省略时自动选：有可用 `tar` → packed，否则 incremental，都不成立才是 per-file。显式请求 `packed` 而宿主没有 `tar` 时**诚实退到 incremental**，不报错 |
 | `exclude` | 否 | 目录树传输要跳过的路径，**两个方向共用**；逗号或换行分隔。裸名匹配任意路径段（`node_modules`），`*` 不跨 `/` 而 `**` 跨，含 `/` 的规则从树根锚定（`build/output`），尾随 `/` 只匹配目录（`tmp/`），`!` 反选且**最后匹配的一条说了算**。不是 `.gitignore`，没有逐目录规则文件 |
+| `onConflict` | 否 | 目标已存在时怎么办：`overwrite`（默认）、`skip`（留着并在结果里报告）、`rename`（写成 `name.1`）、`refuse`（在写任何字节之前失败） |
+| `resume` | 否 | 单文件传输（两个方向都行）从上次中断处续传，而不是整份重发。失败时保留分片，源在那之后变了则自动丢弃。续传的判据是**源文件身份**（大小 + 秒级 mtime），下载时记的是远端源的身份而不是本机的。**packed 与逐文件的目录传输不做续传**：packed 会返回一条 `note` 直说，incremental / per-file 静默忽略（它们本来就按身份跳过未变的成员，续传在这里没有可续的东西） |
+| `verify` | 否 | 传完用 SHA-256 比对两端再报成功。多读一遍全量；需要远端有 `sha256sum` / `shasum` / `openssl`，都没有时会明说。**只对单文件与 packed 生效**：incremental / per-file 的逐文件走法不做校验，这时结果里不会有 `verified` |
 
-返回 `ok`、`bytes`、`files`（递归时）、`skippedFiles`、`skippedLinks`、`error`。
+**传输模式没有参数可传**：`packed` / `incremental` / `per-file` 由 `transferTree` 按探测到的宿主能力自动选（有可用 `tar` → packed，否则 incremental，都不成立才是 per-file），并在返回的 `mode` 里报告实际走了哪条。选 `incremental` 而宿主没有 `tar` 时是诚实退让，不是报错。要「为什么这次慢」，看返回的 `mode` 就够了。
 
-递归传输另外返回 `mode`（这次实际走了哪条快路）与 `skipped`（因身份相同或冲突策略而没搬的成员数）；`verify: true` 在 packed 下比对的是**整个归档**的 SHA-256，结果里 `verified.mode` 为 `'archive'` 并说明这是 archive 级校验。packed 不支持 `resume`，结果用 `resumeSupported: false` 直说。两条快路都不改变原承诺：冲突策略按每个文件判定、`refuse` 在任何字节之前失败、`../` 成员整体中止、成员上限 20000 与解包字节上限 4 GiB 都是转移前拒绝、暂存无论成败都删除。
+返回 `ok`、`bytes`、`files`（递归时）、`error`。单文件冲突被 `skip` 掉时带 `skipped: true` 与 `note`；递归时另有 `skippedFiles`（因身份相同或冲突策略而没搬的成员**数**）与 `excludedPaths`（被排除规则挡掉的路径数），两者为 0 时**缺席**；下载得到的树里若有 symlink，被跳过的那些路径名进 `skippedLinks[]`（同样为空即缺席）——说「你的树下来了」和「你的树下来了，除了我悄悄决定忽略的那几个」，差别就在这两个字段。
+
+递归传输另外返回 `mode`（这次实际走了哪条快路）；`verify: true` 在 packed 下比对的是**整个归档**的 SHA-256，结果里 `verification` 说明这是 archive 级校验。packed 不支持 `resume`，结果用 `note` 直说。两条快路都不改变原承诺：冲突策略按每个文件判定、`refuse` 在任何字节之前失败、`../` 成员整体中止、成员上限 20000 与解包字节上限 4 GiB 都是转移前拒绝、暂存无论成败都删除。
 
 上传**先写同级暂存名再 rename 发布**：目标文件在被替换之前，读到的始终是旧
 内容或完整新内容，不会是半截文件。上传失败会清掉暂存文件并保留目标原内容。
@@ -328,7 +365,7 @@ redirect URI），需要一并放行 localhost。
 | --- | --- | --- |
 | `alias` | 是 | 主机别名 |
 | `remotePort` | 是 | 远端端口 |
-| `localPort` | 否 | 本地端口，默认同远端；被占用时自动另选，传 0 由系统分配 |
+| `localPort` | 否 | 本地端口，默认同远端。**省略 `localPort` 时**被占用会自动另选一个；**显式给了**就严格用它，占用时报错不漂移。传 `0` 由系统分配 |
 | `remoteHost` | 否 | SSH 服务端拨号的目标（默认 `127.0.0.1`） |
 | `localHost` | 否 | 本地监听地址（默认 `127.0.0.1`，仅本机；`0.0.0.0` 暴露到局域网） |
 

@@ -194,8 +194,10 @@ worker 是本地 Windows 可执行文件，`Path::new(root).is_absolute()` + `ca
 与 `rm` 桥、`mkdir`，以及 `ssh_workspace_transfer` 的上传与浏览器面板的上传路由
 （`transfer.js` 的 `fenceUploadTarget`：挂载根 + realpath 两道一起，在任何字节落盘之前）；
 realpath 读取失败按 `FS_NOT_FOUND` 语义处理。
-**读取不受围栏限制**，因此不做此校验；元数据缓存（见下）同样永不服务围栏
-校验与写路径。
+**`ctx.fs` 的读取只过「停用」这一道**，因此不做 `assertFencedRealpath` 裁决：读一个未挂载、
+但 SSH 账号看得见的目录是允许的。插件自己的读取路由（`read-text`、下载、字节直传）走
+`lib/routes/boundary.js` 的 `resolveRemoteRead`，那里才要求目标在已挂载根内并解析符号链接。
+元数据缓存（见下）永不服务围栏校验与写路径。
 
 ### 远端变更监视与流式读取
 

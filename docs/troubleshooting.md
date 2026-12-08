@@ -9,12 +9,12 @@
 | 错误码 | 含义 | 常见触发 |
 | --- | --- | --- |
 | `FS_OUTSIDE_WORKSPACE` | 写入越出已挂载的远端工作区 | 目标路径既不在任何已挂载根之下、也不在该主机 `/tmp` 之下——例如向未挂载的 `ssh://` 路径写文件；先 `ssh_workspace_mount`。写入 / 删除前还会对目标父目录做一次服务器 `realpath` 裁决，**经符号链接的真实落点越界同样被拒**。`ssh_workspace_transfer` 的上传与浏览器面板的上传走同一对判定，且在发出任何字节之前判定 |
-| `FS_SANDBOX_DENIED` | 本机沙箱模式不允许写入 | 会话处于 **`read-only`** 时对远端文件 write / edit。远端目标不会经过本机的 `SandboxedFileSystem.checkedTarget`，所以这条判定由插件自己补上，文案与本地一致。`workspace-write` 要求目标在**会话自己的**工作区之内（远端会话的 root 就是那个 `ssh://` 拼写，可直接比较）或该主机的 `/tmp` 之下；两者之外的目标同样返回此码，文案会点名会话工作区。**三个被认可的模式之外的任意模式字符串**（未来新增的名字、fold 损坏出的值）也返回此码，与本地一致——本地对读不懂的模式一律拒；那时的文案会列出被认可的三个模式，**不会**谎称这是你选的「仅可查看」。**策略解析失败同样返回此码**，但那时的文案会说明是接线问题而非你选的模式——切换模式不会有用 |
+| `FS_SANDBOX_DENIED` | 本机沙箱模式不允许写入 | 会话处于 **`read-only`** 时对远端文件 write / edit。远端目标不会经过本机的 `SandboxedFileSystem.checkedTarget`，所以这条判定由插件自己补上，文案与本地一致。`workspace-write` 要求目标在**会话自己的**工作区之内（远端会话的 root 就是那个 `ssh://` 拼写，可直接比较）或该主机的 `/tmp` 之下；两者之外的目标同样返回此码，文案会点名会话工作区。**三个被认可的模式之外的任意模式字符串**（未来新增的名字、fold 损坏出的值）也返回此码，与本地一致——本地对读不懂的模式一律拒；那时的文案会列出被认可的三个模式，**不会**谎称这是你选的「仅可查看」。**策略解析失败**也返回此码，文案会说明是接线问题而非你选的模式——切换模式不会有用；但这条分支只出现在**自己解析会话策略**的入口：`ssh_workspace_transfer` 的上传 / 下载、命令闸门、浏览器保存路由（都经 `sessionPolicyOf`）。`ctx.fs` 的 write / edit 走的是 `#writeModeOf`，只认**逐次调用**传进来的 `sandboxPolicy.mode`（回落本机后端的 `sandboxMode`），从不自己解析——所以那句话不会出现在文件工具的报错里 |
 | `FS_NOT_FOUND` | 远端目标不存在 | 路径拼写错误、目录已被删除；也用于"不是合法远端路径"的输入 |
 | `FS_PERMISSION_DENIED` | 远端账号权限不足 | SFTP 返回 Permission denied；挂载前可先用面板「测试连接」+ 目录浏览确认可写。**工作区被停用时也返回此码**，文案带 `the remote workspace is detached` |
 | `FS_STALE_VERSION` / `FS_NOT_OBSERVED` | 并发修改 / 未读先写 | 读过后文件被改动再写回；或直接覆盖一个从未读过的既有文件（先 read 再 write） |
 | `FS_AMBIGUOUS_EDIT` / `FS_EDIT_NOT_FOUND` | `edit` 的 `old_string` 匹配不唯一 / 未命中 | 提供更精确的 `old_string` 或 `replace_all: true`；未命中时先重新 read 确认内容 |
-| `FS_NOT_TEXT` | 既不是 UTF-8 也不是 GB18030 的字节（或含 NUL 且不像 UTF-16） | 读 / 编辑二进制文件被拒；改用 `ssh_workspace_exec` 配合远端命令处理。带 BOM 的 UTF-16 与 GB18030 文件是**可以读**的，所以撞到这个码说明连两种解码都失败 |
+| `FS_NOT_TEXT` | 不是 UTF-8 文本（NUL 字节，或解码失败） | 文件工具（`read` / `edit` / `streamText`）**只认严格 UTF-8**：解码器是 `new TextDecoder('utf-8', { fatal: true })`，非 UTF-8 一律拒。NUL 扫描的范围分两档：`read` 与 `streamText` 只看**前 8 KiB**（`BINARY_SAMPLE_BYTES`，与本地后端同一个常量），`edit` 扫**整个文件**——它本来就要把全文读进内存做字面替换，只看开头会放过一个带尾随 NUL 的文件。改用 `ssh_workspace_exec` 配合远端命令（`iconv` 等）处理。**文件预览不是这套语义**：浏览器的分页路线先嗅 BOM，接受 UTF-16LE / UTF-16BE，也接受 GB18030，所以同一个文件在预览里能看、在 `read` 里报这个码，是两条路线不同的判定，不是 bug |
 | `FS_TOO_LARGE` | 超过读取上限 | 文件过大，用远端命令查看而非整读 |
 | `FS_TOO_MANY` | 同时监视的远端目标已达上限（64） | 每一棵同时展开的目录树都占一条轮询 / 一个 `inotifywait` 通道并保持连接。关掉不再看的工作区或目录即可腾出槽位——这是并发上限，不是额度，关一个就能再开一个 |
 | `FS_NOT_REGULAR_FILE` / `FS_NOT_DIRECTORY` | 目标类型不符 | 对目录 read、对文件 listDir 等 |
@@ -43,8 +43,9 @@ Windows 把它当驱动器相对路径拼到进程 cwd 上，自然 ENOENT。这
 **0.3.5 起由 `lib/patch/patch-sandbox.js` 修掉**：交接给沙箱提供方之前，把 policy 里的
 远端根换成一个真实存在的本机替身目录，其余字段（模式、会话 id）原样带过。
 如果你在更新的宿主上仍然看到这句话，说明插件的这个补丁没装上——查
-`ssh_workspace_status` 与启动日志里有没有
-`ssh-workspace: took over ctx.sandbox.confine`。
+`ssh_workspace_status` 的 `seams[]` 里 `PATCH-sandbox` 那一条：`installed` 是装上了，
+`failed` 是宿主形状变了（`detail` 会写清哪一条不符），`absent` 是这套部署根本没有
+`ctx.sandbox`。**不要去看启动日志**：`ctx.logger.info` 在本部署进的是无人读取的环形缓冲。
 
 临时绕过：把会话切到 `danger-full-access`（该模式下 `confine()` 直接返回原 argv，
 不碰 realpath），或改用 `ssh_workspace_exec`（它不经过本机沙箱）。
@@ -92,9 +93,11 @@ Windows 把它当驱动器相对路径拼到进程 cwd 上，自然 ENOENT。这
 全部 `failed`，`node:fs` 桥没装，新建远端会话直接报
 `failed to ensure project directory "ssh://…"`。
 
-降级范围与每一项 `PATCH-*` 一一对应：`PATCH-fs` 掉了 = 远端文件不走 `ctx.fs`；
+降级范围与七项 `PATCH-*` 一一对应：`PATCH-fs` 掉了 = 远端文件不走 `ctx.fs`；
 `PATCH-sandbox` 掉了 = 远端会话里本机命令会被沙箱当成本机路径拒绝；
-`PATCH-subprocess` / `PATCH-shell` / `PATCH-terminal` 掉了 = 那些入口仍按本机路径处理。
+`PATCH-subprocess` / `PATCH-shell` / `PATCH-terminal` 掉了 = 那些入口仍按本机路径处理；
+`PATCH-ptc` 掉了 = 程序化工具调用（`run_code`）的 worker 仍拿 `ssh://` 当 cwd，跑不起来；
+`PATCH-shell-discovery` 掉了 = 新建终端菜单列的是**本机**的 shell，而不是该主机上的。
 `ssh_workspace_exec` 与持久 shell 不经这些接缝，通常仍可用。
 
 ### 一整个工作区都在报错？先看它是不是被停用了
@@ -170,8 +173,14 @@ const directorySchema = z.string().min(1).refine(isAbsolute).nullable()
 
 这条修复是**上游临时补丁**，登记为 `UPSTREAM-1-working-directory-isAbsolute`：DSH 把
 `refine(isAbsolute)` 改成 `refine((value) => isAbsolute(value))` 之后它就不再需要，届时本插件
-会在启动日志里打一行 `… is no longer needed …`，并停止打补丁。机制与删除步骤见
-[upstream-workarounds.md](./upstream-workarounds.md)。
+会**自动停止打补丁**并报出 `probe: 'fixed'`。这个结论不要看启动日志——本部署的 `ctx.logger`
+没有 console exporter，`info` 写进一个无人读取的环形缓冲。要看的是：
+
+- `ssh_workspace_status` 的 `upstreamWorkarounds` 里出现
+  `upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — …`；
+- 或面板状态灯上多出一条「该删了」的警告。
+
+机制与删除步骤见 [upstream-workarounds.md](./upstream-workarounds.md)。
 
 ## ssh:// 会话里附件读不到（ENOENT）
 
@@ -224,8 +233,7 @@ cannot read "ssh://myserver/Users/me/.dsh/attachments/v1/files/…": not found
 
 排查时注意：**未启用的前缀会被明确拒绝**，报 `FS_PERMISSION_DENIED`（文案提示把它加进
 `localPassthrough` 或用 `@` 点过名），而不是悄悄按远端去找——看到这个错误说明拼写对、授权不对。
-回退只覆盖读（`read` / `read_image` / `streamText` / `lstat`）；写、`glob`、`grep` 与列目录
-永远只走远端，所以「搜索找不到本机文件」是预期行为，不是回退失效。
+回退只覆盖读与它的元数据：`stat` / `lstat` / `readText`（即 `read`）/ `streamText` / `readBytes`（含 `read_image`）。`stat` 必须一起回退，否则宿主工具先 `resolve` 再 `stat`，还没走到读就被判成不存在；写、`glob`、`grep` 与列目录永远只走远端，所以「搜索找不到本机文件」是预期行为，不是回退失效。
 
 **两种 not found 文案要分清**（同是 `FS_NOT_FOUND`，下一步动作完全不同）：
 
@@ -482,7 +490,7 @@ exporter，`debug` 又被默认级别丢弃），见 [development_less.md](./dev
 
 1. **面板「测试连接」**：先在「远程工作区」面板对目标主机实测一次，成功/失败会以顶部 toast 明示，是成本最低的定位手段。
 2. **unknown SSH host**：别名既不在 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` 存储中（旧版在 `$DSH_HOME/dsh-ssh.json`，仍可读并自动迁移），也没有对应的具体 `Host` 块——检查拼写。`~/.ssh/config` 的 `Include` 会被跟随、`Match` 会被求值，**通配符 `Host` 块**不贡献身份字段；请显式写出具体 `Host` 别名，或在面板中添加主机（见 [hosts_less.md](./hosts_less.md)）。
-3. **认证失败**：key 认证先看主机行的「密钥未就绪」（`check-key`）标识——`keyPath` 在本机不存在或不可读；密码认证确认存储中的密码；agent 认证确认 `SSH_AUTH_SOCK`（或 `agentPath`）可用。密码与口令便于排查时可以临时改用本地 `ssh` 对照验证连通性。存储中的密码/口令是加密的，若报 `cannot read the stored secret for host …`，说明 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key`（旧版在 `$DSH_HOME/dsh-ssh.key`）缺失或被更换——在面板重新保存该主机（见 [hosts_less.md](./hosts_less.md)）。
+3. **认证失败**：key 认证先看主机行 `key` 那一列——「就绪」/「**密钥缺失**」（工具侧同名标识是 `check-key`）。这个判定很粗：它只做 `existsSync(keyPath)`，**通过说明路径存在，不说明文件可读、格式对、口令对**。所以「就绪」但仍连不上时，下一步是核对文件权限（`600`）、确认私钥不是带口令的（插件不代答交互式口令），以及用本地 `ssh -i <keyPath> user@host` 对照。密码认证确认存储中的密码；agent 认证确认 `SSH_AUTH_SOCK`（或 `agentPath`）可用。存储中的密码/口令是加密的，若报 `cannot read the stored secret for host …`，说明 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key`（旧版在 `$DSH_HOME/dsh-ssh.key`）缺失或被更换——在面板重新保存该主机（见 [hosts_less.md](./hosts_less.md)）。
 4. **主机密钥不匹配**：连接被拒，错误信息为「the server presented a different host key than the one recorded on first connect」并列出 `recorded` / `presented` 两个指纹。含义：该主机本次出示的密钥与首次连接时记录的（`dsh-ssh.json` 的 `knownHosts` 段）不一致——可能是主机重装系统或合法轮换了密钥，也可能是中间人。**先与管理员核对新指纹**；确认可信后，在「远程工作区」面板对该主机执行「忘记主机密钥」，再重连（重新 TOFU 记录）。若没有预期的密钥变更，不要继续连接。
 5. **`ProxyJump` 链建不起来**：`ProxyJump` 是**支持**的，报错会点名是哪一跳、哪条链（`ProxyJump hop "bastion" (via bastion → target): …`）。常见原因：跳板机别名本身没解析出来（见第 2 条）、某一跳的凭据或主机密钥不匹配（见第 3、4 条）、跳板机拒绝 `direct-tcpip` 转发（sshd 的 `AllowTcpForwarding`）、链里出现自引用或重复跳（解析期就拒绝）。`ProxyCommand` 仍然被拒——它是任意本地命令执行，改用 `ProxyJump` 或去掉该项。
 6. **端口 / 网络**：确认 `host` 与 `port` 可达；本地 `ssh -p <port> user@host` 能连通的话，插件侧再查凭据与配置来源（store 覆盖 `~/.ssh/config`，同别名以 store 为准）。
@@ -492,7 +500,7 @@ exporter，`debug` 又被默认级别丢弃），见 [development_less.md](./dev
 
 设计边界，非故障：
 
-- **远端搜索与变更追踪依赖远端工具**：glob / grep 在远端工作区调用远端主机的 ripgrep——远端未安装 `rg` 时命令以退出码 127 失败，stderr 带安装提示（如 `sudo apt install ripgrep` / `brew install ripgrep`）。「变更」（deliverables）面板使用远端 git——远端未安装 `git` 时该能力按「无仓库」降级（每回合一条带安装提示的 warn），不阻断会话；远端目录不是 git 仓库时与本地行为一致（只列文件工具改动）。
+- **远端搜索与变更追踪依赖远端工具**：glob / grep 在远端工作区调用远端主机的 ripgrep——远端未安装 `rg` 时远端桥自己先 `command -v` 一次，以退出码 127 结束并在 stderr 打出安装提示（`apt install ripgrep` / `brew install ripgrep`），不是让宿主去报一句含糊的执行失败。变更追踪使用远端 git——远端未安装 `git` 时同一个桥返回 127 加 `git is not installed on this remote host` 的提示，面板的「最近提交」那一栏会显示一条失败行（提示文本在它的 title 里），会话本身不受影响；远端目录不是 git 仓库时则是另一种状态：显示「当前目录不是 Git 仓库」。挂载时的能力探测会把缺失项顺便报出来（mount 结果里的 note、面板主机卡片的 `caps.*`、`ssh_workspace_status` 的 `capabilities` 与自检），所以不必等到撞上才知道。
 - **shell 命令落点由 `workdir` 决定**：`pwsh` / `bash` 工具的 `workdir` 为 `ssh://` 时命令在远端主机执行，按 POSIX shell 语义、不受本机文件沙箱约束（以远端登录用户权限运行）；本地 `workdir` 的命令仍在本机、仍受沙箱围栏。要跑到未挂载的路径上，或需要确认某条命令到底在哪台机器执行，用 `ssh_workspace_exec`。
 - **变更监视：优先事件推送，否则轮询**：远端有 `inotifywait` 时，监视走 `inotifywait -m` 的事件流，变更即时上报，也不受元数据精度限制。没有该工具（或该路径无法被监视）时回落到轮询——SFTP 没有可移植的变更通知，文件树 / 预览的自动刷新靠 stat / readdir 快照比对，基础间隔约 2 秒，空闲目录会自适应退避到 5–10 秒，任一变更立即回到 2 秒（见 [architecture_less.md](./architecture_less.md) 的「远端变更监视与流式读取」）；读路径另有 1.5 秒的元数据缓存，但变更检测直读服务器、不吃缓存。轮询模式下 SFTP 元数据没有亚秒时间戳——同一秒内等长的连续改写可能**不触发**刷新（增、删、改名总能感知）；需要立即看到最新内容时重新打开或重新读取即可。推送通道意外中断时会自动重新挂上轮询，不会静默失效；无法继续的监视故障会以一次 Error 回调上报（界面按既有的失效路径处理），不会静默挂死。
 - **终端的 shell 偏好是全局单值**：浏览器的 `dsh.terminal.shell` 只记一个路径，不区分主机。在两台路径布局不同的主机之间切换时，偏好里那个路径在另一台上不存在，菜单会回落到那台主机发现列表的第一项（通常是它的登录 shell）——这是宿主的行为，不是插件缺陷。另外，「新建终端」菜单列的是**该主机上真的存在**的 shell；主机不可达时菜单显示 failed 并可重试，**不会**退回成本机列表（那会让人以为选中的 shell 真在远端跑）。没选 shell 直接开终端时，宿主给的 `shellPath` 来自本机 `resolveShell`；插件按**家族**把它换成该主机发现到的那一支（本机默认 bash → 远端 bash），主机没有这个家族时才回落 `sh -l`——所以「不选直接开」用的是同家族的 shell，而不是远端自己的默认登录 shell。最后一条：那份 shell 清单**只在重连时重探**，既没有 TTL 也没有手动刷新入口——在一条一直不断的连接上给主机新装了 shell，菜单里看不到，重连一次或重启 DSH 即可。

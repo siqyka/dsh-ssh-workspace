@@ -33,7 +33,7 @@
 - **用户可见的损坏**（会话打不开、数据错、功能整个消失）→ 值得付这套成本；
 - **体验略差**（慢一点、提示不够友好、少一个便捷操作）→ 不值得。
 
-这一条比机制本身更值得传播。本插件的 `UPSTREAM-1` 之所以配得上约 670 行模块加两个测试套件，是因为它失效时用户看到的是「历史加载失败」，而且报错完全指不向真正原因。同样体量的机制套在一个「提示文案不够好」的补丁上，就是纯粹的工程浪费。
+这一条比机制本身更值得传播。本插件的 `UPSTREAM-1` 之所以配得上约 640 行模块加两个测试套件，是因为它失效时用户看到的是「历史加载失败」，而且报错完全指不向真正原因。同样体量的机制套在一个「提示文案不够好」的补丁上，就是纯粹的工程浪费。
 
 ## 一个模式的七件套
 
@@ -45,7 +45,9 @@
 UPSTREAM-1-working-directory-isAbsolute
 ```
 
-它必须同时出现在：代码框注里、登记文档里、CHANGELOG 里。这样 `grep -rn UPSTREAM-1 .` 就直接给出删除时需要触碰的**全部**位置——删除清单不再依赖某个人的记忆。
+它必须出现在**所有需要一起改的地方**，本仓库里这些是：安装点的框注（`lib/index.js`）、补丁模块自己导出的 `WORKAROUND_ID`、契约表（`lib/core/upstream-contract.js` 的 `CONTRACTS`）、以及声明它读哪条宿主形状的那一行（`lib/core/host-shapes.js` 的 `seam` 字段）。加上登记文档，`grep -rn UPSTREAM-1 .` 就直接给出删除时需要触碰的**全部**位置——删除清单不再依赖某个人的记忆。
+
+CHANGELOG 是唯一的例外：它只在补丁**被删掉**的那一版里提一句，日常版本不写 id。所以「grep 得到位」的判据是代码与登记文档，不是 CHANGELOG。
 
 ### 2. 缺陷原文 + 一行修法
 
@@ -119,9 +121,9 @@ path.isAbsolute = current
 第三条是 0.2.8 补上的。前两条都成立时，探测照样可能把「捕获了我们的补丁」误判成「上游修好了」，因为两个对照都不涉及桥接已经装好的那种顺序——而那正是生产的顺序。
 
 `tests/projection-relax-smoke.mjs` 三个方向都有：`capturedSchema(originalIsAbsolute)` 是负对照，
-`fixed` 那个 schema 是正对照，第 10 节的 `withBridge(...)` 是顺序对照。
+第 8 节的 `fixed` 那个 schema 是正对照，第 10 节用 `withBridge(...)` 装配的才是顺序对照。
 
-### 5. 三态结论，不要布尔
+### 5. 结论是状态集，不要布尔
 
 **这是本页最重要的一条，也是本仓库在 0.2.7 里补上的真实缺陷。**
 
@@ -183,14 +185,18 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — ...
 - 理由要写在**断言旁边**，不是模块顶部；
 - 如果 CI 上有这条测试，失败信息就是唯一会被看到的东西。
 
-本仓库的 `DELETE_THE_WORKAROUND` 常量就是干这个的：把 5 步删除清单直接印在红色的 FAIL 行下面。
+本仓库的 `DELETE_THE_WORKAROUND` 常量就是干这个的：把删除清单直接印在红色的 FAIL 行下面。
+
+那条清单是**简表**（删代码、删套件、删文档），完整版在登记页的「删除步骤」里——两者必须
+一起维护：简表漏掉一步，照它做的人会在下一步撞上一个莫名其妙的红（本仓库实际漏过
+`host-shapes` 的钉住清单与报告那一节）。
 
 ## 四条反模式
 
 | 反模式 | 为什么错 | 正确做法 |
 | --- | --- | --- |
 | 比对版本号 | 要求你预测尚未发生的发布，猜错两个方向都坏 | 探测行为 |
-| `try { probe() } catch {}` | 把「探测失败」和「上游已修」压成同一个 `false`（或同一个 `true`） | 三态/六态，`unprobeable` 要告警 |
+| `try { probe() } catch {}` | 把「探测失败」和「上游已修」压成同一个 `false`（或同一个 `true`） | 封闭状态集（本仓库是六态 `PROBE`），`unprobeable` 要告警 |
 | 自动删除自己的代码 | 插件删不了自己的文件；而误删一个仍在旧版本承重的补丁，代价是所有人坏掉 | 自动停用 + 通知，删除由人做 |
 | 只靠注释标「以后要删」 | 那不是机制 | 七件套 |
 
@@ -206,7 +212,7 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — ...
 
 诚实地说清成本，否则它会被滥用：
 
-本插件的 `UPSTREAM-1` 单实例的固定成本是 **约 670 行模块 + 两个测试套件（49 + 73 项断言）+ 三页文档**，对抗的是上游**一行**写法。
+本插件的 `UPSTREAM-1` 单实例的固定成本是 **约 640 行模块 + 两个测试套件（逻辑 73 项、真实宿主 18 项）+ 三页文档**，对抗的是上游**一行**写法。
 
 这个比例在本次是划算的，因为它的失效形态是「用户可见的、整体性的、报错指向错误的」。但它绝不意味着所有小补丁都该配这套东西。
 
@@ -219,8 +225,9 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — ...
 | 登记的补丁数 | **1**（`UPSTREAM-1-working-directory-isAbsolute`） |
 | 探测状态 | 六态（`PROBE`），见 `lib/patch/patch-projection.js` |
 | 退役判据 | 接受 **且** 证明读了 `isAbsolute` 绑定（`lib/patch/patch-projection.js` 的 `observePathBindingReads`） |
-| 退役信号通道 | `ssh_workspace_status` 的 `upstreamWorkarounds` 字段 + `upstream` 事件 |
+| 退役信号通道 | `ssh_workspace_status` 的 `upstreamWorkarounds` 字段 + `upstream` 事件；同一结论也进诊断报告（`## upstream patches`）与面板状态灯的判定 |
 | 反向测试 | `tests/projection-real-smoke.mjs` 第一节（真实宿主 schema，红 = 删补丁） |
+| 删除时要一起改的地方 | `lib/index.js` 的安装块、`lib/patch/patch-projection.js`、`lib/core/upstream-contract.js` 的 `CONTRACTS`、`lib/core/host-shapes.js` 的 `sessionProjections.registrations` 条目与 `tests/host-shapes-smoke.mjs` 的钉住清单（逐条见 [upstream-workarounds.md](./upstream-workarounds.md) 的「删除步骤」） |
 | 手工验证开关 | `DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1` |
 
 **n = 1 的提醒**：这套模式目前只被一个实例验证过。把它当假设，不是当规律。等到第二个、第三个插件真正用过一次，再考虑把它固化成流程或 skill——那时候能知道哪些步骤是必需的、哪些只是这个例子的偶然产物。

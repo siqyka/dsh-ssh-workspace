@@ -385,6 +385,28 @@ try {
   // The legacy key stays the source of truth; no duplicate is generated.
   check('no duplicate key is generated during migration', !existsSync(newKey))
 
+  // The model is told where hosts are written. That sentence used to name the
+  // legacy root — a path this plugin stopped writing to — so a model following
+  // it looked in a file nothing updates. A documented path is only worth
+  // stating if it is the path the next write lands on, so the assertion reads
+  // the guidance out of `lib/index.js` (as text: importing the entry point
+  // would drag the peer tree in) and compares it with where the write above
+  // actually landed.
+  const testsDir = path.dirname(fileURLToPath(import.meta.url))
+  const indexSource = readFileSync(path.join(testsDir, '..', 'lib', 'index.js'), 'utf8')
+  const guidance = indexSource.slice(
+    indexSource.indexOf('export const SSH_WORKSPACE_GUIDANCE'),
+    indexSource.indexOf('export const LOCAL_PASSTHROUGH_GUIDANCE'),
+  )
+  const named = [...guidance.matchAll(/\$DSH_HOME\/([\w./-]*dsh-ssh\.json)/gu)].map(match => match[1])
+  const toPosix = (file) => path.relative(legacyHome, file).split(path.sep).join('/')
+  check('the guidance names exactly two store paths — current then legacy',
+    named.length === 2 && named[0] === toPosix(newJson) && named[1] === toPosix(legacyJson),
+    JSON.stringify(named))
+  check('...and the one it calls the write target is the file a write creates',
+    named[0] === 'dsh-ssh-workspace/dsh-ssh.json' && existsSync(newJson),
+    `named=${named[0]} exists=${existsSync(newJson)}`)
+
   rmSync(legacyHome, { recursive: true, force: true })
 }
 

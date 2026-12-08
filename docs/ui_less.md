@@ -1,0 +1,695 @@
+# 界面指南
+
+> 插件在 DSH 界面里的全部出入口：面板四个 tab、对话框、文件树与多选、预览与编辑、会话窗标签、拖拽上传、表现层令牌。
+
+## 一、面板与四个 tab
+
+注册在 `sidebar.panellist`，图标 `ServerIcon`，标题「远程工作区」。正文四个 tab：
+
+| tab | 内容（按页面顺序） |
+| --- | --- |
+| 主机 | 主机卡片：存储与 `~/.ssh/config` 回退、电源开关、测试 / 断开 / 立即重连 / 忘记密钥 / 浏览目录 / 编辑 / 删除 |
+| 工作区 | 「已挂载」与「已停用」两段；每行只给与该行状态相符的动作，**没有「新建」入口** |
+| 审计 | 命令审计表（一屏 15 行、倒序、按工作区筛选、保留 1–2000 默认 200、手动刷新）＋最近事件 |
+| 设置 | 端口转发表单与已存映射 → 持久远端会话 → 文件引用与本机路径直通 → 浏览对话框 → 文件查看 → 环境自检（默认关）→ 诊断报告 → 页脚 |
+
+分四个而不是九个长滚动分区：「端口转发表单在哪」不该取决于滚了多远。审计单独占一格，因为它是**一张要读
+的表**而不是一个开关。行为约束（`tests/client-shape-smoke.mjs` 的「面板 tab」组钉住）：
+
+- **只渲染选中的 pane**，不是四个都挂上再 `display: none`——否则所有 effect 与轮询一起跑；
+- **选中项存模块级**（`panelTabChoice`）：宿主回到会话时会卸载整个面板，组件 state 会退回第一个 tab；
+- **键盘是 APG tablist**：`role=tablist`/`tab`/`tabpanel`、`aria-selected`、`aria-controls`、roving
+  `tabIndex`，左右环绕、Home/End 到两端、焦点跟选中走；切 tab 新 pane 滚回顶部；
+- **行内滚动不换行**：多一个 tab 就换行会让下划线跳位。
+
+`.sshwsp-panel-inner`：`box-sizing: border-box`、`width: 100%`、`max-width: 980px`、`margin: 0 auto`、
+`padding: 72px 24px 40px`。980px 与参照整页对齐（720px 时主机卡像一张窄表单），72px 上边距让标题离开滚动
+区顶边。居中**只能**靠 `margin: 0 auto`：`padding: 0 calc(50% - 360px)` 按包含块（整页宽）算百分比，1400px
+页面上每侧 340px、720px 的列只剩 40px 内容，面板变成一条竖排文字（`client-shape-smoke` 禁止该形状）。
+
+## 二、主机卡片
+
+字段：别名、`user@host:port`、一行元信息。**「密钥就绪 / 未就绪」胶囊在最前**（唯一能让连接直接失败的事实，
+key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与来源（store / ssh-config）。别名行挂连接指示点与
+状态词（连接中… / 已连接 / 已断开 / 重连中（第 N 次，M 秒后） / 重连已停止 / 连接失败）与进行中计数。地址
+行下面可选描述、**标签胶囊**（否则按标签搜到的卡片上看不到那个词）、「最近使用 · N 天前」（列表按最近使用
+排序，不写原因第一张卡看着随机）。带 `configAlias` 的存储卡多一行说明（去 `~/.ssh/config` 改）。
+
+| 控件 | 调用 | 语义与边界 |
+| --- | --- | --- |
+| 测试连接 | `POST /test` | 实连一次**然后释放**；结果走顶部 toast（成功带往返毫秒）；连接指示点不会被一次探测点亮 |
+| 开机自动连接 | `POST /hosts/intent` | 每卡一个勾选框，**只写意图**（`autoConnect`）；勾上不拨号、取消不断开；勾选态只读意图不读 socket；别名未定义回 404 |
+| 断开 | `POST /hosts/disconnect` | 仅 `connected` 时出现；关闭池化连接**并连带拆除该主机全部端口转发**（`closedForwards` 数进 toast）；结果与端口行「断开」完全一致：映射保留、意图置断、**不记错误** |
+| 立即重连 | `POST /hosts/reconnect` | 仅在后台重连状态（等待 / 已停止）出现，跳过退避试一次 |
+| 忘记主机密钥 | `POST /hosts/forget-key` | 清 TOFU 记录，需就地确认 |
+| 浏览目录 | — | 打开 `DirectoryBrowser` |
+| 编辑 / 删除 | — | **只属于纯存储主机**；`ssh-config` 行与带 `configAlias` 的行不出现，服务端同样 409 |
+
+`broken` 与后台重连中**不出现「断开」**——同一行已写着「已断开 / 重连中」，再给一个「断开」是在提供一个
+不存在的状态；这两种状态由「立即重连」承担。刷新节奏：有在重连的主机时每 5 秒（否则倒计时停在原地），
+否则每 10 秒（点亮没通知的绿点）；只在浏览器可见时跑。
+
+表单：密码与密钥口令**从不回传浏览器**，编辑时留空表示保留原值，切换认证方式必须重填。底栏「取消 / 测试 /
+保存」——中间的测试把**还没保存的表单**交给服务端真拨一次、成功后断开：它回答「屏幕上这台现在连得上吗」，
+**什么都不写**（不建记录、不 pin 主机密钥）。保存与测试共用 `buildPayload()` 与 `validate()`。结果在表单
+底部（`role="status"`，绿色「可连通（N ms）」/ 红色带服务端原话），**任一字段改动后立即消失**。
+
+## 三、添加工作区双入口
+
+插件占两个 directoryFlow 槽：`sidebar.workspaces.directoryFlow` 与 `conversation.hero.workspace.directoryFlow`，
+以负优先级 `-100` 遮蔽部署自带的本地选择器（插槽核心渲染**最低**优先级的占用者，且不卸载内建实现）。弹出
+锚定菜单（宽 250px，`FLOW_MENU_WIDTH_ROOMY`）两行：**本地**（FolderIcon，渲染本部署已装的 browse occupant，
+经 `ctx.slots.entries(hole)` 取原始条目复用；没有时才回落 `__DSH_DIRECTORY_PICKER__` /
+`uiWorkspace.pickDirectory()`）与**远程**（`RemoteMarkIcon`，打开「新建远程工作区」）。
+
+锚定：触发按钮不传给占用者，所以插件在捕获阶段监听 `mousedown` 记住最近一次按钮位置（3 秒内有效，避免键盘
+打开时菜单瞬移），菜单定位在按钮右侧 8px 并钳制在视口内，resize 重算；点外部或 Esc 关闭。
+
+## 四、浏览目录对话框（`DirectoryBrowser`）
+
+与「新建远程工作区」的选择器不是同一个组件（那个是 `RemoteWorkspaceDialog`），这里只浏览与挂载。
+
+| 事实 | 说明 |
+| --- | --- |
+| 工具栏在列表之外 | 标题栏 / 工具栏 / 列表是兄弟，列表是唯一滚动容器；`.sshwsp-browser` 用 `overflow: clip`（`hidden` 会让它成为永不滚动的滚动容器） |
+| 只有目录行 | 请求带 `dirs=1`，服务端在施加上限**之前**滤掉文件；`total` / `truncated` 数真正显示的行 |
+| 单击选中 | `.sshwsp-entry-picked` + `aria-current`；双击进入；键盘激活（`Enter` / `Space` 产生 `detail === 0`）同样只选中、再按一次才进入；选中项随刷新清掉 |
+| 无上传 / 下载 / 多选 | 没有大小列、勾选框、批量条 |
+| 路径栏本地收窄 | 同目录前缀大小写不敏感、零往返；尾斜杠停顿 200 ms 发一次请求；拼全的目录名只收窄、不自动进入；**没有 `onBlur` 复位** |
+| 底部「挂载此目录」 | 按选中行（无选中按当前路径）创建 + `capabilityNotes`（`rg` / `git` / `inotifywait`）；`browser.picked` 写「将挂载：<path>」，按钮 `title` 同 |
+| 首帧 | 路径 `null`，首次 `GET /ls`（不带 `path`）返回登录目录后回填 |
+| 三态 | 加载中 / 空目录 / 无法加载互相独立 |
+
+外壳无边框，工具栏、行、「将挂载」共用 20px 内边距，标题栏用 `.sshwsp-dlg-head`。「单击选中，双击进入」是工具栏与列表之间的提示带（`.sshwsp-browser-hint`，换行不裁断）；`browser.fileHintNote` 只在「展示文件」开着时追加，是独立文案键。
+
+### 两个 picker 共用的骨架
+
+`.sshwsp-dialog-body` 不滚（`overflow: hidden` 的 flex 列）；`.sshwsp-form` 与 `.sshwsp-browser-header` 是 `flex: 0 0 auto`，列表 `flex: 1 1 auto` + `overflow-y: auto`；`.sshwsp-dialog-fill` 给的是下限 `min-height: min(360px, 60vh)`，不是固定高度。
+
+`@media (max-height: 620px)` 收紧表单 / 标题栏 / 底栏内边距；`@media (max-height: 500px)` 把 `88vh` 换成 `calc(100vh - 12px)` 并隐藏 `.sshwsp-dirlist-hint`，但「将挂载 / 将创建」那行不隐藏。两块规则必须在样式表**最末**。
+
+`modalLayer()` portal 到 `document.body`：侧栏 `.scrollArea` 绑了 `passive: false` 的 wheel，`.composerSeat` 的 `will-change: transform` 会改写 `position: fixed` 的包含块。
+
+### 文件行只是「这里有什么」
+
+文件行是 `div`：灰色、带图标、无 hover，没有 `onClick` / `onDoubleClick` / `tabIndex`，不带 `aria-current`。打开时一次全量列目录，排序目录优先，`total` / `truncated` 计全部条目；两种模式下目录行的单击 / 双击 / 键盘语义逐字段相同。
+
+## 五、顶部提示（toast）
+
+面板、文件树与传输反馈共用**同一个** DOM toast 控制器（`notifyUser` / `transferNotice`），同一时刻只有一个
+节点；新提示替换旧时旧计时器一并取消。文案全走 i18n，中英同键。
+
+| 场景 | 计时与关闭 | 动作 | 焦点 |
+| --- | --- | --- | --- |
+| 成功 / 中性（`ok` / `muted`） | 7 s；悬停暂停、移开重计满；点击、Esc 提前关 | 无动作 | 出现不抢，关闭不移动 |
+| 错误（`err`） | 同上；`role="alert"` 立即播报 | 「详情」展开诊断码 + 原始错误；「复制」；「重试」仅在该动作可安全重放时渲染 | 同上；用户进入后关闭，焦点回来源 |
+| 不可重放错误 | 同上 | 只有详情 / 复制，**不渲染灰色重试** | 同上 |
+| 传输在途 → 结果 | 在途不计时；结果就地改写同一节点，从结果时刻起算 7 s | 失败带诊断码 / 原始错误；整批不提供重试（重试在队列行上） | 同上 |
+
+- **只有一个节点**：复制、详情、重试、在途→结果都就地改写同一元素，不新增第二条、不重置 7 秒窗口。
+- **重试门控**：只有「测试连接、立即重连、断开、启用、自检、打开诊断报告」给重试；卸载、忘记主机密钥、
+  转发保存 / 切换 / 记住、启动自动开启、重命名 / 删除、传输批次都不给——它们可能已部分落地，重放不幂等。
+- **复制失败不静默**：剪贴板缺失或被拒时自动展开详情、用 `Range` / `Selection` 选中整段诊断并写「已选中，
+  可按 Ctrl+C 复制」。
+- **焦点**：`tabIndex=0` 让提示可键盘到达，但出现时不调 `focus()`；关闭时只在 `activeElement` 确实在提示
+  内部时把焦点还给来源。
+
+## 六、五个对话框的遮罩关闭（`backdropDismiss`）
+
+`HostEditor`、`DirectoryBrowser`、`ReportDialog`、`RemoteWorkspaceDialog`、`HostPowerDialog` 共用
+`backdropDismiss(close)`：判据是**按下与松开都落在遮罩上**，不是「click 落在遮罩上」。`click` 的事件目标取
+**按下点与松开点的最近公共祖先**——在输入框里拖选文字、把鼠标拖到框外再松开，浏览器仍把 click 派发到遮罩，
+`onClick: onClose` 会在用户选字半途把流程关掉。
+
+- **只认主键**（`event.button === 0` 才置位）：`click` 从不给副键派发，不加这道门「右键按在遮罩上松开」会
+  凭空关闭。**松开侧刻意不设门**：touch / pen 的 `pointerup` 在部分引擎报 `button: -1`，门住它触屏就再也
+  关不掉。
+- **状态写在元素上，每次 `pointerdown` 无条件覆写**：拖出窗口再松手多数平台不派发 `pointerup`，靠「松手时
+  清理」会让残留的「已按下」漏到下一次手势；遮罩是祖先节点，来自内部的按下会冒泡上来覆写为 false。
+- **忙碌时关闭被拒**：目录浏览器传输中、创建工作区接纳中都不可遮罩关闭。
+- **对话框本身没有 Escape 关闭**：唯一出口是取消 / 关闭按钮与标题栏 ×。加 Escape 要先处理「下拉框或文件
+  选择器正吞这个键」，需真机验证。
+
+文件编辑器**不在这个名单里**：它不是对话框、没有遮罩，`Esc` 绑在自己的 `keydown` 上。
+`tests/backdrop-dismiss-smoke.mjs` 钉住遮罩总数是 5，且编辑器 chunk 里不许出现 `sshwsp-backdrop`。
+
+## 七、新建远程工作区对话框
+
+一次完成「选主机 → 选目录 → 命名 → 挂载」，骨架同上，但**表单是三个字段**（`工作区名称`、`远程主机`、
+`工作目录`），**一律占满 580px**：一列长短不齐的控件比一个偏宽的输入框更乱，而只有三个字段、没有长到需要
+分栏。路径栏下面紧跟 `remote.enterHint`（它说的是路径输入框的行为）；「将创建：<path>」（`remote.picked`）
+在**列表下方**，与「将挂载」同位置同字号。主机下拉框左侧是插件自己的 `RemoteMarkIcon`（对向 chevron，16px，
+`.sshwsp-select-adorn` 绝对定位）——面板里每处「远端」都戴这个 mark，而地球在这个字段上说的是「互联网」，
+不是「哪台已保存的主机」。
+
+流程：拉主机列表默认选第一台 → 逐级浏览（`GET /ls?alias&path&limit&dirs=1`）→ **可写探测**（`/ls` 回报
+`writable`，不可写时红色警告并禁止创建，写入能力是 Agent 工作的前提）→ `POST /mount` 携
+`{alias, remotePath, title, register: true}`。**先注册、后接纳**：挂载路由在宿主接纳该路径之前就按所填名称
+登记工作区，宿主随后解析到既有记录，避免以派生标题重复建条目。
+
+## 八、停用主机的确认框（`HostPowerDialog`）
+
+主机卡左侧的电源钮（存储与 `ssh-config` 主机都有）不是「点一下就关」：它不可撤销（中断命令、关 shell、隧道、
+监视、终端并断开连接），所以先确认再 `POST /hosts/toggle`。
+
+- **窄壳**（`.sshwsp-dialog-narrow`，480px）。确认框不是阅读面。
+- **正文自己带内边距**（`.sshwsp-dialog-body-pad`）：骨架正文是 `padding: 0` 的滚动视口，确认框的段落**就是**
+  内容。这条规则必须写在骨架规则之后——两者都是单类。
+- 内容分层、强度递减：一句话起因 → **来自实时计数的清单**（`hosts.resources.*`；没有正在使用的资源时换成
+  「当前没有正在使用的连接或任务。」，而不是空态虚线框——这里什么都没坏）→ **后果带**（`.sshwsp-warnnote`，
+  暖色底 + 描边：「停用后不可再用，直到重新启用；重新启用不会自动重连。」）→ 一句减免（工作区与会话不删除）。
+- **按钮点名动作**：取消 / **确认停用**（`btn-danger` 描边红）。不做「不再询问」。请求在途时三者都被拒。
+
+**关是「立刻」，不是「下次」**：一次 `POST /hosts/toggle`，服务端先持久化、再关闸、再拆（在途命令、池化
+连接、持久 shell、正反向转发、变更监视、远端终端），成功即 toast 并把开关拨到关。**关要确认、开不要**：
+关会打断工作，开不打断任何东西也不主动拨号。**置灰不是锁定**：`/status.disabledHosts` 让名下工作区与会话行
+变暗（`data-sshwsp-hostoff`，与「已停用」的 `data-sshwsp-disabled` 是两个属性），但不禁止点击——真用不了时
+路由回 409 说明「先打开主机开关」。**失败留在原地**：开关失败时卡片不翻转，错误留在确认框里；开开关失败走
+顶部 toast（`SSHWSP-E-HOST-POWER`）。
+
+## 九、远端标记与停用置灰
+
+行图标没有插件插槽，远端标记是 **DOM 装饰**（`lib/client/client.marks.js` 的 `installRemoteWorkspaceMarks()`）：不删改 React 节点，只用内联 `style` 隐藏文件夹字形、旁插带 `data-sshwsp-mark` 的 svg（对向 chevron 16px、`flex-shrink: 0`）——**不拿文件夹图标冒充本地**。三原则：React 安全、`MutationObserver` 监听 `document.body` 自愈、身份匹配（live `workspaces` store 的 `getSnapshot()` 取 id / title，不可达时退回 `/status`；侧栏行按 id，菜单与 hero 按钮只有标题，故 basename 也计入）。
+
+同名是常态（本仓库既是本机检出又是 `ssh://` 挂载）：远端 title / basename 进 `titles`、本地进 `localTitles`，两边都有的标签**不标识任何一方**——`remoteMarks.titles.has(text) && !remoteMarks.localTitles.has(text)`。`remoteTitleMatch` / `detachedTitleMatch` 是唯一入口；`titlesSettled` 只在读过 DSH 自己的 store 后置真（`/status` 只回报远端），服务不可达时只做 id 匹配。
+
+| 事实 | 判据 |
+| --- | --- |
+| 盒子当场取 | `REMOTE_MARK_VIEWBOX` 来自 chunk，factory 期解构会冻结 `''`，空 viewBox 的 svg 不缩放；四个借名经 `bundle()` 调用时读，viewBox 另挂字面量兜底 |
+| 置灰选择器 | `[data-sshwsp-disabled="1"] { opacity: .5 }` + `::after` 电源 mask（不用 `⏻`：U+23FB 缺字形） |
+| 会话行 | `session:<id>` 不带工作区信息，成员关系由 `/status` 的 `workspaces[].sessionIds` 下发；同规则置灰、留在原分组——删行等于替用户藏会话 |
+| 不拦点击 | 不用 `pointer-events: none` / `inert` / `aria-disabled`：点开会话、展开分组、行内按钮照常，真用不了由宿主报错；重新启用走面板「启用」或 `ssh_workspace_enable` |
+| 回收 | 扫描只在 DOM 变化或调用方递来新数据时触发：`client.chunks.js` 声明借名与顺序，`unmetBorrows()` 检查后 `Object.assign` 发布；`installMarkWakeups()` 在重获焦点 / 可见时重拉 `/status`（`MARKS_WAKE_INTERVAL_MS` 节流）；`knownDisabledPaths` 每次重新收集都传回 |
+| 工具文案 | `SSH_WORKSPACE_GUIDANCE` 点名 `ssh_workspace_hosts` / `_mount` / `_unmount` / `_enable` / `_status` / `_exec` / `_shell` / `_transfer` / `_forward` / `_unforward`；停用错误带 `the remote workspace is detached` 并指向 `ssh_workspace_enable` |
+
+## 十、已挂载与已停用
+
+| 分区 | 来源 | 每行操作 |
+| --- | --- | --- |
+| 已挂载的工作区 | `/status.mounted[]` | 「卸载」→ 就地确认行；「删除」→ 两个勾选框 + 确认行 |
+| 已停用的工作区 | `/status.disabled[]` | 「启用」；「删除」→ 同上 |
+
+按服务端顺序，超过 `LIST_CAP = 5` 行滚动；空态 `mounted.none` / `detached.none`。已停用段**始终渲染**——这是用户得知「卸载之后还留了个东西」的唯一途径。
+
+| 判据 | 表现 |
+| --- | --- |
+| 主机被删 | 两段都带红色感叹号 `.sshwsp-hostgone`（`role="img"` + `aria-label` / `title`）；判据是 `/hosts` **完整读过**后仍无该 alias——拉取失败（`hostListingLoaded` false）、`storeError`、`skipped` 都不算「它没了」，否则一次失败会把每行盖红 |
+| 主机被电源关闭 | 行变暗 `opacity: .55` + 「主机关机」小标；判据是 `enabled === false`，与「主机被删」是两件事 |
+
+**卸载固定 `detach`**：记录与会话都保留，侧栏那行仍在（置灰）、随时可启用；`mounted.detachHint` 只说这一件事并指向同一行的「删除」。仍是两步：第一次点击只展开确认行。
+
+**删除在两段是同一个动作**，两个勾选框默认都勾、互相独立：勾「删除工作区」走 `deregister`（删记录、清持久清单与运行时围栏），不勾走 `detach`；勾「删除会话」是归档（**不删文件**，从所有列表消失、日志仍在 `sessions/`），不勾则留在侧栏分组里。两个都不勾时确认按钮禁用。成功提示三种（删工作区 + 归档 N / 删工作区、会话保留 / 只停用 + 归档 N），失败不给重试（可能部分成功）。`deregister` 必须**同时**清持久清单与运行时围栏，否则面板会为一条不存在的记录提供「启用」而围栏又拒绝这个路径；归档也不是删文件：DSH 没有删除会话的 API，插件不绕过服务层 unlink 日志（`workspace.deleteSessionsHint`）。
+
+行是 `opacity: .62` 加「已停用」徽标，**不用 `pointer-events: none`**（这行的意义就是那两个按钮）；主机卡「已关机」用 `.72`。每行两段：标题取 `title`，空则路径末段，再空才整串路径；标题行依次是主机缺失标记、远端 mark（16px、同基线）、标题、「已停用」徽标；路径在第二行，`--sshwsp-mono`、小一号、`muted`——身份的下半截。14px 图标在纯文字行里会被读成一个字母（常见误读「S」），mark 要够大、同基线、`gap: 10px`。
+
+## 十一、主机与端口转发
+
+主机在「主机」tab 是卡片，「设置」tab 的端口转发区才是转发自己的表单：上行「主机下拉 + 远端端口 + 本机端口 + 保存」，带本机端口探活的就地提示（`forwards.portBusy` / `portReserved` / `portFree`，只提前说原因，判据仍是绑定时那一次）。下面列**已存映射**（`persisted: true`，「开启 / 关闭」+「删除」，活着时多一个「打开」链接）与**临时隧道**（工具开出来的，只有「关闭」与「记住」）。开关文案跟随运行时事实而非意图：不活的隧道不显示「断开」。
+
+| 主机表单字段 | 键与边界 |
+| --- | --- |
+| 别名 | `editor.alias`，即 `ssh://<别名>/…` 里的别名；改名会让旧别名挂载的工作区失联 |
+| 地址 / 端口 / 用户名 | `editor.host` / `port` / `user`，端口 1–65535 |
+| 认证 | `key`（`keyPath` + 口令）/ `password` / `agent`（`agentPath`）；密码与口令从不回传浏览器，留空表示保留 |
+| 标签 / 备注 | `editor.tags`（逗号分隔，搜索框会匹配）、`editor.description` |
+
+存储三档：`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` 是唯一写入口（原子写入、保留不认识的字段）；`$DSH_HOME/dsh-ssh.json` 旧路径仍可读，首次写盘迁到新路径后旧位置不再被写；`~/.ssh/config` 是**只读回退**——存储没有该别名时列出，同名时以存储为准、编辑与删除都拒绝（`hosts.configShadow`）。测试连接 `POST /test` 实连一次**然后释放**，结果走 toast（成功带往返毫秒），不建记录、不 pin 主机密钥。
+
+### 两条「断开」在面板上不可区分
+
+面板只读三个字段：`live`（真有 listener）、`enabled`（用户意图）、`error`（是否需要解释）。
+
+| 入口 | 路径 | `live` | `enabled` | `error` |
+| --- | --- | --- | --- | --- |
+| 主机行「断开」 | `savedForwards.closeAlias(alias)` → 逐条 `closeById` | false | false | 无 |
+| 端口行「断开」 | `closeById(id)` | false | false | 无 |
+| 连接意外掉线 | `ForwardManager.closeForAlias()` → `onClosed` | false | **true** | `"SSH connection closed"` |
+
+第三行才是故障：保留意图、留下原因（`forwards.lost` 只在 `error` 含 `connection` 时渲染）；前两行是用户主动完成，留原因等于把成功报成故障。已存映射的**意图**在连接断开后保留，下次可一键重开。
+
+转发卡片两向：本地 → 远端（`ssh_workspace_forward`，id `fwd-N`，等价 `ssh -L`，返回可打开的 `http://localhost:<port>`）与远端 ← 本地（`ssh_workspace_reverse_forward`，`rfwd-N`，等价 `ssh -R`）；`ssh_workspace_unforward` 关闭并释放本地端口。监听地址默认 `127.0.0.1`，`0.0.0.0` 会**暴露到局域网**，按警告处理。远端应用可能另有 host / 回调白名单：Vite `server.allowedHosts`、Next `allowedDevOrigins`、OAuth `redirect URI` 都要放行 `localhost`。设置页四个布尔项画成 30×17 拨动开关（`.sshwsp-switch`），删除对话框里的勾选保留方框；主机卡左侧电源圆钮（`role="switch"`）读 `/hosts` 的 `enabled`，右上「开机自动连接」只写 `POST /hosts/intent`，窄栏（< 420px）换两列网格；`status.shells` 非空时列持久远端会话，只读。
+
+## 十二、新建终端的 shell 菜单
+
+菜单是宿主「新建终端」按钮里的下拉，插件没有一行 UI 代码，但**菜单项来源被接管**：`ssh://` 会话的
+`terminalController.shells()` 改为问远端主机（`lib/surface/shell.js` 下半），列出的是**这台主机上真的存在**
+的 shell。
+
+- 远端独有的 shell 现在可选（此前远端有 zsh、本机没有时根本不在菜单里；本机独有的 pwsh 选中后在远端只能落
+  到 `sh`）。
+- 主机不可达时菜单显示 failed + 重试、**不显示任何本机名字**（连不上主机时开不出终端，给本机列表就是谎报）。
+  探测失败不缓存。
+- 答案按「主机 + 连接代次」缓存，换主机 / 重连自动重探；同代次内反复开菜单只花一次往返。
+- **刷新只发生在重连那一刻**：没有定时重探、没有手动刷新。在没断线的会话里新装一个 shell 不会出现——重连一次
+  就来。定时重探会把「一次探测」变成「每隔一阵一次」。
+
+已知限制：浏览器的 shell 偏好（`dsh.terminal.shell`）是**全局单值**，不区分主机。两台上路径布局不同时，偏好
+里那个路径在另一台上不存在，于是回落到那台发现列表的第一项——宿主行为，不是本插件 bug。
+
+## 十三、文件引用设置
+
+端口转发之后是「文件引用设置」，管 `ssh://` 会话里怎么点名**本机**路径。只有**一级标题**：
+
+| 层级 | 文案 | i18n 键 | 说什么 |
+| --- | --- | --- | --- |
+| 区标题（`h3`） | 文件引用设置 / File reference settings | `passthrough.group` | 控件**住在哪** |
+| 字段标签 | 显式文件引用 scheme · 本机路径前缀 | `passthrough.schemeLabel` | scheme **干什么** + 字段**叫什么** |
+
+`passthrough.scheme` 仍是输入框的**可访问名**，与可见标签分开：标签可随版式改措辞，输入框的名字不能跟着变。
+曾多一个 `h4` 块标题，结果是同一个控件被两个标题命名、输入框被推下一行。`client-shape-smoke` 因此钉三件事：
+这一区没有 `h4`、字段标签是那一整行、可访问名仍是 `passthrough.scheme`。
+
+- **scheme 输入框 + 保存**：Enter 与按钮走同一个提交函数，写穿到 live matcher，不必重启。
+- **「远端不存在时回退本机同名文件」勾选框**：点一下即保存，没有「应用」按钮。
+- `localPassthrough` 为空（直通关闭）时这一区**照常渲染**，只多一行 `passthrough.disabled`——设置要能为「以后
+  打开直通」先存下来。
+- 两个控件都是**乐观更新**：先改本地值，失败整体回滚成发请求前的快照并弹 `SSHWSP-E-PASSTHROUGH`；成功以响应
+  的 `settings` 为准（host 可能归一大小写）。保存期间两个控件一起禁用。
+
+### 长说明放在 `?` 里，动态状态不许藏
+
+三处规则长到不该常驻（「已停用」是什么、scheme 语法、回退的三道闸门）收进**可聚焦的 `?` 圆标**
+（`.sshwsp-tipmark`）。塞进 `title` 有两个毛病：只在悬停出现（键盘用户永远读不到），而且没人会悬停一段自己
+不知道存在的说明。`?` 是**焦点停靠点**，气泡（`role="tooltip"`）在 `:hover`、`:focus-visible`、
+`:focus-within` 都展开，触屏点一下也出；`aria-describedby` 指向气泡，读屏读全文而不是那个问号；圆标里要
+`preventDefault`（三处之一住在 `<label>` 里，不拦就会顺手把勾选框翻过去）。**动态文案不进来**：端口探测结果
+（`.sshwsp-porthint`）与一次保存的结果必须常驻，藏起来等于让人看见后果而看不见原因。
+
+## 十四、诊断报告
+
+插件唯一**预期被贴到公开场合**的产物：纯文本，含版本、补丁判定、主机配置（含 `~/.ssh/config` 审计）、工作区、连接代次、端口转发、每主机自检、最近命令与事件。三个入口共用 `buildSupportBundle`：
+
+| 入口 | 形态 |
+| --- | --- |
+| 面板「打开诊断报告」 | 取 `GET /support-bundle` 文本，渲染为面板内对话框 |
+| 窗口内「复制」 | 把**屏幕上这一份**写剪贴板；没权限时选中全文让用户手动复制 |
+| 报告正文 | 按行着色：`WARN` / `verdict: needs attention` 黄，`## 小节` 加粗，只点到具体坏掉的东西才红 |
+| `ssh_workspace_status` 的 `supportBundle` | 字符串，agent 直接取用 |
+
+### 状态灯
+
+报告是事实汇总、不给结论，判定由 `lib/report/report.js` 在标题后画圆点：`ok` 绿、`warn` 红（N 项需要处理，`title` 与读屏标签给条数）、`unknown` 琥珀（N 项无法判断）。**三态不折叠成两色**，聚合时确定的坏压过不确定。判定只读报告**已经在打印的字段**，在**服务端**算（`/status` 的 `diagnosis`），浏览器只渲染。
+
+findings 列在标题下（最多 8 条，其余显示总数）。**徽章取它那句话的语气**：`WARN` 黄；`failed` / `NOT PINNED` / `could not be saved` 才红；「无法判断」用静默的灰。
+
+### 圆点只回答「这个会话有没有事」
+
+自检（缺 `rg` / `git`、非 UTF-8 locale、`inotify` 上限低）**不算 findings**，只作 `notes`：折叠在下方、有自己的标题、**不带严重度徽章**。混进 findings 会让灯在健康机器上变红。note 仍可见：面板可展开、报告里 `advisory (not counted in the verdict):`、工具返回 `diagnosis.notes`。
+
+### 自检分区默认关闭
+
+`SHOW_SELF_CHECK_SECTION = false` 是关掉的活树不是注释：两处渲染点都带 `&&`，套件用 `isLive()` 钉住。信息没消失：状态灯下的 `details` 块、报告里那一节、`GET /self-check`、`ssh_workspace_status.selfCheck` 都在。
+
+自检卡片标题即开关（`<button aria-expanded>`），展开状态按 alias 存面板层。旧 bug：切页回来记得「2 缺失」却说不出哪两个——渲染取 `checkReports`（React state）而 `missing` 走 `/status`；修法是 `/status` 第一顺位，`selfCheckSummary` 抽成纯函数并被测试真实执行。「缺失 N 项」与「N 项未确定」是两个徽章：`unknown` ≠ `absent`。
+
+### 报告补上的三处事实
+
+- `## host keys`：被接受但没能固定的主机密钥；
+- 被跳过的主机：`~/.ssh/config` 里存在但无法使用（`ProxyCommand`、端口非法、缺 `HostName`）的条目带原因列出，别名打码；
+- `generation` > 1：说明「重连前启动的远端进程可能仍在运行」。
+
+空补丁列表不再合并两种情况，`none installed (or the projection seam was unavailable)` 现在只说「不知道装没装」。
+
+### 报告窗口
+
+- 自动换行（`wrap="soft"` + `white-space: pre-wrap`）。
+- 打开时不自动全选，只在**复制失败**时选中全文；`client-shape-smoke` 计数 `.select(` 恰好 1 且在 `handleCopy` 之后。
+
+### 「打开」为什么不能是新窗口
+
+来源是 `dsh-app://`，`setWindowOpenHandler` 只放行 `http:` / `https:`，其余 deny、点击被静默吞掉；即便放行，系统浏览器没有鉴权 cookie，只会拿到 `401 dsh web authentication required`。入口改为面板内取同一份字节，`fetchReportText()` 是唯一取数点。
+
+### 标题叫「诊断报告」，标识符仍是 `support-bundle`
+
+标识符一律不动：路由 `/support-bundle`、字段 `supportBundle`。避免「插件诊断」：`ssh_workspace_status` 已有 `diagnosticsText`（容量 40、只导最新 20），两个「诊断」并存会让人分不清贴哪个。
+
+## 十五、面板页脚
+
+设置 tab 最后一条，发丝线之下：左边给插件点 Star（猫头图标 + 「喜欢这个插件？」+ 加粗的「去 GitHub 点个
+Star」），右边 `文档` / `更新日志` 两个外链。**没有「仓库」**：左边那行本身就是通向仓库的链接。
+
+- **位置**：属于设置页但**不能混进设置行**——上面每行都是能改的东西，一个改不了的行混在其中会让人去找它的
+  开关。发丝线就是这条分界，画一次。
+- **一行三档字重**：图标最轻（装饰，`currentColor`）、提问用 muted、唯一可点的半句用正文色 + 600。整行是一个
+  链接，悬停时整行变正文色，不给半句加下划线。
+- **外链走 `target="_blank"`** 而不是 `window.open`，`rel="noreferrer noopener"`。这三个链接是
+  `client-shape-smoke` 里**唯一**允许 `target="_blank"` 的地方。
+- **箭头是画出来的**（`ExternalLinkIcon`）不是 `↗` 字符：字符跟文本字体走，两套语言字重不同，10px 下还会糊。
+  悬停右移 1px，`prefers-reduced-motion` 下不动。
+- **窄视口堆叠**：并排要同时放下一个句子和三个链接，侧栏宽度下句子会挤掉链接。
+- **URL 是常量**（`REPOSITORY_URL` / `ABOUT_LINKS`）：浏览器包读不到 `package.json`，所以写死，并用测试对
+  `repository` 字段钉住——仓库改名会红一条测试而不是让用户撞 404。`tree/main`、`blob/main` 写出来而不是从
+  `homepage` 推（猜默认分支的链接在改了分支的仓库上是 404）。
+
+## 十六、变更请求 tab 的提交历史
+
+「变更请求」（·Forge）是**宿主自己的面板**，插件只在下面加一条附录：本会话目录的最近 20 条提交，中间隔一条
+发丝线。
+
+- **这个子树在每一个 `.sshwsp` 根之外**，所以 `ForgeTabWithHistory` 的根同时带 `sshwsp-tokens`。少了它，里面
+  每个 `var(--sshwsp-*)` 都是空值，附录退化成没样式的文字。这不是配色没做，是作用域没接上。
+- **一行三列**：哈希 / 主题 / 时间 · 作者。只有哈希用等宽（它是字面量），主题是散文、元信息是时间戳。
+- **行间发丝线**：长列表需要有边可循，悬停底色只是辅助。
+- **窄容器把日期落到主题下面**：容器查询问的是 **tab 的宽度**（`.sshwsp-cr-split` 自带
+  `container-type: inline-size`），不是窗口。
+- **标题行就是折叠控件**：按钮住在 `h3` 里，`aria-expanded` 说明状态，chevron 旋转而不换字形；折叠状态存本地。
+
+## 十七、审计 tab
+
+审计**不该**留在「设置」：设置每节都是开关或输入框，这张表是要读的表。
+
+- **列头** `状态 / 命令 / 主机 / 工作区 / 时间`，`grid-template-columns: 52px minmax(0, 1.7fr) 84px minmax(0, 1fr) 132px`，同一字段落在同一 x 上；列头只在有行时出现（空态已有虚线框）。
+- **表是一个框**：列头在框外，行列表在 1px 描边 + `radius-md` 里，行间一条发丝线。
+- **一屏 15 行**（`AUDIT_LIST_CAP`），其余滚动；倒序，最新在上。
+- **时间带年月日**（`2026-11-28 11:21:44`，132px 等宽数字）；日期不单独成列、不按天分组——200 条够跨好几天，只有时钟分不清昨天与今早。
+- **成功不上色**：`exit 0` 只留中性文字；只有拒绝（黄）、非零 / 超时 / 未知（红）带色，文字本身写着「被拒绝（未执行）」「结果未知（连接中断）」。
+- **命令是唯一可伸缩的列**：长行折行而不挤走其它列；错误另起一行（`grid-column: 2 / -1`）用危险色，`title` 留全文。
+- **行右侧的复制**：悬停或聚焦时出现，把这一行的命令原样放进剪贴板；写失败会明说。
+- **< 420px 换两行**：「状态 + 命令」一行、「主机 · 工作区 · 时间」一行，列头随列消失；同一份 DOM 靠 `display: contents` 在宽栏变三个网格项、窄栏变回一个分组。
+- **按工作区筛选**：选项来自**已经取到的行**，不来自 `/status`；工作区不是行里读出的字段而是**推导**的（`/status` 给每个远端工作区带 `sessionIds`）。推导不出来就画破折号 + `title` 说明原因，它们留在「全部工作区」，选中某个工作区时退出。
+- **空态两种**：「还没有记录到远端命令」与「该工作区暂无审计记录。」——后者是筛选造成的。
+- **刷新按钮而不是轮询**：审计是一份记录，不是「现在的状态」。
+
+保留条数在表上方（`保留 [200] 条`）。**没有保存按钮**：回车或失焦即提交，值没变不发请求；改小立刻裁剪已记录的行，所以服务端夹取值会写回输入框。
+
+### 事件不是命令，所以不在命令表里
+
+命令表只收有文本、退出码、通道的**命令**；文件写入是一段字节，塞进来会得到半列空白、每次自动保存多一行、把要找的那条 `rm` 挤出环。四条进表路径：`ssh_workspace_exec`（`exec`）、`ssh_workspace_shell`（`shell`）、前者后台形态（`background`）、面板里的远端终端（`terminal`）。第五条不显眼但最常用：`ssh://` 会话里直接跑 `bash` / `pwsh`，不走 `engine.exec()` 而由 `lib/patch/patch-shell.js` 自己开 ssh2 通道（`channel: 'shell'`、远端 workdir 记 `cwd`、`DSH_SESSION_ID` 记 `sessionId`）。
+
+事件另记：`lib/routes/text.js` 的 `auditWrite()`（`saved N bytes to <path>` / `refused to save <path>: <reason>`），`lib/routes/entries.js` 的 `auditCreated()` / `auditMutation()`（`created` / `removed` / `renamed` / `made directory`）。进 diagnostics 事件环（`CAPACITY = 40`，只留路径、字节数、结果，**永不记内容**——它会被装进 support bundle 交出去）。审计 tab 因此两段：命令表 + **最近事件**（kind / 消息 / 时间，最多 20）；字段本来不相交，并表就得为一半的行留空列。
+
+### 脱敏是设计约束
+
+| 对象 | 规则 |
+| --- | --- |
+| 家目录 | 打码，保留首段与扩展名 |
+| alias | 短写且**跨行一致**；三字符以内整体打码 |
+| 登录用户 | 打码，地址与端口保留：`<user>@10.0.0.1:22` |
+| 命令表的行 | **原样**（截断 400 字符）——`<redacted>` 会让这张表答不了它唯一要答的问题 |
+
+脱敏只在两条**离开本机**的出口：`exportText()` 与 `buildSupportBundle()`，同一 `redactCommand`；凭据从不进报告（secrets 加密存储，报告读面板那份无密行）。
+
+**没有「原始模式」开关**——有 raw 开关的报告一定会有人用 raw 贴出去。报告末尾固定一句：`Paths, usernames and credentials are masked. Nothing was uploaded: you decide where this goes.`。这句**只留在报告里**：工具栏下那行提示只说报告包含什么、已脱敏。
+
+## 十八、路径展示拼写
+
+两处纯展示替换，把 `ssh://alias/path` 显示为 `ssh://alias@/path`（读起来像 SSH 地址）：工作区悬停卡片中的路径；
+DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物列表）。只改渲染文本，复制行为与所有功能消费方保持
+真实拼写。
+
+## 十九、文件进任务：拖拽与右键
+
+侧边栏文件树的文件与文件夹（`li[data-files-entry="file"|"directory"]`）有两种手势把路径加入当前会话任务。
+
+**左键拖到输入框**：拖过输入卡（`[data-composer-card]`）时虚线高亮（内联 `outline`）。指针在 `[data-composer-input]` 内时，`dragover` / `drop` 用 `caretRangeFromPoint` 把指针位置映射成草稿的 detect 偏移；第一个 chip 插在落点，后续依次跟在后面。拖动期间画一条 2px 竖向落点光标（单例 `#sshwsp-drop-caret`，只设内联样式）。多选整批按树中顺序插入、重复路径只插一次、末尾只聚焦一次；拖拽结束清掉树行里被手势留下的文本选区。落点映射的退化路径**不会让投放失败**：
+
+| 条件 | 结果 |
+| --- | --- |
+| 同时可见多张输入卡，或投放卡片不是唯一可见那张 | 不用落点 |
+| 指针在卡片内边距 / 边框上但不在 `[data-composer-input]` 内 | 不用落点 |
+| `caretRangeFromPoint` / `caretPositionFromPoint` 不可用，或返回输入框外的节点 | 不用落点 |
+| 边界落在顶层段落之外，或偏移超出当前 draft | 不用落点（空输入框中的空段落仍可映射到 0） |
+| 映射过程抛异常 | 捕获后回退，插入继续 |
+| 宿主拒绝该 span（越界 / 版本漂移） | 同一 span 走纯文本降级；再失败才提示 |
+
+落点只由**第一个**插入项消费；首项不可表示则留给下一项。
+
+**右键 → 菜单**：行上弹锚定菜单（复用 `.sshwsp-flowmenu`，视口内钳制）。多选时作用于整个目标集合（`resolveTargets`：右键落在选中之外先收拢到该行，落在选中之内保留整批），与拖拽共用同一个插入助手。
+
+| 菜单项 | 出现条件 | 说明 |
+| --- | --- | --- |
+| 「添加到任务」 | 总是 | 副标题显示将要插入的 `@` 拼写 |
+| 「下载到本机」 | 目标集里至少一行在远端 | 纯本地行没有这项；混选保留，执行前过滤本地行。目录行以 ZIP 流式下载（`?format=tar` 可改 tar），无 `content-length`，按已传字节报进度而不画百分比 |
+| 「上传文件到此目录」 | 仅远端行 | 文件行传到父目录，目录行传到自己 |
+| 「新建文件 / 新建文件夹」 | 仅目录行（远端本地一样） | 请求父目录路径 + 单个名称 |
+| 「复制路径」 | 仅远端行 | 复制 `ssh://` 拼写；本地路径已在用户手上 |
+
+本地文件行只有「添加到任务」加改名 / 删除；本地**目录**行多出两个新建（两条路由都有本地分支，边界取自会话自己的 `header.cwd`）。
+
+**空白处右键（仅本地工作区）**：恰好三项「新建文件 / 新建文件夹 / 复制路径」。目标目录是空白处所属的那一个：落在已展开目录的嵌套列表里就是那个目录（子列表在该目录自己的 `li` 内，所以不能拿 `closest(li)` 当行手势），否则是树根；两者都必须在树根之内。「复制路径」始终可用，只读会话只禁用两个新建。远端工作区保留原来的空白处菜单。
+
+**菜单只属于文件面板内部**：空白处右键的作用域是 `[data-files-page]`，**不是 document**——放宽到 document 会在会话正文里任意位置弹出第一块面板的目录菜单，两个面板并排时在本地一侧会拿到另一台主机的目录。面板以外一律 `return false`，交还浏览器原生菜单；面板内部也只有一个来源（alias 与目录取自该页面头部按钮的 `data-sshwsp-alias` / `data-sshwsp-dir`，且 `page.contains(tree)`）。树根 `data-files-root` 为空只让 `@` 相对拼写失去基准，不让菜单消失。
+
+插入与「`@` 补全里选中候选」走同一条管线：取 composer 的 `captureInsertion()` 跨度，经会话作用域的 `slash/input-insert-reference` 事件交给编辑器——chip 节点、序列化与失效判定因此与补全完全一致；会话不声称该事件时降级为纯文本。拼写规则同补全：树根即会话 cwd 时用**工作区相对路径**（`/` 分隔），否则保留绝对拼写；含空格按引号语法；带控制字符或双引号的路径拒绝插入。
+
+实现要点（`lib/client/client.js` 的 "Composer file bridge" 段）：行的 `draggable` 标记并入 DOM 装饰的同一趟 pass（`MutationObserver` 触发、rAF 合并）；拖拽只写自定义 MIME、**不写 `text/plain`**（否则会触发输入框文本粘贴，也与宿主的「拖入文件」浮层冲突）；载荷是**版本化 JSON**（`{v:1, items:[{path,isDir}], root}`）；`drop` 先用当前事件重算落点（不缓存 dragover 的值）；坐标映射与视觉光标各只有一处实现；`openMenuAt` 收定位、首项聚焦、Esc / Tab、外点、滚动 / resize / 失焦。
+
+## 二十、从系统拖入文件（上传）
+
+与「把树行拖进任务」共用同一组 **document capture** 监听（`dragenter` / `dragover` / `drop`），进函数后立刻分流：内部拖拽只带自定义 MIME 与 `#sshwsp-drop-caret` 落点光标，系统文件只带 `Files`；目标解析、插入助手与高亮都不共享。接管范围由 `osDropPlan` 收在 `[data-files-state="tree"]` 之内：树外（输入框、消息区、对话框）与 `root` 缺失时 `preventDefault` / `stopPropagation` 都不调用，宿主附件照常接管。
+
+| 判据 | 规则 |
+| --- | --- |
+| 识别 | `dataTransfer.types` 含 `Files`（大小写不敏感）；`dragover` 不读 `dataTransfer.files`，`drop` 才读 |
+| 落点 → 目录 | 只用 `closest`，不拼 CSS 路径、不读 `aria-expanded`、不自动展开：目录行 → 自身；展开目录内的空白 / 子文件行 / 不可点 `other` 行 → 所属目录；树体空白与头部按钮 → `data-files-root` |
+| 高亮 | 标记属性 `data-sshwsp-osdrop` + 内联 `outline`（行按钮 `outline-offset: -2px`、树体 `2px`）；取行按钮而非整个 `li`，否则展开的 `li` 会套住整棵子树 |
+| 文件夹 | `webkitGetAsEntry().isDirectory` 为真即拒绝：不递归、不入队，名字只列前三个（`SSHWSP-E-OSDROP-FOLDER`） |
+| 本地树 | 整批拒绝（`SSHWSP-E-OSDROP-LOCAL`），**不交给宿主**变成 composer 附件 |
+
+`resolveTargets` 只服务行菜单 / 拖拽的目标集；上传认 `osDropPlan` 的 `{alias, dir}`，落点退化到树根而非失败，入队走 `queueTreeUploads` → `enqueueUploads`，与行菜单 picker 共用同一句超限提示（`SSHWSP-E-TRANSFER-SIZE`）。浏览器队列同主机并发 1、跨主机 2，单文件上限 1 GiB，进度在托盘浮层按字节报；刷新由队列完成后的 `nudgeFilesPanel` 负责。
+
+`ssh_workspace_transfer` 的 `direction=upload` 与面板上传同源：`exclude`（两向共用，`*` 不跨 `/`、`**` 跨、含 `/` 锚根、尾 `/` 限目录、`!` 反选，最后匹配者生效）、`onConflict`（`overwrite` / `skip` / `rename` / `refuse`）、`verify`（两侧 SHA-256 比对）。围栏在任何字节发出之前判定：不在已挂载根且不在该主机 `/tmp` 报 `FS_OUTSIDE_WORKSPACE`，工作区已停用报 `FS_PERMISSION_DENIED`（文案带 `the remote workspace is detached`），`workspace-write` 下不是本会话自己的工作区报 `FS_SANDBOX_DENIED`；失败行带诊断码与原话，不给重试。
+
+## 二十一、文件面板与文档预览
+
+面板与预览经 `ctx.fs` 读取，远端由 SFTP 提供。插件只加**一个**控件：`sidebar.right.tab.files.actions` 的托盘箭头，**只在面板显示 `ssh://` 工作区时渲染**（本地目录沿用宿主头部，底面没有 alias 可携带）。它读槽位给的 `absolutePath`，把 alias 与远端路径写在自身属性上供本面板空白菜单定位；点击弹进度浮层。
+
+| 事实 | 判据 |
+| --- | --- |
+| 图标 | 空闲是深色裸箭头；有排队或运行中的项时整枚变蓝并套聚合进度环（按字节加权，数量放在无障碍名称里） |
+| 头部无上传 / 下载 | 上传只由行菜单提供（同一窄条再放按钮会挤掉进度入口）；目录不能作为一个文件下载，所以也没有下载按钮 |
+| 入口常驻 | 不随队列清空消失——会自己消失的入口，用户分不清「没有传输」与「控件坏了」 |
+| 槽位缺失 | 控件隐藏，面板诊断区给一句可读原因 |
+
+### 传输队列与进度浮层
+
+队列是浏览器侧传输的**唯一状态**，文件面板从它读，没有第二份计数。
+
+| 项 | 判据 |
+| --- | --- |
+| 定位 | 浮层 `position: fixed` 锚定按钮（视口坐标），resize / 滚动重算，按钮找不到时回默认位置 |
+| 尺寸 | 宽 400（窄视口不超过视口宽 - 16）、最大高 320，内部列表滚动 |
+| 绘制顺序 | 排队 / 运行中在上、按到达顺序；已结算在下且**最新在前**；store 仍按到达顺序调度（`queueDrain` 依赖它） |
+| 每行 | 方向图标（`UploadIcon` / `DownloadIcon`，运行中变蓝）+ 名称（按码点截断，`title` 给全名）+ 百分比或字节 + 取消；下载在跑时套 `TransferProgressIcon`——已知总量按比例填充，目录归档转一段固定 30% 的弧，**排队中只有空环、不转**；行内下载入口在下载期间禁用 |
+| 图标而非字符 | `↓` / `↑` 是字体字形，字重随主题漂移、画不进同一个环；下载与上传共用 `TRAY_ARROW_PATHS`（`lib/client/client.icons.js`），菜单其余动作各用独立图形；**只有知道总量才画百分比** |
+| 进度条 | 名称下一条浅蓝条（`aria-hidden`，数字仍由文本给出）：已知总量按百分比、已完成填满，目录归档用横向扫描动画，**不画 0% 或 100% 冒充**；**没有比例的行不画条**（排队中 / 失败 / 已取消）；运行中显示速度（`45% · 1.2 MB/s · 23.4 MB`），速率按动作时钟采样并平滑，**两次采样不足 250 ms 不更新**、**停顿超过 5 s 归零重测** |
+| 失败行 | **不染红底**：红色说明句 + 重试按钮已说清结论，三行同时泛红会把队列变成告警墙 |
+| 底部 | 常驻「刷新或关闭页面会中断传输」（`.sshwsp-queue-hint`：12px、常规字体、`--sshwsp-muted`）+「清除已完成」（只在有终态项时可用） |
+| 空态 | 入口照常渲染，浮层显示「暂无传输」；浮层开着而队列被清空也保持打开 |
+| 关闭 | 点外部、`Esc`、右上角关闭图标；与对话框共用 `useDialogA11y`，遮罩透明但覆盖整屏，按「按下与松开都落在遮罩」判定 |
+
+**点「取消」停在**：
+
+| 层 | 立刻停 | 做法 |
+| --- | --- | --- |
+| 排队中 | 能 | 离开队列，没有请求、没有文件 |
+| 下载（运行中） | 能 | 150 ms 轮询把「已取消」翻译成 `AbortController.abort()`；同时让宿主停止读取（路由把信号接到连接断开，`abortOnClientGone`） |
+| 上传（运行中） | **不能** | **不**用 abort 掐断在途 POST（请求可能已落地，暂存清理需要活连接）：worker 在分块之间检查标志，发 abort 请求删暂存分片再报 `cancelled`；代价是最多再传一个分块，换来不依赖竞态的清理 |
+
+**写盘与提交**（只有支持 File System Access 的浏览器）：`createWritable({ keepExistingData: true })`，内容先进交换文件——`close()` 之前旧文件一个字节都没变，提交前取消（`abort()`）旧文件完好；提交是 `truncate(total)` + `close()`。**不承诺原子替换**：`close()` 期间断电的语义由浏览器与文件系统决定；不支持 `keepExistingData` 时回退「立即替换目标」，那时提交前取消会留下一个被截断的文件。取消与失败是两个终止态，文案分开。
+
+已知差异：远端变更监视**优先走 `inotifywait` 推送**；没有该工具时回退**轮询**（基础约 2 秒，空闲退避到 5–10 秒、变更后立即回到 2 秒）。轮询路径下 SFTP 元数据无亚秒时间戳，同一秒内等长的连续改写可能不触发刷新。
+
+## 二十二、文件编辑
+
+预览头部一枚铅笔（`sidebar.right.tab.document.actions`，只在预览**文件**时出现）。点开后编辑器**盖在预览正文那一块上**：左行号、右 `textarea`、底部一行元信息（行数 / 行尾 / BOM），预览头部仍露在上面作为退出入口。
+
+**不能编辑时：红点。** 由**探测**回答（类型、编码、大小、会话读写模式、是否在工作区内）。按钮**不消失也不 `disabled`**：保持可悬停、可聚焦，`aria-disabled` 表态，`click` 里再守一道；图标右上角 6px 红点，`title` 是本地化原因（探测失败时拼服务端原话）。覆盖超 2 MiB 分页、只读会话、二进制 / 非 UTF-8、工作区外与停用工作区。**点放角上而不是染红按钮**：红色实心会被读成「危险操作」，这里语义是「不可用」。探测对 ≤64 KiB 且可编辑的文件连同正文带回（`preload`），点开即起稿；`version` / `revision` 一并带回；超 64 KiB 的只读 8 KiB 样本。
+
+**按钮要自带 Suspense。** 按钮在 `client.editor.js` 这个懒 chunk 里、以 `React.lazy` 注册，而**宿主的槽渲染器只给占位组件包错误边界、没有 `Suspense`**：直接注册会挂起而无人接住，React 把子树画成**空**（无报错、无警告、只有一枚不存在的图标）。所以注册自带 `Suspense` 的 `FileEditActionSlot`，并钉一条通用规则：本文件任何 `React.lazy` 都不得直接注册进槽位。
+
+**会话来自槽位。** 该槽 `scope: 'session'`，宿主通过 `sessionId` prop 交下来（`BUILTIN_SOURCE` 的 `props: ['sessionId']`）。不要读 `ctx.get('uiSession').adapter.current`（那是**编辑器当前会话**；预览来自别的工作区时会回「could not identify the session that owns this workspace」），槽位没给时才回落。
+
+**定位：portal + 实测自校正。** `position: fixed` 只在没有祖先建立包含块时才相对视口（`transform` / `filter` / `perspective` / `will-change` 都会改掉它，滚动型祖先还会裁剪），所以先 `modalLayer()` **portal 到 `document.body`**——只是 `createPortal`，不是模态：无遮罩、无 `role="dialog"`、无焦点环、无 document 级 `Esc`。之后**不推断包含块，改实测**（减 `offsetParent` 原点试过，是错的）：渲染后量一次矩形、把差值加到 `left`/`top`，校正量**累加当前值**（`want - actual + current`）否则第二次测量来回抖，小于半像素忽略。`ResizeObserver` + `resize` + 捕获阶段 `scroll` 经 `requestAnimationFrame` 合并到每帧最多量一次。盖的是预览的 `[data-textpreview-body]`（不是整个预览，否则没有退出按钮）；用 `data-textpreview-*` 而不是 CSS module 类名（后者按构建哈希）。没有 `useDialogA11y` 的焦点环与 Tab 限制是**有意的**：`Tab` 留给缩进，`Esc` 绑在面板自己的 `keydown`。
+
+**本地与远端同一条路。** `ssh://…` 与本地绝对路径走同一组路由（`read-text` / `write-text` / `edit-text`），只有最内层的读写与围栏判定分两支——「远端能编辑、本地不能」这类分裂在结构上不会出现。
+
+**双令牌。**
+
+| 令牌 | 内容 | 代价 | 测什么 |
+| --- | --- | --- | --- |
+| `version` | `ino:size:mtime`（`stat`） | 一次元数据往返 | 改大小或 mtime 的改动 |
+| `revision` | 内容 sha256 | 读回整个文件 | **同秒同大小**的改写（SFTP mtime 无亚秒精度） |
+
+两个都查、先 version 后 revision（多数冲突一次比对就 409，不必读文件；只查哈希则每次保存都读整份）。不对时回 **409** 并带当前两令牌，客户端显示冲突条：**默认「重新加载」**，「覆盖」在后且需二次确认，且是**重读一次拿新令牌再写**（否则第二次写仍撞同一堵墙）。**没有 `force`，也不打算加**。
+
+**行尾与 BOM。** 读时服务端**分开报告**：`text` 永远 LF 归一化、不含 BOM，`eol` 是 `'LF'` / `'CRLF'`，`bom` 是布尔；保存时客户端原样回传、服务端重组字节——CRLF + BOM 的文件编辑一行后必须还是 CRLF + BOM。`eol: 'auto'` 默认「用磁盘现有风格」，显式传才改；底部行尾下拉就是**保存策略选择器**（只改行尾也算未保存改动，切标签随草稿保留，保存成功回到 `自动` 并采用服务端回传的**实际**行尾）。`detectLineEndings` / `restoreLineEndings` **与 `editText` 工具同一份实现**（`lib/fs/remote-fs.js` 导出）。
+
+**大文件。** 超 2 MiB 不给编辑入口（`EDIT_MAX_BYTES`）；铅笔仍在，点开的是 `FilePagerPanel` 只读分页（`PAGE_BYTES = 128 KiB` 一页、无保存入口）。被截断读取的文件 `revision` 是 `null`，写路由又要求 revision 是字符串，所以截断文件**在协议层面就无法保存**，不靠客户端自觉。
+
+**内核：按需加载的 CM6。** `textarea` 的上限在输入本身（没有按词移动、折行后按行移光标要靠浏览器），所以换成 **CM6**，但只在**拿到 chunk 时**换：文件先读出来上屏，再 `require.async('./client.editor-engine.js')`（互不等待）；取不到（离线 / 缓存未命中 / 产物没提交）继续用 `textarea`，失败被**记住**（rejected promise 只打一次）、不每次 render 重试。保存 / 查找 / `Esc` 回调进面板自己的策略（`handlersRef`），两套编辑器键位语义是同一份代码。产物 `lib/client/client.editor-engine.js`（744 KiB，含 CM6 与 15 种语言解析器）由 `npm run build:editor` 从 `editor-engine/engine.js` 构建，`npm run check:editor` 重编译比对并已并入 `npm run check`。chunk 是**求值**的（`new Function`）不是 `import`，esbuild IIFE 顶层的 `var` 不出现在 `window` 上，所以尾巴先 `window.__sshwsp_engine = __sshwsp_engine` 再 `__ModuleLoader__.load({ chunk: …, factory: () => window.__sshwsp_engine })`——少了第一句 factory 返回 `undefined`，面板会以为加载失败而悄悄退回 `textarea`。高亮样式与配色全引 `--sshwsp-hl-*`，不新增第二份主题。
+
+**多标签。** 编辑按钮挂在**某个预览**上、面板随预览卸载，打开的文件若只活在面板 state 里，点另一个文件的铅笔就等于换掉上一个（含未保存内容）。所以标签与草稿存在**模块级、按会话分组**的 `createTabStore`：再点别的文件是加标签并切过去；切换**先看草稿再看磁盘**（草稿只在「正文 ≠ 磁盘」期间存在，保存成功即删）；关闭脏标签才问；关当前标签右邻顶上、末尾取左邻、全关收起面板；保存不再顺手关面板；标签**横向滚动不换行**；**不声称是 `tablist`**（容器 `role="group"`、当前文件 `aria-current`）。保存提示是 `role="status"`，冲突条是 `alertdialog`。
+
+**语法高亮：窗口化的颜色层（引擎不可用时的兜底）。** 引擎到位后颜色由解析器给；这套覆盖层是**没有引擎时的兜底**，两者共用同一套 CSS 变量。颜色来自盖在 `textarea` 下面的 `HighlightLayer`（`.sshwsp-editor-hl`）：`textarea` 继续负责选区、撤销、输入法、按词移动，覆盖层把同一段文本再画一遍上色。代价不是性能而是**像素对齐**——字体、字号、行高、`tab-size` 与内边距原点必须逐项一致（`file-editor-smoke` 把这五项互相比对）。引擎那条路的 `.cm-gutters` 是**不透明**的（`position: sticky` 钉在左边）：取 `--sshwsp-gutter-bg`（右侧面板 `--sshwsp-surface`、会话内联 `--sshwsp-bg`），行号与正文之间 14px 右内边距，数字右对齐、位数变化只往左长。
+
+覆盖层**窗口化**：2 MiB 约 6 万行，整份重绘或每次按键整份分词比颜色本身贵得多。只画视口附近：每行绝对定位在 `行号 × EDITOR_LINE_HEIGHT`，整块按 `scrollTop` / `scrollLeft` `translate`，滚动时每帧最多更新一次且只改 transform；缓存**每行进入时的扫描状态**（是否在块注释 / 模板串 / 代码块里）而不是整份 token，编辑时用首个差异行截断缓存。三种「画了反而错」的情况**主动关闭**：**换行模式**、**输入法组合中**（`compositionstart` → `compositionend`）、**超 512 KiB**（`HIGHLIGHT_MAX_CHARS`）。
+
+`textarea` 正文默认透明（`color: transparent`），光标用 `caret-color` 单独指定，选区背景半透明。token 颜色全走 CSS 变量：默认一套深色；浅色认宿主真正发布的标记——`data-ds-theme-source="light"` 或 `="system"` 且系统是浅色（**不能只认 `prefers-color-scheme`**：「深色应用跑在浅色桌面上」很常见），`data-theme="light"` 留给用普通标记的宿主，什么都没发布时才退回系统偏好。两套调色板按各自背景量对比度（`file-editor-smoke` 用 WCAG 逐色算，低于 4.5:1 就红；One Light 的字符串绿在白底上只有 3.1:1，浅色那套因此把字符串、类型、函数、属性、常量、链接各压深一档）。分词器只看当前行加跨行状态，两处靠上下文猜：JavaScript 的 `/`（`= /re/`、`return /re/`、`(/re/)` 是正则，`a / b` 是除法）与 Rust 的 `'`（`'a'` 是字符，`&'a str` 是生命周期）；判错代价是整行变色，所以「拿不准就不染色」。**扩展它是一次改数据**：C 系语法只是 `LANGUAGES` 一个表项，非 C 系（Markdown、HTML/XML）各有扁平行扫描器。
+
+**交互细节。**
+
+- `Tab` 插两空格（引擎 `indentWithTab`，兜底 `document.execCommand('insertText')`——直接改 `value` 会清空撤销栈）；`Shift+Tab` 反缩进。
+- `Ctrl/Cmd+S` 保存并 `preventDefault`（否则弹浏览器「保存网页」）；`Esc` 只在没有未保存内容时直接关。
+- 保存期间敲的字不被吞：成功回包只把「已保存基线」推进到刚发出去的那份文本，**不覆盖正文**。
+- `textarea` 是编辑器里**唯一**滚动容器，行号栏跟它 `scrollTop`（两个独立滚动条会在滚轮落错时错位）；面板 `overflow: hidden` + `box-sizing: border-box`。
+- 自动换行是开关（`localStorage` 记住），默认关——硬换行会让行号对不上。
+- 字号框 10–30 px（默认 12，Enter 或失焦提交、超界夹回）写 `preferences.editorFontSize`，经 `POST /preferences` 进主机配置、随 `/status` 回来；改的是面板根上两个 CSS 变量（字号与 1.5 倍行高），`textarea`、行号栏、颜色层与 CodeMirror 读同一份；只发布给文档专用变量，共享的 `--sshwsp-font-*` 不被覆盖。会话文件视图的分段开关右边有同一个框。
+
+## 二十三、文件树的多选
+
+树无选择模型、行节点不归插件，故不改 JSX，只做四件事：
+
+| 项 | 判据 |
+| --- | --- |
+| 类 | 行加 `.sshwsp-tree-row-selected` / `.sshwsp-tree-row-cursor`，不碰宿主类名 |
+| ARIA | 行 `aria-selected`、行内按钮 roving `tabindex`、容器 `aria-multiselectable` |
+| 桥 | document 捕获读 `data-files-entry` / `data-files-path` → 同一个 `selectReduce` |
+| 重同步 | `MutationObserver` 重同步；只声明看得见的行；跨标签重挂载存活 |
+
+**冲突一处判定**：Ctrl/Shift 命中目录 → `navigate: null`，桥吞点击；单击文件 → `navigate: index`，既选中（后续 Shift 的 anchor）也放行预览。
+
+**跨重挂载**：开文件切预览会卸载 Files body（`keepMounted` 是 opt-in）；选择按「会话 + 工作区根」记进 `treeSelectionScopes`，锚点存路径不存下标，挂载时恢复 ids 与 anchorPath，空列表不修剪。
+
+| 手势 | 结果 |
+| --- | --- |
+| 单击目录 | 展开 / 进入；选择清空、anchor 重置 |
+| 单击文件 | 选中并打开；「会话中查看」改会话窗；`Ctrl+click` 仍开右侧 |
+| Ctrl+单击 | 切换；目录只选不进 |
+| Shift+单击 | anchor 到该行；目录只选不进；anchor 不动 |
+| Ctrl+Shift+单击 | 区间追加 |
+| 右键（选择外） | 收拢到该行再出菜单 |
+| 右键（选择内） | 整批，文案不变，目标是整批 |
+| Ctrl+右键 | 切换后出菜单 |
+| Shift+右键 | 扩区间后出菜单 |
+| 空白 / Esc | 清空（Esc 留键盘光标） |
+| Ctrl+A | 全选（含目录） |
+| ↑/↓、Home/End | 移光标并选中；Shift 扩；Ctrl+↑/↓ 只移 |
+| Enter | 打开光标处目录 / 文件 |
+| F2 / Delete | 重命名 / 删除 |
+
+- **右键先归位**：`point` 在 `openTaskMenu` 前跑；锚点属工作区，容器重建后 Shift 仍从原锚点扩。
+- **视觉**：选中行背景、光标行描边；无复选框、无「选择模式」、树下无批量条。
+- **一个动作一个文案**：删除恒「删除」、下载恒「下载到本机」，不带数字。
+- **`resolveTargets(clickedRow, selection)` 唯一判决点**，收敛在菜单弹出前。
+- **数量搬到确认框**：标题按目标数换，正文分项计数（`DELETE_COUNT_LIMIT = 200`，触顶 `200+`；本地目录标「未知」）。框先出现、数字后到——数目录要一串 `/ls`，先开框写「正在统计目录内容…」，数完就地改写。
+- **批量下载只问一次位置**：
+
+| `pickDirTarget` | 怎么来的 | 怎么落盘 |
+| --- | --- | --- |
+| `handle` | `showDirectoryPicker()` 给可写句柄 | 客户端流式写句柄 |
+| `path` | 桌面壳先走 `__DSH_DIRECTORY_PICKER__.pick()`；页面选择器缺席或被拒才问 `uiWorkspace.pickDirectory()` | `POST /transfer` 的 `recursive` 下载，服务端写该路径 |
+| `canceled` | 关掉选择器（`/cancel\|abort\|dismiss/iu`） | 整批取消 |
+| `unsupported` | 两种都没有 | 逐项回落单文件保存 |
+
+  `showDirectoryPicker` 被拒（非 `AbortError`，如跨域 iframe 策略）也回落宿主选择器；先桌面壳再页面：Electron 首调曾「已选中却回 `AbortError`」被当取消。
+- **取消不再静默**：中性 toast（`muted`、`role="status"`、不抢焦点、7 秒）。**取消是真的**：`localDir` 等整目录写完才返回，故 150 ms 轮询 `ctx.isCancelled()` 后 `controller.abort()`，`finally` 清定时器。
+- **降级**：宿主换行属性名时桥找不到行，「点击没有选中效果」，不报错。
+
+## 二十四、会话窗里的文件预览
+
+「查看文件」两个落点，二段式切换在「设置」→「文件查看」，默认「右侧文件树」（宿主原行为）。
+
+**接管**：归约器判单击会导航后桥才读偏好；`conversation` + 文本类 + 无修饰键 → 捕获阶段 `preventDefault + stopPropagation`；`Enter` 在 `activateTreeRow` 前同一判定。
+
+| 不接管 | 判据 |
+| --- | --- |
+| `viewerOf` = `binary` | zip / Office / 字体留宿主 |
+| 图片 / 音视频 / PDF | 查看器表接管 |
+| 未知后缀 | `cts` / `bat` / 无扩展名脚本：先接管再读 4 KiB（判定须在读盘前） |
+| `.md` / `.markdown` / `README` / `CHANGELOG` | 接管，默认排版预览 |
+| `.mdx` | 源码（带 JSX，预览器不执行文件里的标记） |
+| `Ctrl+click` | 归宿主，逃生口 |
+
+### 标签条
+
+| 事实 | 判据 |
+| --- | --- |
+| 落点 | 每开一个文本文件多一个同名标签（留大小写、去查询串与尾斜杠） |
+| 撞名 | 名原位，追加 `span[data-sshwsp-tab-dir]`：最短区分父目录、`direction: rtl` 吃左端省略 |
+| 读名 | 读按钮正文不读 `textContent`（尾巴与 `×` 会粘成 `index.ts…/src×`） |
+| 悬停 | 132px 截断、无 `title`；320ms 后自绘：上沿标签底 + 8px、左沿指针右 14px、夹视口、贴底才翻上、滚动缩放即消失 |
+| 压宿主 | `ViewTabLabel` 超 88px 挂 Tooltip 会叠：capture 吃 `pointerover`，`body[data-sshwsp-tab-hover]` 藏 `[role="tooltip"][data-side]` |
+| 注册 | 懒注册（首开才注册、关掉注销、同文件不重复）；`order: 100` 排内置视图后 |
+| 激活 | 点一次标签；装饰时打 `data-sshwsp-tab-path`；首帧按「同名第 n 个」兜；`onClick` 是受支持路径；收进「更多」时开菜单点同名项 |
+| 关闭 | `×` = `span[data-sshwsp-tab-close]`，`right: 4px; top: 50%`；132px 含 22px 给 ×；`Esc` 等价，都先问未保存；关一个落到仍开着的，末个回「对话」；切「右侧文件树」全收起 |
+| 右键 | 关闭 / 关闭其他 / 关闭右侧，自绘 `renderMenuDom`（宿主那套属右侧栏）；名单取自 `sessionOpenFiles`（「更多」里只是 `menuitem`）；批量只问一次 |
+| 身份 | 宿主按钮无 view id，装饰时打 `data-sshwsp-tab-path` 后按它认；未盖章按「同名第 n 个」兜一次，只对名字唯一作答 |
+
+### 面板与模式
+
+| 事实 | 判据 |
+| --- | --- |
+| 内容 | 同一个 `FileEditorPanel` 以 inline 渲染（不进 portal、不 `fixed`），`flex: 1 1 auto` 铺满 `.viewArea`，透明无边框；名在标签上，面板不重复标头路径、无「取消」；`Esc` 归编辑器 |
+| 双面板 | 按 `session × surface` 分持，同开不互关、草稿共享；未保存按「会话 + 文件」，有改动才出现「未保存」，关标签先确认 |
+| Markdown | 右上「预览 / 源码」胶囊，默认预览；正文成阅读列（最宽 1240px），`data-sshwsp-mode` 落面板根；源码模式是可编辑 CodeMirror，两模式读同一条 `read-text`；有未保存不许切预览：点「预览」不生效，胶囊左侧给原因 |
+| HTML | 默认允许脚本、条上说明取舍，可切回沙箱禁用；sandbox 在导航时定死，故用 `key` 重建帧；无 `allow-same-origin`（有它 + `allow-scripts` 等于交出宿主页面） |
+| 媒体 | 页面走 iframe，样式与图片由服务端把相对引用改写成字节路由 URL；图片 / 音视频 / PDF 走同一路由的 `inline=1`（真实 media type、支持 `Range`），无「源码」 |
+| 栏宽 | 预览「22px 侧距 + 1240px 阅读列」；内联编辑器也收进同列（含侧距 1284px、居中、底部 28px），按钮右缘与正文右缘同一竖线 |
+| 令牌 | 会话文件面板不在 `.sshwsp` 根下，拿不到 `--sshwsp-*`（`var()` 失败让整条声明作废）；令牌块深浅两处都带 `.sshwsp-filepane`，继承到 `.sshwsp-md`（`file-preview-smoke` 钉住） |
+| 预览器 | 插件 chunk 自渲染（`client.markdown.js`），不借宿主 `MarkdownText`（外观在宿主 CSS module、哈希类名取不到）；字号等样式照宿主字阶自写，走 `--sshwsp-font-*`。原始 HTML 当文本、相对链接与 `javascript:` 只留文字、frontmatter 原样框；`imgSrc` 把相对路径按文档目录解析成远端绝对路径再拼 `download?alias&path`，别名未知退回 alt 占位；超 400 KiB 只渲染开头 |
+| 高度 | 宿主给 `.viewArea` 写 `flex: 1 0 auto`，视图被撑高、底栏滚出视野。故不按内容定高：量滚动容器，取到输入框带子上沿（先 `[data-composer-seat]`，再 `[data-composer-card]`，都不可见才用 `clientHeight`）；`ResizeObserver` + `window.resize` 兜底，`applyComposerHiding` 回调重测；rAF 合帧，低于 180px 按下限、高于容器按上限夹 |
+| 收输入框 | 「查看文件时隐藏输入框」默认开。从 `[data-composer-card]` 往上找座位（优先 `[data-composer-seat]`，无则最近 `position: sticky|fixed` 祖先），打 `data-sshwsp-composer-off`，由 `[data-sshwsp-composer-off] { display: none !important }` 收起 |
+| 状态 | 不持久，每会话一份内存；偏好写 `dsh-ssh.json` 的 `preferences`，`POST /preferences` 写、`/status` 下发，坏值落默认 |
+| 跟会话走 | `conversation.view` 是插件级注册表却按会话渲染。插件维护 `sessionOpenFiles`，`openFileTabs` 只放当前会话的注册：`[data-conversation-session]` 一变就切名单——上个会话的注册全部 dispose（只是注销不是关闭），新会话按原顺序注册回来；标签 id 由路径算出（FNV-1a） |
+| 换工作区 | 地标随新子树一次性插入：`MutationObserver` 同时盯属性与子树，子树按 rAF 合帧，名单为空时 `syncSessionTabs` 直接返回，地标元素缓存（`isConnected` 复用） |
+| 座位重声明 | 宿主重声明 `conversation.view` 会 dispose 全部条目；`deregisterFileTabs()` 只清 `openFileTabs` 与 `registeredSessionId`，名单与未保存标记都留着 |
+| 展示文件 | 不在「文件查看」组，在「浏览对话框」下——不改点击去向，只改两个 picker 的列表内容，与上面共用一条 `POST /preferences` |
+
+## 二十五、行菜单、重命名与删除
+
+行菜单先是一份**描述数组**再是像素：`rowMenuModel` / `blankMenuModel` 产出 `{ id, label, glyph, disabled, reason, danger, separatorBefore, run }`，`openTreeMenu` 交给 `renderMenuDom` 画成插件自己的浮动菜单。**只有一个渲染器**：曾经把同一份模型交给宿主的 `ctx.contextMenus`，同一次右键在本地与远端工作区长出两种长相；现在一律自绘，宿主侧不注册 provider。
+
+**只读策略不阻塞打开**：菜单先画（全部可用），`policyOf(claim)` 回来后才把四个写动作就地 `disabled` 并把理由写进 `title`；查询失败不降级成拒绝，服务端仍是最终边界。答案按「会话 + 根」缓存 30 秒。
+
+菜单**按宿主自己的行菜单度量**：宽度随内容取（下限 144px、上限 360px）、外边距 4px、**行高最小 34px**、内边距 6px 8px、标题字号 13px / 行高 20px、项圆角 12px、浮层圆角 16px、分隔线 0.5px 左右各缩进 8px、图标 14px 取 `--dsw-alias-menu-icon`、禁用项不透明度 0.4。宽度随内容后，定位不能再按固定 220px 夹右边界，`openMenuAt` 先挂载再量宽度再夹。单行布局、**去描述行**、**最多 8 项**、**最多三组分隔线**不变；覆盖策略改由 `title` 提示。**图标随动作区分**：`menuGlyphTable()` 把 kernel chunk 的 `MENU_GLYPH_PATHS` 与 icons chunk 的 `TRAY_ARROW_PATHS` 按「后者优先」合并，取不到回落文件图形（`tree-menu-model-smoke` 从模型反推名字集合比对）。「新建工作区」选择菜单是唯一保留两行的（描述正是它存在的理由），宽 250px。
+
+「重命名」「删除」对远端与本地行都出现，走同一组 `POST /rename` / `POST /delete`。**「新建文件 / 新建文件夹」对远端与本地目录行都出现**（文件行没有），走 `POST /create-file` / `POST /mkdir`，请求父目录 + 单个路径段：目标已存在 409，越界 / 只读 / 停用均在写盘前拒绝；成功后重新列目录并选中新行，新文件是 0 字节、不自动打开。路由有本地分支（`path` 拼写决定分支，边界取自会话工作区根，`root` 只用于识别会话，`realpath` 父目录防符号链接逃逸）；`create-file` 远端用 `'wx'` 独占创建，本地用 `open(..., 'wx')`。
+
+### 重命名在行上做
+
+F2 或行菜单把文件名**原位**变成输入框，不弹模态框。输入框 portal 到 `document.body`（`.sshwsp-inline-rename`，`position: fixed`，z-index 1400），按名字 span 的矩形定位；名字 span 取 `button` 内**最后一个有文字的 `<span>`**，不依赖宿主 class。
+
+- 三态由 `inlineRenameDecision(original, typed)` 判定：trim 后为空或等于原名 → `cancel`；`localNameRefusal` 拒绝（含 `/` `\`、`.`、`..`）→ `refuse`；否则 `commit`。
+- Enter 提交；**被拒绝时输入框保持打开**并设 `aria-invalid="true"`；Escape 取消；失焦且有改动时提交。
+- `settled` 标志保证一次编辑只提交一次（Enter 后紧跟 blur 不发两个请求）。失败走 `notifyUser(toastError(…, 'SSHWSP-E-RENAME'))`，**不提供重试**（改名可能已部分完成）。
+- 只改名不换目录；目标已存在直接拒绝；不内联改写宿主树的行——改完仍由刷新重读。
+- 分发器 `requestRowRename`：`if (row instanceof Element && document.contains(row))` 才走行内，否则回落模态框。
+
+**删除**：确认浮层写明数量、前几个名称与「不可恢复」，目录注明含子目录；确认后逐项执行，单项失败不隐藏其余结果；汇总「已删除 N 项 / M 项失败」。Delete 键与 F2 触发同一动作。
+
+**只读与无法定界时直接禁用**：菜单打开时向 `GET /mutation-policy` 询问该行的会话模式；`read-only` 下四项置灰并提示，本地路径若识别不出所属会话工作区也置灰（不是点了再拒绝）。策略答案按「会话 + 根」缓存 30 秒，未命中就先画全可用、后台再问——宿主渲染的 `resolve` 只有一秒预算。
+
+**不乐观更新**：接口返回前不改列表。**刷新**：改完由插件发 `refreshFilesPanel()`；宿主文件树不自动刷新时只点它公开的 `[data-files-reload]` 控件，不向宿主 DOM 注入节点。
+
+## 二十六、表现层令牌契约
+
+样式表开头是一块 `--sshwsp-*` 定义，其余规则只读这套名字。**规则体里不出现裸色值，也不直接读 `--dsw-*`**（高亮调色板例外）。`var(--dsw-x, #4a9eff)` 里的 fallback 从来不是设计：未定义的自定义属性回落到 `initial`，不是旁边那个字面量，于是同一块面板在应用里与别处颜色不同，而且**静默**。
+
+| 组 | 内容 | 数量 |
+| --- | --- | --- |
+| 跟随宿主 | `--sshwsp-bg` / `surface` / `text` / `muted` / `accent` / `danger` / `shadow` / `font` …，每个都是 `var(--dsw-…, <深色 fallback>)` | 24 |
+| 别名 | `html-canvas`、`md-code-bg` / `-banner` / `-inline-code`（转引宿主 markdown 调色板，浅色下代码卡不是白）、`md-tok-comment` / `-string` / `-keyword` / `-number`（由本插件色相拼出——宿主那套 shiki 变量缺一个就静默掉色） | 8 |
+| 派生 | `sunken` / `border-subtle` / `accent-soft` / `danger-soft` / `warn-soft` / `success-soft` / `success-line` / `danger-line` / `warn-line` / `track` / `selection`，全部 `color-mix` 出来 | 11 |
+
+另有自有刻度：`radius-*`、`focus-width`、`font-*`、`space-1…6`、`z-*`。fallback 是**唯一**允许写字面量的地方。
+
+**卡片的「升起」靠边框，不靠填充。** 浅色下 `--dsw-alias-bg-base` 与 `bg-layer-1/2/3` **全部是同一个白**，深色才逐层变亮——「卡片要不要换底色」没有统一答案。要修的是**静态感**：卡片（`.sshwsp-card` / `.sshwsp-mount`）悬停**只把边框提到 `border-strong`**、120ms（底色一跳就变成「选中了」）；按钮（`.sshwsp-btn`）用 `surface` 而不是透明（透明按钮在浅色里与背景同色，只剩一圈虚线似的框），悬停换 `surface-2`。空态（`.sshwsp-empty`）用**虚线框**：没有东西的区域需要说明「这里现在没有」，而不是「渲染失败留下的白」。
+
+**十一个根，而不是一份运行时样式。** 参照对象 dsh-opencode-go 用 `themeStyle(tokens)` 在每个根上挂 `style`，靠 WeakMap 缓存，再加 MutationObserver 跟主题。没有照抄：根分散在多个文件、多数是 portal，所以改成**一个选择器列表**（`.sshwsp` / `-filepane` / `-tokens` / `-backdrop` / `-editor-panel` / `-flowmenu` / `-tabtip` / `-inline-rename` / `-popbackdrop` / `-queuepanel` / `-toast`，共 11 个）。属性选择器天然随 `body[data-ds-dark-theme]` 重算。**新增 portal 根必须加进这个列表**：漏了不是语法错误，是那个面板静默丢掉全部令牌（`presentation-tokens-smoke` 从源码把根反推出来逐个比对）。
+
+**浅色层只覆盖六个令牌。** `body:not([data-ds-dark-theme])` 下只重声明 `text` / `muted` / `faint` / `border` / `border-strong` / `shadow`，其余继续跟随宿主——要修的是**原本就假的 token**，不是长出第二个主题。判定认 `data-ds-dark-theme`，不认 `prefers-color-scheme`：宿主已替我们判过一次，第二份判定迟早分叉。
+
+**有意的例外：高亮调色板。** `--sshwsp-hl-*` 保持 6 位 hex。理由不是审美：`file-editor-smoke` 用正则抽这些声明算 WCAG 对比度，换成 `color-mix` 会让抽取返回空数组、循环 0 次、**断言假绿**。
+
+**反向验证。** 守卫测试只对着正确的代码跑过，等于什么都没证明。`scripts/reverse-verify-presentation.mjs` 逐个施加「把这次做的事删掉」的变异，要求套件变红；留在绿上的变异就是漏洞。它抓到过三个：第一版交互态断言问的是「样式表里有没有焦点环」、第一版死规则检查在包含样式表的源码里搜索类名（命中规则自己），以及第三个——它没抓到东西，而是**证明自己缺了一整层**。它**不进 CI**，因为会改写源文件再还原。
+
+**样式表在模板字面量里，所以必须被真的执行。** 整个 sheet 是 `tag.textContent = \`…\`` 里的文本。注释里一个**未转义的反引号**会提前结束模板，剩下的部分变成**标签模板**（`` `…`.sshwsp`…` ``）——合法 JavaScript：`node --check` 通过，`indexOf` / `lastIndexOf` 照样切出完整样式表，文本级断言全绿，而 `injectStyles()` 一执行就抛 `TypeError: "…".sshwsp is not a function`，模块系统报成 chunk 加载失败、侧边栏一片空白（`acc6872` 修的）。当时一个套件都没抓到，因为 `injectStyles()` 第一行是 `if (typeof document === 'undefined') return`，而 `client-chunk-smoke` 的上下文是**故意**不提供 `document` 的。所以 `presentation-tokens-smoke` 现在把真 chunk 放进 `vm`，用桩 `document` 跑 factory、调 `injectStyles()`，并要求**它写出来的文本等于断言读的那份 sheet**；另两条断言直接点名：sheet 里不得出现裸反引号、转义序列只许有这一种。
+
+## 相关
+
+- [hosts_less.md](./hosts_less.md) — 主机、凭据与电源闸门
+- [protocol_less.md](./protocol_less.md) — 路径拼写与展示规则
+- [tools_less.md](./tools_less.md) — `status` 的字段来源
+- [troubleshooting_less.md](./troubleshooting_less.md) — 界面报错对应的排查
+- [architecture_less.md](./architecture_less.md) — 装饰层、捕获桥与接缝

@@ -165,6 +165,7 @@ host does not automatically unmount its mounted workspaces, but those workspaces
 become inaccessible since the host no longer exists.
 
 > See [docs/hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) for the storage format, `~/.ssh/config` parsing
+| [hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md) | The previous hosts page, superseded by hosts_less.md, pending removal |
 > rules, and the credential policy.
 
 ## Configuration
@@ -245,7 +246,7 @@ See [features_less.md → File reads and writes](https://github.com/siqyka/dsh-s
 - **Atomic writes** — A staging file in the same directory is replaced in place; `posix-rename@openssh.com` is preferred, degrading to delete-then-rename where unsupported
 - **Line-ending fidelity** — Editing a CRLF file won't rewrite it to LF
 - **Binary and encoding** — Text reads reject NUL / invalid UTF-8; `readBytes` returns raw bytes
-- **Write fence** — Writes may only land inside a mounted remote workspace; read-only sessions block writes too, reads are unrestricted
+- **Write fence** — Writes may only land inside a mounted remote workspace (plus that host's `/tmp`); read-only sessions block writes too. **Reads are fenced one step less**: `ctx.fs` reads only ask whether the workspace is detached, so the model can read a directory that is not mounted but the SSH account can see; the panel's own read routes are the ones that require a mounted root
 - **Large files stream** — Previews and `read` stream in 256 KiB chunks instead of loading the whole file
 - **Host-path passthrough** — Host-absolute paths such as chat attachments keep their local meaning in an `ssh://` session; other absolute paths stay remote and existence is never probed
 - **Remote changes auto-refresh** — inotifywait push events are preferred; without it polling runs about every 2 s and backs off while idle
@@ -307,6 +308,7 @@ Explicitly **not supported**:
 ## Implementation notes
 
 The six core paths in one line each; the full mechanics are in [docs/architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md).
+| [architecture.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture.md) | The previous architecture long-form, ordered by fix chronology (seam table, chunk declarations, the builtin bridge); superseded by architecture_less.md, pending removal |
 
 - **No second `fs` service** — Remote methods are installed onto the already-mounted `ctx.fs`; everything else forwards unchanged
 - **Bridging the host's built-in modules** — `node:fs/promises` and `node:path` special-case `ssh://` so calls made before any agent exists also go over SFTP
@@ -323,13 +325,22 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 | [features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md) | The previous feature long-form, ordered by fix chronology; superseded by features_less.md, pending removal |
 | [architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md) | Architecture: the two halves, the patching technique and seam inventory, path classification, the three write fences, command execution, runtime model, known limits |
 | [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | The `ssh://` path protocol: syntax, normalization, display rules, `file:` URIs, the write fence and the detached fence |
+| [protocol_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol_less.md) | Condensed version of the above: spelling and parsing, normalization, the write fence, display spelling, `file:` URIs, the local path-prefix scheme, and its relation to the session cwd |
 | [hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) | Host configuration & auth: storage format, `~/.ssh/config` fallback, panel management |
 | [tools.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools.md) | Agent tool reference: the 11 `ssh_workspace_*` tools (including `reverse_forward`) |
+| [tools_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools_less.md) | Condensed version of the above: a summary table plus each tool's parameters, return fields, fences and limits |
 | [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md) | UI guide: the panel, the dual "Add workspace" entry, remote-workspace marks, the port-forward and persistent-shell sections, the file-reference section |
+| [ui_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui_less.md) | Condensed version of the above: the four tabs, dialogs, file tree and document preview, the token contract |
 | [development_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development_less.md) | Development, debugging & release: source layout, dependency resolution, test suites, checks & CI, packaging |
+| [development.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development.md) | The previous development long-form (including the script-generated, source-checked size figures); superseded by development_less.md, pending removal |
 | [upstream-workarounds.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds.md) | Upstream workaround register: host defects, the one-line fix, the self-retiring signal, and the removal steps |
-| [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The retirement pattern for upstream workarounds**: when it applies, the seven pieces, tri-state probing, a reachable notification channel, anti-patterns, and its cost boundary |
+| [upstream-workarounds_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds_less.md) | Condensed version of the above: the register, the defect found in the host source, the probe criterion, the six probe states, and the removal steps |
+| [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The retirement pattern for upstream workarounds**: when it applies, the seven pieces, closed-set probing, a reachable notification channel, anti-patterns, and its cost boundary |
+| [upstream-workaround-pattern_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern_less.md) | Condensed version of the above: the seven pieces, the three probe controls, the closed state set, the signal channel, the anti-patterns, and this repo's current status |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | Troubleshooting & FAQ: error semantics, connection issues, known limitations |
+| [troubleshooting_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting_less.md) | Condensed version of the above: 12 symptom classes, each with its criterion and remedy |
+| [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **Manual acceptance checklist**: only what automation cannot cover and a human must do in the GUI — 15 groups, each noting why it must be manual |
+| [manual-test-checklist_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist_less.md) | Condensed version of the above: all 15 groups kept, tables cut to `# / action / expectation` |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | Contributing: environment, the three test tiers, code conventions, before you ship |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |

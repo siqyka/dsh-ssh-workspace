@@ -86,23 +86,33 @@ const directorySchema = z$1.string().min(1).refine((value) => isAbsolute(value))
 > 真正读了绑定的才会。见 `lib/patch/patch-projection.js` 底部的 `observePathBindingReads`。
 
 这个结论**不走 `ctx.logger`**——本部署没有 console exporter，`info` 进一个无人读取的环形缓冲，
-`debug` 更是低于所有默认级别。所以它落在两个真正能到达的地方：
+`debug` 更是低于所有默认级别。所以它落在真正能到达的地方：
 
 ```
 ssh_workspace_status → upstreamWorkarounds[]   # 每次启动都重建的当前状态表
-ssh_workspace_status → events[]                # 其中 kind: 'upstream' 的那条
-面板 status 路由      → upstreamWorkarounds[]
+ssh_workspace_status → events[]                # 其中 kind: 'upstream' 的那条（只记 fixed / unprobeable）
+面板 status 路由      → upstreamWorkarounds[]   # 与工具同源，面板状态灯就据此判定
 ```
 
-状态工具会把这一条直接渲染成人话：
+“当前状态表”与“事件”是刻意并存的：事件会被后续事件挤出环形缓冲，而“我们的某个补丁该删了”
+必须**任何一次启动都能一眼回答**，不取决于有没有人当时看见那条事件。
+
+状态工具会把这一条直接渲染成人话（`lib/surface/status.js`）：
 
 ```
-upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — 上游 schema 已接受 ssh://，删掉它
+upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — the Host no longer needs it, delete it (the Host's own workingDirectory schema accepts an ssh:// value and reads the isAbsolute binding at call time)
 ```
+
+`detail` 是探测的原话，不是文案：它由 `probeUpstream` 按判定结果生成，写清了
+是哪条证据（读绑定）让这次判定成立。
 
 看到这行就可以删了。本模块自己放宽过的 schema 带
 `Symbol.for('dsh-ssh-workspace.projection.schema')` 标记，探测时先被排除（`already`）；
 「捕获了我们的补丁」是另一回事，它由绑定读取来排除（`broken`）。
+
+同一个结论还会出现在另外两处，面板与报告不必再各算一遍：诊断判定把 `fixed` 记成
+`warn`（`upstream:<id>`，一条「该删了」的待办），`unprobeable` 记成 `unknown`；
+诊断报告的 `## upstream patches` 一节逐条打印 `<id>: <probe> (detail)`。
 
 **"探不动"是独立的一种状态，不是"没修"**。如果宿主改了内部形状（例如
 `registry.registrations` 不再是 `Map`），探测会返回 `probe: 'unprobeable'` 而不是静默当作缺陷仍在；
@@ -115,8 +125,13 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — 上游
 
 **测试信号**：`tests/projection-real-smoke.mjs` 第一节断言「缺陷仍然存在」（未放宽的
 真实 schema 必须拒绝 `ssh://`）。上游修好后这一节变红——**红在这里表示「workaround
-可以删了」，不是回归**，且失败信息里直接印着五步删除清单。`tests/projection-relax-smoke.mjs`
-的对应断言同理。
+可以删了」，不是回归**，且失败信息里直接印着**简表**（五步：删安装块、删模块、删两个套件、
+删文档行、记 CHANGELOG）。完整清单在下一节，比简表多出契约表、形状钉住、引擎字段与
+报告几处——简表是「先别慌」的入口，不是全量作业指导。
+
+`tests/projection-relax-smoke.mjs` 不会因此变红，也不该变红：它跑的是自造的
+captured / fixed 两种 schema，钉的是**逻辑**（放宽范围、退役探测三种结局、顺序对照、
+跳过开关），与真实宿主版本无关。退役的第一信号只有真实宿主那一套。
 
 **手工信号**（不装新版本也能验）：
 
@@ -145,14 +160,24 @@ DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1   # 重启 DSH
    并从 `tests/run.mjs` 的 `SUITES` 里去掉 `projection-relax`、`projection-real`；
 4. 删本页，并从 [docs/README.md](./README.md)、根 `README.md` / `README.en.md`
    的文档索引里去掉这一行；
-5. 更新 `docs/architecture_less.md` 的「一处补丁打不到的地方：按值捕获的 schema」一节——
-   该节描述的是缺陷本身，删掉补丁后可以整节移除，或改成「宿主已修复」的一行说明；
-6. `lib/engine/engine.js`：删掉 `upstreamWorkarounds` 字段与 `noteUpstreamWorkaround()`；
-   `lib/surface/tools.js` 的 status 输出与 `lib/routes/workspaces.js` 的 status 路由去掉 `upstreamWorkarounds`，
-   `lib/core/diagnostics.js` 去掉 `KINDS.upstream`（连同 `tests/diagnostics-smoke.mjs` 里对应的断言）；
-7. [upstream-workaround-pattern.md](./upstream-workaround-pattern.md) 的「本仓库的现状」
-   一节改成「当前没有登记在案的补丁」——**那一页不要删**，它讲的是方法，不是这个实例；
-8. `CHANGELOG.md` 记一条「移除 UPSTREAM-1 临时补丁」。
+5. 更新 `docs/architecture.md` 与 `docs/architecture_less.md` 里同名的
+   「一处补丁打不到的地方：按值捕获的 schema」一节——两页都有这一节，删掉补丁后
+   可整节移除，或改成「宿主已修复」的一行说明；顺带看 `docs/development.md` /
+   `docs/development_less.md` 中 `patch-projection.js` 与两个投影套件的表行；
+6. `lib/core/host-shapes.js`：删掉 `sessionProjections.registrations` 那条形状声明
+   （`seam: 'UPSTREAM-1'`），并从 `tests/host-shapes-smoke.mjs` 的 `EXPECTED_SHAPE_KEYS`
+   里去掉同一个键——那份清单是**钉住**的，少一条不会自己变绿，而是直接报数量不符；
+7. `lib/engine/engine.js`：删掉 `upstreamWorkarounds` 字段与 `noteUpstreamWorkaround()`；
+   `lib/surface/tools.js` 的 status 输出、`lib/routes/workspaces.js` 与 `lib/routes/routes.js`
+   的 status 路由去掉 `upstreamWorkarounds`；`lib/core/diagnostics.js` 去掉 `KINDS.upstream`；
+   `lib/report/report.js` 去掉 `## upstream patches` 一节与判定里那段 `upstream:*` 分支。
+   对应测试：`tests/diagnostics-smoke.mjs`、`tests/diagnosis-smoke.mjs`、
+   `tests/redaction-report-smoke.mjs` 里凡是拿 `UPSTREAM-1` 当样例数据的断言；
+8. [upstream-workaround-pattern.md](./upstream-workaround-pattern.md) 的「本仓库的现状」
+   一节改成「当前没有登记在案的补丁」，并删掉「删除时要一起改的地方」那一行——
+   **那一页不要删**，它讲的是方法，不是这个实例；
+9. `CHANGELOG.md` 记一条「移除 UPSTREAM-1 临时补丁」——这也是本仓库里唯一会在 CHANGELOG
+   出现该 id 的地方（日常版本不写补丁 id）。
 
 第 2 步之前先确认第 1 步的 import 已删：ESM 对缺失文件是硬错误，不会静默。
 
