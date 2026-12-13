@@ -82,6 +82,15 @@ cannot access "ssh://myserver/home/user/project/src/app.ts": the remote workspac
 
 **手工验证**：`DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1` 重启 DSH，打开一个 `cwd` 是 `ssh://` 的存量会话——历史正常加载＝上游已修好；仍报此错＝补丁仍在承重（跳过以 `probe: 'disabled'` 出现在 `upstreamWorkarounds`）。
 
+### 预览里出现两个 `ssh://`
+
+```
+ssh://qiyk/home/qiyk/test/ssh://qiyk/home/qiyk/test/apikey.txt
+文件不存在，可能已被移动或删除
+```
+
+宿主浏览器侧的 `isAbsoluteWorkspacePath()` 只认 POSIX `/a/b` 与 Windows 盘符/UNC，`ssh://…` 被当成相对路径，`resolveWorkspacePath()` 于是把它拼在会话目录后面。插件折叠后读取（`protocol.js` 的 `unfoldRemoteSpelling()`，在 `remote-fs.js` 的 `remoteSourceOf` / `remotePartsOf` 里生效）与显示（`client.marks.js` 加 `alias@` 分隔符之前）都取最内层拼写，所以预览、工具卡链接与路径标签都正常。这不是上游缺陷，不登记 upstream workaround。
+
 ## 五、`ssh://` 会话里附件读不到（ENOENT）
 
 ```

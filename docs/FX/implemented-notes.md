@@ -112,3 +112,17 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 **仍没有行为断言**：P12、P13、P25–P27、P29。其中 P12/P13 的围栏由 P14 的同类用例间接覆盖同一组解析器，P25–P27 是锁与合并语义、P29 是浏览器端写盘路径。
 
 **仍未验证**：真实 SSH 主机（`DSH_WS_TEST_ALIAS` 未设，`live` / `acceptance` 两个套件 SKIP）、真实浏览器实点（`client-chunk` 缺装配树 SKIP）、`npm pack` 之后装进宿主的行为。
+
+---
+
+## FX/08 升级审查修复（P32–P33，2026-12-13）
+
+来源：宿主升到 0.3.0-rc.1 后的全功能排查发现，随即修复，没有独立任务书；修复集另做了一轮代码审查，其优化 / 重构 / Future 结论沉淀为 [FF/23 路线图](../FF/23-upgrade-review-roadmap.md)。
+
+**P32 校验错线**。取证：真机排查时传输校验的失败命令记录里出现 `sha256sum 'F:\…\probe-downloaded.txt'`——下载把**本机目标名**交给了远端 hash。连线原本不分方向一律 `remotePath: target`：上传方向恰好正确（`target` 正是远端实际写入路径），下载方向则 `target` 是本机路径，远端 `sha256sum` 对它报「文件不存在」，于是每次校验下载都回 unverified。落点：`lib/transfer/transfer.js` 的 verify 连线改按方向取「实际写入的两侧」（rename 冲突校验实际发布的新路径），`verifyTransfer` 不再接收 `direction`；`lib/surface/tools.js` 的 render 呈现 `(sha256 verified)` / `(unverified: 原因)` / `— skipped: 原因`。
+
+**P33 门控假红**。四个套件各自把 0.2.x 内部形状钉死在断言里，0.3.0 上全红，但红的内容是「期望旧形状」：lifecycle 的路由清单少 6 条、local-changes-remote 仍导入改名前的 `StreamTail`、client-chunk 的 staticModules 仍是 0.2.x 注册形态（0.3.0 是 registration 数组 + `isolation` 标志，`loadBundle` 改 `loadBundleImpl` 可变间接层，manifest 另需 `initialUrl`）、projection-real 的 effect 双返回纯 Promise（cordis 的 `safeCollect` 只收函数，纯 Promise 被 `Invalid effect` 拒收）。落点见总表 P33 行。对齐时**没有保留 0.2.x 旧断言**：门控钉当前宿主，跨代兼容由 `lib/core/host-shapes.js` 与 UPSTREAM-1 的按代次分叉负责。
+
+验证：`transfer` 187 项 / 0 失败（下载 7 项、上传 rename 镜像 4 项、skip 契约 3 项是本批新增）、`tool-schemas` 183 项 / 0 失败、四个门控套件各自全绿；`npm run check` 全量同日重跑通过。有意偏差与反向验证记在 [FF/implemented-notes.md](../FF/implemented-notes.md#ff23-03x-升级审查立即修复2026-12-13)。
+
+**仍未验证**：真机下载 `verify` 端到端往返（替身证明不了「远端真有 sha256sum 且路径真对」，见 FF/23 的 S1）；本批改动要重启宿主进程后才在运行中的 GUI 生效；upload rename + verify 的真机侧同未跑。

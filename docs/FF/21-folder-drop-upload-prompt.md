@@ -84,3 +84,10 @@
 - 建目录：`lib/routes/entries.js` 的 `mkdirRemoteEntry`、`lib/routes/routes.js` 的 `ROUTES.mkdir`。
 - 上限：`lib/transfer/transfer.js` 的 `DEFAULT_MAX_BYTES`；`lib/client/queue.js` 的 `splitOversizeFiles`。
 - 测试：`tests/tree-os-drop-smoke.mjs`。
+
+## 后续：覆盖语义已被「询问」策略取代（2026-12-13）
+
+「风险」里预留的冲突策略扩展已实施：默认策略改为**先问**（`/transfer-probe` 探测 + 覆盖 / 跳过 / 改名 /
+取消对话框，`preferences.transferPolicy` 可改回覆盖），见 `CHANGELOG.md` 的 `[未发布]`「变更」一节与
+`docs/ui.md` 的「同名文件先问，不默认覆盖」。本文件描述的「同名按覆盖处理」仅在策略切回 `overwrite` 时成立；
+那条提示文案（`queue.overwrite` / `queue.ask`）现在跟策略走。

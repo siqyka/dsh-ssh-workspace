@@ -13,11 +13,11 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 43 | `lib/routes/` |
+| HTTP routes | 44 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
 | modules under `lib/` | 92 | recursive listing |
-| test suites | 98 | `tests/run.mjs` |
+| test suites | 99 | `tests/run.mjs` |
 | passing assertions (sampled) | 7329 | measured 2026-12-07 |
 
 <!-- doc-numbers:end -->
@@ -246,6 +246,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `transfer-incremental-smoke` | `DSH_CORE_ROOT` | 41 | 无 `tar` 时的快路：一次 `find -printf` 取远端身份，`大小:mtime` 相同就不传；落位后写回 mtime，所以第二遍真的跳过 |
 | `transfer-retry-smoke` | `DSH_CORE_ROOT` | 8 | 真 socket 中途断开：第一次失败留下暂存 + sidecar，重连后续传只补缺失字节；`refuse` 在重试时重新判定 |
 | `transfer-queue-smoke` | 无 | 138 | 浏览器队列：同主机串行 / 跨主机上限 2、取消排队立即生效而取消运行项要等 worker 确认、进度单调且被总量夹住、按字节加权而非各项百分比平均 |
+| `transfer-conflict-smoke` | 无 | 25 | 同名「询问」策略的决策函数：从 client.js 按标记抬起整段真实代码，注入探测 / 对话框 / 排队桩；覆盖 / 跳过 / 改名 / 取消四个答案各自落到引擎 `onConflict` 或批次过滤，handle 方向改名客户端先行、path 方向交给服务端 `freeName`；探测失败照旧传输、超 500 名不问 |
 | `tree-transfer-smoke` | 无 | 56 | 目录树上传、原子发布、递归与失败路径；浏览器两半都改为经队列 |
 | `archive-smoke` | 无（Python 可选） | 128 | tar / zip 两个 writer，字节级断言之外再用 `python -m tarfile` / `zipfile` 独立读回；都**不支持符号链接 / 硬链接 / 归属** |
 | `tar-entries-smoke` | 无 | 56 | TAR 成员解析：八种逃逸名逐一报 `EIMPORT` 且点名成员、坏成员在末尾时**整档拒绝而不半写** |
@@ -297,7 +298,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `routes-smoke` | 无 | 311 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409 |
+| `routes-smoke` | 无 | 341 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证 |
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 114 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 114 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |

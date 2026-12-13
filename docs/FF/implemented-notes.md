@@ -100,3 +100,19 @@
 验证（2026-12-06，同日补齐测试后重跑）：`node tests/run.mjs` 96 套件、86 通过 / 2 partial / 8 SKIP / 0 失败、7238 项通过断言。**补测改变了此前的结论**：本轮新增的五个纯模块套件把原先只有静态检查的接口钉成了行为断言——`state-primitives-smoke`（40 项）覆盖 M2.1 的 `writeFileAtomic()` 与 `withFileLock()`（活锁 fail closed、陈旧锁拒绝而不接管、只有持有者能删锁），`operation-journal-smoke`（62 项）覆盖 M2.3 的 `withOperationJournal()`（`FS_*` 按「拒绝」记 `failed`、恢复出的行一律 `unknown`、日志在 `lib/index.js` 组装且在任何路由可用前 `recover()`）。仍未补的是 `selectTreeBackend()`（M2.2）——`transfer-packed` / `transfer-incremental` 只覆盖三条快路的**正常路径**，接口形状仍没有用例断言；`createOperationController()`（1.3）在 `tests/` 里依旧零引用；`client-deps-smoke`（194 项）证明 worker 文件被排除在 loader chunk 检查之外，`phase6-smoke` 断言 `ByteWindow` 的 `lossy` 标记与 `nextOffset` 是总偏移。`scripts/lint.mjs` 的依赖方向规则（`lib/routes/**` 不得 import `lib/engine/engine.js`）通过，说明 boundary 前门没有引入反向边。
 
 **仍未验证**：真实 Windows OpenSSH 主机（M3 的触发条件之一）、真实浏览器里 worker 的实际调度（`client-chunk` 缺装配树 SKIP，本机无法加载该插件的页面）、多进程同时争锁与 journal 文件的真实交错（替身只覆盖单线程与一次两进程竞速）、以及 100/1000/10000 文件的性能基线（M3.4，本轮没有测量工具）。
+
+---
+
+## FF/23 0.3.x 升级审查立即修复（2026-12-13）
+
+问题定义、取证与套件数字在 [FX/08](../FX/implemented-notes.md#fx08-升级审查修复p32p332026-12-13)。提交状态：修复分两批——第一批（校验连线、render、四门控对齐、下载断言）已随升级批次进 HEAD；第二批（上传 rename 镜像、skip 契约、`sha256Engine` 引号反解、死参数与注释修正）完成于代码审查之后，尚未切分提交（见 FF/23 的 S2）。
+
+有意偏差：
+
+1. `verifyTransfer` 不接收 `direction`：两侧谁本机谁远端是**调用方**的事实（它知道冲突决定后的实际写入路径），校验端重推导方向正是原错线的成因——删掉参数等于删掉回归路径。
+2. `skip` 不校验钉成契约（`verified === undefined`）：skip 没搬动任何字节，校验现有文件等于把别人的文件签名当自己的结论。render 同时讲出 skip 的原因，不再显示成「传了 0 字节」。
+3. `sha256Engine` 按字面反解 `shellQuote`（前缀判断 + `replaceAll("'\\''", "'")`）而不导入它：替身必须自持——被测代码改引号形态时，替身不能跟着「对」。
+4. 门控套件对齐时**替换** 0.2.x 断言而不是并存：门控检查「本插件在当前宿主上活着」，跨代兼容是 `host-shapes` 与 UPSTREAM-1 的职责；把「按代次找形状」收敛成版本表是 F3 的活，不在本批。
+5. 树分支的 render 注释按「压平后」的事实重写：递归分支在工具层已把归档报告压平成 `verified: boolean` + `verification: <mode>`，render 只见布尔——原注释说「树分支的 verified 是对象」会误导下一位读者去处理一个不存在的形态。
+
+反向验证：新断言会红的依据是构造性的——下载三组直接盯住「hash 命令指向哪一侧」，旧连线必然对不上；upload rename 镜像组盯住 `.1` 实际路径；skip 契约组对「顺手校验现有文件」的写法会红。未做整段回滚实测（回滚 verify 连线牵动四套件，构造性依据已足够指认断点）。
