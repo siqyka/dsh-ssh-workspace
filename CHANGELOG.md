@@ -471,7 +471,7 @@
 
 ### 文档
 
-- 新增 [docs/features.md](./docs/features.md)：按能力域列出完整功能清单，每项写清做什么、依赖什么、缺依赖时退化成什么样。
+- 新增 `docs/features.md`：按能力域列出完整功能清单，每项写清做什么、依赖什么、缺依赖时退化成什么样。
 - 删除 `docs/optimization-plan.md`、`docs/roadmap.md`、`docs/_template.md` 三篇内部流程文档。
 
 ## [0.2.3] - 2026-10-17

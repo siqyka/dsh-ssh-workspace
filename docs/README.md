@@ -10,19 +10,15 @@
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [features_less.md](./features_less.md) | 功能说明：按能力域逐项说明插件提供什么，含参数语义、上限、降级与拒绝条件，外加「不做的」与「额外要求」 | 完成 |
-| [features.md](./features.md) | 早期版本的功能长文，按修复顺序记录了每个能力背后的故障现场，内容与上一页重叠 | 待删 |
 | [architecture_less.md](./architecture_less.md) | 架构：两个半边与加载方式、为什么必须打补丁、路径分类、三道写入围栏、命令执行与内建桥、运行模型、传输、客户端半边、已知边界 | 完成 |
-| [architecture.md](./architecture.md) | 早期版本的架构长文，按修复顺序记录了大量故障现场，内容与上一页重叠 | 待删 |
 | [protocol.md](./protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 | 完成 |
 | [protocol_less.md](./protocol_less.md) | 同上主题的精简版：拼写与解析、规范化、写入围栏、显示拼写、`file:` URI、本机 scheme 前缀与会话 cwd 的关系 | 完成 |
 | [hosts_less.md](./hosts_less.md) | 主机配置与认证：两个来源与优先级、存储格式与校验、`~/.ssh/config` 回退（`Include` / `Match` / 精确块）、凭据加密、TOFU 主机密钥、面板三条命令语义与电源开关、`ProxyJump` / `agentForward` 支持面 | 完成 |
-| [hosts.md](./hosts.md) | 同一主题的早期版本，内容已被上一页覆盖 | 待删 |
 | [tools.md](./tools.md) | Agent 工具参考：11 个 `ssh_workspace_*` 工具（含 `ssh_workspace_reverse_forward`） | 完成 |
 | [tools_less.md](./tools_less.md) | 同上主题的精简版：一览表 + 每工具的参数、返回字段、围栏与边界 | 完成 |
 | [ui.md](./ui.md) | 界面指南：面板、添加工作区双入口、远程工作区标记、端口转发与持久会话区、文件引用设置 | 完成 |
 | [ui_less.md](./ui_less.md) | 同上主题的精简版：四个 tab、对话框、文件树与文档预览、令牌契约 | 完成 |
 | [development_less.md](./development_less.md) | 开发、调试与发布：源码结构、依赖解析、测试套件、检查与 CI、打包流程 | 完成 |
-| [development.md](./development.md) | 早期版本的开发长文（含由 `scripts/doc-numbers.mjs` 生成、`npm run check:docs` 校验的规模数字），内容已并入上一页 | 待删 |
 | [upstream-workarounds.md](./upstream-workarounds.md) | 上游临时补丁登记：宿主缺陷、一行修法、自动退役信号与删除步骤 | 完成 |
 | [upstream-workarounds_less.md](./upstream-workarounds_less.md) | 同上主题的精简版：登记表、缺陷原文与缺陷表、探测判据、六态、删除步骤 | 完成 |
 | [upstream-workaround-pattern.md](./upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——适用判定、七件套、封闭状态集的探测、可达的信号通道、四条反模式与成本边界 | 完成 |
@@ -34,7 +30,7 @@
 | [FF/README.md](./FF/README.md) | **工作流索引**：01–13、15、20、22 已完成（22 的完成范围为阶段 0–2，M3 按触发条件另立）；14、19、21 为待实施任务书；16–18 已废弃并归入「判定不做」；保留 client chunk 宿主事实 | 完成 |
 | [FX/README.md](./FX/README.md) | **问题任务书索引**：P1–P31 的问题总表（证据 + 处置 + 落点）；FX/01–03 已完成并删除任务书，FX/04–07 已于 2026-12-05 实施、2026-12-07 补齐测试并随 0.4.2 发布（97 套件 87 通过 / 0 失败），任务书已删除，实现记录见 [implemented-notes.md](./FX/implemented-notes.md) | 完成 |
 
-状态取值：初稿 = 主要内容已成；完成 = 已校对；待实施 = 任务书已成、尚未动工（FF 14、19、21）；待删 = 已被替代、等删除。
+状态取值：初稿 = 主要内容已成；完成 = 已校对；待实施 = 任务书已成、尚未动工（FF 14、19、21）。
 
 ## 阅读顺序
 
