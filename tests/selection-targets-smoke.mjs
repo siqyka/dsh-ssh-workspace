@@ -224,7 +224,7 @@ function build (options = {}) {
     'document', 'translate', 'fetchJson', 'API', 'openRowActionDialog', 'notifyUser',
     'toastError', 'refreshFilesPanel', 'countDeleteContents', 'pickDirTarget',
     'enqueueDownloadsInto', 'downloadTreeRow', 'remoteTargetOf', 'entryNameOf',
-    'DELETE_COUNT_LIMIT',
+    'DELETE_COUNT_LIMIT', 'resolveDownloadConflicts',
     `
     ${requestRowDeleteSrc}
     ${requestBatchDownloadSrc}
@@ -249,6 +249,10 @@ function build (options = {}) {
     lifted.remoteTargetOf,
     lifted.entryNameOf,
     Number(/const DELETE_COUNT_LIMIT = (\d+)/u.exec(source)[1]),
+    // The batch consults the ask policy before queueing; its decision logic is
+    // driven against the real code by transfer-conflict-smoke, so here it is a
+    // passthrough that hands the batch back untouched.
+    options.resolveDownloadConflicts ?? (async (items) => ({ items })),
   )
   return { ...lifted, ...gestures, dialogs, notices, fetched, enqueued, downloads }
 }
@@ -641,6 +645,44 @@ console.log('\n[download destination]')
     api.enqueued.length === 0 &&
       api.notices.some(notice => notice.input === translate('transfer.pickCanceled') && notice.kind === 'muted'),
     JSON.stringify(api.notices))
+}
+
+console.log('\n[the ask policy gates the batch]')
+{
+  const api = build({
+    pickDirTarget: async () => ({ kind: 'path', path: '/tmp/out' }),
+    resolveDownloadConflicts: async () => ({ cancelled: true, items: [] }),
+  })
+  api.requestBatchDownload([row('a.txt'), row('b.txt')], 0, {}, 's-sel')
+  const dialog = api.dialogs.at(-1)
+  await dialog.onSubmit()
+  check('a cancelled collision question enqueues nothing, quietly',
+    api.enqueued.length === 0 && api.notices.length === 1 &&
+      api.notices[0].input === translate('transfer.conflictCanceled') && api.notices[0].kind === 'muted',
+    JSON.stringify(api.notices))
+}
+
+{
+  const api = build({
+    pickDirTarget: async () => ({ kind: 'handle', handle: {} }),
+    // Keep b.txt, drop a.txt; the real decision code is transfer-conflict-smoke's
+    // subject — this pins that its answers survive the dialog's submit path.
+    resolveDownloadConflicts: async (items) => ({
+      items: items.filter(item => item.suggestedName !== 'a.txt'),
+      note: translate('transfer.conflictSkippedNote', { count: 1 }),
+    }),
+  })
+  api.requestBatchDownload([row('a.txt'), row('b.txt')], 0, {}, 's-sel')
+  const dialog = api.dialogs.at(-1)
+  await dialog.onSubmit()
+  check('a skipped collision leaves the queue the survivors and the note',
+    api.enqueued.length === 1 && api.enqueued[0].items.length === 1 &&
+      api.enqueued[0].items[0].suggestedName === 'b.txt',
+    JSON.stringify(api.enqueued.map(call => call.items.map(item => item.suggestedName))))
+  check('...and the skipped note rides the opening line, not a second toast',
+    api.enqueued[0].opening.includes(translate('transfer.conflictSkippedNote', { count: 1 })) &&
+      api.notices.length === 0,
+    JSON.stringify({ opening: api.enqueued[0].opening, notices: api.notices }))
 }
 
 // ---- one gesture entry -----------------------------------------------------

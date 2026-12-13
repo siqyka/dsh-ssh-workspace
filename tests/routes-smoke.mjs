@@ -13,7 +13,7 @@
  * Run: node tests/routes-smoke.mjs
  */
 
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { routeSource } from './support/route-source.mjs'
 import { reaches } from './support/module-graph.mjs'
@@ -497,6 +497,141 @@ check('the directory-archive route is registered', downloadTree !== undefined)
   check('a plain file is refused by the archive route', state.status === 400, String(state.status))
   check('...and the refusal names the route that does handle it',
     String(JSON.parse(state.body).error ?? '').includes('/download'), state.body)
+}
+
+// --- transfer-probe (the read-only half of the "ask" policy) ---------------
+//
+// The probe answers ONE question — "which of these names are taken" — before a
+// queue is built, so a name that walks out of the directory it was asked about
+// would turn it into an existence oracle for paths the caller never chose. The
+// refusals below are therefore parameter refusals first, and the fence test
+// proves the route still consults the mounted-roots check before reading.
+const probe = routes.find(route => route.path === ROUTES.transferProbe)
+check('the transfer-probe route is registered', probe !== undefined)
+
+{
+  const { res, state } = fakeRes()
+  await probe.handler(fakeReq({ remoteAddress: '10.0.0.5', method: 'POST' }), res)
+  check('a non-loopback probe is refused', state.status === 403, String(state.status))
+}
+
+{
+  const { res, state } = fakeRes()
+  await probe.handler(fakeReq({ method: 'GET', headers: { host: 'localhost:4074' } }), res)
+  check('a non-POST probe is refused', state.status === 405, String(state.status))
+}
+
+{
+  const json = (body) => fakeReq({
+    method: 'POST',
+    headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+    body,
+  })
+  const post = async (body) => {
+    const { res, state } = fakeRes()
+    await probe.handler(json(body), res)
+    return state
+  }
+
+  check('a probe without a direction is refused', (await post({ dir: '/srv', names: [] })).status === 400)
+  check('a probe with a bogus direction is refused', (await post({ direction: 'sideways', dir: '/srv', names: [] })).status === 400)
+  check('a probe without a dir is refused', (await post({ direction: 'upload', names: [] })).status === 400)
+  check('a probe without names is refused', (await post({ direction: 'upload', dir: '/srv' })).status === 400)
+  check('a probe with non-string names is refused', (await post({ direction: 'upload', dir: '/srv', names: [42] })).status === 400)
+  for (const hostile of ['../escape.txt', 'a/b.txt', 'a\\b.txt', '..', '.']) {
+    const state = await post({ direction: 'upload', alias: 'a', dir: '/srv', names: [hostile] })
+    check(`a probe name ${JSON.stringify(hostile)} is refused as a path escape`, state.status === 400,
+      `status=${state.status} body=${state.body}`)
+  }
+  {
+    const state = await post({ direction: 'upload', alias: 'a', dir: '/srv', names: Array.from({ length: 501 }, (_, i) => `f${i}`) })
+    check('a probe over the name cap is refused', state.status === 400,
+      `status=${state.status} body=${state.body}`)
+  }
+
+  // The empty question is still a legal one: the client asks before it knows
+  // anything, and an answer with no collisions must look like success, not
+  // like a skipped validation.
+  {
+    const state = await post({ direction: 'upload', alias: 'a', dir: '/srv', names: [] })
+    const body = JSON.parse(state.body)
+    check('a probe with no names answers an empty list', state.status === 200 && body.ok === true && Array.isArray(body.existing) && body.existing.length === 0,
+      `${state.status} ${state.body}`)
+  }
+
+  // The shared engine serves /srv/report.txt and /srv/subdir, so ONE readdir
+  // answers the whole question: a taken file, a taken directory, and an absent
+  // name — in the request's own order, which is what the dialog lists.
+  {
+    const state = await post({ direction: 'upload', alias: 'a', dir: '/srv', names: ['absent.txt', 'subdir', 'report.txt'] })
+    const body = JSON.parse(state.body)
+    check('an upload probe answers the taken names', state.status === 200 && JSON.stringify(body.existing) === JSON.stringify(['subdir', 'report.txt']),
+      `${state.status} ${state.body}`)
+  }
+
+  check('an upload probe without an alias is refused', (await post({ direction: 'upload', dir: '/srv', names: ['x'] })).status === 400)
+  check('an upload probe with a relative dir is refused', (await post({ direction: 'upload', alias: 'a', dir: 'srv', names: ['x'] })).status === 400)
+
+  // A directory that does not exist is the caller's to notice: the probe is
+  // asked before a transfer starts, so "404, no such directory" is an answer
+  // the upload path will give again when it runs.
+  {
+    const state = await post({ direction: 'upload', alias: 'a', dir: '/srv/missing', names: ['x'] })
+    check('an upload probe against a missing directory answers 404', state.status === 404,
+      `status=${state.status} body=${state.body}`)
+  }
+
+  // The local half is fenced by the SESSION that owns the folder — the same
+  // fence the writing route applies. With no sessions service there is no
+  // owner, so the probe refuses to talk about any local directory at all.
+  {
+    const state = await post({ direction: 'download', sessionId: 's-none', dir: '.', names: ['x'] })
+    check('a download probe without the owning session is refused', state.status === 403,
+      `status=${state.status} body=${state.body}`)
+  }
+}
+
+// --- transfer-probe: the mounted-roots fence still applies ----------------
+//
+// A probe is a READ, but it is a read about a WRITE destination: the names it
+// reveals are the ones an upload is about to land beside. The route therefore
+// consults the same `assertEnabled` the upload consults, and refuses to answer
+// for a directory outside the mounts instead of becoming a name oracle for
+// the whole host.
+{
+  const assertCalls = []
+  const fencedRouter = {
+    roots: new Set(['ssh://a/srv']),
+    listRoots: () => ['ssh://a/srv'],
+    listDisabled: () => [],
+    assertEnabled (alias, target) {
+      assertCalls.push([alias, target])
+      if (target === '/etc') throw Object.assign(new Error('outside the mounts'), { code: 'FS_PERMISSION_DENIED' })
+    },
+  }
+  const fencedRoutes = makeRoutes({
+    engine: mountedEngine(new Map([['/srv/report.txt', Buffer.from('x')]])),
+    router: fencedRouter, forwards, shells, ctx: { get: () => undefined },
+  })
+  const fencedProbe = fencedRoutes.find(route => route.path === ROUTES.transferProbe)
+  const post = async (body) => {
+    const { res, state } = fakeRes()
+    await fencedProbe.handler(fakeReq({
+      method: 'POST',
+      headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+      body,
+    }), res)
+    return state
+  }
+  const refused = await post({ direction: 'upload', alias: 'a', dir: '/etc', names: ['cron'] })
+  check('an upload probe outside the mounted roots is refused', refused.status === 403,
+    `status=${refused.status} body=${refused.body}`)
+  const allowed = await post({ direction: 'upload', alias: 'a', dir: '/srv', names: ['report.txt'] })
+  check('the in-roots probe is answered', allowed.status === 200 && JSON.parse(allowed.body).existing.length === 1,
+    `${allowed.status} ${allowed.body}`)
+  check('...and the fence saw exactly the directory the probe asked about',
+    JSON.stringify(assertCalls) === JSON.stringify([['a', '/etc'], ['a', '/srv']]),
+    JSON.stringify(assertCalls))
 }
 
 // --- upload ---------------------------------------------------------------
@@ -2251,6 +2386,40 @@ async function postChunk (route, body, chunks = []) {
       }), res)
       check('a missing remote file in a transfer answers 404, not 200',
         state.status === 404, `${state.status} ${state.body}`)
+    }
+
+    // The probe's download half, against the REAL disk the session owns: one
+    // existing file and one absent name, answered in the request's order. The
+    // session's root is the fence — the probe talks about the folder the
+    // transfer would write to, and about nothing else on this machine. The
+    // destination is a SUBfolder because that is what the writing route
+    // accepts: its fence proves the target's parent is inside the root, and a
+    // target that IS the root has its parent outside it — the probe inherits
+    // the same answer rather than inventing a laxer one.
+    const sub = path.join(dir, 'sub')
+    mkdirSync(sub)
+    writeFileSync(path.join(sub, 'probe-taken.txt'), 'already here')
+    {
+      const { res, state } = fakeRes()
+      await findRoute(ROUTES.transferProbe).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { direction: 'download', sessionId: 's-contract', dir: 'sub', names: ['probe-absent.txt', 'probe-taken.txt'] },
+      }), res)
+      const body = JSON.parse(state.body)
+      check('a download probe answers the names the disk has', state.status === 200 && body.ok === true &&
+        JSON.stringify(body.existing) === JSON.stringify(['probe-taken.txt']),
+        `${state.status} ${state.body}`)
+    }
+    {
+      const { res, state } = fakeRes()
+      await findRoute(ROUTES.transferProbe).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { direction: 'download', sessionId: 's-contract', dir: '../elsewhere', names: ['anything'] },
+      }), res)
+      check('a download probe outside the session root is refused', state.status === 403,
+        `status=${state.status} body=${state.body}`)
     }
 
     // A success keeps its shape: 200 plus ok:true, so a caller that checks

@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
+import { unfoldRemoteSpelling } from '../lib/core/protocol.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -57,6 +58,7 @@ class FakeNode {
   removeAttribute (name) { this.attributes.delete(name) }
 
   get firstElementChild () { return this.childNodes.find(node => node.nodeType === 1) ?? null }
+  get firstChild () { return this.childNodes[0] ?? null }
   get previousElementSibling () {
     if (this.parentNode === null) return null
     const siblings = this.parentNode.childNodes
@@ -116,7 +118,8 @@ function matchSelector (node, selector) {
   if (trimmed === '[role="menu"] button[role="menuitem"]') return false
   if (trimmed === 'button[aria-haspopup="menu"]') return false
   if (trimmed === '[class*="_hoverPath"]') return false
-  if (trimmed === '[data-path-label]') return false
+  if (trimmed === '[class*="_directory"]') return String(node.className ?? '').includes('_directory')
+  if (trimmed === '[data-path-label]') return node.hasAttribute('data-path-label')
   if (trimmed === '[data-files-entry][data-files-path]') return false
   return false
 }
@@ -130,9 +133,24 @@ function makeWorld (bundleValues) {
   host.appendChild(glyph)
   row.appendChild(host)
 
+  // The Host's own file-panel header (a `PathLabel`): the directory segment is
+  // one text node, the name another. Its directory is the DOUBLED spelling — the
+  // Session directory joined to a path the Host did not consider absolute — so
+  // the pass has something to repair as well as something to dress.
+  const doubled = 'ssh://qiyk/home/q/proj/ssh://qiyk/home/q/proj/'
+  const label = new FakeNode('div', { 'data-path-label': '' })
+  const directory = new FakeNode('span')
+  directory.className = '_directory'
+  directory.childNodes = [{ nodeType: 3, data: doubled }]
+  label.appendChild(directory)
+
   const document = {
     body: new FakeNode('body'),
-    querySelectorAll: selector => (selector.startsWith('[data-row-key^="workspace:"]') ? [row] : []),
+    querySelectorAll: selector => {
+      if (selector.startsWith('[data-row-key^="workspace:"]')) return [row]
+      if (selector === '[data-path-label]') return [label]
+      return []
+    },
     createElementNS: (ns, tag) => new FakeNode(tag),
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -166,7 +184,7 @@ function makeWorld (bundleValues) {
   vm.runInContext(marksSource, context, { filename: 'client.marks.js' })
   const exports = registration.factory(requireStub)
   const ctx = { slots: { inject: () => {}, register: () => {} }, on: () => {}, effect: () => {} }
-  return { exports, bundle, host, glyph, row, ctx }
+  return { exports, bundle, host, glyph, row, label, directory, ctx }
 }
 
 function runPass (world) {
@@ -209,6 +227,27 @@ const FALLBACK = '10.5 6.25 11.5 15'
   runPass(world)
   const mark = insertedMark(world.host)
   check('a late publish reaches the mark', mark?.getAttribute('viewBox') === '0 0 16 16', mark?.getAttribute('viewBox'))
+}
+
+// 3b. A doubled spelling in the Host's own path label is repaired before it is
+//     dressed. The Host joins a path it does not consider absolute to the
+//     Session directory, so the label can arrive as `ssh://box/root/` twice;
+//     dressing THAT with the alias separator would present a wrong path as if
+//     it were deliberate.
+{
+  const world = makeWorld({
+    API: { status: '/status' },
+    fetchJson: async () => ({}),
+    TREE_ROW_SELECTOR: 'x',
+    rowReferenceKind: () => null,
+    REMOTE_MARK_VIEWBOX: '',
+    unfoldRemoteSpelling,
+  })
+  runPass(world)
+  const text = world.directory.childNodes[0].data
+  check('a doubled directory collapses to one spelling', text === 'ssh://qiyk@/home/q/proj/', text)
+  check('...and the label carries exactly one ssh:// prefix',
+    (text.match(/ssh:\/\//gu) ?? []).length === 1, text)
 }
 
 // 4. The chunk must not copy the borrows at factory time again.

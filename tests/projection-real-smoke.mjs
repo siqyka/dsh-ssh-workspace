@@ -117,14 +117,26 @@ const DELETE_THE_WORKAROUND = [
 /**
  * The minimal `sessionData` the 0.3.0 registry's acquire path touches.
  *
- * `register` is awaited for its handle (never read here: the probes below call
- * `viewCell`, the parse every read face performs, not `stateOf`), and the cache
- * read is served one hand-built record so `getProjectionsFromCache` runs its
- * REAL loop over it. The schema under test stays the Host's own zod chain.
+ * `register` returns a THENABLE DISPOSER, exactly as 0.3.0's session-data
+ * service does: `cordis` collects the registration's `[state, release]` array,
+ * so the state handle has to be a FUNCTION (a plain Promise makes cordis throw
+ * `Invalid effect`), and the registry awaits it for the handle after the
+ * handoff (never read here: the probes below call `viewCell`, the parse every
+ * read face performs, not `stateOf`). The cache read is served one hand-built
+ * record so `getProjectionsFromCache` runs its REAL loop over it. The schema
+ * under test stays the Host's own zod chain.
  */
 function sessionDataDouble () {
   return {
-    register: async () => ({ stateOf: () => undefined, readerFor: () => undefined }),
+    register: () => {
+      const handle = { stateOf: () => undefined, readerFor: () => undefined }
+      const release = () => {}
+      return Object.assign(release, {
+        then: (onFulfilled, onRejected) => Promise.resolve(handle).then(onFulfilled, onRejected),
+        catch: (onRejected) => Promise.resolve(handle).catch(onRejected),
+        finally: (onFinally) => Promise.resolve(handle).finally(onFinally),
+      })
+    },
     getStatesFromCache: () => ({
       asOfSeq: 2,
       states: { [PROJECTION_KEY]: SSH_CWD },

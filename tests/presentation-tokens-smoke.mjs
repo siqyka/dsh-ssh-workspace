@@ -365,9 +365,6 @@ const stateExempt = new Map([
   // A <label> wrapping a native checkbox. The ring belongs to the checkbox,
   // which the browser draws; a ring on the label would draw a second one.
   ['.sshwsp-check', 'label around a native checkbox'],
-  // A native <select>. The browser owns its states AND its dropdown, which is
-  // why it cannot take a themed ring without also losing the native list.
-  ['.sshwsp-select', 'native select'],
 ])
 
 const clickable = new Set()
@@ -452,6 +449,46 @@ check('...and every clickable element answers the keyboard',
 check('the select does not pin its own color-scheme',
   !/color-scheme:\s*(?:dark|light)\s*;/u.test(rules))
 
+// ---- 5d. the dropdown wears the Host's chrome, not the browser's ----------
+//
+// The browser's own arrow and box are the one surface no token reaches. Taking
+// them away (`appearance: none`) is what lets the Host's caret and hairline
+// land — and it is also why the control can no longer be exempt from owning its
+// hover and ring, which the section above now checks rather than excuses.
+
+check('the dropdown hides the browser chrome',
+  /\.sshwsp-select \{[^}]*appearance: none;/u.test(rules))
+check('...and draws the Host caret from the token block',
+  /\.sshwsp-select \{[^}]*background-image: var\(--sshwsp-chevron\);/u.test(rules) &&
+    /--sshwsp-chevron:\s*url\("data:image\/svg\+xml,[^"]+"\);/u.test(block))
+check("...on the Host's form-control hairline and surface",
+  /\.sshwsp-select \{[^}]*border: 0\.5px solid var\(--sshwsp-border-l4\);/u.test(rules) &&
+    /--sshwsp-border-l4:\s*var\(--dsw-alias-border-l4, /u.test(block))
+check('...while the toolbar shape drops the box for a hover fill',
+  /\.sshwsp-select-chip \{[^}]*border: 0;/u.test(rules) &&
+    /\.sshwsp-select-chip:hover:not\(:disabled\) \{ background-color: var\(--sshwsp-hover\);/u.test(rules))
+
+// ---- 5e. the open list is ours too, where the engine allows it ------------
+//
+// `appearance: base-select` is what hands the popup to the page; without it the
+// OS menu paints a blue bar no token reaches. It is a Chromium shape and the
+// block is guarded, so the assertion is on the guard as much as on the rules
+// inside it — an unguarded copy would take the native list away from an engine
+// that has nothing to replace it with.
+
+check('the open list is styled only behind the support guard',
+  /@supports \(appearance: base-select\) \{/u.test(rules))
+check('...and the browser caret is hidden rather than drawn twice',
+  /\.sshwsp-select::picker-icon \{ display: none; \}/u.test(rules))
+check('...on the chrome the plugin\'s own menus already wear',
+  /\.sshwsp-select::picker\(select\) \{[^}]*border-radius: var\(--sshwsp-radius-lg\);/u.test(rules) &&
+    /\.sshwsp-select::picker\(select\) \{[^}]*box-shadow: var\(--sshwsp-shadow\);/u.test(rules) &&
+    /\.sshwsp-select::picker\(select\) \{[^}]*scrollbar-color: var\(--sshwsp-track\) transparent;/u.test(rules))
+check('...with rows that highlight under the pointer and mark the chosen one',
+  /\.sshwsp-select option:hover,\n\s*\.sshwsp-select option:focus \{ background-color: var\(--sshwsp-hover\); \}/u.test(rules) &&
+    /\.sshwsp-select option:checked \{ color: var\(--sshwsp-accent\); font-weight: 500; \}/u.test(rules) &&
+    /\.sshwsp-select option::checkmark \{ display: none; \}/u.test(rules))
+
 // ---- 5d. every animation can be turned off -------------------------------
 //
 // `prefers-reduced-motion` is a request, not a hint: a user who sets it gets
@@ -506,8 +543,11 @@ const scrollports = [...rules.matchAll(/(^|\n)([^{}\n][^{}]*)\{([^}]*overflow(?:
   .flat()
   .filter(selector => selector.startsWith('.'))
 const unpaintedScrollports = scrollports.filter(selector => {
-  const body = new RegExp(`${escapeClass(selector)} \\{([^}]*)\\}`, 'u').exec(rules)?.[1] ?? ''
-  return !/scrollbar-color:/u.test(body)
+  // Every body that names the selector, not just the first: a scrollport may
+  // share a rule with something else (the picker shares `appearance` with the
+  // closed control) and only one of those rules needs to paint the scrollbar.
+  const bodies = [...rules.matchAll(new RegExp(`${escapeClass(selector)} \\{([^}]*)\\}`, 'gu'))].map(match => match[1])
+  return !bodies.some(body => /scrollbar-color:/u.test(body))
 })
 check('the panel still has scrollports to paint',
   scrollports.length >= 4, `${scrollports.length} scrollports`)

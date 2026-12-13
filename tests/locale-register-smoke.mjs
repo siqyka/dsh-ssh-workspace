@@ -219,6 +219,9 @@ const FAMILIES = {
   'hosts.auth.': ['key', 'password', 'agent'],
   'hosts.source.': ['store', 'sshConfig'],
   'toast.': ['details', 'copy', 'retry'],
+  // The collision dialog's three answers, spelled `transfer.conflict${Word}`
+  // in openTransferConflictDialog: Overwrite|Skip|Rename.
+  'transfer.conflict': ['Overwrite', 'Skip', 'Rename'],
 }
 const declared = Object.keys(FAMILIES).sort()
 

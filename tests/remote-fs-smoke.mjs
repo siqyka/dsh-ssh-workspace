@@ -178,6 +178,43 @@ const inside = (relative) => `ssh://${ALIAS}/srv/app/${relative}`
 }
 
 // ---------------------------------------------------------------------------
+// A spelling the Host joined to the Session directory
+//
+// The Host's browser-side helper decides "absolute" without knowing this
+// plugin's scheme, so a file preview, a tool card's link or a `@file` mention
+// can arrive as `ssh://box/srv/app` + `ssh://box/srv/app/notes.md`. The seam
+// repairs that at the one place a caller's spelling becomes a remote target, so
+// every read verb answers about the file the user actually opened.
+// ---------------------------------------------------------------------------
+{
+  const { router } = routerOver({ files: { '/srv/app/notes.md': '# title\ntext\n' } })
+  const doubled = `${inside('')}${inside('notes.md')}`
+  const target = { targetKey: doubled, displayPath: doubled }
+
+  const stats = await router.stat(target)
+  check('a doubled spelling stats the file it names', stats?.size === 13, JSON.stringify(stats))
+  check('...and readText returns its content',
+    await router.readText(target) === '# title\ntext\n')
+  check('resolve hands back the single spelling, not the doubled one',
+    (await router.resolve(doubled))?.displayPath === inside('notes.md'),
+    String((await router.resolve(doubled))?.displayPath))
+
+  // The repair is the tail, so a doubled spelling that names a DIFFERENT host
+  // keeps that host: the first half is the directory that was joined, never the
+  // authority the caller meant.
+  const foreign = 'ssh://box/srv/app/ssh://elsewhere/srv/app/notes.md'
+  check('a doubled spelling naming another host stays on that host',
+    (await router.resolve(foreign))?.displayPath === 'ssh://elsewhere/srv/app/notes.md',
+    String((await router.resolve(foreign))?.displayPath))
+
+  // Not a repair opportunity: a single spelling with a directory that merely
+  // looks like the scheme must still be read as it stands.
+  check('a directory named ssh: is still a directory',
+    (await router.resolve(inside('ssh:/notes.md')))?.displayPath === inside('ssh:/notes.md'),
+    String((await router.resolve(inside('ssh:/notes.md')))?.displayPath))
+}
+
+// ---------------------------------------------------------------------------
 // Writing: the staged publish, the mode, and the version check
 // ---------------------------------------------------------------------------
 {

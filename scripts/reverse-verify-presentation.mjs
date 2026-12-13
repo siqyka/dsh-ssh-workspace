@@ -53,8 +53,13 @@ const MUTATIONS = [
   },
   {
     what: 'a native select pins its own dark chrome again',
-    from: '.sshwsp-select { cursor: pointer; }',
-    to: '.sshwsp-select { cursor: pointer; color-scheme: dark; }',
+    from: '  line-height: normal;\n  cursor: pointer;',
+    to: '  line-height: normal;\n  color-scheme: dark;\n  cursor: pointer;',
+  },
+  {
+    what: 'the open list draws the browser caret beside ours again',
+    from: '  .sshwsp-select::picker-icon { display: none; }\n',
+    to: '',
   },
   {
     what: 'a rule carries a raw colour again',
@@ -128,6 +133,17 @@ const original = readFileSync(SHEET, 'utf8')
 let caught = 0
 let holes = 0
 
+// Every mutation is written to the REAL sheet, and the restore used to happen
+// only after the last one. A throw or a Ctrl-C in between (a missing anchor
+// does not throw, but a broken suite invocation can) therefore left the working
+// tree carrying a mutation: the two `font-variant-numeric` declarations below
+// really did disappear that way, and the next run then reported "anchor not
+// found" — reading the damage as a setup problem instead of as damage.
+const restore = () => writeFileSync(SHEET, original)
+process.on('exit', restore)
+process.on('SIGINT', () => { restore(); process.exit(130) })
+process.on('SIGTERM', () => { restore(); process.exit(143) })
+
 console.log('\npresentation guards — reverse verification\n')
 for (const mutation of MUTATIONS) {
   if (!original.includes(mutation.from)) {
@@ -147,6 +163,6 @@ for (const mutation of MUTATIONS) {
   else holes++
 }
 
-writeFileSync(SHEET, original)
+restore()
 console.log(`\n=== ${caught}/${MUTATIONS.length} mutations caught, ${holes} hole(s) ===\n`)
 if (holes > 0) process.exitCode = 1

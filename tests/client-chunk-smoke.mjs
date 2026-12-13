@@ -115,6 +115,27 @@ function reactStub () {
   }
 }
 
+/**
+ * The page shell's static module registrations.
+ *
+ * The 0.3.0 module system takes `staticModules` as loader REGISTRATIONS
+ * (`{ id, factory }`), not as a map of ready exports: it feeds each one
+ * through `load()` and materializes the factory on first `require`.
+ */
+function staticModuleRegistrations () {
+  return [
+    { id: 'react', factory: () => reactStub() },
+    {
+      id: 'react-dom',
+      factory: () => ({ createPortal: (node) => node, render: () => {}, createRoot: () => ({ render: () => {} }) }),
+    },
+    {
+      id: 'react/jsx-runtime',
+      factory: () => ({ jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' }),
+    },
+  ]
+}
+
 // ---------------------------------------------------------------------------
 // [1] the real loader loads, and reports the surface this suite drives
 // ---------------------------------------------------------------------------
@@ -137,24 +158,35 @@ check('...and exports the module system', typeof host?.ClientModuleSystem === 'f
 // ---------------------------------------------------------------------------
 const BUNDLE_ID = '@shiqyka/dsh-ssh-workspace'
 const BUNDLE_URL = `http://127.0.0.1:4074/plugins/??${BUNDLE_ID}/client.js&rev=abc123`
+// 0.3.0's `ClientModuleSystem` takes an ALREADY-PARSED manifest (`parseBootManifest`
+// is the boot-script path): rows carry their isolation flags and the batch URL
+// they arrive with, and `plugins` names the packages the loader instantiates.
 const manifest = {
   rev: 'abc123',
-  modules: [{ id: BUNDLE_ID, url: BUNDLE_URL, rev: 'abc123', inject: [], external: [], initialUrl: BUNDLE_URL }],
+  modules: [{
+    id: BUNDLE_ID,
+    url: BUNDLE_URL,
+    rev: 'abc123',
+    inject: [],
+    external: [],
+    isolation: { script: false, style: false },
+    initialUrl: BUNDLE_URL,
+  }],
   plugins: [],
 }
 
 const { facade: live } = makeFacade()
+// 0.3.0 hands `loadBundle` to a `MainScriptRealm` at construction, so it is
+// captured once; later sections swap the behaviour through this indirection
+// instead of reassigning `system.loadBundle` (which no longer reaches it).
+let loadBundleImpl = async (url) => { throw new Error(`unexpected chunk fetch: ${url}`) }
 const system = new host.ClientModuleSystem({
   manifest,
-  staticModules: {
-    react: reactStub(),
-    'react-dom': { createPortal: (node) => node, render: () => {}, createRoot: () => ({ render: () => {} }) },
-    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' },
-  },
+  staticModules: staticModuleRegistrations(),
   registrationTarget: live,
   bootstrapModule: { id: '@deepseek-ai/dsh-client-modules', exports: {} },
   // No chunk is fetched in this section; a fetch means the bundle asked for one.
-  loadBundle: async (url) => { throw new Error(`unexpected chunk fetch: ${url}`) },
+  loadBundle: (url) => loadBundleImpl(url),
 })
 
 // The bundle as shipped, unchanged: run it in a context whose facade collects
@@ -189,7 +221,7 @@ check('...including the slot declarations', Array.isArray(mainExports?.inject), 
 // synchronous branch is the module table.
 const CHUNK = 'client.probe.js'
 const requested = []
-system.loadBundle = async (url) => {
+loadBundleImpl = async (url) => {
   requested.push(url)
   live.load({
     id: BUNDLE_ID,
@@ -208,7 +240,9 @@ system.loadBundle = async (url) => {
 let chunk
 let chunkError
 try {
-  chunk = await system.importChunk(BUNDLE_ID, CHUNK)
+  // 0.3.0's `importChunk` takes its preload list as an argument and maps it
+  // unconditionally; the old two-argument form now throws on `preload.map`.
+  chunk = await system.importChunk(BUNDLE_ID, CHUNK, [])
 } catch (error) {
   chunkError = error
 }
@@ -235,7 +269,7 @@ console.log('\n[4] what a chunk may NOT do')
 // naming rule is not a convention to remember — it is enforced.
 let badName
 try {
-  await system.importChunk(BUNDLE_ID, 'chunk.js')
+  await system.importChunk(BUNDLE_ID, 'chunk.js', [])
 } catch (error) {
   badName = error
 }
@@ -244,10 +278,10 @@ check('a chunk must be named client.<name>.js', badName !== undefined, 'the load
 // `require` is synchronous and table-only: a module that was never registered
 // is a loud error, not a lazy fetch. A split that assumes otherwise would fail
 // at click time in the browser and pass every source-level test.
-system.loadBundle = async () => { /* a script that runs but registers nothing */ }
+loadBundleImpl = async () => { /* a script that runs but registers nothing */ }
 let missed
 try {
-  await system.importChunk(BUNDLE_ID, 'client.miss.js')
+  await system.importChunk(BUNDLE_ID, 'client.miss.js', [])
 } catch (error) {
   missed = error
 }
@@ -307,11 +341,7 @@ console.log('\n[6] the boot chunks load by declaration, with real values')
   const seamSeenAtFactory = new Map()
   const applySystem = new host.ClientModuleSystem({
     manifest,
-    staticModules: {
-      react: reactStub(),
-      'react-dom': { createPortal: (node) => node, render: () => {}, createRoot: () => ({ render: () => {} }) },
-      'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' },
-    },
+    staticModules: staticModuleRegistrations(),
     registrationTarget: live.facade,
     bootstrapModule: { id: '@deepseek-ai/dsh-client-modules', exports: {} },
     loadBundle: async (url) => {
@@ -368,7 +398,10 @@ console.log('\n[6] the boot chunks load by declaration, with real values')
     loadedChunks[0] === 'client.chunks.js', loadedChunks[0])
   // Derived from the manifest, not hard-coded: the point is that `apply` fetches
   // the DECLARED boot set and nothing else.
-  const expectedBoot = ['client.chunks.js', ...bootChunks].sort()
+  // `client.fileview.js` is the eighth boot chunk and is NOT in the manifest's
+  // batch lists: `apply` fetches it itself, on purpose (a file click can arrive
+  // before a lazy fetch would finish), so it belongs in the expected set.
+  const expectedBoot = ['client.chunks.js', 'client.fileview.js', ...bootChunks].sort()
   check('...after fetching exactly the declared boot set',
     loadedChunks.slice().sort().join(',') === expectedBoot.join(','),
     `expected ${expectedBoot.join(',')} / got ${loadedChunks.slice().sort().join(',')}`)

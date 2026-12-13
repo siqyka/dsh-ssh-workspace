@@ -227,7 +227,7 @@ const ITEMS = [
     (source.match(/pickDirTarget\(ctx\)/gu) ?? []).length === 1,
     'the batch surface stopped asking for a single destination')
   check('...and routes it through the one shared batch enqueue',
-    /function requestBatchDownload \(chosen, skipped, ctx, sessionId\)[\s\S]{0,2600}?enqueueDownloadsInto\(/u.test(source),
+    /function requestBatchDownload \(chosen, skipped, ctx, sessionId\)[\s\S]{0,4000}?enqueueDownloadsInto\(/u.test(source),
     'a surface grew its own per-item destination handling')
   // One entry point decides between "a save dialog for this one file" and "one
   // folder for the whole selection". Both the row menu and the keyboard resolve

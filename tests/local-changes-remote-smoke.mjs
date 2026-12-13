@@ -74,7 +74,7 @@ try {
   console.log('\n=== 0 passed, 0 failed, 1 suite skipped ===')
   process.exit(0)
 }
-const { PLAIN_ROUTE_REASONS, StreamTail, installRemoteSubprocess, resolvePlainRemoteRoute, unwrapSandboxArgv } = bridge
+const { PLAIN_ROUTE_REASONS, ByteWindow, installRemoteSubprocess, resolvePlainRemoteRoute, unwrapSandboxArgv } = bridge
 
 console.log('\n=== local-changes-remote smoke ===')
 
@@ -1007,8 +1007,11 @@ async function runLive (hostAlias) {
     for (const [key, value] of Object.entries(spec.env ?? {})) if (value !== undefined) env[key] = String(value)
     const result = spawnSync(spec.argv[0], spec.argv.slice(1), { cwd: spec.cwd, env, encoding: 'utf8' })
     const maxBytes = spec.stdio?.stdout?.maxBytes ?? (1 << 20)
-    const stdout = new StreamTail(maxBytes)
-    const stderr = new StreamTail(maxBytes)
+    // The bridge's output collector was renamed when it grew byte-offset
+    // reads for the shell bridge: `StreamTail` is now `ByteWindow`, and that
+    // is the shape the patched service must answer with.
+    const stdout = new ByteWindow(maxBytes)
+    const stderr = new ByteWindow(maxBytes)
     if (typeof result.stdout === 'string' && result.stdout !== '') stdout.push(result.stdout)
     if (typeof result.stderr === 'string' && result.stderr !== '') stderr.push(result.stderr)
     return {

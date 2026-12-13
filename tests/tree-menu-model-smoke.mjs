@@ -64,7 +64,7 @@ const SECTION = source.slice(startAt, endAt)
 function build () {
   const calls = []
   const record = (name) => (...args) => { calls.push({ name, args }) }
-  const state = { now: 1000000, policyAnswer: null, policyCalls: 0, lastClaim: null }
+  const state = { now: 1000000, policyAnswer: null, policyCalls: 0, lastClaim: null, transferPolicy: 'ask' }
   const FakeDate = { now: () => state.now }
   const jsx = (type, props) => ({ type, props })
   const dict = {}
@@ -109,7 +109,7 @@ function build () {
     'translate', 'entryNameOf', 'resolveTargets', 'mentionToken', 'remoteTargetOf', 'remoteDirOf', 'rowOfPath',
     'addPathsToTask', 'downloadRows', 'uploadTreeRow', 'copyRowPath', 'requestRowNewFile', 'requestRowNewFolder',
     'requestRowRename', 'requestRowDelete', 'mutationPolicyOf', 'openMenuAt', 'createTransferItem',
-    'createMenuSeparator', 'jsx', 'Date',
+    'createMenuSeparator', 'jsx', 'Date', 'transferPolicyOf',
     SECTION + '\nreturn { rowMenuModel, blankMenuModel, policyGate, openTreeMenu, policyOf, cachedPolicyOf, renderMenuDom, POLICY_GATED_ROW_IDS }',
   )
   const api = factory(
@@ -117,6 +117,9 @@ function build () {
     record('addPathsToTask'), record('downloadRows'), record('uploadTreeRow'), record('copyRowPath'),
     record('requestRowNewFile'), record('requestRowNewFolder'), record('requestRowRename'), record('requestRowDelete'),
     mutationPolicyOf, openMenuAt, createTransferItem, createMenuSeparator, jsx, FakeDate,
+    // The upload row's subtitle states what THIS build will do about a name
+    // collision, so the suite can flip the stored policy and read it back.
+    () => state.transferPolicy,
   )
   return { api, calls, state, record }
 }
@@ -183,6 +186,19 @@ check('...each naming its own glyph',
 check('...and an id that appears once', new Set(modelDir.map((e) => e.id)).size === modelDir.length)
 check('...and a run function on every entry', modelDir.every((e) => typeof e.run === 'function'))
 check('...and no disabled verb while the policy is unknown', modelDir.every((e) => e.disabled !== true))
+
+// The upload row's subtitle states the COLLISION behaviour, not a constant:
+// under the ask policy it must not promise the silent overwrite this plugin
+// used to do by default.
+check('the upload row says it will ask about a name collision',
+  modelDir.find((e) => e.id === 'upload').reason.endsWith('queue.ask'),
+  modelDir.find((e) => e.id === 'upload').reason)
+rowRun.state.transferPolicy = 'overwrite'
+const overwriteModel = rowRun.api.rowMenuModel({ ctx: {}, absPath: REMOTE_DIR, isDir: true, root: ROOT, sessionId: 's1', selection: null })
+check('...and switches to promising the overwrite when the policy is overwrite',
+  overwriteModel.find((e) => e.id === 'upload').reason.endsWith('queue.overwrite'),
+  overwriteModel.find((e) => e.id === 'upload').reason)
+rowRun.state.transferPolicy = 'ask'
 
 const modelFile = rowRun.api.rowMenuModel({ ctx: {}, absPath: REMOTE_FILE, isDir: false, root: ROOT, sessionId: 's1' })
 check('a remote FILE row drops the two create verbs',

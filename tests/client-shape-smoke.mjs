@@ -2105,6 +2105,45 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
     'an always-present entry would open a panel that immediately closed')
 }
 
+// ---------------------------------------------------------------------------
+// --- the ask policy: one question, three answers, all engine-known --------
+//
+// The decision functions are driven by transfer-conflict-smoke; these pin the
+// WIRING — the probe route, the answers the dialog may give, and the places
+// that carry an answer down to the engine's onConflict. A wiring drift here is
+// a silent revert to overwrite, which is exactly what this policy exists to
+// end.
+{
+  const client = clientSource(packageRoot)
+  const routes = readFileSync(path.join(packageRoot, 'lib', 'routes', 'routes.js'), 'utf8')
+
+  check('the browser knows the probe route the server registers',
+    /transferProbe: '\/api\/dsh-ssh-workspace\/transfer-probe'/u.test(client) &&
+      /transferProbe: '\/api\/dsh-ssh-workspace\/transfer-probe'/u.test(routes),
+    'a probe on a wrong path answers 404 and the policy silently never asks')
+  check('the queue worker forwards an onConflict to the chunked upload',
+    /typeof hooks\?\.onConflict === 'string' && hooks\.onConflict !== '' \? \{ onConflict: hooks\.onConflict \} : \{\}/u.test(client),
+    'an answer the engine never hears is the silent overwrite again')
+  check('a single-file download keeps its own overwrite default',
+    /onConflict: typeof onConflict === 'string' && onConflict !== '' \? onConflict : 'overwrite'/u.test(client),
+    'a one-file save dialog already answered the collision question')
+  check('an upload row says when the server renamed the landing name',
+    /transfer\.renamedNote/u.test(client) && /parsed\.remotePath !== expected/u.test(client),
+    'a queue row that still names the source hides where the bytes went')
+  check('the settings panel offers the two-state policy through the shared save',
+    /saveFileViewPreference\(\{ transferPolicy: mode \}\)/u.test(client) &&
+      /\['overwrite', 'ask'\]/u.test(client),
+    'a third state or a second save path would drift from the host store')
+  check('the row menu\'s subtitle follows the stored policy',
+    /transferPolicyOf\(\) === 'overwrite' \? 'queue\.overwrite' : 'queue\.ask'/u.test(client),
+    'a static "overwrites a name" caption misstates the ask policy')
+  check('the dialog offers exactly the three answers the engine can execute',
+    /'transfer\.conflictOverwrite'/u.test(client) &&
+      /'transfer\.conflictSkip'/u.test(client) &&
+      /'transfer\.conflictRename'/u.test(client),
+    'an answer without an executor would look like a choice and act like none')
+}
+
 console.log('\n[the toast window, measured on the code that ships]')
 //
 // The shape assertions above say the constant is used; these say what USING it

@@ -1222,7 +1222,7 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
 
   // The control sits immediately after "Auto (LF)", not in a settings dialog:
   // the request was for the size choice right there in the file view.
-  const eolAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-eol'")
+  const eolAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-eol sshwsp-select sshwsp-select-chip'")
   const fontAt = editor.indexOf("'sshwsp-editor-meta sshwsp-editor-font sshwsp-fontsize'")
   const spacerAt = editor.indexOf("className: 'sshwsp-editor-spacer'")
   check('the size field is in the footer, right after the line-ending control',

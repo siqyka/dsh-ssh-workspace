@@ -125,6 +125,33 @@ export function fakeUploadEngine (files, directories = new Set()) {
             callback(null)
           },
           mkdir (target, callback) { state.mkdirs.push(target); callback(null) },
+          // The name-collision probe lists a directory in ONE call, so the
+          // double serves `readdir` from the same maps the write paths see.
+          // '/' and the declared directories are listable; a file asked as a
+          // directory answers ENOTDIR; anything else is absent.
+          readdir (target, callback) {
+            if (target === '/' || directories.has(target)) {
+              const prefix = target === '/' ? '' : `${target}/`
+              const childName = (p) => {
+                if (!p.startsWith(prefix)) return null
+                const name = p.slice(prefix.length)
+                return name === '' || name.includes('/') ? null : name
+              }
+              const entries = []
+              for (const dir of directories) {
+                const name = childName(dir)
+                if (name !== null) entries.push({ filename: name, longname: 'drwxr-xr-x' })
+              }
+              for (const file of files.keys()) {
+                const name = childName(file)
+                if (name !== null) entries.push({ filename: name })
+              }
+              callback(null, entries)
+              return
+            }
+            if (files.has(target)) { callback(Object.assign(new Error('not a directory'), { code: 20 })); return }
+            callback(Object.assign(new Error('no such file'), { code: 2 }))
+          },
           // The upload fence walks the destination with `lstat` and asks the
           // server to `realpath` the deepest existing component. This double has
           // no symbolic links, so a resolved spelling is the spelling itself —

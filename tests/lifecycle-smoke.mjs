@@ -56,11 +56,12 @@ const EXPECTED_TOOLS = [
 ]
 // Route paths the browser half must expose. Kept in step with ROUTES in
 // lib/routes/routes.js: hosts, host save/delete/forget-key/disconnect/reconnect,
-// test, ls, git-history, status, self-check, passthrough settings,
-// support-bundle, mount, unmount, enable, forward, unforward, the six
-// saved-forward routes (save/toggle/delete/remember/probe/settings), transfer,
-// download, download-tree, upload, upload-chunk, rename, delete, mkdir,
-// create-file and mutation-policy.
+// host intent/toggle, test, ls, git-history, status, mount, unmount, enable,
+// forward, unforward, the six saved-forward routes (save/toggle/delete/remember/
+// probe/settings), transfer, download, upload, upload-chunk, rename, delete,
+// mkdir, create-file, mutation-policy, read/write/edit text, download-tree,
+// support-bundle, self-check, passthrough settings, preferences, audit,
+// audit settings and html.
 //
 // The number is pinned rather than derived on purpose: deriving it from ROUTES
 // would make "a route was added but never registered" pass, which is the thing
@@ -68,7 +69,7 @@ const EXPECTED_TOOLS = [
 // covers the other half — a path that IS in ROUTES but never reached the
 // web server — without giving up the acknowledgement this pin forces: adding a
 // route still turns the count assertion red until someone edits this number.
-const EXPECTED_ROUTES = 37
+const EXPECTED_ROUTES = 43
 
 // The one route that carries a bound on HOW MUCH of a repository it may read,
 // and the only one whose entire input is a Session id. Named here so that

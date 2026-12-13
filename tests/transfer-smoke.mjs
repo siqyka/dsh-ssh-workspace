@@ -90,14 +90,17 @@ function fakeSftp (options = {}) {
 }
 
 /**
- * An engine that can answer a download's verification: SFTP for the bytes, and
- * a `sha256sum` that hashes the in-memory remote file it was asked about.
+ * An engine that can answer a transfer's verification in either direction:
+ * SFTP for the bytes, and a `sha256sum` that hashes the in-memory file it was
+ * asked about.
  *
  * The commands are recorded because WHICH path the remote hasher is handed is
  * half of the contract under test: a download must ask about the remote source,
- * not about the local destination name.
+ * not about the local destination name. The quoted argument is un-done with
+ * `shellQuote`'s own rule (an embedded `'` was spelled `'\''`), so a path with
+ * a quote in it answers too instead of failing to match.
  */
-function downloadVerifyEngine (sftp, files, commands) {
+function sha256Engine (sftp, files, commands) {
   const ok = (stdout) => ({ success: true, exitCode: 0, stdout, stderr: '', timedOut: false, truncated: false, durationMs: 1 })
   return {
     async withSftp (_alias, operation) { return await operation(sftp) },
@@ -106,12 +109,15 @@ function downloadVerifyEngine (sftp, files, commands) {
     async exec (_alias, command) {
       commands.push(command)
       if (command.includes('command -v')) return ok('dsh-hash:sha256sum\n')
-      const match = /sha256sum '([^']+)'/u.exec(command)
-      const body = match === null ? undefined : files.get(match[1])
+      const argument = command.startsWith('sha256sum ') ? command.slice('sha256sum '.length) : undefined
+      const name = argument !== undefined && argument.startsWith("'") && argument.endsWith("'")
+        ? argument.slice(1, -1).replaceAll("'\\''", "'")
+        : undefined
+      const body = name === undefined ? undefined : files.get(name)
       if (body === undefined) {
         return { success: false, exitCode: 1, stdout: '', stderr: 'No such file or directory', timedOut: false, truncated: false, durationMs: 1 }
       }
-      return ok(`${createHash('sha256').update(body).digest('hex')}  ${match[1]}\n`)
+      return ok(`${createHash('sha256').update(body).digest('hex')}  ${name}\n`)
     },
   }
 }
@@ -1291,7 +1297,7 @@ try {
     const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
     files.set('/srv/source.bin', new Uint8Array(Buffer.from('download payload')))
     const commands = []
-    const engine = downloadVerifyEngine(sftp, files, commands)
+    const engine = sha256Engine(sftp, files, commands)
     const destination = path.join(scratch, 'downloaded.bin')
     const result = await transferFile(engine, {
       alias: 'test',
@@ -1313,7 +1319,7 @@ try {
     const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
     files.set('/srv/renamed.bin', new Uint8Array(Buffer.from('renamed payload')))
     const commands = []
-    const engine = downloadVerifyEngine(sftp, files, commands)
+    const engine = sha256Engine(sftp, files, commands)
     const destination = path.join(scratch, 'renamed.bin')
     await writeFile(destination, 'old local')
     const result = await transferFile(engine, {
@@ -1329,6 +1335,57 @@ try {
     check('...and verifies as verified', result.verified === true, JSON.stringify(result))
     check('...against the file it actually wrote', await readFile(result.path, 'utf8') === 'renamed payload')
     check('...leaving the original file alone', await readFile(destination, 'utf8') === 'old local')
+  }
+
+  // The upload mirror of the same rename case: the copy publishes at `.1`
+  // remotely, so verification must hash the file that was WRITTEN, not the
+  // destination the caller named. The download cases above cover one side of
+  // the symmetry; this pins the other.
+  {
+    const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
+    files.set('/srv/renamed-up.bin', new Uint8Array(Buffer.from('old remote')))
+    const source = path.join(scratch, 'renamed-up.bin')
+    await writeFile(source, 'renamed up payload')
+    const commands = []
+    const result = await transferFile(sha256Engine(sftp, files, commands), {
+      alias: 'test',
+      direction: 'upload',
+      localPath: source,
+      remotePath: '/srv/renamed-up.bin',
+      onConflict: 'rename',
+      verify: true,
+    })
+    check('a renamed upload reports the new path',
+      typeof result.path === 'string' && result.path !== '/srv/renamed-up.bin', JSON.stringify(result))
+    check('...and verifies as verified', result.verified === true, JSON.stringify(result))
+    check('...hashing the file it actually wrote',
+      commands.some(command => command.includes(`sha256sum '${result.path}'`)), JSON.stringify(commands))
+    check('...leaving the old remote file alone',
+      Buffer.from(files.get('/srv/renamed-up.bin') ?? []).toString() === 'old remote',
+      Buffer.from(files.get('/srv/renamed-up.bin') ?? []).toString())
+  }
+
+  // A skip moves nothing, so verification has nothing to compare: the contract
+  // is "skipped, not verified". Pinning it keeps a future change from quietly
+  // hashing a file this call did not write.
+  {
+    const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
+    files.set('/srv/skip-up.bin', new Uint8Array(Buffer.from('already there')))
+    const source = path.join(scratch, 'skip-up.bin')
+    await writeFile(source, 'new bytes')
+    const commands = []
+    const result = await transferFile(sha256Engine(sftp, files, commands), {
+      alias: 'test',
+      direction: 'upload',
+      localPath: source,
+      remotePath: '/srv/skip-up.bin',
+      onConflict: 'skip',
+      verify: true,
+    })
+    check('a skipped transfer reports skipped === true', result.skipped === true, JSON.stringify(result))
+    check('...and claims no verification', result.verified === undefined, JSON.stringify(result))
+    check('...and asked the host for no hash',
+      commands.every(command => !command.startsWith('sha256sum ')), JSON.stringify(commands))
   }
 } finally {
   await rm(scratch, { recursive: true, force: true })

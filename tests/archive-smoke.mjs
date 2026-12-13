@@ -529,7 +529,7 @@ console.log('\n[the completion notice is ONE element, edited in place]')
     /const landed = typeof parsed\?\.bytes === 'number' && Number\.isFinite\(parsed\.bytes\) \? parsed\.bytes : file\.size/u.test(client))
   check('...and the queue\'s completion line names it',
     /const base = translate\('transfer\.doneUpload', \{ name: file\.name, size: formatBytes\(landed\) \}\)/u.test(client) &&
-      /note: verdict === null \? base :/u.test(client))
+      /note: parts\.join\(' · '\)/u.test(client))
   check('the directory browser no longer hosts the queue inside its modal',
     !/TransferQueueInline/u.test(client) && !/sshwsp-queueinline/u.test(client))
   // A transfer belongs to the plugin, not to the directory the user happens to

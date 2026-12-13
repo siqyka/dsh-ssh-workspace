@@ -31,7 +31,11 @@ function check (name, condition, detail) {
 console.log('\n=== tree os drop smoke ===\n')
 
 function functionText (name) {
-  const start = source.indexOf(`function ${name} (`)
+  // An `async function name (` also matches the plain pattern five characters
+  // in; taking the async spelling first keeps the `async` in the slice, or a
+  // lifted body with `await` inside stops parsing.
+  const asyncAt = source.indexOf(`async function ${name} (`)
+  const start = asyncAt >= 0 ? asyncAt : source.indexOf(`function ${name} (`)
   if (start < 0) throw new Error(`client.js does not define ${name}()`)
   const open = source.indexOf('{', start)
   let depth = 0
@@ -212,9 +216,12 @@ function makeApi (document, overrides = {}) {
     return { accepted: files, rejected: [] }
   })
   const oversizeTransferText = (rejected) => 'oversize:' + rejected.map(file => file.name).join(',')
+  // The policy gate runs before anything is queued; the decision logic itself
+  // is driven by transfer-conflict-smoke against the real code.
+  const decideUploadOnConflict = overrides.decideUploadOnConflict ?? (async () => ({}))
   const factory = new Function(
     'Element', 'document', 'translate', 'notifyUser', 'toastError', 'enqueueUploads',
-    'oversizeTransferText', 'remoteTargetOf', 'remoteDirOf',
+    'oversizeTransferText', 'remoteTargetOf', 'remoteDirOf', 'decideUploadOnConflict',
     `
     const OS_TREE_SELECTOR = '[data-files-state="tree"]'
     const OS_PAGE_SELECTOR = '[data-files-page]'
@@ -236,7 +243,7 @@ function makeApi (document, overrides = {}) {
   )
   const api = factory(
     FakeElement, document, translate, notifyUser, toastError, enqueueUploads,
-    oversizeTransferText, function () {}, function () {},
+    oversizeTransferText, function () {}, function () {}, decideUploadOnConflict,
   )
   return { api, calls }
 }
@@ -450,7 +457,7 @@ console.log('\n[queueing and the oversize refusal]')
   const { api, calls } = makeApi(document)
   const fileA = { name: 'a.txt' }
   const fileB = { name: 'b.txt' }
-  const split = api.queueTreeUploads('dev', '/home/dev/dir', [fileA, fileB])
+  const split = await api.queueTreeUploads('dev', '/home/dev/dir', [fileA, fileB])
   check('one call queues the whole batch', split.accepted.length === 2)
   check('...with the exact host, directory and files',
     calls.enqueues.length === 1 &&
@@ -470,7 +477,7 @@ console.log('\n[queueing and the oversize refusal]')
       return { accepted, rejected }
     },
   })
-  api.queueTreeUploads('dev', '/home/dev/dir', [accepted[0], rejected[0]])
+  await api.queueTreeUploads('dev', '/home/dev/dir', [accepted[0], rejected[0]])
   check('the enqueue is called once', calls.enqueues.length === 1)
   check('...and a rejected file produces one oversize notice',
     calls.notices.length === 1 && calls.notices[0].text.startsWith('oversize:too-big.bin'),
@@ -489,7 +496,7 @@ console.log('\n[the refusal rides on the batch toast, never beside it]')
   })
   const folder = { name: 'album' }
   const fileA = { name: 'a.txt' }
-  api.queueTreeUploads('dev', '/home/dev/dir', [fileA], [folder])
+  await api.queueTreeUploads('dev', '/home/dev/dir', [fileA], [folder])
   check('the refused folder is handed to the ONE enqueue as a note',
     notes.length === 1 && typeof notes[0].note === 'string' && notes[0].note.includes('album'),
     JSON.stringify(notes))
@@ -510,10 +517,51 @@ console.log('\n[the refusal rides on the batch toast, never beside it]')
       return { accepted: files, rejected: [] }
     },
   })
-  api.queueTreeUploads('dev', '/home/dev/dir', [{ name: 'a.txt' }])
+  await api.queueTreeUploads('dev', '/home/dev/dir', [{ name: 'a.txt' }])
   check('a drop without folders carries no note at all',
     notes.length === 1 && notes[0] === '',
     JSON.stringify(notes))
+}
+
+console.log('\n[the ask policy gates the one queue]')
+{
+  const decisions = []
+  const document = new FakeDocument()
+  const { api, calls } = makeApi(document, {
+    decideUploadOnConflict: async (alias, dir, files) => {
+      decisions.push({ alias, dir, files: files.map(file => file.name) })
+      return {}
+    },
+  })
+  await api.queueTreeUploads('dev', '/home/dev/dir', [{ name: 'a.txt' }, { name: 'b.txt' }])
+  check('the decision is asked once, with the whole batch, before the enqueue',
+    decisions.length === 1 && decisions[0].dir === '/home/dev/dir' &&
+      JSON.stringify(decisions[0].files) === JSON.stringify(['a.txt', 'b.txt']) &&
+      calls.enqueues.length === 1,
+    JSON.stringify({ decisions, enqueues: calls.enqueues.length }))
+}
+
+{
+  const document = new FakeDocument()
+  const { api, calls } = makeApi(document, {
+    decideUploadOnConflict: async () => ({ cancelled: true }),
+  })
+  await api.queueTreeUploads('dev', '/home/dev/dir', [{ name: 'a.txt' }])
+  check('a cancelled collision question queues nothing',
+    calls.enqueues.length === 0 && calls.notices.length === 1,
+    JSON.stringify({ enqueues: calls.enqueues.length, notices: calls.notices }))
+}
+
+{
+  const document = new FakeDocument()
+  const { api, calls } = makeApi(document, {
+    decideUploadOnConflict: async () => ({ skipNames: new Set(['a.txt']) }),
+  })
+  await api.queueTreeUploads('dev', '/home/dev/dir', [{ name: 'a.txt' }, { name: 'b.txt' }])
+  check('a skipped collision drops that one file from the batch',
+    calls.enqueues.length === 1 &&
+      JSON.stringify(calls.enqueues[0].files.map(file => file.name)) === JSON.stringify(['b.txt']),
+    JSON.stringify(calls.enqueues))
 }
 
 {

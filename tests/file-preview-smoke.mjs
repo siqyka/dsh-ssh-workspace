@@ -124,6 +124,25 @@ console.log('[rules]')
     EDITOR_FONT_MIN === 10 && EDITOR_FONT_MAX === 30 &&
       /EDITOR_FONT_MIN = 10/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')) &&
       /DOC_FONT_MIN = 10/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')))
+
+  // The transfer policy defaults to ASK: a name collision that is silently
+  // overwritten was the reported complaint, so the shipped default must be
+  // the behaviour that asks, and only an explicit "overwrite" opts out.
+  check('the transfer policy defaults to asking, not overwriting',
+    DEFAULT_PREFERENCES.transferPolicy === 'ask', JSON.stringify(DEFAULT_PREFERENCES))
+  check('preferencesOf maps an unknown policy to asking',
+    preferencesOf({ preferences: { transferPolicy: 'bogus' } }).transferPolicy === 'ask' &&
+      preferencesOf({ preferences: { transferPolicy: 'overwrite' } }).transferPolicy === 'overwrite' &&
+      preferencesOf({}).transferPolicy === 'ask',
+    JSON.stringify(preferencesOf({})))
+  const policy = preferencesPatchOf({ transferPolicy: 'overwrite' })
+  check('the transfer policy saves on its own',
+    policy.ok === true && policy.patch.transferPolicy === 'overwrite' && policy.patch.fileView === undefined,
+    JSON.stringify(policy))
+  check('a policy outside the two known ones is refused',
+    preferencesPatchOf({ transferPolicy: 'refuse' }).ok === false &&
+      /transferPolicy must be/.test(preferencesPatchOf({ transferPolicy: 'refuse' }).error),
+    JSON.stringify(preferencesPatchOf({ transferPolicy: 'refuse' })))
 }
 
 // ---------------------------------------------------------------------------
@@ -157,6 +176,14 @@ console.log('\n[store]')
   reopened.setPreferences({ fileView: 'bogus' })
   check('a bogus value written through the store lands on the default, not on a third mode',
     reopened.preferences().fileView === 'sidebar', JSON.stringify(reopened.preferences()))
+
+  reopened.setPreferences({ transferPolicy: 'overwrite' })
+  check('the policy save survives a new store instance',
+    new HostConfigStore(storePath).preferences().transferPolicy === 'overwrite',
+    JSON.stringify(new HostConfigStore(storePath).preferences()))
+  check('...and a bogus policy lands on asking',
+    (reopened.setPreferences({ transferPolicy: 'refuse' }), reopened.preferences().transferPolicy === 'ask'),
+    JSON.stringify(reopened.preferences()))
 
   // The document is shared with DSH's own SSH tooling: writing our section must
   // not drop unknown top-level fields.
