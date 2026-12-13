@@ -164,7 +164,7 @@ blank while editing keeps the current value. Deleting a
 host does not automatically unmount its mounted workspaces, but those workspaces
 become inaccessible since the host no longer exists.
 
-> See [docs/hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) for the storage format, `~/.ssh/config` parsing
+> See [docs/hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md) for the storage format, `~/.ssh/config` parsing
 > rules, and the credential policy.
 
 ## Configuration
@@ -190,7 +190,7 @@ become inaccessible since the host no longer exists.
 
 > All `engine` entries are optional (invalid values fall back to the defaults) and rarely need tuning.
 
-> The full rules for the `localPassthrough` fields above (prefix matching, `@` references, explicit schemes, remote-first fallback, and the "`ctx.fs` boundary") are in [docs/features_less.md → "Host-path passthrough"](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#本机路径直通).
+> The full rules for the `localPassthrough` fields above (prefix matching, `@` references, explicit schemes, remote-first fallback, and the "`ctx.fs` boundary") are in [docs/features.md → "Host-path passthrough"](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#本机路径直通).
 
 ### LAN deployments (`allowLan`)
 
@@ -235,11 +235,11 @@ See [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY
 
 ## Capabilities
 
-> The per-domain feature reference (dependencies, degradation and limits included) is in [docs/features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md); UI details are in [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md).
+> The per-domain feature reference (dependencies, degradation and limits included) is in [docs/features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md); UI details are in [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md).
 
 ### Remote files
 
-See [features_less.md → File reads and writes](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#文件读写)
+See [features.md → File reads and writes](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#文件读写)
 
 - **Full error semantics** — `read` / `write` / `edit` run entirely over SFTP, with explicit codes for stale versions, type errors, out-of-root writes, and so on
 - **Atomic writes** — A staging file in the same directory is replaced in place; `posix-rename@openssh.com` is preferred, degrading to delete-then-rename where unsupported
@@ -252,7 +252,7 @@ See [features_less.md → File reads and writes](https://github.com/siqyka/dsh-s
 
 ### Remote execution
 
-See [features_less.md → Remote execution](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#远端执行)
+See [features.md → Remote execution](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#远端执行)
 
 - **Shell commands follow the workspace** — `pwsh` / `bash` run on the remote host under POSIX semantics in an `ssh://` session
 - **glob / grep search the remote** — They invoke ripgrep on the remote host and fail clearly with an install hint when it is absent
@@ -261,7 +261,7 @@ See [features_less.md → Remote execution](https://github.com/siqyka/dsh-ssh-wo
 
 ### UI integration
 
-See [features_less.md → Panel and UI](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#面板与界面) and [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
+See [features.md → Panel and UI](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#面板与界面) and [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
 
 - **New sessions work** — The host's `node:fs/promises` routes `ssh://` paths over SFTP, so a session can be created directly in a remote workspace
 - **Automatic remount after restart** — Registered workspaces are restored from the persisted registry on next launch
@@ -282,11 +282,11 @@ See [features_less.md → Panel and UI](https://github.com/siqyka/dsh-ssh-worksp
 
 ### Selection, rename and delete
 
-Multi-select lives directly in the host's own "Files" tree — no extra dialog or tab. Selected rows get a background fill and cursor outline; there are no checkboxes, no "selection mode" switch and no batch bar, and menu labels stay fixed while their scope follows the selection. The full gesture set (click, Ctrl/Cmd, Shift, right-click, arrow keys, F2/Delete) and the `resolveTargets` rule are in [ui.md → interaction details](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) and [features_less.md → Transfer and file tree](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#传输与文件树).
+Multi-select lives directly in the host's own "Files" tree — no extra dialog or tab. Selected rows get a background fill and cursor outline; there are no checkboxes, no "selection mode" switch and no batch bar, and menu labels stay fixed while their scope follows the selection. The full gesture set (click, Ctrl/Cmd, Shift, right-click, arrow keys, F2/Delete) and the `resolveTargets` rule are in [ui.md → interaction details](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) and [features.md → Transfer and file tree](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#传输与文件树).
 
 ### Connection model
 
-One long-lived connection per alias — an always-open SFTP channel plus exec channels for shell commands — recycled after 30 minutes idle, never mid-operation. The first connection records the host-key fingerprint (TOFU); a later mismatch is refused, and a legitimate reinstall re-trusts via "Forget host key" in the panel. See [features_less.md → Hosts and security](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#主机与安全).
+One long-lived connection per alias — an always-open SFTP channel plus exec channels for shell commands — recycled after 30 minutes idle, never mid-operation. The first connection records the host-key fingerprint (TOFU); a later mismatch is refused, and a legitimate reinstall re-trusts via "Forget host key" in the panel. See [features.md → Hosts and security](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#主机与安全).
 
 ## Limitations
 
@@ -306,7 +306,7 @@ Explicitly **not supported**:
 
 ## Implementation notes
 
-The six core paths in one line each; the full mechanics are in [docs/architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md).
+The six core paths in one line each; the full mechanics are in [docs/architecture.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture.md).
 
 - **No second `fs` service** — Remote methods are installed onto the already-mounted `ctx.fs`; everything else forwards unchanged
 - **Bridging the host's built-in modules** — `node:fs/promises` and `node:path` special-case `ssh://` so calls made before any agent exists also go over SFTP
@@ -319,24 +319,17 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 
 | Doc | Contents |
 | --- | --- |
-| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **Feature reference**: what the plugin provides, described domain by domain (file I/O / execution / transfer / forwarding / UI / security), plus "not done" and "extra requirements" |
-| [architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md) | Architecture: the two halves, the patching technique and seam inventory, path classification, the three write fences, command execution, runtime model, known limits |
-| [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | The `ssh://` path protocol: syntax, normalization, display rules, `file:` URIs, the write fence and the detached fence |
-| [protocol_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol_less.md) | Condensed version of the above: spelling and parsing, normalization, the write fence, display spelling, `file:` URIs, the local path-prefix scheme, and its relation to the session cwd |
-| [hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) | Host configuration & auth: storage format, `~/.ssh/config` fallback, panel management |
-| [tools.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools.md) | Agent tool reference: the 11 `ssh_workspace_*` tools (including `reverse_forward`) |
-| [tools_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools_less.md) | Condensed version of the above: a summary table plus each tool's parameters, return fields, fences and limits |
-| [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md) | UI guide: the panel, the dual "Add workspace" entry, remote-workspace marks, the port-forward and persistent-shell sections, the file-reference section |
-| [ui_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui_less.md) | Condensed version of the above: the four tabs, dialogs, file tree and document preview, the token contract |
-| [development_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development_less.md) | Development, debugging & release: source layout, dependency resolution, test suites, checks & CI, packaging |
-| [upstream-workarounds.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds.md) | Upstream workaround register: host defects, the one-line fix, the self-retiring signal, and the removal steps |
-| [upstream-workarounds_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds_less.md) | Condensed version of the above: the register, the defect found in the host source, the probe criterion, the six probe states, and the removal steps |
-| [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The retirement pattern for upstream workarounds**: when it applies, the seven pieces, closed-set probing, a reachable notification channel, anti-patterns, and its cost boundary |
-| [upstream-workaround-pattern_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern_less.md) | Condensed version of the above: the seven pieces, the three probe controls, the closed state set, the signal channel, the anti-patterns, and this repo's current status |
-| [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | Troubleshooting & FAQ: error semantics, connection issues, known limitations |
-| [troubleshooting_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting_less.md) | Condensed version of the above: 12 symptom classes, each with its criterion and remedy |
-| [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **Manual acceptance checklist**: only what automation cannot cover and a human must do in the GUI — 15 groups, each noting why it must be manual |
-| [manual-test-checklist_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist_less.md) | Condensed version of the above: all 15 groups kept, tables cut to `# / action / expectation` |
+| [features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md) | **Feature reference**: what the plugin provides, described domain by domain (file I/O / execution / transfer / forwarding / UI / security), plus "not done" and "extra requirements" |
+| [architecture.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture.md) | Architecture: the two halves, the patching technique and seam inventory, path classification, the three write fences, command execution, runtime model, known limits |
+| [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | The `ssh://` path protocol: spelling and parsing, normalization, the write fence, display spelling, `file:` URIs, and how the local scheme prefix relates to the session cwd |
+| [hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md) | Host configuration & auth: storage format, `~/.ssh/config` fallback, panel management |
+| [tools.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools.md) | Agent tool reference: the 11 `ssh_workspace_*` tools (including `ssh_workspace_reverse_forward`); a summary table plus each tool's parameters, return fields, fences and limits |
+| [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md) | UI guide: the four tabs, dialogs, file tree and multi-select, preview, and the token contract |
+| [development.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development.md) | Development, debugging & release: source layout, dependency resolution, test suites, checks & CI, packaging |
+| [upstream-workarounds.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds.md) | Upstream temporary patches: the registry, defect texts and table, probe criteria, the six states, and removal steps |
+| [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The upstream-patch retirement pattern**: the reusable method — seven-piece set, three comparisons, the state set, signal channels, anti-patterns, and this repository status |
+| [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | Troubleshooting: criteria and handling for the 12 symptom classes |
+| [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **Manual acceptance checklist**: all 15 groups kept, compressed to `# / action / verdict / manual` columns |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | Contributing: environment, the three test tiers, code conventions, before you ship |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |

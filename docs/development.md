@@ -537,7 +537,7 @@ npm pack                                    # 生成 shiqyka-dsh-ssh-workspace-<
 
 ## 相关
 
-- [architecture_less.md](./architecture_less.md) — 架构：seam 清单、路径分类、三道围栏
-- [features_less.md](./features_less.md) — 面向用户的能力与边界
+- [architecture.md](./architecture.md) — 架构：seam 清单、路径分类、三道围栏
+- [features.md](./features.md) — 面向用户的能力与边界
 - [protocol.md](./protocol.md) — 路由与错误码
 - [upstream-workarounds.md](./upstream-workarounds.md) — 上游临时补丁的登记表

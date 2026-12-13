@@ -150,7 +150,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 且不会回传到浏览器，编辑时留空表示保持原值。
 删除主机不会自动卸载已挂载的工作区，但那些工作区会因主机不存在而无法访问。
 
-> 存储格式、`~/.ssh/config` 解析规则与凭据策略细节见 [docs/hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md)。
+> 存储格式、`~/.ssh/config` 解析规则与凭据策略细节见 [docs/hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md)。
 
 ## 配置
 
@@ -175,7 +175,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 > `engine` 下各项均为可选（非法值回落默认），通常无需配置。
 
-> `localPassthrough` 三项的完整规则（前缀匹配、`@` 引用、显式 scheme、远端优先回退、以及「直通边界是 `ctx.fs`」）见 [docs/features_less.md 的「本机路径直通」](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#本机路径直通)。
+> `localPassthrough` 三项的完整规则（前缀匹配、`@` 引用、显式 scheme、远端优先回退、以及「直通边界是 `ctx.fs`」）见 [docs/features.md 的「本机路径直通」](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#本机路径直通)。
 
 ### 局域网部署（`allowLan`）
 
@@ -214,11 +214,11 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ## 能力一览
 
-> 按域的功能说明（含依赖、降级与边界）见 [docs/features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md)；界面细节见 [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)。
+> 按域的功能说明（含依赖、降级与边界）见 [docs/features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md)；界面细节见 [docs/ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)。
 
 ### 远端文件
 
-详见 [features_less.md → 文件读写](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#文件读写)
+详见 [features.md → 文件读写](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#文件读写)
 
 - **完整错误语义**：`read` / `write` / `edit` 全程走 SFTP，含版本冲突、类型、越界等明确错误码
 - **原子写入**：同目录暂存再替换，优先 `posix-rename@openssh.com`，不支持时退化为先删后改名
@@ -231,7 +231,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 远端执行
 
-详见 [features_less.md → 远端执行](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#远端执行)
+详见 [features.md → 远端执行](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#远端执行)
 
 - **shell 命令远端化**：`ssh://` 会话的 `pwsh` / `bash` 在远端以 POSIX 语义执行
 - **glob / grep 远端搜索**：调用远端 ripgrep，未装时带安装提示明确失败
@@ -240,7 +240,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 界面集成
 
-详见 [features_less.md → 面板与界面](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#面板与界面)、[ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
+详见 [features.md → 面板与界面](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#面板与界面)、[ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md)
 
 - **新建会话可用**：宿主的 `node:fs/promises` 对 `ssh://` 同样走 SFTP，可直接在远端新建会话
 - **重启后自动重新挂载**：已登记工作区下次启动时从 registry 恢复
@@ -261,11 +261,11 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 多选、重命名与删除
 
-多选就做在宿主「文件」标签那棵树里，不另开对话框或标签。选中行高亮加描边，无复选框、无「选择模式」开关、无批量条；菜单文案固定、作用范围由选择决定。单击 / Ctrl / Shift / 右键 / 方向键 / F2 / Delete 的完整手势与 `resolveTargets` 规则见 [ui.md → 交互细节](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) 与 [features_less.md → 传输与文件树](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#传输与文件树)。
+多选就做在宿主「文件」标签那棵树里，不另开对话框或标签。选中行高亮加描边，无复选框、无「选择模式」开关、无批量条；菜单文案固定、作用范围由选择决定。单击 / Ctrl / Shift / 右键 / 方向键 / F2 / Delete 的完整手势与 `resolveTargets` 规则见 [ui.md → 交互细节](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md#交互细节) 与 [features.md → 传输与文件树](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#传输与文件树)。
 
 ### 连接模型
 
-每别名一条长连接（常开 SFTP 通道 + shell 的 exec 通道），空闲 30 分钟回收、有操作在飞不回收；首连记录主机密钥指纹（TOFU），变更即拒绝连接，重装后可在面板「忘记主机密钥」重新信任。详见 [features_less.md → 主机与安全](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md#主机与安全)。
+每别名一条长连接（常开 SFTP 通道 + shell 的 exec 通道），空闲 30 分钟回收、有操作在飞不回收；首连记录主机密钥指纹（TOFU），变更即拒绝连接，重装后可在面板「忘记主机密钥」重新信任。详见 [features.md → 主机与安全](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#主机与安全)。
 
 ## 限制
 
@@ -283,7 +283,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ## 实现要点
 
-六条核心路径各一句话；完整机制见 [docs/architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md)。
+六条核心路径各一句话；完整机制见 [docs/architecture.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture.md)。
 
 - **不注册第二个 `fs` 服务**：远端方法装到已挂载的 `ctx.fs` 上，其余原样转发
 - **桥接宿主内建模块**：`node:fs/promises` / `node:path` 对 `ssh://` 单独处理，让 agent 之前的调用也走 SFTP
@@ -296,24 +296,17 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 | 文档 | 内容 |
 | --- | --- |
-| [features_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features_less.md) | **功能说明**：按能力域逐项说明插件提供什么（文件读写 / 执行 / 传输 / 转发 / 界面 / 安全），外加「不做的」与「额外要求」 |
-| [architecture_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture_less.md) | 架构：两个半边、打补丁的手法与 seam 清单、路径分类、三道写入围栏、命令执行、运行模型、已知边界 |
-| [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | `ssh://` 路径协议：语法、规范化、显示规则、`file:` URI、写入围栏与停用围栏 |
-| [protocol_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol_less.md) | 上一页的精简版：拼写与解析、规范化、写入围栏、显示拼写、`file:` URI、本机 scheme 前缀 |
-| [hosts_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts_less.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 |
-| [tools.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools.md) | Agent 工具参考：11 个 `ssh_workspace_*` 工具（含 `reverse_forward`） |
-| [tools_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools_less.md) | 同上主题的精简版：一览表 + 每工具的参数、返回字段、围栏与边界 |
-| [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md) | 界面指南：面板、添加工作区双入口、远程工作区标记、端口转发与持久会话区、文件引用设置 |
-| [ui_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui_less.md) | 同上主题的精简版：四个 tab、对话框、文件树与多选、预览与编辑、会话窗标签、令牌契约 |
-| [development_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development_less.md) | 开发、调试与发布：源码结构、依赖解析、测试套件、检查与 CI、打包流程 |
-| [upstream-workarounds.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds.md) | 上游临时补丁登记：宿主缺陷、一行修法、自动退役信号与删除步骤 |
-| [upstream-workarounds_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds_less.md) | 同上主题的精简版：登记表、缺陷原文与缺陷表、探测判据、六态、删除步骤 |
-| [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——适用判定、七件套、封闭状态集的探测、可达的信号通道、反模式与成本边界 |
-| [upstream-workaround-pattern_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern_less.md) | 同上主题的精简版：七件套、三种对照、状态集、信号通道、反模式与本仓库现状 |
-| [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | 排查与常见问题：错误语义、连接问题、已知限制 |
-| [troubleshooting_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting_less.md) | 同上主题的精简版：12 类症状各自的判据与处置 |
-| [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **手动验收清单**：只列自动化测不到、必须真人在 GUI 里做的部分——15 组（前置 / 主机 / 生命周期 / 围栏 / 编辑 / 文件树 / 传输 / 执行 / 转发 / 直通 / 技能 / 诊断 / 表现层 / issue #11 / 会话窗查看文件），每条注明为何必须手测 |
-| [manual-test-checklist_less.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist_less.md) | 同上主题的精简版：15 组条目全保留，表格压成 `# / 操作 / 判定` 三列 |
+| [features.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md) | **功能说明**：按能力域逐项说明插件提供什么（文件读写 / 执行 / 传输 / 转发 / 界面 / 安全），外加「不做的」与「额外要求」 |
+| [architecture.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/architecture.md) | 架构：两个半边、打补丁的手法与 seam 清单、路径分类、三道写入围栏、命令执行、运行模型、已知边界 |
+| [protocol.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/protocol.md) | `ssh://` 路径协议：拼写与解析、规范化、写入围栏、显示拼写、`file:` URI、本机 scheme 前缀与会话 cwd 的关系 |
+| [hosts.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/hosts.md) | 主机配置与认证：存储格式、`~/.ssh/config` 回退、面板管理 |
+| [tools.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/tools.md) | Agent 工具参考：11 个 `ssh_workspace_*` 工具（含 `ssh_workspace_reverse_forward`）；一览表 + 每工具的参数、返回字段、围栏与边界 |
+| [ui.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/ui.md) | 界面指南：四个 tab、对话框、文件树与多选、预览、令牌契约 |
+| [development.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/development.md) | 开发、调试与发布：源码结构、依赖解析、测试套件、检查与 CI、打包流程 |
+| [upstream-workarounds.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workarounds.md) | 上游临时补丁登记：登记表、缺陷原文与缺陷表、探测判据、六态、删除步骤 |
+| [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——七件套、三种对照、状态集、信号通道、反模式与本仓库现状 |
+| [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | 排查与常见问题：12 类症状各自的判据与处置 |
+| [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **手动验收清单**：15 组条目全保留（前置环境 / 主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11 / 会话窗查看文件），表格为 `# / 操作 / 判定 / 手测` 四列 |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | 参与开发：环境、三种测试、代码约定、改完之后 |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | 安全策略：凭据如何存储、主机密钥校验、已知边界、漏洞报告 |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | 更新日志：各版本的新增、修复与变更 |

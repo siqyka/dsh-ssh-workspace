@@ -273,6 +273,6 @@ DSH 下次启动在稍后的 tick 上**串行**连回这些主机，单个失败
 
 ## 相关
 
-- [features_less.md](./features_less.md) — 这些能力在界面上怎么用
-- [architecture_less.md](./architecture_less.md) — 连接池、接缝与围栏
+- [features.md](./features.md) — 这些能力在界面上怎么用
+- [architecture.md](./architecture.md) — 连接池、接缝与围栏
 - [troubleshooting.md](./troubleshooting.md) — 主机密钥不匹配、认证失败、别名找不到

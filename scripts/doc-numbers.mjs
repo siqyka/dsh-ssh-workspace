@@ -3,7 +3,7 @@
  *
  * ## Why this exists
  *
- * `docs/development_less.md` states the route count, the tool count, the patch
+ * `docs/development.md` states the route count, the tool count, the patch
  * count, the suite count and the assertion totals. Those numbers were typed by
  * hand, and the repository's own history shows what that costs: several of them
  * were corrected more than once, each time after a release had already shipped
@@ -40,16 +40,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /**
  * The documents this script owns, in the order they are reported.
  *
- * Two documents carry the same generated block: the development guide and the
- * one-page overview beside it. A second copy of a hand-typed number is exactly
- * the problem this script exists to remove, so both are GENERATED from one
- * computation rather than the overview repeating figures by hand.
+ * One document carries the generated block: the development guide. A second
+ * copy of a hand-typed number is exactly the problem this script exists to
+ * remove, so the figures are GENERATED from the source rather than typed.
  *
- * A listed document that is absent is skipped: the overview is optional, and a
- * deleted page should not take the gate down with it. A listed document that
- * EXISTS without markers is still a hard error — see `spliceRegion`.
+ * A listed document that is absent is skipped, so a deleted page does not take
+ * the gate down with it. A listed document that EXISTS without markers is
+ * still a hard error — see `spliceRegion`.
  */
-const TARGETS = ['development.md', 'development_less.md'].map(name => path.join(root, 'docs', name))
+const TARGETS = ['development.md'].map(name => path.join(root, 'docs', name))
 
 const BEGIN = '<!-- doc-numbers:begin -->'
 const END = '<!-- doc-numbers:end -->'

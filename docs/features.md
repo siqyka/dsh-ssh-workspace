@@ -271,9 +271,9 @@ Node ≥ 20；DSH ≥ 0.2.0-rc.1；面板与路由只接受回环来源。
 
 ## 相关
 
-- [architecture_less.md](./architecture_less.md) — 这些功能是怎么实现的
+- [architecture.md](./architecture.md) — 这些功能是怎么实现的
 - [tools.md](./tools.md) — 十一个工具的参数与返回
 - [ui.md](./ui.md) — 界面上的出入口与交互
-- [hosts_less.md](./hosts_less.md) — 主机配置与认证
+- [hosts.md](./hosts.md) — 主机配置与认证
 - [troubleshooting.md](./troubleshooting.md) — 出问题时怎么查
-- [development_less.md](./development_less.md) — 规模数字与开发流程
+- [development.md](./development.md) — 规模数字与开发流程

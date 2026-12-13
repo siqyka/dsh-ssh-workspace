@@ -13,7 +13,7 @@
  *
  * The CI workflow used to inline a `for f in lib/*.js` loop. It now calls this
  * script so the file list lives in one place instead of three (ci.yml,
- * release.yml and docs/development_less.md all describe the same command).
+ * release.yml and docs/development.md all describe the same command).
  *
  * Run: node scripts/lint.mjs
  */
