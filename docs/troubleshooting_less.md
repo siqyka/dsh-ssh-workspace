@@ -76,7 +76,7 @@ cannot access "ssh://myserver/home/user/project/src/app.ts": the remote workspac
 
 不是会话损坏，不用删缓存，只发生在 `cwd` 是 `ssh://…` 的会话上。
 
-根因：`@deepseek-ai/dsh-working-directory` 的 `refine(isAbsolute)` 按值捕获了 `node:path.isAbsolute`，对 `ssh://host/path` 返回 `false`（`syncBuiltinESMExports()` 只影响读取绑定）。插件侧 `lib/patch/patch-projection.js` 把该单元的 `stateSchema` / `wire.viewSchema` 换成惰性判定（`ssh://` 放行，其余走原 schema）。没装插件时看到它，才说明会话真带着宿主无法解释的 `cwd`。
+根因：`@deepseek-ai/dsh-working-directory` 的 `refine(isAbsolute)` 按值捕获了 `node:path.isAbsolute`，对 `ssh://host/path` 返回 `false`（`syncBuiltinESMExports()` 只影响读取绑定）。插件侧 `lib/patch/patch-projection.js` 把该单元已注册的 schema 换成惰性判定（`ssh://` 放行，其余走原 schema；按宿主代次放宽 0.2.x 的两个 schema 或 0.3.0 擦除副本里的 `wire.viewSchema`）。没装插件时看到它，才说明会话真带着宿主无法解释的 `cwd`。
 
 登记为 `UPSTREAM-1-working-directory-isAbsolute`。DSH 改成 `refine((value) => isAbsolute(value))` 后插件自动停止打补丁并报 `probe: 'fixed'`；判据看 `status` 的 `upstreamWorkarounds` 出现 `upstream workaround OBSOLETE: UPSTREAM-1-…`。
 

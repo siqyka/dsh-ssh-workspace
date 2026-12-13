@@ -211,7 +211,9 @@ Node。
 `dsh-working-directory` 把 `isAbsolute` 当**值**交给 zod 的 `refine`，而
 `syncBuiltinESMExports()` 只更新 ESM **绑定**——按值捕获的那份永远是原函数。后果：会话头
 校验能过，但**读历史**时 `viewSchema.parse(header.cwd)` 失败，浏览器显示"历史加载失败：
-Invalid input"。插件把已注册单元的两个 schema 换成惰性判定，只放宽 `ssh://`。
+Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放宽 `ssh://`：0.2.x 的
+`registrations` 表放宽 def 的两个 schema；0.3.0 的 `viewCells` 表存的是擦除副本，只放宽
+`wire.viewSchema`（其余读面全汇到同一个校验）。
 
 这是**临时补丁不是能力**，上游改成就地调用后它就该消失。所以安装时先探测宿主状态，结论记成
 显式状态（`fixed` / `broken` / `pending` / `already` / `unprobeable` / `disabled`）而不是布尔

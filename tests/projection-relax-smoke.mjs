@@ -547,5 +547,103 @@ function rejects (schema, value) {
     withBridge(() => relaxSchema(capturedAfterPatch)) !== capturedAfterPatch)
 }
 
+// ---------------------------------------------------------------------------
+// 11. The 0.3.0 registry: `viewCells` with an ERASED def (no stateSchema).
+//
+//     The upstream rename of `registrations` → `viewCells` is the exact reshape
+//     section 8b warns about. The module must keep judging and keep relaxing
+//     through the new table, where the stored def is an erased copy and the
+//     read path parses through `def.wire.viewSchema` only.
+// ---------------------------------------------------------------------------
+{
+  /** A registry double shaped like 0.3.0's SessionProjectionRegistry. */
+  const makeViewCellsRegistry = (definition) => {
+    const viewCells = new Map()
+    const registry = {
+      viewCells,
+      registerCalls: 0,
+      register (def) {
+        this.registerCalls += 1
+        // acquire() stores an ERASED copy: key, wire, stateVersion — no stateSchema.
+        const erased = {
+          key: def.key,
+          wire: {
+            viewSchema: def.wire.viewSchema,
+            view: (state) => def.wire.view(state),
+            summary: def.wire.summary !== false,
+          },
+          stateVersion: def.stateVersion,
+        }
+        viewCells.set(def.key, { def: erased, cells: new Map(), refs: 1 })
+        return () => { viewCells.delete(def.key) }
+      },
+    }
+    if (definition !== undefined) registry.register(definition)
+    return registry
+  }
+
+  // Judged through the modern table: broken, not unprobeable.
+  const broken = makeViewCellsRegistry(directoryDefinition())
+  const brokenJudged = probeUpstream(broken)
+  check('a 0.3.0 viewCells registry is judged broken, not unprobeable',
+    brokenJudged.state === PROBE.broken, `${brokenJudged.state} — ${brokenJudged.detail}`)
+  check('...and the stored def carries no stateSchema, which is the shape, not a defect',
+    broken.viewCells.get(RELAXED_KEY).def.stateSchema === undefined)
+
+  const brokenInstalled = installProjectionRelaxation(ctxFor(broken), {})
+  check('installing on a 0.3.0 registry relaxes the stored wire.viewSchema in place',
+    brokenInstalled?.relaxedInPlace === true &&
+      accepts(broken.viewCells.get(RELAXED_KEY).def.wire.viewSchema, SSH_CWD),
+    brokenInstalled?.relaxedInPlace)
+  check('...and reports the same broken verdict',
+    brokenInstalled?.probe === PROBE.broken, brokenInstalled?.probe)
+  uninstallProjectionRelaxation(ctxFor(broken))
+
+  // The pending path: registered after the install, relaxed through the wrapper.
+  const pending = makeViewCellsRegistry(undefined)
+  const pendingInstalled = installProjectionRelaxation(ctxFor(pending), {})
+  check('an unregistered 0.3.0 unit is pending, not judged',
+    pendingInstalled?.probe === PROBE.pending, pendingInstalled?.probe)
+  pending.register(directoryDefinition())
+  check('...and the register wrapper relaxes the erased copy on arrival',
+    accepts(pending.viewCells.get(RELAXED_KEY).def.wire.viewSchema, SSH_CWD))
+  uninstallProjectionRelaxation(ctxFor(pending))
+
+  // The unprobeable path: a modern-table def with no wire at all.
+  const bare = {
+    viewCells: new Map([[RELAXED_KEY, { def: { key: RELAXED_KEY, stateVersion: 1 }, cells: new Map(), refs: 1 }]]),
+    registerCalls: 0,
+    register () {},
+  }
+  const bareJudged = probeUpstream(bare)
+  check('a viewCells def without a wire.viewSchema is unprobeable, with the modern wording',
+    bareJudged.state === PROBE.unprobeable && /wire\.viewSchema/u.test(bareJudged.detail),
+    `${bareJudged.state} — ${bareJudged.detail}`)
+
+  // The retirement signal still works through the modern table.
+  const loneFixed = {
+    parse (value) {
+      if (value === null) return value
+      if (typeof value !== 'string' || value.length === 0) throw new Error('Invalid input')
+      if (!(originalIsAbsolute(value) || /^ssh:\/\//iu.test(value))) throw new Error('Invalid input')
+      return value
+    },
+  }
+  const fixed = makeViewCellsRegistry({
+    key: RELAXED_KEY,
+    stateVersion: 1,
+    stateSchema: loneFixed,
+    init: (header) => header.cwd ?? null,
+    apply: (state) => state,
+    wire: { viewSchema: loneFixed, view: (state) => state },
+  })
+  const fixedInstalled = installProjectionRelaxation(ctxFor(fixed), {})
+  check('a fixed 0.3.0 Host is still reported fixed and left untouched',
+    probeUpstream(fixed).state === PROBE.fixed &&
+      fixedInstalled?.upstreamFixed === true &&
+      fixed.viewCells.get(RELAXED_KEY).def.wire.viewSchema === loneFixed,
+    `${probeUpstream(fixed).state} / ${fixedInstalled?.upstreamFixed}`)
+}
+
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)
 process.exit(failures === 0 ? 0 : 1)

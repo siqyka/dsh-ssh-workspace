@@ -484,9 +484,12 @@ console.log('\n[client structure]')
   const client = clientSource(pluginRoot)
   check('the API map exposes the read route',
     /gitHistory: '\/api\/dsh-ssh-workspace\/git-history'/u.test(client))
-  check('the shadow uses the official forge TAB_ID as its cell key',
-    client.includes("const FORGE_TAB_KEY = '@deepseek-ai/dsh-experimental-client-ui-forge'") &&
-      /key: FORGE_TAB_KEY,/u.test(client))
+  check('the shadow registers under the official forge tab ids, for both Host generations',
+    client.includes("'@deepseek-ai/dsh-experimental-client-ui-forge'") &&
+      client.includes("'@deepseek-ai/dsh-experimental-client-ui-forge/review'") &&
+      /const FORGE_TAB_KEYS = \[/u.test(client) &&
+      /for \(const key of FORGE_TAB_KEYS\)/u.test(client),
+    'the shadow no longer carries both official tab ids (0.2.x bare id and 0.3.0 …/review)')
   check('...at a LOWER priority than the shipped registration (the lowest wins)',
     /const FORGE_TAB_SHADOW_PRIORITY = -100/u.test(client) &&
       /priority: FORGE_TAB_SHADOW_PRIORITY,/u.test(client))
@@ -531,7 +534,7 @@ console.log('\n[client structure]')
     client.includes('function isUsableForgeSplit') && /isUsableForgeSplit\(split\)/u.test(client))
   check('the fail-safe withdraws the shadow after the grace',
     /const FORGE_TAB_GRACE_MS = 5000/u.test(client) &&
-      /forgeTabShadowDispose = null/u.test(client) &&
+      /forgeTabShadowDisposers = null/u.test(client) &&
       /dispose\(\)/u.test(client))
   check('a refresh control exists and is disabled while loading',
     client.includes("className: 'sshwsp-cr-history-refresh'") &&
@@ -659,8 +662,12 @@ console.log('\n[hook shape]')
       // them separately: a broken FACE withdraws the shadow, a missing SEAT hook
       // does not (the official entry would crash in the same place).
       check('the source keeps the two usability checks separate',
-        client.includes('const faceUsable = official !== null && isUsableForgeSplit(split)') &&
-        client.includes('const usable = faceUsable && hasSlotTabHook(props)'))
+        client.includes('const faceUsable = official !== null && (shellShape || isUsableForgeSplit(split))') &&
+        client.includes('const usable = faceUsable && hasSlotTabHook(props) &&'))
+      check('...while the 0.3.0 thin shell (no inject face) is judged by its own rule',
+        client.includes("const shellShape = official !== null && typeof official.inject !== 'function'") &&
+          client.includes("(shellShape === false || typeof props.renderFactorySlot === 'function')") &&
+          client.includes('function isUsableOfficial (entry, sessionId)'))
     }
   }
 }
@@ -715,7 +722,9 @@ console.log('\n[official copy seat]')
   }
   const renderAt = client.indexOf('jsx(official.component')
   const restAt = client.indexOf('...split.rest,', renderAt)
-  const copySpreadAt = client.indexOf('...(officialCopy === null ? {} : { t: officialCopy }),', renderAt)
+  // Anchored from restAt (the legacy branch): the shell branch renders first in
+  // the source and carries no face, so only the legacy branch's order matters.
+  const copySpreadAt = client.indexOf('...(officialCopy === null ? {} : { t: officialCopy }),', restAt)
   check('the official copy seat is spread LAST, so neither the seat kit nor the official face can outrank it',
     restAt >= 0 && copySpreadAt > restAt)
 }

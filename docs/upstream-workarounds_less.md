@@ -30,8 +30,10 @@ const directorySchema = z$1.string().min(1).refine(isAbsolute).nullable()
 `ssh://host/path` 返回 false → zod 抛错 → `session-query` 包成查询错误 → gateway 兜底 `gateway/internal`，
 用户只看到 `Invalid input`。
 
-**补丁**：`lib/patch/patch-projection.js` 把已注册单元的两个 schema 换成惰性判定（`ssh://` 放行，其余交还
-原 schema），并用一层 `register` 包装覆盖「插件先加载、单元后注册」。放宽范围只有 `ssh://`：相对路径与空
+**补丁**：`lib/patch/patch-projection.js` 按注册表代次取已注册单元的 def，把 schema 换成惰性判定
+（`ssh://` 放行，其余交还原 schema）——0.2.x 的 `registrations` 表放宽 def 的两个 schema；
+0.3.0 的 `viewCells` 表存擦除副本，只放宽 `wire.viewSchema`（所有读面汇到同一个校验）——并用一层
+`register` 包装覆盖「插件先加载、单元后注册」。放宽范围只有 `ssh://`：相对路径与空
 字符串照旧被拒、`null` 照旧通过、其它单元不动。安装点在 `lib/index.js` 的
 `ctx.inject(['sessionProjections'], …)`（`UPSTREAM WORKAROUND #1` 框注）。
 
@@ -60,9 +62,9 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — the Ho
 排除（`broken`）。同一结论另在两处：诊断把 `fixed` 记 `warn`（`upstream:<id>`）、`unprobeable` 记 `unknown`；
 报告 `## upstream patches` 打印 `<id>: <probe> (detail)`。
 
-**「探不动」是独立状态，不是「没修」**：宿主改了内部形状（如 `registry.registrations` 不再是 `Map`）返回
-`unprobeable` 并进 `events`（`cannot judge this Host`）——补丁仍按保险装上，但已无法判断是否还有必要，
-**当警告**。完整状态集：`fixed`（可删）/ `broken`（仍承重）/ `pending`（单元未注册，正常）/ `already`（本进程
+**「探不动」是独立状态，不是「没修」**：宿主改了内部形状（注册表既不是 `registrations` 也不是
+`viewCells` 的 `Map`）返回 `unprobeable` 并进 `events`（`cannot judge this Host`）——补丁仍按保险装上，
+但已无法判断是否还有必要，**当警告**。完整状态集：`fixed`（可删）/ `broken`（仍承重）/ `pending`（单元未注册，正常）/ `already`（本进程
 已放宽）/ `unprobeable`（无法判断）/ `disabled`（环境变量关掉）。
 
 **测试信号**：`tests/projection-real-smoke.mjs` 第一节断言「缺陷仍然存在」（未放宽的真实 schema 必须拒
@@ -84,8 +86,9 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — the Ho
 4. 删两份 workarounds 文档，并从 [docs/README.md](./README.md)、根 `README.md` / `README.en.md` 索引去两行。
 5. 更新 [architecture_less.md](./architecture_less.md)「一处补丁打不到的地方：按值捕获的 schema」（移除或改成
    「宿主已修复」）；顺带看 `docs/development_less.md` 中 `patch-projection.js` 与两个投影套件的表行。
-6. `lib/core/host-shapes.js`：删 `sessionProjections.registrations` 形状声明（`seam: 'UPSTREAM-1'`），从
-   `tests/host-shapes-smoke.mjs` 的 `EXPECTED_SHAPE_KEYS` 去该键——清单钉死，少一条报数量不符。
+6. `lib/core/host-shapes.js`：删 `sessionProjections.registrations` 与 `sessionProjections.viewCells`
+   两条形状声明（`seam: 'UPSTREAM-1'`），从 `tests/host-shapes-smoke.mjs` 的 `EXPECTED_SHAPE_KEYS`
+   去这两个键——清单钉死，少一条报数量不符。
 7. `lib/engine/engine.js`：删 `upstreamWorkarounds` 字段与 `noteUpstreamWorkaround()`；`lib/surface/tools.js`、
    `lib/routes/workspaces.js`、`lib/routes/routes.js` 的 status 去掉该字段；`lib/core/diagnostics.js` 去
    `KINDS.upstream`；`lib/report/report.js` 去 `## upstream patches` 与 `upstream:*` 分支。对应测试：

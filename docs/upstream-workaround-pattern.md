@@ -227,7 +227,7 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — ...
 | 退役判据 | 接受 **且** 证明读了 `isAbsolute` 绑定（`lib/patch/patch-projection.js` 的 `observePathBindingReads`） |
 | 退役信号通道 | `ssh_workspace_status` 的 `upstreamWorkarounds` 字段 + `upstream` 事件；同一结论也进诊断报告（`## upstream patches`）与面板状态灯的判定 |
 | 反向测试 | `tests/projection-real-smoke.mjs` 第一节（真实宿主 schema，红 = 删补丁） |
-| 删除时要一起改的地方 | `lib/index.js` 的安装块、`lib/patch/patch-projection.js`、`lib/core/upstream-contract.js` 的 `CONTRACTS`、`lib/core/host-shapes.js` 的 `sessionProjections.registrations` 条目与 `tests/host-shapes-smoke.mjs` 的钉住清单（逐条见 [upstream-workarounds.md](./upstream-workarounds.md) 的「删除步骤」） |
+| 删除时要一起改的地方 | `lib/index.js` 的安装块、`lib/patch/patch-projection.js`、`lib/core/upstream-contract.js` 的 `CONTRACTS`、`lib/core/host-shapes.js` 的 `sessionProjections.registrations` / `sessionProjections.viewCells` 条目与 `tests/host-shapes-smoke.mjs` 的钉住清单（逐条见 [upstream-workarounds.md](./upstream-workarounds.md) 的「删除步骤」） |
 | 手工验证开关 | `DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1` |
 
 **n = 1 的提醒**：这套模式目前只被一个实例验证过。把它当假设，不是当规律。等到第二个、第三个插件真正用过一次，再考虑把它固化成流程或 skill——那时候能知道哪些步骤是必需的、哪些只是这个例子的偶然产物。

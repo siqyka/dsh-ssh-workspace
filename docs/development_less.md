@@ -217,8 +217,8 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `patch-sandbox-smoke` | 无（`DSH_CORE_ROOT` 时 +3） | 51 | 远端工作区根换成真实替身根：替身必须存在、绝对、是 `tmpdir()` 的**子目录**、稳定（按 root 缓存授权）；纯本地 policy 按引用原样返回；**不碰 `sandboxPolicy`** |
 | `patch-ptc-smoke` | 无 | 36 | `run_code` 的 `spec.cwd` 换成本机替身根：worker 是宿主自己的进程，远端拼写会同时炸掉 spawn 与每次 `process.chdir` |
-| `projection-relax-smoke` | 无 | 73 | `UPSTREAM-1`：放宽 `ssh://` 而空串 / 相对路径仍被拒；退役探测三种结局与跳过开关 |
-| `projection-real-smoke` | `DSH_CORE_ROOT` | ※ | 对真实 `SessionProjectionRegistry` 复现缺陷 → 打补丁后通过 → 报告 `broken`。第一节断言**缺陷仍然存在**，红 = 删补丁 |
+| `projection-relax-smoke` | 无 | 81 | `UPSTREAM-1`：放宽 `ssh://` 而空串 / 相对路径仍被拒；退役探测三种结局与跳过开关；0.3.0 `viewCells` 注册表形状一节 |
+| `projection-real-smoke` | `DSH_CORE_ROOT` | ※ | 对真实 `SessionProjectionRegistry` 复现缺陷 → 打补丁后通过 → 报告 `broken`（按宿主代次各选读面）。第一节断言**缺陷仍然存在**，红 = 删补丁 |
 | `lifecycle-smoke` | `DSH_CORE_ROOT` | ※ | 真实 Cordis 下 5 种装配顺序的接管 / 路由 / 工具注册 |
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需别名） | ※ | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用 |
 | `tool-schemas-smoke` | `DSH_CORE_ROOT` | ※ | 工具 schema 过真实 `assertSupportedJsonSchema` |

@@ -477,14 +477,18 @@ const directorySchema = z.string().min(1).refine(isAbsolute).nullable()
 穿透到 gateway，提示里看不出真正原因。
 
 插件不去改部署自带的 bundle（升级即失效），而是在 `lib/patch/patch-projection.js` 里把**已注册**的那个
-单元的两个 schema 换成惰性判定：`ssh://` 直接放行，其余原样交给原 schema。因为每个读路径都经
-`def.stateSchema.parse` / `def.wire.viewSchema.parse`，替换这两个成员即覆盖 `restore`、
-`viewCheckpoint`、`snapshot`、`cachedSnapshot`、`hydrate` 与变更推送。`register` 同时被包一层，
-以覆盖「插件先加载、单元后注册」的重载/测试顺序。
+单元的 schema 换成惰性判定：`ssh://` 直接放行，其余原样交给原 schema。读路径按宿主代次各走一条，
+但汇到同一个校验：0.2.x 的注册表叫 `registrations`，存的 def 带两个 schema，
+`restore` / `viewCheckpoint` / `snapshot` / `cachedSnapshot` / `hydrate` 与变更推送都经
+`def.stateSchema.parse` / `def.wire.viewSchema.parse`；0.3.0 把表改名 `viewCells`、存的 def 是
+**擦除副本**（只剩 `wire.viewSchema`），`getProjections` / 缓存读 / 变更推送全部汇到
+`viewCell()` 的 `wire.viewSchema.parse`。就地放松因此按表取 def：旧表放宽两个成员，新表只放宽
+`wire.viewSchema`。`register` 同时被包一层，以覆盖「插件先加载、单元后注册」的重载/测试顺序。
 
 放宽只有 `ssh://` 一种形态：相对路径与空串照旧被拒，`null` 照旧通过，其它投影单元不动。
-回归测试是 `tests/projection-relax-smoke.mjs`（73 项，逻辑）与 `tests/projection-real-smoke.mjs`
-（18 项，真实 `SessionProjectionRegistry` + `WorkingDirectoryService` + 真实 zod，按生产顺序
+回归测试是 `tests/projection-relax-smoke.mjs`（81 项，逻辑，含 0.3.0 注册表形状一节）与
+`tests/projection-real-smoke.mjs`（门控 SKIP，需 `DSH_CORE_ROOT` 指向真实装配树；按代次各选
+读面驱动，真实 `SessionProjectionRegistry` + `WorkingDirectoryService` + 真实 zod，按生产顺序
 装配）。两者的反向验证都做过：禁用修复后分别有 9 条与 3 条断言变红。
 
 这是一条**上游临时补丁**（`UPSTREAM-1-working-directory-isAbsolute`），不是插件的能力：
@@ -521,7 +525,8 @@ const directorySchema = z.string().min(1).refine(isAbsolute).nullable()
 
 **「形状」是第三件事，不能从「装上了」推出来。** 方法名还在、`typeof` 还是 `function`，
 不代表它还在读这个插件传的那个参数：`ctx.fs.writeText` 的第 5 个参数是 `sandboxPolicy`，
-`ctx.sandbox.confine` 的第 2 个是 policy，`ctx.sessionProjections.registrations` 必须是 `Map`。
+`ctx.sandbox.confine` 的第 2 个是 policy，`ctx.sessionProjections` 的注册表
+（0.2.x `registrations` / 0.3.0 `viewCells`）必须是 `Map`。
 这些依赖在 `lib/core/host-shapes.js` 里成表（键形如 `fs.writeText.sandboxPolicy`，
 每项带 `service` / `probe` / `expect` / `detail`），由 `lib/core/seams.js` 的 `installSeam()` 在
 **安装之前**逐条探测：

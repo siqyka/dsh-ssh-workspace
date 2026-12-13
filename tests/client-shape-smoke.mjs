@@ -2370,17 +2370,17 @@ console.log('\n[the scheme rules are published, not duplicated]')
   //
   // `sidebar.right.pane.tab` is no longer forbidden outright: the recent-commit
   // strip deliberately SHADOWS the seat the official forge tab already owns —
-  // same cell key (`FORGE_TAB_KEY`, i.e. the forge package's TAB_ID
-  // `@deepseek-ai/dsh-experimental-client-ui-forge`), lower priority, shipped
-  // registration left installed. That is an occupant of an existing cell, not a
-  // tab type, and the distinction is exactly what these two checks pin: one
-  // registration body, keyed to the official tab.
+  // the official tab ids (`FORGE_TAB_KEYS`: the 0.2.x bare module id and the
+  // 0.3.0 `…/review` key), lower priority, shipped registration left installed.
+  // That is an occupant of an existing cell, not a tab type, and the
+  // distinction is exactly what these two checks pin: one registration body,
+  // keyed to the official tabs.
   check('the plugin registers no right-sidebar tab type of its own',
     !/sidebarRightTabs/u.test(source),
     'the deleted tab type is still registered somewhere')
   check('...and no right-sidebar tab body invents a cell key of its own',
     (source.match(/name: 'sidebar\.right\.pane\.tab'/gu) ?? []).length === 1 &&
-      /key: FORGE_TAB_KEY/u.test(source),
+      /for \(const key of FORGE_TAB_KEYS\)/u.test(source),
     'a second right-sidebar tab body came back (expected exactly one, shadowing the forge tab key)')
   check('...and the mounted-workspace row offers no browser entry',
     !/browse\.entry/u.test(source) && !/openWorkspaceBrowser/u.test(source),

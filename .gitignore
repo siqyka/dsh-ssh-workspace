@@ -12,6 +12,7 @@ plugin-boot-test.mjs
 test-live.mjs
 verify-plugin.mjs
 tools/
+/temp/
 .test-shims/
 .trae/
 # One-shot patch scripts (throwaway; never part of the repo)

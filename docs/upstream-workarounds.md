@@ -60,8 +60,10 @@ const directorySchema = z$1.string().min(1).refine((value) => isAbsolute(value))
 
 ### 插件侧补丁
 
-`lib/patch/patch-projection.js` 把**已注册**单元的两个 schema 换成惰性判定（`ssh://` 直接
-放行，其余交还原 schema），并用一层 `register` 包装覆盖「插件先加载、单元后注册」的顺序。
+`lib/patch/patch-projection.js` 按注册表代次取**已注册**单元的 def，把 schema 换成惰性判定
+（`ssh://` 直接放行，其余交还原 schema）：0.2.x 的 `registrations` 表放宽 def 的两个 schema；
+0.3.0 把表改名 `viewCells`、存的 def 是擦除副本（只剩 `wire.viewSchema`，所有读面汇到同一个
+校验），就地放松因此只动这一个成员。外层再包一个 `register`，覆盖「插件先加载、单元后注册」的顺序。
 放宽范围只有 `ssh://` 一种形态：相对路径、空字符串照旧被拒，`null` 照旧通过，
 其它投影单元完全不动。安装点在 `lib/index.js` 的
 `ctx.inject(['sessionProjections'], …)` 块（代码里有 `UPSTREAM WORKAROUND #1` 的框注）。
@@ -114,8 +116,8 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — the Ho
 `warn`（`upstream:<id>`，一条「该删了」的待办），`unprobeable` 记成 `unknown`；
 诊断报告的 `## upstream patches` 一节逐条打印 `<id>: <probe> (detail)`。
 
-**"探不动"是独立的一种状态，不是"没修"**。如果宿主改了内部形状（例如
-`registry.registrations` 不再是 `Map`），探测会返回 `probe: 'unprobeable'` 而不是静默当作缺陷仍在；
+**"探不动"是独立的一种状态，不是"没修"**。如果宿主改了内部形状（注册表既不是
+0.2.x 的 `registrations` 也不是 0.3.0 的 `viewCells` 的那种 `Map`），探测会返回 `probe: 'unprobeable'` 而不是静默当作缺陷仍在；
 它同时进 `events`（`cannot judge this Host`）并在状态里显示。这种情况下补丁仍按保险装上，
 但它已经无法判断自己在退役之后是否还有必要——**看到 `unprobeable` 要当成警告处理**，
 回到本节重新判断即可。
@@ -164,9 +166,10 @@ DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1   # 重启 DSH
    「一处补丁打不到的地方：按值捕获的 schema」一节——两页都有这一节，删掉补丁后
    可整节移除，或改成「宿主已修复」的一行说明；顺带看 `docs/development.md` /
    `docs/development_less.md` 中 `patch-projection.js` 与两个投影套件的表行；
-6. `lib/core/host-shapes.js`：删掉 `sessionProjections.registrations` 那条形状声明
-   （`seam: 'UPSTREAM-1'`），并从 `tests/host-shapes-smoke.mjs` 的 `EXPECTED_SHAPE_KEYS`
-   里去掉同一个键——那份清单是**钉住**的，少一条不会自己变绿，而是直接报数量不符；
+6. `lib/core/host-shapes.js`：删掉 `sessionProjections.registrations` 与
+   `sessionProjections.viewCells` 两条形状声明（`seam: 'UPSTREAM-1'`），并从
+   `tests/host-shapes-smoke.mjs` 的 `EXPECTED_SHAPE_KEYS` 里去掉这两个键——那份清单是**钉住**的，
+   少一条不会自己变绿，而是直接报数量不符；
 7. `lib/engine/engine.js`：删掉 `upstreamWorkarounds` 字段与 `noteUpstreamWorkaround()`；
    `lib/surface/tools.js` 的 status 输出、`lib/routes/workspaces.js` 与 `lib/routes/routes.js`
    的 status 路由去掉 `upstreamWorkarounds`；`lib/core/diagnostics.js` 去掉 `KINDS.upstream`；

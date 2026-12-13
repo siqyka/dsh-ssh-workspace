@@ -10,6 +10,20 @@
  * DSH tree, in the production order (service first, plugin patch second), and
  * drives the exact read path a history load takes.
  *
+ * Both Host generations are driven, detected at runtime:
+ *
+ * - 0.2.x — `sessionProjections.restore(...)` / `viewCheckpoint(...)`, and the
+ *   service registers its projection from the constructor.
+ * - 0.3.0 — those legacy faces are gone; every read parses through
+ *   `viewCell(registration, state)` (the parse `getProjections`,
+ *   `getProjectionsFromCache` and the change feed all route through), the
+ *   service registers from `async [Service.init]()` via the legacy-compatible
+ *   `register` face, and the registry stores an ERASED def in `viewCells`.
+ *   The one service the 0.3.0 registry's acquire path touches (`sessionData`)
+ *   is doubled minimally: registration is awaited for its handle, and the cache
+ *   read is served a hand-built record, so the schema under test is still the
+ *   Host's own real zod chain.
+ *
  * SKIPs without DSH_CORE_ROOT pointing at a real tree: a stub root cannot stand
  * in for zod, and a false pass would be worse than an honest skip.
  *
@@ -70,13 +84,17 @@ function check (label, ok, detail, onFail) {
 console.log('\n=== projection real smoke ===\n')
 console.log(`[core: ${coreRoot}]`)
 
-const { Context } = requireFromCore('@deepseek-ai/cordis')
+const { Context, Service } = requireFromCore('@deepseek-ai/cordis')
 const { SessionProjectionRegistry } = await import(pathToFileURL(requireFromCore.resolve('@deepseek-ai/dsh-session-projection')).href)
 const { WorkingDirectoryService } = await import(pathToFileURL(requireFromCore.resolve('@deepseek-ai/dsh-working-directory')).href)
 const { installProjectionRelaxation, uninstallProjectionRelaxation } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-projection.js')).href)
 
 const SSH_CWD = 'ssh://dev/home/dev/test'
 const LOCAL_CWD = path.resolve(pluginRoot)
+const PROJECTION_KEY = 'workingDirectory'
+
+/** The mounted tree's generation, read off the registry after the first mount. */
+let LEGACY = undefined
 
 /**
  * Printed under a red line in section 1. The whole point of this suite's first
@@ -96,23 +114,82 @@ const DELETE_THE_WORKAROUND = [
   '    Runbook: docs/upstream-workarounds.md',
 ].join('\n        ')
 
-/** Mount the two host services in the order the roster uses. */
-function mountHost () {
-  const ctx = new Context()
+/**
+ * The minimal `sessionData` the 0.3.0 registry's acquire path touches.
+ *
+ * `register` is awaited for its handle (never read here: the probes below call
+ * `viewCell`, the parse every read face performs, not `stateOf`), and the cache
+ * read is served one hand-built record so `getProjectionsFromCache` runs its
+ * REAL loop over it. The schema under test stays the Host's own zod chain.
+ */
+function sessionDataDouble () {
+  return {
+    register: async () => ({ stateOf: () => undefined, readerFor: () => undefined }),
+    getStatesFromCache: () => ({
+      asOfSeq: 2,
+      states: { [PROJECTION_KEY]: SSH_CWD },
+      meta: { [PROJECTION_KEY]: { seq: 2 } },
+    }),
+  }
+}
+
+/** Wire the doubles one generation needs, on a bare Context. */
+function mountRegistry (ctx) {
   new SessionProjectionRegistry(ctx)
+  if (LEGACY === undefined) {
+    LEGACY = !(ctx.sessionProjections.viewCells instanceof Map)
+    console.log(`[generation: ${LEGACY ? '0.2.x registrations' : '0.3.0 viewCells'}]`)
+  }
+  if (!LEGACY) ctx.sessionData = sessionDataDouble()
+}
+
+/**
+ * Start whichever projection registration the service generation uses.
+ *
+ * 0.2.x registers from the constructor. 0.3.0 moved the registration into
+ * `async [Service.init]()` — a method a bare Context never calls on its own,
+ * so the suite drives it exactly once per service instance.
+ */
+async function startProjectionRegistration (service) {
+  const init = Service?.init === undefined ? undefined : service[Service.init]
+  if (typeof init !== 'function') return
+  await init.call(service)
+}
+
+/** Mount the two host services in the order the roster uses. */
+async function mountHost () {
+  const ctx = new Context()
+  mountRegistry(ctx)
   // The one service `working-directory` touches at construction.
   ctx.systemPrompt = { context () {}, getContextOrder: () => 0 }
   const service = new WorkingDirectoryService(ctx, { defaultDirectory: path.parse(pluginRoot).root })
+  await startProjectionRegistration(service)
   return { ctx, service }
 }
 
-/** The exact read a cold history load performs. */
+/**
+ * The exact parse a history read performs, on either generation.
+ *
+ * 0.2.x: `sessionProjections.restore({}, [], 0, { cwd }, 0)` folds the header
+ * into the state and parses the wire view — the read a cold history load takes.
+ * 0.3.0: `viewCell(registration, state)` is the parse `getProjections` (the
+ * live read), `getProjectionsFromCache` (the stored read) and `publishView`
+ * (the change feed) all route through; the state of `workingDirectory` IS the
+ * cwd (the wire view is the identity), so this is the same parse with the
+ * Session machinery removed.
+ */
 function probe (ctx, cwd) {
   try {
-    const restored = ctx.sessionProjections.restore({}, [], 0, { cwd }, 0)
-    return { ok: true, value: restored.snapshot.values.workingDirectory }
+    if (LEGACY) {
+      const restored = ctx.sessionProjections.restore({}, [], 0, { cwd }, 0)
+      return { ok: true, value: restored.snapshot.values[PROJECTION_KEY] }
+    }
+    const registration = ctx.sessionProjections.viewCells.get(PROJECTION_KEY)
+    if (registration === undefined) return { ok: false, message: 'the workingDirectory unit is not registered' }
+    const value = ctx.sessionProjections.viewCell(registration, cwd)
+    return { ok: true, value }
   } catch (error) {
-    return { ok: false, message: error.message.replace(/\s+/g, ' ').trim() }
+    return { ok: false, message: String(error?.message ?? error).replace(/\s+/g, ' ').trim() }
   }
 }
 
@@ -131,7 +208,7 @@ function probe (ctx, cwd) {
 //    banner only helps whoever opens this file, and the person looking at a red
 //    CI line is usually not that person.
 // ---------------------------------------------------------------------------
-const { ctx } = mountHost()
+const { ctx } = await mountHost()
 {
   const result = probe(ctx, SSH_CWD)
   check('the real workingDirectory viewSchema rejects an ssh:// cwd (the reported bug)',
@@ -176,18 +253,26 @@ const { ctx } = mountHost()
     installed?.probe === 'broken', installed?.probe)
 
   const restored = probe(ctx, SSH_CWD)
-  check('restore() now yields the ssh:// cwd', restored.ok === true && restored.value === SSH_CWD,
+  check('the history read now yields the ssh:// cwd', restored.ok === true && restored.value === SSH_CWD,
     restored.ok ? restored.value : restored.message)
 
-  const checkpoint = { workingDirectory: { ver: 1, seq: 2, val: SSH_CWD } }
-  const listed = ctx.sessionProjections.viewCheckpoint(checkpoint)
-  check('viewCheckpoint (the zero-I/O listing rung) yields it too',
-    listed?.workingDirectory === SSH_CWD, JSON.stringify(listed?.workingDirectory))
+  if (LEGACY) {
+    const checkpoint = { workingDirectory: { ver: 1, seq: 2, val: SSH_CWD } }
+    const listed = ctx.sessionProjections.viewCheckpoint(checkpoint)
+    check('viewCheckpoint (the zero-I/O listing rung) yields it too',
+      listed?.workingDirectory === SSH_CWD, JSON.stringify(listed?.workingDirectory))
 
-  const withRow = ctx.sessionProjections.restore(checkpoint, [], 0, { cwd: SSH_CWD }, 0)
-  check('restore() with a usable checkpoint row yields it',
-    withRow?.snapshot?.values?.workingDirectory === SSH_CWD,
-    JSON.stringify(withRow?.snapshot?.values?.workingDirectory))
+    const withRow = ctx.sessionProjections.restore(checkpoint, [], 0, { cwd: SSH_CWD }, 0)
+    check('restore() with a usable checkpoint row yields it',
+      withRow?.snapshot?.values?.workingDirectory === SSH_CWD,
+      JSON.stringify(withRow?.snapshot?.values?.workingDirectory))
+  } else {
+    // The 0.3.0 rung of the same two reads: the stored read a listing takes is
+    // `getProjectionsFromCache`, served here by the doubled storage record.
+    const cached = ctx.sessionProjections.getProjectionsFromCache({ id: 'probe' }, [PROJECTION_KEY])
+    check('getProjectionsFromCache (the zero-I/O listing rung) yields it too',
+      cached?.values?.[PROJECTION_KEY] === SSH_CWD, JSON.stringify(cached?.values?.[PROJECTION_KEY]))
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -208,13 +293,14 @@ const { ctx } = mountHost()
 // ---------------------------------------------------------------------------
 {
   const fresh = new Context()
-  new SessionProjectionRegistry(fresh)
+  mountRegistry(fresh)
   fresh.systemPrompt = { context () {}, getContextOrder: () => 0 }
 
   const installed = installProjectionRelaxation(fresh, {})
   check('installing before the unit exists reports no in-place find', installed?.relaxedInPlace === false)
 
-  new WorkingDirectoryService(fresh, { defaultDirectory: path.parse(pluginRoot).root })
+  const service = new WorkingDirectoryService(fresh, { defaultDirectory: path.parse(pluginRoot).root })
+  await startProjectionRegistration(service)
   const result = probe(fresh, SSH_CWD)
   check('the unit registered afterwards is relaxed on arrival',
     result.ok === true && result.value === SSH_CWD, result.ok ? result.value : result.message)

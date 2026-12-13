@@ -6,6 +6,14 @@
 
 上一版修掉的问题，这一版给其中五处补上了会红的断言，并在补断言的过程中发现并修掉三个真实缺陷。
 
+### 兼容 DSH 0.3.0-rc.1
+
+宿主 0.3.0（当前 rc.1）改了三处形状，插件在它上面会分别退成「静默失效」「误报探不动」与「空版本号」。本批按**双代兼容**修（0.2.x 行为不变）：
+
+- 会话投影注册表改名 `registrations` → `viewCells`，存的 def 是擦除副本（只剩 `wire.viewSchema`），读路径全部汇到 `viewCell()` 的 wire 校验，`restore` / `viewCheckpoint` 已删。上游补丁（UPSTREAM-1）改按代次找表：0.2.x 放宽 def 的两个 schema，0.3.0 只放宽 `wire.viewSchema`；探不到任何一张表才报 `unprobeable`，不再把「宿主换了表名」误报成探不动。`host-shapes` 同步登记新表形状。
+- 官方 forge 的变更请求页拆成薄壳 tab + 工厂槽：0.2.x 用裸模块 id 注册全功能面板，0.3.0 改用 `…/review` key 且 tab 体只是转发给 `renderFactorySlot`。影子现在按两代各注册一条 keyed 条目（互不命中对方的 tab id，各自 inert），可用性判定识别薄壳（无 inject face 即直接可用），fail-safe 复查与渲染分支都按这个形状走。0.2.x 的注册与注入路径完全不变。
+- 工具说明里的版本号读取改用 `'../../package.json'`：`new URL('../package.json', import.meta.url)` 在把本插件打进 `app.asar` 的 0.3.0 部署里解析到不存在的路径，`ssh_workspace_status` 会显示空版本号。0.2.x 的安装形态下两处路径都存在，行为不变。
+
 ### 修复
 
 - 下载在字节上限处失败时不再留下暂存文件：`createWriteStream` 的打开是异步的，而在第一个分块上失败（正是上限触发的情形）时，清理先跑到、文件后出现，那个暂存文件谁也不会再认领。现在先等流关闭再删。

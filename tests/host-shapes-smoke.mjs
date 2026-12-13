@@ -71,6 +71,7 @@ const EXPECTED_SHAPE_KEYS = [
   'ptcRuntime.resolve.request',
   'terminalController.shells.agent',
   'sessionProjections.registrations',
+  'sessionProjections.viewCells',
 ]
 check('the table declares exactly the pinned claim set',
   SHAPE_KEYS.length === EXPECTED_SHAPE_KEYS.length &&
@@ -200,7 +201,7 @@ const conforming = {
   subprocess: { spawn (spec) {}, spawnTerminal (spec) {} },
   ptcRuntime: { resolve (request) {} },
   terminalController: { shells (agent, signal) {} },
-  sessionProjections: { registrations: new Map() },
+  sessionProjections: { registrations: new Map(), viewCells: new Map() },
 }
 const conformingResolver = (service) => conforming[service]
 
@@ -224,6 +225,7 @@ function differentSubject (key) {
   const [service, method] = key.split('.')
   const subject = { ...conforming[service] }
   if (key === 'sessionProjections.registrations') subject.registrations = {}
+  else if (key === 'sessionProjections.viewCells') subject.viewCells = {}
   else subject[method] = function () {}
   return subject
 }
