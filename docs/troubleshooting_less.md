@@ -184,6 +184,20 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 
 先看诊断历史。环容量 **40** 条（`lib/core/diagnostics.js` 的 `CAPACITY`），每个导出面只取最新一段：`status` 的 `events` 是 **10** 条，面板 `/status` 路由、`diagnosticsText` 与诊断报告都是 **20** 条。`degraded` 里的 `inotifywait watcher ended; fell back to polling`＝文件树改轮询；`stream channel unavailable`＝大文件读取退回共享 SFTP 通道。
 
+连接失败会富化为 `host "别名" (user@host:port): 摘要` + 建议，原始错误在 `cause`、分类在 `kind`，并写入诊断历史（`connect-failed`）：
+
+| 分类 | 常见原因 | 先查什么 |
+| --- | --- | --- |
+| `timeout` | 不可达 / 极慢、防火墙丢包、VPN 或隧道断开；也可能端口通了但握手卡住 | 主机在线？`ping` / `ssh -p 端口` 通？隧道活着？ |
+| `refused` | 端口没人监听：sshd 没跑或端口写错 | `systemctl status sshd`，核对面板端口 |
+| `dns` | 主机名解析不了 | 拼写；本机 `ping <host>` |
+| `unreachable` | 没有路由 | 网段、VPN 路由、主机开机 |
+| `reset` | 建立途中被重置 | 先重试一次，再查网络路径 |
+| `protocol` | 端口通了但不是可用的 SSH | `ssh -v` 看握手停在哪 |
+| `auth` | 凭据被拒 | 核对用户名、密码 / 密钥 / agent |
+| `hostkey` | 主机密钥与记录不一致 | 核对指纹后「忘记主机密钥」再连 |
+| `unknown` | 未匹配 | 看原始报错与诊断历史 |
+
 ### 断线之后没有反应？
 
 掉线后自动后台重试。

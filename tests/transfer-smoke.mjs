@@ -15,6 +15,7 @@
  */
 
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -84,6 +85,33 @@ function fakeSftp (options = {}) {
       },
       get renamed () { return tree.renames },
       get unlinked () { return tree.unlinks },
+    },
+  }
+}
+
+/**
+ * An engine that can answer a download's verification: SFTP for the bytes, and
+ * a `sha256sum` that hashes the in-memory remote file it was asked about.
+ *
+ * The commands are recorded because WHICH path the remote hasher is handed is
+ * half of the contract under test: a download must ask about the remote source,
+ * not about the local destination name.
+ */
+function downloadVerifyEngine (sftp, files, commands) {
+  const ok = (stdout) => ({ success: true, exitCode: 0, stdout, stderr: '', timedOut: false, truncated: false, durationMs: 1 })
+  return {
+    async withSftp (_alias, operation) { return await operation(sftp) },
+    capabilities: new Map(),
+    async probeCapabilities () { return { rg: true, git: true } },
+    async exec (_alias, command) {
+      commands.push(command)
+      if (command.includes('command -v')) return ok('dsh-hash:sha256sum\n')
+      const match = /sha256sum '([^']+)'/u.exec(command)
+      const body = match === null ? undefined : files.get(match[1])
+      if (body === undefined) {
+        return { success: false, exitCode: 1, stdout: '', stderr: 'No such file or directory', timedOut: false, truncated: false, durationMs: 1 }
+      }
+      return ok(`${createHash('sha256').update(body).digest('hex')}  ${match[1]}\n`)
     },
   }
 }
@@ -215,11 +243,11 @@ try {
     // error arriving between two reads is still swallowed.
     const source = readFileSync(path.join(pluginRoot, 'lib/transfer/transfer.js'), 'utf8')
     check('download tracks the write failure from the moment the stream exists',
-      /const writeFailure = trackWriteFailure\(out\)[\s\S]{0,400}handle = await sftpOpenHandle/.test(source))
+      /const writeFailure = trackWriteFailure\(out\)[\s\S]{0,400}handle = await deadline\.step\(\(\) => sftpOpenHandle/.test(source))
     check('...and no longer installs a listener that drops the error',
       !/out\.on\('error', \(\) => \{ \/\* surfaced/.test(source))
     check('...and ends through endWriteStream instead of a bare callback',
-      /await endWriteStream\(out, writeFailure\)/.test(source))
+      /await deadline\.step\(\(\) => endWriteStream\(out, writeFailure\)\)/.test(source))
   }
 
   // --- a tree upload recreates the shape ----------------------------------
@@ -1252,6 +1280,56 @@ try {
     check('a mismatch is verified === false', result.verified === false, JSON.stringify(result))
     check('and the reason says mismatch', /mismatch/u.test(String(result.verification)), String(result.verification))
   }
+
+  // --- a download verifies the two sides the copy actually touched -----------
+  //
+  // The upload cases above never reached this branch. `verify` used to hand the
+  // remote hasher the LOCAL destination name (a real host logged
+  // `sha256sum 'F:\…\probe-downloaded.txt'`) and hashed the pre-conflict local
+  // path, so every verified download came back unverified.
+  {
+    const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
+    files.set('/srv/source.bin', new Uint8Array(Buffer.from('download payload')))
+    const commands = []
+    const engine = downloadVerifyEngine(sftp, files, commands)
+    const destination = path.join(scratch, 'downloaded.bin')
+    const result = await transferFile(engine, {
+      alias: 'test',
+      direction: 'download',
+      localPath: destination,
+      remotePath: '/srv/source.bin',
+      verify: true,
+    })
+    check('a verified download reports verified === true', result.verified === true, JSON.stringify(result))
+    check('...and the remote hasher names the SOURCE, not the local destination',
+      commands.some(command => command.includes("sha256sum '/srv/source.bin'")), JSON.stringify(commands))
+    check('...with the destination holding the source bytes', await readFile(destination, 'utf8') === 'download payload')
+  }
+
+  // A rename conflict is the second half of the same bug: the copy lands at
+  // `.1`, so verification must hash the file that was WRITTEN, not the old one
+  // the caller named.
+  {
+    const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
+    files.set('/srv/renamed.bin', new Uint8Array(Buffer.from('renamed payload')))
+    const commands = []
+    const engine = downloadVerifyEngine(sftp, files, commands)
+    const destination = path.join(scratch, 'renamed.bin')
+    await writeFile(destination, 'old local')
+    const result = await transferFile(engine, {
+      alias: 'test',
+      direction: 'download',
+      localPath: destination,
+      remotePath: '/srv/renamed.bin',
+      onConflict: 'rename',
+      verify: true,
+    })
+    check('a renamed download reports the new path',
+      typeof result.path === 'string' && result.path !== destination, JSON.stringify(result))
+    check('...and verifies as verified', result.verified === true, JSON.stringify(result))
+    check('...against the file it actually wrote', await readFile(result.path, 'utf8') === 'renamed payload')
+    check('...leaving the original file alone', await readFile(destination, 'utf8') === 'old local')
+  }
 } finally {
   await rm(scratch, { recursive: true, force: true })
 }
@@ -1546,6 +1624,130 @@ try {
   check('an oversize transfer maps to 413 in BOTH status mappers', tooLarge413 === 2, `${tooLarge413} mapping(s)`)
   check('no status mapper answers an oversize transfer with 500',
     !/case 'FS_TOO_LARGE': return 500/u.test(kitSource), 'a mapper sends 500')
+}
+
+// --- the two transfer deadlines -------------------------------------------
+//
+// A dead link does not fail SFTP promises: the callback simply never runs.
+// The double can hold one call forever (`tree.stall`), which is exactly the
+// shape the deadlines exist for; the waits here are tens of milliseconds, not
+// the production 30s / 10min.
+console.log('\n[transfer deadlines]')
+{
+  const { DEFAULT_STALL_TIMEOUT_MS, DEFAULT_TRANSFER_TIMEOUT_MS } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'deadline.js')).href)
+  check('the stall window defaults to 30s', DEFAULT_STALL_TIMEOUT_MS === 30_000, String(DEFAULT_STALL_TIMEOUT_MS))
+  check('the per-file ceiling defaults to 10min', DEFAULT_TRANSFER_TIMEOUT_MS === 600_000, String(DEFAULT_TRANSFER_TIMEOUT_MS))
+
+  // A junk ceiling must fail BEFORE the host is touched: silently falling back
+  // to "no limit" would re-create the infinite wait the option bounds.
+  {
+    const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
+    tree.write('/srv/x.txt', 'x')
+    let message
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test', direction: 'download', localPath: path.join(scratch, 'junk.bin'), remotePath: '/srv/x.txt', stallTimeoutMs: 'abc',
+      })
+    } catch (error) { message = error.message }
+    check('a non-numeric stall timeout is refused', typeof message === 'string' && message.includes('stallTimeoutMs'), message)
+    check('the refusal happens before the host is touched', tree.calls.length === 0, `${tree.calls.length} call(s)`)
+  }
+
+  // A read that never answers: the stall window fires and names the facts.
+  {
+    const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
+    tree.write('/srv/x.txt', 'hello')
+    tree.stall({ method: 'read' })
+    const target = path.join(scratch, 'stalled.txt')
+    let message
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test', direction: 'download', localPath: target, remotePath: '/srv/x.txt', stallTimeoutMs: 60, timeoutMs: 5000,
+      })
+    } catch (error) { message = error.message }
+    check('a read that never answers fails as stalled', typeof message === 'string' && message.includes('transfer stalled'), message)
+    check('the stall error names the alias, the path and the copied bytes',
+      typeof message === 'string' && message.includes('"test"') && message.includes('/srv/x.txt') && /copied \d+ bytes/u.test(message), message)
+    check('a stalled download writes no destination', !existsSync(target))
+    const leftovers = (await readdir(scratch)).filter(name => name.includes('.dsh-down-'))
+    check('a stalled download removes its staging file', leftovers.length === 0, leftovers.join(','))
+  }
+
+  // The total ceiling is independent of progress: with a smaller ceiling than
+  // the stall window, the ceiling is what fires, and the message says which.
+  {
+    const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
+    tree.write('/srv/y.txt', 'hello')
+    tree.stall({ method: 'read' })
+    let message
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test', direction: 'download', localPath: path.join(scratch, 'ceiling.txt'), remotePath: '/srv/y.txt', stallTimeoutMs: 5000, timeoutMs: 60,
+      })
+    } catch (error) { message = error.message }
+    check('the total ceiling can fire before the stall window', typeof message === 'string' && message.includes('transfer timed out'), message)
+    check('the ceiling error states the ceiling it exceeded', typeof message === 'string' && message.includes('ceiling'), message)
+  }
+
+  // Slow but alive: two 100ms raw reads with a 250ms stall window. The window
+  // bounds one awaited step, not the whole transfer, so a step that takes
+  // longer than one raw round trip but less than the window must complete.
+  {
+    const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
+    tree.write('/srv/slow.txt', 'slow-but-alive')
+    tree.stall({ method: 'read', times: 2, delayMs: 100 })
+    const target = path.join(scratch, 'slow.txt')
+    let result
+    let message
+    try {
+      result = await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test', direction: 'download', localPath: target, remotePath: '/srv/slow.txt', stallTimeoutMs: 250, timeoutMs: 5000,
+      })
+    } catch (error) { message = error.message }
+    check('a slow-but-progressing transfer is not cut off by the stall window', result?.bytes === 'slow-but-alive'.length, message)
+    check('the slow transfer still lands its content', await readFile(target, 'utf8') === 'slow-but-alive')
+  }
+
+  // An upload that stalls mid-write: staging goes, the destination keeps its
+  // previous content (the publication discipline and the deadline together).
+  {
+    const source = path.join(scratch, 'stalling-up.bin')
+    await writeFile(source, Buffer.alloc(300 * 1024, 0x61))
+    const { sftp, files, tree } = fakeSftp({ dirs: ['/srv', '/srv/app'] })
+    files.set('/srv/app/stalling.bin', new Uint8Array(Buffer.from('previous')))
+    tree.stall({ method: 'write' })
+    let message
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/app/stalling.bin', stallTimeoutMs: 60, timeoutMs: 5000,
+      })
+    } catch (error) { message = error.message }
+    check('a write that never answers fails as stalled', typeof message === 'string' && message.includes('transfer stalled'), message)
+    check('a stalled upload leaves the destination content intact',
+      Buffer.from(files.get('/srv/app/stalling.bin')).toString() === 'previous')
+    const stagingLeft = [...files.keys()].filter(name => name.includes('.dsh-up-'))
+    check('a stalled upload removes its staging file', stagingLeft.length === 0, stagingLeft.join(','))
+  }
+
+  // Cleanup is bounded: with BOTH the read and the close held forever, the
+  // failure still returns (a close on the dead link that caused it must not
+  // hang the cleanup). Generous wall bound: the bounded close is
+  // min(5s, stallTimeoutMs) = 60ms here.
+  {
+    const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
+    tree.write('/srv/z.txt', 'hello')
+    tree.stall({ method: 'read' })
+    tree.stall({ method: 'close' })
+    const startedAt = Date.now()
+    let message
+    try {
+      await transferFile(fakeSftpEngine(sftp), {
+        alias: 'test', direction: 'download', localPath: path.join(scratch, 'bounded.txt'), remotePath: '/srv/z.txt', stallTimeoutMs: 60, timeoutMs: 5000,
+      })
+    } catch (error) { message = error.message }
+    const elapsed = Date.now() - startedAt
+    check('a stalled cleanup does not hang the failure', typeof message === 'string' && message.includes('transfer stalled') && elapsed < 2000, `${elapsed}ms`)
+  }
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

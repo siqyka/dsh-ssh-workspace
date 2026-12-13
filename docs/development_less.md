@@ -16,8 +16,8 @@
 | HTTP routes | 43 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 90 | recursive listing |
-| test suites | 97 | `tests/run.mjs` |
+| modules under `lib/` | 92 | recursive listing |
+| test suites | 98 | `tests/run.mjs` |
 | passing assertions (sampled) | 7329 | measured 2026-12-07 |
 
 <!-- doc-numbers:end -->
@@ -240,7 +240,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `transfer-smoke` | 无 | 137 | 单文件流式拷贝、原子替换、失败清理；模式门禁矩阵；**上传的范围与可达性围栏**（根外拒绝且不落一字节、父目录 symlink 逃逸拒绝、`/tmp` 放行）；冲突策略真的被采用；目录下载与 mkdirp 去重 |
+| `transfer-smoke` | 无 | 180 | 单文件流式拷贝、原子替换、失败清理；模式门禁矩阵；**上传的范围与可达性围栏**（根外拒绝且不落一字节、父目录 symlink 逃逸拒绝、`/tmp` 放行）；冲突策略真的被采用；目录下载与 mkdirp 去重 |
 | `transfer-rules-smoke` | 无 | 103 | 动手前的三个纯判定：续传计划（暂存名由「目标 + 源身份」推导、sidecar 记录归谁）、摘要校验（缺失值不得判为相同）、冲突四态（`skip` 是结果不是错误）；身份口径单钉——间隔一秒即不同、同一秒内等长改写是**写明的盲区** |
 | `transfer-packed-smoke` | `DSH_CORE_ROOT` | 72 | `packed` 快路：用同一份 `tarStream` / `tarEntries` 造包与解包，所以断言的是**发送字节**而非桩；`refuse` 在第一个字节之前失败；目录成员必须可穿越（Windows 的 `stat` 对什么都报 `0o666`） |
 | `transfer-incremental-smoke` | `DSH_CORE_ROOT` | 41 | 无 `tar` 时的快路：一次 `find -printf` 取远端身份，`大小:mtime` 相同就不传；落位后写回 mtime，所以第二遍真的跳过 |
@@ -266,6 +266,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `reconnect-smoke` | 无 | 70 | 断线后的后台重连（纯逻辑、注入时钟）：退避 1s → 60s 封顶、**抖动只向下**因此上限是真上限、只对「还有人要」的主机启动、消费者全没了就报 `gave-up`、`cancel` 之后**永不拨号**（「断开」是终态）、`isWanted` 抛错不得被当成「要」 |
 | `fake-transport-smoke` | 真实 `ssh2` | 57 | **触发，而不是分支**。前三个套件只证明「代码知道连接死了之后做什么」，没有一个证明「连接会被报告为死了」。这个对着真实 TCP 的假服务器跑引擎：硬断 → 后台循环自行启动 → 自动连回；`forget` 与空闲回收**不**触发；换密钥 → 阶梯终止于 `gave-up`；**命令通道的参数袋**——ssh2 只在第二个参数是函数时才替换成 `{}`，传别的会让每条命令都 reject 而能力探测吞掉后报全 unknown |
+| `connect-errors-smoke` | 真实 `ssh2` | 35 | 连接失败分类与富化：各 errno / 消息形态映射、未知兜底、主机密钥优先、超时带等待秒数、原始错误留 `cause`；真实引擎拨关闭的回环端口，诊断环留一条 `connect-failed` |
 | `replay-smoke` | 无 | 34 | 写类 SFTP 操作失败后**不重放**（第一次可能已在服务器落地，重放就是执行两次），改标 `outcome: 'unknown'` 并保留原始报错；远端命令走显式 `replay: 'safe'` 才重试 |
 | `host-intent-smoke` | 无 | 41 | 主机密钥固定与意图可见性：首次连接记指纹、不一致拒绝、写不进 `knownHosts` 仍成功但记 `degraded`；`autoConnect` 去重去空、同值不写 |
 | `host-listing-smoke` | 无 | 61 | 把「真的空」与「读不出来」分开：空配置不带提示、被跳过的块带原因列在 `skipped`、存储读失败带 `storeError`——两种完全不同的问题不能都长成「没有主机」 |

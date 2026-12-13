@@ -155,6 +155,7 @@ export function createFakeSftp (options = {}) {
   const mtimes = new Map()
   const inodes = new Map()
   const failures = []
+  const stalls = []
   const calls = []
   const handles = new Map()
   const state = {
@@ -306,6 +307,24 @@ export function createFakeSftp (options = {}) {
     return false
   }
 
+  /**
+   * Run one operation now, later, or never.
+   *
+   * A queued stall models what a transfer timeout exists for: the link is gone
+   * and the SFTP callback is never invoked. With `delayMs` the answer arrives
+   * late instead, which is how the deadline tests tell a slow-but-alive
+   * operation (progress resets the stall window) from a dead one.
+   */
+  const runOrStall = (method, run) => {
+    const at = stalls.findIndex(entry => entry.method === method && entry.times > 0)
+    if (at < 0) { run(); return }
+    const entry = stalls[at]
+    entry.times -= 1
+    if (entry.times <= 0) stalls.splice(at, 1)
+    if (entry.delayMs === undefined) return
+    setTimeout(run, entry.delayMs)
+  }
+
   /** Refuse a path whose parent cannot hold a child, the way a server does. */
   const parentRefusal = (target) => {
     const parent = parentOf(normalize(target))
@@ -427,8 +446,10 @@ export function createFakeSftp (options = {}) {
 
     close (handle, callback) {
       calls.push({ method: "close" })
-      if (handle !== undefined && handle !== null) handles.delete(handle.id)
-      callback(null)
+      runOrStall("close", () => {
+        if (handle !== undefined && handle !== null) handles.delete(handle.id)
+        callback(null)
+      })
     },
 
     fstat (handle, callback) {
@@ -443,33 +464,37 @@ export function createFakeSftp (options = {}) {
 
     read (handle, buffer, offset, length, position, callback) {
       calls.push({ method: "read" })
-      if (reject("read", handle === undefined ? undefined : handle.path, callback)) return
-      const current = handle === undefined ? Buffer.alloc(0) : (files.get(handle.path) === undefined ? Buffer.alloc(0) : files.get(handle.path))
-      const at = position === undefined || position === null ? 0 : position
-      const slice = current.subarray(at, at + length)
-      buffer.set(slice, offset)
-      callback(null, slice.length, buffer)
+      runOrStall("read", () => {
+        if (reject("read", handle === undefined ? undefined : handle.path, callback)) return
+        const current = handle === undefined ? Buffer.alloc(0) : (files.get(handle.path) === undefined ? Buffer.alloc(0) : files.get(handle.path))
+        const at = position === undefined || position === null ? 0 : position
+        const slice = current.subarray(at, at + length)
+        buffer.set(slice, offset)
+        callback(null, slice.length, buffer)
+      })
     },
 
     write (handle, buffer, offset, length, position, callback) {
       calls.push({ method: "write" })
-      if (reject("write", handle === undefined ? undefined : handle.path, callback)) return
-      if (state.writes >= writeBudget) {
-        callback(sftpError(writeBudgetError.code, writeBudgetError.message))
-        return
-      }
-      state.writes += 1
-      state.bytesWritten += length
-      const current = files.get(handle.path) === undefined ? Buffer.alloc(0) : files.get(handle.path)
-      const slice = Buffer.from(buffer.subarray(offset, offset + length))
-      const at = position === undefined || position === null ? current.length : position
-      const next = Buffer.alloc(Math.max(current.length, at + slice.length))
-      current.copy(next, 0)
-      slice.copy(next, at)
-      files.set(handle.path, next)
-      stamp(handle.path)
-      writeLog.push({ path: handle.path, offset: at, length: slice.length })
-      callback(null)
+      runOrStall("write", () => {
+        if (reject("write", handle === undefined ? undefined : handle.path, callback)) return
+        if (state.writes >= writeBudget) {
+          callback(sftpError(writeBudgetError.code, writeBudgetError.message))
+          return
+        }
+        state.writes += 1
+        state.bytesWritten += length
+        const current = files.get(handle.path) === undefined ? Buffer.alloc(0) : files.get(handle.path)
+        const slice = Buffer.from(buffer.subarray(offset, offset + length))
+        const at = position === undefined || position === null ? current.length : position
+        const next = Buffer.alloc(Math.max(current.length, at + slice.length))
+        current.copy(next, 0)
+        slice.copy(next, at)
+        files.set(handle.path, next)
+        stamp(handle.path)
+        writeLog.push({ path: handle.path, offset: at, length: slice.length })
+        callback(null)
+      })
     },
 
     rename (from, to, callback) {
@@ -676,6 +701,12 @@ export function createFakeSftp (options = {}) {
 
     /** Every subsequent call answers connection-lost. */
     breakConnection () { connected = false },
+
+    /**
+     * Make the next `times` calls of `method` never answer (a dead link), or
+     * answer after `delayMs` (a slow but alive one).
+     */
+    stall ({ method, times = 1, delayMs = undefined }) { stalls.push({ method, times, delayMs }) },
 
     /** Undo `breakConnection()`. */
     restoreConnection () { connected = true },

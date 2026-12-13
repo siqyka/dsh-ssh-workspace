@@ -81,6 +81,7 @@
 | 排除规则 | `exclude` 两个方向共用同一份匹配；语法不是 `.gitignore`，按路径段 / 通配 / 根锚定 / 目录限定 / `!` 反选，最后匹配者生效 |
 | 三级快路 | `packed`（整树一条 tar 流）→ `incremental`（`find` 比对跳过相同文件）→ `per-file`，按宿主有没有可用 `tar` 降级；结果里 `mode` 说明走的哪条 |
 | 单文件上限 | 1 GiB，工具与浏览器两条路由是同一个常量，超限答 413 |
+| 传输双超时 | 停滞窗口（默认 30 s，无任何响应）+ 单文件上限（默认 10 min，无论进度），先到者报错；超时=中止，暂存清理、目标保持旧内容，收尾自身再限 5 s。浏览器流式路由同样受约束；packed 仍只有整体命令上限 |
 | 浏览器上传 | 上传属于文件树的行操作，可多选、逐项入队、串行执行；走分片接口以支持逐块进度与块间取消 |
 | 浏览器下载 | 单文件走 `download`，目录走 `download-tree`，默认 zip（`?format=tar` 仍可用）；树内 symlink 跳过并记进归档内的 `SKIPPED.txt` |
 | 保存位置 | 支持 `showSaveFilePicker` 时先选位置再请求，页面自己写盘并报磁盘接受的字节数；没有该 API 时退回浏览器下载流 |
@@ -115,6 +116,7 @@
 | 恢复保存的转发 | 只由后台重连触发，重开该主机 `enabled` 的映射 |
 | 可关闭 | `engine.reconnect: false` 退回「只在操作时重连一次」 |
 | 状态 | 主机卡片显示「重连中（第 N 次，M 秒后）」或「重连已停止」+ 原因；`ssh_workspace_status` 的 `reconnecting` 同字段 |
+| 连接失败分类 | 拨号失败统一富化为 `host "别名" (user@host:port): 摘要` + 建议，原始错误留在 `cause`、分类在 `kind`（`timeout` / `refused` / `dns` / `unreachable` / `reset` / `protocol` / `auth` / `hostkey` / `unknown`）；超时注明等待秒数，主机密钥不匹配保持最高优先级且不重试；同时写入诊断环（`connect-failed`） |
 | 事件节制 | 前 3 次、之后每 5 次以及结束那次写事件，长时间断网不冲掉环形缓冲 |
 
 ### 远端 Skills

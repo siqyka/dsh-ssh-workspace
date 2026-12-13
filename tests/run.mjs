@@ -60,6 +60,7 @@ const SUITES = [
   'diagnostics',
   'reconnect',
   'fake-transport',
+  'connect-errors',
   'replay',
   'host-intent',
   'host-listing',
