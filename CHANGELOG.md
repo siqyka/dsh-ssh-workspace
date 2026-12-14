@@ -2,6 +2,23 @@
 
 本文件记录 dsh-ssh-workspace 的版本变更。0.1.16 之前的版本为未公开的本地迭代，未收录。
 
+## [未发布]
+
+### 修复
+
+- **DSH 0.3.0 下远程工作区的新会话不再消失**：`processPath()` 改答 `ssh://<别名>/<路径>` 身份，不再剥成裸 POSIX 路径。0.3.0 把新会话的 `cwd` 记成 `processPath(await fs.resolve(cwd))`，再用 `realpath`/`stat` 跟工作区记录比对；工作区记录存的正是 `ssh://` 拼写，而裸路径在 Windows 上过不了 `fullyQualifiedWorkspacePath()`（无盘符的 POSIX 绝对路径不算全限定），于是 `attachSession()` 抛 "its cwd … does not resolve"，会话建出来却进不了侧栏。改动同时保留执行世界的裸拼写：`resolve` 拿到远端 `cwd` 的裸绝对路径仍按远端理解，shell / subprocess 补丁照旧翻译 `ssh://` 给远端。
+- **变更面板的逐文件前后文本在新契约下仍能取到**：`capture-paths.js` 的说明与 `RemoteFileSystem` 的 `#noteHostLocalCapture` 跟随新契约改写——裸拼写仍会到达学习表（经 subprocess 桥路由的 git cwd），`ssh://` 拼写则由 `fs-shim.js` 自己分流，两条路都不再落到「宿主 open 两侧都 ENOENT、`sameCapture()` 判相等、记录被静默丢弃」。
+
+### 测试
+
+- `local-changes-remote-smoke.mjs` 的第 5 组断言反转：从「fs 缝剥掉 scheme」改为「fs 缝保留会话头记录的 `ssh://` 身份」，并补一段说明 0.3.0 的规范化契约与旧的相反；Forge 形状那条改名为 `ssh:// root + sandbox wrapper`。该套件 82 项通过、0 失败（live 与 content-capture 两节因缺 `DSH_WS_TEST_ALIAS` / 宿主 peer 包而 SKIP，未计入通过数）。
+- `npm run check` 全绿：245 个模块解析与调用目标检查通过，`run.mjs` 89 套件 7373 项断言通过、0 失败（7 套件因缺装配好的 DSH 树或真实 SSH 主机而 SKIP，未计入通过数）。
+
+### 说明
+
+- **历史会话不需要迁移，也没有损坏**：磁盘上 15 个 `ssh://` cwd 的会话，header 拼写全部是 `ssh://120主机/...`；`session_projcache` 里的 `cwd` 同样正确。11 个在 `archivedSessionIds` 里是用户主动归档，3 个有内容的历史（880 KB / 648 KB / 1475 KB）全部在账、可见。修复后新建的 `session-0fec399c` 也已正常记入工作区。
+- **8 个裸 cwd 空壳会话留在盘上，不再被建出来**：它们是 0.3.0 前 `processPath()` 答裸路径时的产物，每个只有 header 加 3 条权限事件（`permission/preset`、`sandbox/mode`、`approval/policy`），没有任何对话内容，所以没有可恢复的东西。插件不删它们——那不是本次修复的授权范围；用户若想让它们从磁盘消失，可自行删除 `~/.dsh/sessions/--data-billjf-qiyk-TokenOps--/` 下对应目录。
+
 ## [0.4.3] - 2026-12-13
 
 ### 新增

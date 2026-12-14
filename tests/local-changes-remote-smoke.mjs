@@ -1105,15 +1105,25 @@ async function runLive (hostAlias) {
       localCalls.length === ambiguousBefore + 1, `local=${localCalls.length}`)
     router.removeRoot(ambiguousRoot)
 
-    // 5) The Forge panel shape: processPath() strips the scheme, and the
-    //    sandbox wrapper is what the Host actually hands ctx.subprocess.
+    // 5) The Forge panel shape: processPath() keeps the `ssh://` identity, and
+    //    the sandbox wrapper is what the Host actually hands ctx.subprocess.
+    //
+    //    This is the 0.3.0 contract, and it is the opposite of what this check
+    //    used to assert. The Host canonicalizes a NEW Session's `cwd` as
+    //    `processPath(await fs.resolve(cwd))` and then validates membership by
+    //    `realpath`/`stat` against the Workspace record — whose path IS the
+    //    `ssh://` spelling. Answering the bare path left the header
+    //    unresolvable (`fullyQualifiedWorkspacePath()` rejects a drive-less
+    //    POSIX path on Windows) and every new Session failed to attach. So the
+    //    scheme stays, and the subprocess bridge is what routes that spelling to
+    //    the remote side instead of the plain-path inference it uses for Forge.
     const target = await router.resolve(`ssh://${hostAlias}${ownDir}`, {})
     const processPath = router.processPath(target)
-    check('the fs seam strips the scheme exactly as the Forge panel assumes',
-      processPath === ownDir && !processPath.startsWith('ssh://'), processPath)
+    check('the fs seam keeps the ssh:// identity a Session header records',
+      processPath === `ssh://${hostAlias}${ownDir}`, processPath)
     const forge = await runGit(processPath, ['rev-parse', '--show-toplevel'],
       {}, ['landlock-run', '--ro-bind', '/usr', '/usr', '--'])
-    check('the Forge spec (plain root + sandbox wrapper) reaches the remote git',
+    check('the Forge spec (ssh:// root + sandbox wrapper) reaches the remote git',
       forge.exitCode === 0 && forge.stdout.trim() === ownDir, JSON.stringify(forge))
 
     // 6) The real mounted repository: READ-ONLY commands in the locate shape.

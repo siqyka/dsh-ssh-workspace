@@ -206,6 +206,26 @@ Node。
 超过 256 KB 抛 `EFBIG` 让宿主按"缺席"处理；同一路径被两台主机声明则 `ENOENT`——宁可读不到，
 不可读错机器。
 
+### 两种拼写：`processPath` 答哪一个
+
+同一个远端目标在插件里有**两种拼写**，用途不同、不可互换：
+
+| 拼写 | 谁用 | 从哪来 |
+| --- | --- | --- |
+| `ssh://<别名>/<路径>` | 会话头 `cwd`、工作区记录 `path`、`fs` 缝的身份 | `processPath()`、`realpath()` |
+| `/<路径>`（裸 POSIX） | 远端命令的 `cwd`、git 的输出、变更追踪的 capture | `resolve()` 拿到远端 cwd 后的执行世界 |
+
+DSH 0.3.0 把新会话的 `cwd` 记成 `processPath(await fs.resolve(cwd))`，再用 `realpath` +
+`stat` 跟工作区记录比对。**所以 `processPath()` 必须答 `ssh://` 那一种**——0.3.0 之前它答裸
+路径，裸路径在 Windows 上过不了 `fullyQualifiedWorkspacePath()`（无盘符的 POSIX 绝对路径不算
+全限定），`attachSession()` 抛 "its cwd … does not resolve"，会话建出来却进不了侧栏，历史里
+留下一批只有 header 的空壳。
+
+裸拼写没有被丢掉，只是换了出口：`resolve()` 拿远端 `cwd` 的裸绝对路径仍按远端理解，
+shell / subprocess 补丁把 `ssh://` 翻译成裸拼写给远端，变更追踪的 `captureFile()` 那条裸路径
+经学习表（`capture-paths.js`）回到 SFTP。**判断某个调用要哪一种，看它是要"身份"还是要
+"执行"**：比对、记账、当 key 用 → `ssh://`；喂给进程、喂给 git → 裸路径。
+
 ### 一处补丁打不到的地方：按值捕获的 schema
 
 `dsh-working-directory` 把 `isAbsolute` 当**值**交给 zod 的 `refine`，而
