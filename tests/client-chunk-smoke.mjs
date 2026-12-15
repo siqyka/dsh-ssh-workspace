@@ -30,6 +30,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
+import { clientModuleManifest, createClientModuleSystem } from './support/host-doubles.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -84,58 +85,6 @@ function makeFacade () {
   }
 }
 
-/** React, only as much as the bundle touches at module scope. */
-function reactStub () {
-  const element = (type, props) => ({ type, props })
-  return {
-    createElement: element,
-    Fragment: 'Fragment',
-    Suspense: 'Suspense',
-    StrictMode: 'StrictMode',
-    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
-    useReducer: (reducer, initial) => [initial, () => {}],
-    useEffect: () => {},
-    useLayoutEffect: () => {},
-    useInsertionEffect: () => {},
-    useMemo: (factory) => factory(),
-    useRef: (value) => ({ current: value }),
-    useCallback: (fn) => fn,
-    useContext: (context) => context?._value,
-    createContext: (value) => ({ Provider: 'Provider', Consumer: 'Consumer', _value: value }),
-    lazy: (factory) => ({ _lazy: factory }),
-    memo: (component) => component,
-    forwardRef: (render) => render,
-    Children: {
-      map: (children, fn) => (Array.isArray(children) ? children.map(fn) : []),
-      toArray: (children) => (Array.isArray(children) ? children : []),
-      only: (children) => children,
-    },
-    isValidElement: (value) => value !== null && typeof value === 'object' && 'type' in value,
-    cloneElement: (value) => value,
-  }
-}
-
-/**
- * The page shell's static module registrations.
- *
- * The 0.3.0 module system takes `staticModules` as loader REGISTRATIONS
- * (`{ id, factory }`), not as a map of ready exports: it feeds each one
- * through `load()` and materializes the factory on first `require`.
- */
-function staticModuleRegistrations () {
-  return [
-    { id: 'react', factory: () => reactStub() },
-    {
-      id: 'react-dom',
-      factory: () => ({ createPortal: (node) => node, render: () => {}, createRoot: () => ({ render: () => {} }) }),
-    },
-    {
-      id: 'react/jsx-runtime',
-      factory: () => ({ jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' }),
-    },
-  ]
-}
-
 // ---------------------------------------------------------------------------
 // [1] the real loader loads, and reports the surface this suite drives
 // ---------------------------------------------------------------------------
@@ -161,30 +110,17 @@ const BUNDLE_URL = `http://127.0.0.1:4074/plugins/??${BUNDLE_ID}/client.js&rev=a
 // 0.3.0's `ClientModuleSystem` takes an ALREADY-PARSED manifest (`parseBootManifest`
 // is the boot-script path): rows carry their isolation flags and the batch URL
 // they arrive with, and `plugins` names the packages the loader instantiates.
-const manifest = {
-  rev: 'abc123',
-  modules: [{
-    id: BUNDLE_ID,
-    url: BUNDLE_URL,
-    rev: 'abc123',
-    inject: [],
-    external: [],
-    isolation: { script: false, style: false },
-    initialUrl: BUNDLE_URL,
-  }],
-  plugins: [],
-}
+const manifest = clientModuleManifest({ id: BUNDLE_ID, url: BUNDLE_URL, rev: 'abc123' })
 
 const { facade: live } = makeFacade()
 // 0.3.0 hands `loadBundle` to a `MainScriptRealm` at construction, so it is
 // captured once; later sections swap the behaviour through this indirection
 // instead of reassigning `system.loadBundle` (which no longer reaches it).
 let loadBundleImpl = async (url) => { throw new Error(`unexpected chunk fetch: ${url}`) }
-const system = new host.ClientModuleSystem({
+const system = createClientModuleSystem({
+  ClientModuleSystem: host.ClientModuleSystem,
   manifest,
-  staticModules: staticModuleRegistrations(),
   registrationTarget: live,
-  bootstrapModule: { id: '@deepseek-ai/dsh-client-modules', exports: {} },
   // No chunk is fetched in this section; a fetch means the bundle asked for one.
   loadBundle: (url) => loadBundleImpl(url),
 })
@@ -339,11 +275,10 @@ console.log('\n[6] the boot chunks load by declaration, with real values')
   // later sample would only show the post-publication state.
   let bundleExports = null
   const seamSeenAtFactory = new Map()
-  const applySystem = new host.ClientModuleSystem({
+  const applySystem = createClientModuleSystem({
+    ClientModuleSystem: host.ClientModuleSystem,
     manifest,
-    staticModules: staticModuleRegistrations(),
     registrationTarget: live.facade,
-    bootstrapModule: { id: '@deepseek-ai/dsh-client-modules', exports: {} },
     loadBundle: async (url) => {
       const name = url.split('/').pop().split('?')[0]
       loadedChunks.push(name)

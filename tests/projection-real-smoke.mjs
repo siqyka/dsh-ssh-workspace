@@ -37,6 +37,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { skipWithoutRealPeers } from './support/peer-mode.mjs'
+import { makeThenableDisposer } from './support/host-doubles.mjs'
 
 const coreRoot = process.env.DSH_CORE_ROOT
 if (!coreRoot) {
@@ -130,12 +131,7 @@ function sessionDataDouble () {
   return {
     register: () => {
       const handle = { stateOf: () => undefined, readerFor: () => undefined }
-      const release = () => {}
-      return Object.assign(release, {
-        then: (onFulfilled, onRejected) => Promise.resolve(handle).then(onFulfilled, onRejected),
-        catch: (onRejected) => Promise.resolve(handle).catch(onRejected),
-        finally: (onFinally) => Promise.resolve(handle).finally(onFinally),
-      })
+      return makeThenableDisposer(handle, () => {})
     },
     getStatesFromCache: () => ({
       asOfSeq: 2,
