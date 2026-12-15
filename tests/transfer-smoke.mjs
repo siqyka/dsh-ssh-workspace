@@ -15,7 +15,6 @@
  */
 
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -37,7 +36,9 @@ const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const { transferFile, uploadTree, downloadTree, trackWriteFailure, endWriteStream } = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/transfer.js')).href)
 
 import { createFakeSftp, fakeSftpEngine } from './support/fake-sftp.mjs'
+import { sha256Engine } from './support/fake-transfer-engine.mjs'
 import { createHost } from './support/plugin-host.mjs'
+import { sidesOfTransfer } from '../lib/transfer/transfer-rules.js'
 
 let passed = 0
 let failures = 0
@@ -85,39 +86,6 @@ function fakeSftp (options = {}) {
       },
       get renamed () { return tree.renames },
       get unlinked () { return tree.unlinks },
-    },
-  }
-}
-
-/**
- * An engine that can answer a transfer's verification in either direction:
- * SFTP for the bytes, and a `sha256sum` that hashes the in-memory file it was
- * asked about.
- *
- * The commands are recorded because WHICH path the remote hasher is handed is
- * half of the contract under test: a download must ask about the remote source,
- * not about the local destination name. The quoted argument is un-done with
- * `shellQuote`'s own rule (an embedded `'` was spelled `'\''`), so a path with
- * a quote in it answers too instead of failing to match.
- */
-function sha256Engine (sftp, files, commands) {
-  const ok = (stdout) => ({ success: true, exitCode: 0, stdout, stderr: '', timedOut: false, truncated: false, durationMs: 1 })
-  return {
-    async withSftp (_alias, operation) { return await operation(sftp) },
-    capabilities: new Map(),
-    async probeCapabilities () { return { rg: true, git: true } },
-    async exec (_alias, command) {
-      commands.push(command)
-      if (command.includes('command -v')) return ok('dsh-hash:sha256sum\n')
-      const argument = command.startsWith('sha256sum ') ? command.slice('sha256sum '.length) : undefined
-      const name = argument !== undefined && argument.startsWith("'") && argument.endsWith("'")
-        ? argument.slice(1, -1).replaceAll("'\\''", "'")
-        : undefined
-      const body = name === undefined ? undefined : files.get(name)
-      if (body === undefined) {
-        return { success: false, exitCode: 1, stdout: '', stderr: 'No such file or directory', timedOut: false, truncated: false, durationMs: 1 }
-      }
-      return ok(`${createHash('sha256').update(body).digest('hex')}  ${name}\n`)
     },
   }
 }
@@ -1386,6 +1354,35 @@ try {
     check('...and claims no verification', result.verified === undefined, JSON.stringify(result))
     check('...and asked the host for no hash',
       commands.every(command => !command.startsWith('sha256sum ')), JSON.stringify(commands))
+  }
+
+  // --- the direction-to-sides invariant is named and pinned -----------------
+  //
+  // Verification compares the two sides the copy actually touched: the target
+  // actually written (including a rename-chosen `decision.path`) and the
+  // source. `sidesOfTransfer` is the only direction-to-sides mapping.
+  {
+    const localSource = path.join(scratch, 'sides-local.bin')
+    const remoteTarget = '/srv/sides-target.bin'
+    const upload = sidesOfTransfer('upload', { source: localSource, target: remoteTarget })
+    check('an upload verifies the local source against the remote target',
+      upload.localSide === localSource && upload.remoteSide === remoteTarget, JSON.stringify(upload))
+
+    const remoteSource = '/srv/sides-source.bin'
+    const localTarget = path.join(scratch, 'sides-target.bin')
+    const download = sidesOfTransfer('download', { source: remoteSource, target: localTarget })
+    check('a download verifies the remote source against the local target',
+      download.localSide === localTarget && download.remoteSide === remoteSource, JSON.stringify(download))
+
+    const decidedRemote = '/srv/sides-target.1.bin'
+    const renamedUpload = sidesOfTransfer('upload', { source: localSource, target: decidedRemote })
+    check('a renamed upload verifies the target it actually published',
+      renamedUpload.localSide === localSource && renamedUpload.remoteSide === decidedRemote, JSON.stringify(renamedUpload))
+
+    const decidedLocal = path.join(scratch, 'sides-target.1.bin')
+    const renamedDownload = sidesOfTransfer('download', { source: remoteSource, target: decidedLocal })
+    check('a renamed download verifies the target it actually published',
+      renamedDownload.localSide === decidedLocal && renamedDownload.remoteSide === remoteSource, JSON.stringify(renamedDownload))
   }
 } finally {
   await rm(scratch, { recursive: true, force: true })
