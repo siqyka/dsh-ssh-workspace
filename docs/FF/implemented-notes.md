@@ -124,3 +124,13 @@
 S1 真机下载 `verify` 往返：经真实工具路径（`ssh_workspace_transfer`）对 `qiyk`（Linux 6.11，`/usr/bin/sha256sum`）下载三笔、全部 `verify: true`——42 字节正文、0 字节、名字含单引号的 `it's.txt`——三笔都回 `(sha256 verified)`。本机侧摘要另用 `crypto.createHash('sha256')` 独立复核，与远端 `sha256sum` 参考值逐一相等；0 字节两侧同为 `e3b0c44…` 仍判 verified，含单引号路径的远端哈希命令没有 match 失败成「文件不存在」。替身证明不了的「远端真有 sha256sum 且路径真对」就此销账；手动项补进 `docs/manual-test-checklist.md` 的 6.8。
 
 S2 被发版事实超越：兼容批（`3f953ee`）与超时批（`69ab41f`）各自独立成提交，审查修复随 FF/22 批（`0114124`）同行，0.4.3 / 0.4.4 已上 npm（registry 记录的 gitHead 与两个 v tag 一致），切分与版本归属就此落定。遗留：两个 release 提交只含版本号 bump，v0.4.4 的当版 CHANGELOG 落在 tag 后一提交（`20b3389`），该版 npm 包内更新日志缺当版条目——下一版把 CHANGELOG 并进 release 提交即自愈。
+
+---
+
+## FF/23 中期收敛（2026-12-15）
+
+M1：`sidesOfTransfer(direction, {source, target})` 落在 `lib/transfer/transfer-rules.js`（方向→两侧唯一映射点，非法方向抛错，不变量进 JSDoc）；`transfer.js` 的 verify 连线只留「来源是哪边」的方向事实；`verifyTransfer` 的 JSDoc 写明两侧由调用方经 `sidesOfTransfer` 决定。transfer-smoke 新增 4 条断言直接钉住 upload / download / rename 的映射，套件 187→191 项全绿。零行为变化——packed 整包校验（`packed.js:318/443`）、incremental 无 verify、`transfer-bytes.js` 的客户端 digest 比对均按设计不动。
+
+M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / `clientModuleManifest` / `createClientModuleSystem` / `makeThenableDisposer`）与 `tests/support/fake-transfer-engine.mjs`（`unquoteSingleQuoted` / `sha256Engine`）。有意偏差与事实修正：探查发现路线图设想的「四个门控套件各自钉一套」并不成立——三类知识当时各为单点（thenable disposer 在 projection-real、staticModules 形状在 client-chunk、sha256Engine 在 transfer-smoke），lifecycle 与 local-changes-remote 零命中，因此本项是**预防性收口**而非去重；`reactStub` 随 `staticModuleRegistrations` 一起搬进 host-doubles（它是注册数组的依赖）。`unquoteSingleQuoted` 保持替身自持：不 import 生产的 `shellQuote`。`tests/packed-host.mjs` 的弱化 `quotedAfter` 与 `transfer-retry-smoke.mjs:181` 的正则不在本项范围，将来可换用。
+
+验证：`npm run check` 全绿（lint 247 模块、`run.mjs` 89 passed / 3 partial / 7 SKIP / 0 failed、pack dry-run 通过）；裸检出 SKIP 的 `client-chunk` / `projection-real` 用真实宿主树（`temp/host-tree`，0.3.0）单独跑过：33 / 17 项全绿。`transfer-smoke` 的 `sha256Engine` import 切换随 M1 提交落地（两个实施批次串行执行，避开同文件并发）。提交：`c6d1b4b`（M2+M3）、`e79593a`（M1）。

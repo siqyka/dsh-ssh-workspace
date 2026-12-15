@@ -1,6 +1,6 @@
 # FF/23 · 0.3.x 升级审查：校验修复与后续路线
 
-> 状态：**立即修复已完成**（2026-12-13）；**短期已完成**（S1 真机补证 2026-12-15；S2 被发版事实超越）；中期 / Future 是路线图，不计入完成范围。优先级 **P1**（立即项是已确认的产品缺陷与失效的门控）。复杂度：立即项半天；S 段是发布门槛级小项；M 档各项半天到两天。前置：无——0.3.0-rc.1 的三处形状兼容已在 `CHANGELOG.md` 的「兼容 DSH 0.3.0-rc.1」一批落地。
+> 状态：**立即修复已完成**（2026-12-13）；**短期已完成**（S1 真机补证 2026-12-15；S2 被发版事实超越）；**中期已完成**（2026-12-15）；Future 是路线图，不计入完成范围。优先级 **P1**（立即项是已确认的产品缺陷与失效的门控）。复杂度：立即项半天；S 段是发布门槛级小项；M 档各项半天到两天。前置：无——0.3.0-rc.1 的三处形状兼容已在 `CHANGELOG.md` 的「兼容 DSH 0.3.0-rc.1」一批落地。
 > 本文是路线图，不是一次性功能方案。问题与证据在 [FX 索引](../FX/README.md) 的 P32–P33；实施取舍与未验证项见 [implemented-notes.md](./implemented-notes.md#ff23-03x-升级审查立即修复2026-12-13)。
 
 ## 背景
@@ -24,7 +24,7 @@
 | --- | --- | --- | --- |
 | I 立即 | 已完成（2026-12-13） | 缺陷修复 + 门控对齐 | P32 / P33 落地；`transfer` 187 项、`tool-schemas` 183 项全绿 |
 | S 短期 | 已完成（2026-12-15） | 真机补证与发布切分 | 真机下载 `verify` 往返三笔全 `(sha256 verified)`；提交切分被发版超越——兼容与超时各自独立成提交，审查修复随 FF/22 批同行并已随 0.4.3 发布 |
-| M 中期 | 1–2 个月 | 校验抽象与测试支撑收敛 | 两侧取值入口唯一；宿主形状替身收进 `tests/support/` |
+| M 中期 | 已完成（2026-12-15） | 校验抽象与测试支撑收敛 | `sidesOfTransfer` 成为方向→两侧的唯一映射点；替身宿主知识收进 `tests/support/host-doubles.mjs` 与 `tests/support/fake-transfer-engine.mjs`；client-chunk 两处构造共用 `createClientModuleSystem` |
 | F Future | 按需求触发 | Future Roadmap | 各条自带触发条件，见下 |
 
 ## 立即（已落地，2026-12-13）
@@ -41,11 +41,11 @@
 - **S1 真机下载 `verify` 往返 — 已完成**。经真实工具路径（`ssh_workspace_transfer`）对 `qiyk`（Linux 6.11，`/usr/bin/sha256sum`）下载三笔、全部 `verify: true`：42 字节正文文件、0 字节文件、名字含单引号的 `it's.txt`，三笔结果都是 `(sha256 verified)`；本机侧摘要独立复核与远端 `sha256sum` 参考值逐一相等。手动项已补进 `docs/manual-test-checklist.md`（6.8），「测试建议」表的前三行就此销账。
 - **S2 提交切分与版本决策 — 被发版事实超越**。切分建议提出时三批工作尚未提交；其后兼容批（`3f953ee`）与超时批（`69ab41f`）各自独立成提交，审查修复随 FF/22 在途批同行（`0114124`，45 文件），并已随 0.4.3 / 0.4.4 发布上 npm——回拆已不可行也无必要。版本归属已由发布落定：0.4.3 承载兼容与审查修复，0.4.4 承载 `processPath` 会话修复。遗留教训：两个 release 提交只含版本号 bump，v0.4.4 的当版 CHANGELOG 落在 tag 之后一提交，该版 npm 包内更新日志缺当版条目——下一版把 CHANGELOG 并进 release 提交即可自愈。
 
-## 中期（1–2 个月）
+## 中期（已完成，2026-12-15）
 
-- **M1 命名「校验实际写入的两侧」**。抽 `sidesOfTransfer(direction, decision)` 之类的单一入口，把 I1 的连线从「修复处的注释」升格为**有名不变量**；`verifyFileCopy` 只接收「本机侧 + 远端侧」不再自己判断谁是谁。触发条件：下一次有人要动 transfer 冲突 / 校验逻辑时顺手做，不单独立项。
-- **M2 测试替身工厂**。`makeThenableDisposer`、staticModules 注册形状、`sha256Engine` 的引号反解这类「替身里的宿主知识」收进 `tests/support/`，四个门控套件共享。避免 0.4.x 重演「每个套件各自钉一套宿主形状、宿主一升级四处爆」。
-- **M3 `client-chunk` 套件的构造统一**。测试目标与门控探测各自 `new ClientModuleSystem(...)` 一处，参数形状应共享同一工厂，防止两处对新形状不同步。
+- **M1 — 已完成**。`sidesOfTransfer(direction, {source, target})` 落在 `lib/transfer/transfer-rules.js`：方向→两侧的**唯一映射点**（非法方向抛错），不变量写进 JSDoc；`verifyTransfer` 契约写明两侧由调用方经它决定、自己不判谁是谁（原 `verifyFileCopy` 所指即它）。`tests/transfer-smoke.mjs` 新增 4 条断言直接钉住 upload / download / rename 的两侧映射，套件 191 项全绿。
+- **M2 — 已完成（预防性收口）**。落地前探查确认三类替身宿主知识当前各为**单点**（非四处重复），本项按「预先收进共享处」落地：`tests/support/host-doubles.mjs`（`staticModuleRegistrations` / `clientModuleManifest` / `createClientModuleSystem` / `makeThenableDisposer`）与 `tests/support/fake-transfer-engine.mjs`（`unquoteSingleQuoted` / `sha256Engine`，逐字平移保持行为）；`client-chunk` / `projection-real` / `transfer-smoke` 已指向共享实现。lifecycle 与 local-changes-remote 对这三类零命中，无改动。
+- **M3 — 已完成**。两处 `new ClientModuleSystem(...)` 统一走 `createClientModuleSystem`，`registrationTarget` 与 `loadBundle` 差异留在各自调用处；真实宿主树（0.3.0）验证 `client-chunk` 33 项、`projection-real` 17 项全绿。
 
 ## Future（触发条件出现才立项）
 
