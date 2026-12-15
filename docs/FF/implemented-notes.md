@@ -105,7 +105,7 @@
 
 ## FF/23 0.3.x 升级审查立即修复（2026-12-13）
 
-问题定义、取证与套件数字在 [FX/08](../FX/implemented-notes.md#fx08-升级审查修复p32p332026-12-13)。提交状态：修复分两批——第一批（校验连线、render、四门控对齐、下载断言）已随升级批次进 HEAD；第二批（上传 rename 镜像、skip 契约、`sha256Engine` 引号反解、死参数与注释修正）完成于代码审查之后，尚未切分提交（见 FF/23 的 S2）。
+问题定义、取证与套件数字在 [FX/08](../FX/implemented-notes.md#fx08-升级审查修复p32p332026-12-13)。提交状态：修复分两批——第一批（校验连线、render、四门控对齐、下载断言）已随升级批次进 HEAD；第二批（上传 rename 镜像、skip 契约、`sha256Engine` 引号反解、死参数与注释修正）完成于代码审查之后，后随 FF/22 在途批（`0114124`）进 HEAD 并随 0.4.3 发布——S2 的切分建议被发版事实超越，见 [23-upgrade-review-roadmap.md](./23-upgrade-review-roadmap.md) 的 S2 记录。
 
 有意偏差：
 
@@ -116,3 +116,11 @@
 5. 树分支的 render 注释按「压平后」的事实重写：递归分支在工具层已把归档报告压平成 `verified: boolean` + `verification: <mode>`，render 只见布尔——原注释说「树分支的 verified 是对象」会误导下一位读者去处理一个不存在的形态。
 
 反向验证：新断言会红的依据是构造性的——下载三组直接盯住「hash 命令指向哪一侧」，旧连线必然对不上；upload rename 镜像组盯住 `.1` 实际路径；skip 契约组对「顺手校验现有文件」的写法会红。未做整段回滚实测（回滚 verify 连线牵动四套件，构造性依据已足够指认断点）。
+
+---
+
+## FF/23 短期补证（2026-12-15）
+
+S1 真机下载 `verify` 往返：经真实工具路径（`ssh_workspace_transfer`）对 `qiyk`（Linux 6.11，`/usr/bin/sha256sum`）下载三笔、全部 `verify: true`——42 字节正文、0 字节、名字含单引号的 `it's.txt`——三笔都回 `(sha256 verified)`。本机侧摘要另用 `crypto.createHash('sha256')` 独立复核，与远端 `sha256sum` 参考值逐一相等；0 字节两侧同为 `e3b0c44…` 仍判 verified，含单引号路径的远端哈希命令没有 match 失败成「文件不存在」。替身证明不了的「远端真有 sha256sum 且路径真对」就此销账；手动项补进 `docs/manual-test-checklist.md` 的 6.8。
+
+S2 被发版事实超越：兼容批（`3f953ee`）与超时批（`69ab41f`）各自独立成提交，审查修复随 FF/22 批（`0114124`）同行，0.4.3 / 0.4.4 已上 npm（registry 记录的 gitHead 与两个 v tag 一致），切分与版本归属就此落定。遗留：两个 release 提交只含版本号 bump，v0.4.4 的当版 CHANGELOG 落在 tag 后一提交（`20b3389`），该版 npm 包内更新日志缺当版条目——下一版把 CHANGELOG 并进 release 提交即自愈。
