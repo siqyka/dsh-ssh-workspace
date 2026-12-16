@@ -1,14 +1,9 @@
 /**
  * Route-level checks for the transfer/download surface.
  *
- * The `download` route is the one route that streams raw bytes instead of
- * answering JSON, which means it deliberately bypasses the shared `guard()`
- * helper and re-applies the fence itself. That makes its refusals worth testing
- * directly: a missing loopback check here would serve arbitrary remote files to
- * any web page that can reach the port.
- *
- * These tests drive the registered handler objects with synthetic request and
- * response doubles, so no server and no SSH host are involved.
+ * The download and upload routes re-apply the loopback/write fences themselves
+ * outside ctx.fs; these tests drive registered handlers with request and response
+ * doubles, so no server or SSH host is involved.
  *
  * Run: node tests/routes-smoke.mjs
  */
@@ -29,11 +24,8 @@ import { clientSource } from './support/client-source.mjs'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-// The fence resolves the deepest EXISTING ancestor and requires it to sit
-// inside the mount, so the double must know the mount root exists: on a real
-// host `/srv` is a directory whether or not anything has been uploaded under
-// it yet. Only the root is implied — deeper directories still get created,
-// which is exactly what the `mkdirs` assertions check.
+// The fence checks the deepest existing ancestor, so the fixture pre-creates only
+// /srv; deeper directories are still created, which is what mkdirs checks.
 const mountedEngine = (files, dirs = new Set()) => fakeUploadEngine(files, new Set(['/srv', ...dirs]))
 
 let passed = 0
@@ -50,14 +42,10 @@ console.log('\n=== routes smoke ===\n')
 // ---------------------------------------------------------------------------
 // Bare-identifier audit (runs even when the DSH tree is absent)
 //
-// The route family cannot be imported without @deepseek-ai/dsh-fs, so this suite
-// skips on a plain checkout. That skip is exactly how a real bug shipped: the
-// upload handler called `remoteParentOf`/`sftpUnlink`, which live in
-// transfer.js and were never imported — the suite was green because it only
-// exercised the refusal branches and never reached SFTP.
-//
-// This pass reads the source instead and proves that every SFTP helper the
-// transfer routes call is imported or declared in the module.
+// The route family needs @deepseek-ai/dsh-fs, so the suite skips on a plain
+// checkout — how a missing remoteParentOf/sftpUnlink import shipped once. This
+// reads the source instead and proves every SFTP helper is imported or declared.
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 {
   const source = routeSource(pluginRoot)
@@ -90,18 +78,14 @@ console.log('\n=== routes smoke ===\n')
   }
 }
 
-// The route family pulls the SFTP primitives from remote-fs.js, which resolves the DSH
-// peer packages; the suite needs the assembled tree even though it never opens
-// a connection.
+// The route family resolves the DSH peer packages; the suite needs the assembled
+// tree even though it never opens a connection.
 // ---------------------------------------------------------------------------
-// Dependency direction: the route layer does not reach the engine module
+// Dependency direction: the route layer must not reach the engine module
 //
-// `lib/routes/routes.js` used to take `shellQuote` from `../engine/engine.js`,
-// where it was only re-exported; the function is defined in `core/shared.js`.
-// The cost was invisible in the routes' own source: importing the engine
-// evaluates `requirePeer('ssh2')`, opens the host store and schedules
-// reconnects, so every suite that merely wanted the routes needed an ssh2 stub.
-// The claim proved here is transitive, because the bug was transitive.
+// Importing the engine evaluates requirePeer('ssh2'), opens the host store and
+// schedules reconnects. The walk is transitive because the bug was transitive.
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 {
   const routeDir = path.join(pluginRoot, 'lib', 'routes')
@@ -111,8 +95,7 @@ console.log('\n=== routes smoke ===\n')
   check('the route layer does not reach lib/engine/engine.js',
     !result.reachable,
     result.chain === null ? '' : result.chain.map(file => path.relative(pluginRoot, file)).join(' -> '))
-  // A walk that skipped an unresolvable edge could "prove" anything; an
-  // internal specifier that no longer resolves is itself a finding.
+  // An unresolvable specifier is itself a finding; skipping it could "prove" anything.
   check('...and every internal import it walked resolved to a file',
     result.missing.length === 0, JSON.stringify(result.missing.slice(0, 4)))
 }
@@ -120,22 +103,18 @@ console.log('\n=== routes smoke ===\n')
 // ---------------------------------------------------------------------------
 // Provenance travels with the status payload
 // ---------------------------------------------------------------------------
-// Asserted against the SOURCE rather than a live route: this suite needs the
-// assembled tree for its route tests and skips without one, and a skip in CI is
-// exactly where "the payload stopped carrying its ages" would go unnoticed. A
-// source check runs everywhere.
+// Asserted against SOURCE: this suite skips without an assembled tree, and a skip
+// is where "the payload stopped carrying its ages" would go unnoticed.
 {
   const source = routeSource(pluginRoot)
-  // Anchored on the exact property name AND the call, because a renamed field
-  // (`provenanceDisabled: statusProvenance(...)`) satisfies "a statusProvenance
-  // call exists" while the panel reads `status.provenance` and renders nothing.
+  // Anchor on the exact property name AND the call: a renamed field would still
+  // satisfy "a call exists" while the panel reads status.provenance and renders nothing.
   check('the status route ships a field literally named `provenance`',
     /^\s{8,}provenance: statusProvenance\(\{/mu.test(source),
     'no `provenance:` field')
   check('...computed from the probe cache, not a constant',
     /oldestProbe\(engine\)/u.test(source), 'no oldestProbe call')
-  // The panel reads `status.provenance.capabilities`; a renamed field would make
-  // it render nothing while every other assertion here still passed.
+  // The panel reads status.provenance.capabilities; a rename would leave it empty.
   const client = clientSource(pluginRoot)
   check('...under the name the panel reads',
     /status\.provenance\?\.capabilities/u.test(client), 'panel reads a different field')
@@ -150,18 +129,12 @@ if (!coreRoot) {
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
 // ---------------------------------------------------------------------------
-// The dynamic half of the dependency-direction claim: the routes load with
-// `ssh2` unresolvable.
+// The dynamic half: the routes load with ssh2 unresolvable
 //
-// The static walk above proves no import path reaches the engine module. This
-// proves the consequence in a real child process: a resolve hook REFUSES
-// `ssh2`, then the route family is imported. Before the fix this probe failed
-// inside `requirePeer('ssh2')` — which is exactly the reason those suites had to
-// ship a peer stub tree.
-//
-// `module.registerHooks` is the synchronous hook API (Node >= 22.15 / 23.5).
-// CI also runs Node 20, where the API does not exist; there the probe reports
-// that it did not run rather than pretending to have proved anything.
+// A resolve hook refuses ssh2, then imports the route family, proving the
+// consequence of the static walk. Uses module.registerHooks (Node >= 22.15); on
+// Node 20 the probe reports that it did not run instead of claiming proof.
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 {
   const probeDir = mkdtempSync(path.join(os.tmpdir(), 'sshwsp-routes-'))
@@ -221,10 +194,8 @@ function fakeRes () {
 }
 
 /**
- * A request double carrying the fields the fence reads.
- *
- * `body` is delivered the way `readJsonBody` consumes it — as data/end events —
- * so a handler's JSON parsing runs for real instead of being stubbed.
+ * A request double carrying the fields the fence reads. body arrives through
+ * data/end events so the handler's real JSON parsing runs.
  */
 function fakeReq (options = {}) {
   const url = new URL(options.url ?? '/', 'http://localhost')
@@ -237,8 +208,7 @@ function fakeReq (options = {}) {
     on (event, handler) {
       handlers.set(event, handler)
       if (options.body !== undefined && event === 'end') {
-        // Deliver asynchronously so the handler's promise chain matches a real
-        // socket: readers attach both listeners before any data arrives.
+        // Deliver asynchronously so readers attach both listeners before data arrives.
         setImmediate(() => {
           const dataHandler = handlers.get('data')
           if (dataHandler !== undefined) dataHandler(Buffer.from(JSON.stringify(options.body)))
@@ -257,11 +227,8 @@ const engine = mountedEngine(new Map([
 const forwards = { list: () => [], open: async () => ({}), close: () => false }
 const shells = { list: () => [], run: async () => ({}), close: () => 0 }
 
-// Every remote read proves the target resolves inside a mounted root
-// (`0b402cc`), and production always has the router because the filesystem
-// bridge installs it at startup. The route tests therefore mount the same
-// `/srv` tree the fake host serves, so a valid request proves the fence PASSES
-// rather than merely that the answer is not 403.
+// The fence needs the target inside a mounted root; routes mount the fake host's
+// /srv so valid requests prove the fence passes, not merely that they avoid 403.
 const mountedRouter = (roots = ['ssh://a/srv']) => ({
   roots: new Set(roots),
   listRoots: () => roots.slice(),
@@ -310,11 +277,8 @@ check('the transfer route is registered', routes.some(route => route.path === RO
     String(state.headers?.['content-disposition'] ?? '').includes('attachment'), JSON.stringify(state.headers?.['content-disposition']))
   check('the file handle is closed after streaming', engine.state.closed === engine.state.opened && engine.state.opened > 0,
     `opened=${engine.state.opened} closed=${engine.state.closed}`)
-  // The sweeper reaps a connection whose `holds` is 0 and whose idle time
-  // exceeds the timeout, so a download that outlives `idleTimeoutMs` must pin
-  // the connection for as long as its stream is open. `withSftp` alone cannot
-  // do this: it decrements `inFlight` when the callback returns, and the
-  // callback returns a generator, so the read happens outside that window.
+  // An open download must pin the connection past idleTimeoutMs: withSftp alone
+  // releases inFlight when the callback returns, before the generator's reads finish.
   check('the connection is pinned while the stream is live',
     engine.state.holdsDuringStream >= 1, String(engine.state.holdsDuringStream))
   check('the pin is released once the stream ends',
@@ -323,16 +287,9 @@ check('the transfer route is registered', routes.some(route => route.path === RO
 
 // --- download: a file name node refuses to put in a header ----------------
 //
-// The failure being guarded is node's own, not ours: `res.writeHead` throws
-// `ERR_INVALID_CHAR` for any byte outside Latin-1 in a header value, and a
-// remote file name is UTF-8. A request double cannot reproduce that — `fakeRes`
-// accepts everything it is handed — so this block runs the real handler on a
-// REAL http server and lets node judge the header. That is the only way the
-// assertion below can fail for the reason it claims to.
-//
-// Measured before the fix, against the running app: a 149 605-byte
-// `dzfp_…_戚盈凯_….pdf` answered 500 with
-// `{"error":"Invalid character in header content [\"content-disposition\"]"}`.
+// res.writeHead throws ERR_INVALID_CHAR for non-Latin-1 header values, and a remote
+// UTF-8 name is exactly that. A response double accepts anything, so this block
+// uses a real http server and lets node reject the header.
 {
   const name = 'dzfp_20260602_戚盈凯_发票.pdf'
   const payload = Buffer.from('%PDF-1.4\n% remote invoice\n')
@@ -341,7 +298,7 @@ check('the transfer route is registered', routes.some(route => route.path === RO
   const localRoutes = makeRoutes({ engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined } })
   const route = localRoutes.find(entry => entry.path === ROUTES.download)
   const server = createHttpServer((req, res) => {
-    // The handler answers its own failures; a throw here would be the bug.
+    // The handler must answer its own failures; a throw here is the bug.
     route.handler(req, res).catch(() => { try { res.writeHead(599); res.end() } catch { /* closed */ } })
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -365,11 +322,8 @@ check('the transfer route is registered', routes.some(route => route.path === RO
     await new Promise(resolve => server.close(resolve))
   }
 
-  // A remote name carrying CRLF must not become a header line. Either outcome
-  // is safe — a refusal keeps the bytes off the wire — so both are accepted,
-  // but a 200 that SHIPPED a line break is not. The name's own text (here
-  // "x-injected") is not evidence of anything: it travels inside a quoted
-  // string when the header is well formed.
+  // A remote name with CRLF must not inject a header line; either a refusal or a 200
+  // without a line break is safe.
   const hostile = 'evil\r\nx-injected: yes.txt'
   files.set(`/srv/${hostile}`, Buffer.from('x'))
   const server2 = createHttpServer((req, res) => {
@@ -393,9 +347,6 @@ check('the transfer route is registered', routes.some(route => route.path === RO
 
 /**
  * One GET against a live server, collecting status, headers and body.
- *
- * @param {number} port - the listening port.
- * @param {string} urlPath - path plus query.
  * @returns {Promise<{ status: number, headers: object, body: Buffer }>} the reply.
  */
 function httpGetOnce (port, urlPath) {
@@ -423,9 +374,8 @@ function httpGetOnce (port, urlPath) {
     url: `${ROUTES.download}?alias=a&path=${encodeURIComponent('/srv/missing.txt')}`,
     headers: { host: 'localhost:4074' },
   }), res)
-  // A 2xx here would be saved by the browser as a file named after the remote
-  // target, containing the JSON error. The status is the only channel the
-  // download flow honours, so it has to carry the failure.
+  // A 2xx would make the browser save the JSON error as a file; the status is the
+  // only channel the download flow honours.
   check('a missing remote file is NOT answered with 2xx', state.status !== 200 && state.status !== 204,
     String(state.status))
   check('a missing remote file answers 404', state.status === 404, String(state.status))
@@ -433,8 +383,7 @@ function httpGetOnce (port, urlPath) {
 }
 
 {
-  // A directory target is a bad request, not a server failure: the user asked
-  // for the wrong row, and 500 would blame the host.
+  // A directory target is a bad request, not a server failure.
   const { res, state } = fakeRes()
   await download.handler(fakeReq({
     url: `${ROUTES.download}?alias=a&path=${encodeURIComponent('/srv/subdir')}`,
@@ -444,11 +393,8 @@ function httpGetOnce (port, urlPath) {
 }
 
 // --- download-tree (the archive route) ------------------------------------
-//
-// A browser cannot be handed a folder, so "download this directory" is answered
-// as one tar archive. The route must refuse everything the single-file route
-// refuses, and must also refuse the case that route accepts (a plain file):
-// the two answer different questions, and a file sent through the archive route
+// A browser cannot be handed a folder, so the archive route accepts a directory
+// and refuses a plain file, which the single-file route would accept.
 // would arrive as a tar the user did not ask for.
 const downloadTree = routes.find(route => route.path === ROUTES.downloadTree)
 check('the directory-archive route is registered', downloadTree !== undefined)
@@ -487,8 +433,8 @@ check('the directory-archive route is registered', downloadTree !== undefined)
 }
 
 {
-  // A FILE through the archive route: the status line has to say so, because
-  // once headers are out the only signal left is a truncated archive.
+  // A FILE through the archive route: the status must say so, since once headers
+  // are out the only signal left is a truncated archive.
   const { res, state } = fakeRes()
   await downloadTree.handler(fakeReq({
     url: `${ROUTES.downloadTree}?alias=a&path=${encodeURIComponent('/srv/report.txt')}`,
@@ -500,12 +446,8 @@ check('the directory-archive route is registered', downloadTree !== undefined)
 }
 
 // --- transfer-probe (the read-only half of the "ask" policy) ---------------
-//
-// The probe answers ONE question — "which of these names are taken" — before a
-// queue is built, so a name that walks out of the directory it was asked about
-// would turn it into an existence oracle for paths the caller never chose. The
-// refusals below are therefore parameter refusals first, and the fence test
-// proves the route still consults the mounted-roots check before reading.
+// The probe asks which names are taken; a path escaping the directory would turn
+// it into an existence oracle. The fence check also consults mounted roots.
 const probe = routes.find(route => route.path === ROUTES.transferProbe)
 check('the transfer-probe route is registered', probe !== undefined)
 
@@ -549,9 +491,7 @@ check('the transfer-probe route is registered', probe !== undefined)
       `status=${state.status} body=${state.body}`)
   }
 
-  // The empty question is still a legal one: the client asks before it knows
-  // anything, and an answer with no collisions must look like success, not
-  // like a skipped validation.
+  // The empty question is legal and must look like success, not a skipped validation.
   {
     const state = await post({ direction: 'upload', alias: 'a', dir: '/srv', names: [] })
     const body = JSON.parse(state.body)
@@ -559,9 +499,8 @@ check('the transfer-probe route is registered', probe !== undefined)
       `${state.status} ${state.body}`)
   }
 
-  // The shared engine serves /srv/report.txt and /srv/subdir, so ONE readdir
-  // answers the whole question: a taken file, a taken directory, and an absent
-  // name — in the request's own order, which is what the dialog lists.
+  // The engine serves /srv/report.txt and /srv/subdir, so one readdir answers a
+  // taken file, a taken directory and an absent name — in the request's order.
   {
     const state = await post({ direction: 'upload', alias: 'a', dir: '/srv', names: ['absent.txt', 'subdir', 'report.txt'] })
     const body = JSON.parse(state.body)
@@ -572,18 +511,14 @@ check('the transfer-probe route is registered', probe !== undefined)
   check('an upload probe without an alias is refused', (await post({ direction: 'upload', dir: '/srv', names: ['x'] })).status === 400)
   check('an upload probe with a relative dir is refused', (await post({ direction: 'upload', alias: 'a', dir: 'srv', names: ['x'] })).status === 400)
 
-  // A directory that does not exist is the caller's to notice: the probe is
-  // asked before a transfer starts, so "404, no such directory" is an answer
-  // the upload path will give again when it runs.
+  // A missing directory is the caller's to notice: the probe reports 404 up front.
   {
     const state = await post({ direction: 'upload', alias: 'a', dir: '/srv/missing', names: ['x'] })
     check('an upload probe against a missing directory answers 404', state.status === 404,
       `status=${state.status} body=${state.body}`)
   }
 
-  // The local half is fenced by the SESSION that owns the folder — the same
-  // fence the writing route applies. With no sessions service there is no
-  // owner, so the probe refuses to talk about any local directory at all.
+  // Local paths are fenced by the owning session; with no session there is no owner and no answer.
   {
     const state = await post({ direction: 'download', sessionId: 's-none', dir: '.', names: ['x'] })
     check('a download probe without the owning session is refused', state.status === 403,
@@ -592,12 +527,8 @@ check('the transfer-probe route is registered', probe !== undefined)
 }
 
 // --- transfer-probe: the mounted-roots fence still applies ----------------
-//
-// A probe is a READ, but it is a read about a WRITE destination: the names it
-// reveals are the ones an upload is about to land beside. The route therefore
-// consults the same `assertEnabled` the upload consults, and refuses to answer
-// for a directory outside the mounts instead of becoming a name oracle for
-// the whole host.
+// A probe is a read about a WRITE destination, so it consults the same
+// assertEnabled as the upload rather than becoming a host-wide name oracle.
 {
   const assertCalls = []
   const fencedRouter = {
@@ -681,16 +612,11 @@ check('the upload route is registered', upload !== undefined)
 }
 
 // --- upload: the CSRF premise is the media type ---------------------------
-//
-// Every other POST endpoint demands `application/json`, which a cross-site form
-// cannot send. `/upload` carries raw bytes instead, so it demands
-// `application/octet-stream` — equally impossible for a form, and therefore the
-// same protection. Without this check the endpoint was the one write path a
-// `text/plain` form post could reach.
+// /upload carries raw bytes, so it demands application/octet-stream like other POST
+// routes demand JSON — a cross-site form cannot send it.
 {
-  // A request that would otherwise be VALID: loopback, right Host, right method,
-  // a legal single-segment name. Only the media type is wrong, so a refusal
-  // here cannot be explained by anything else.
+  // An otherwise VALID request (loopback, right Host/method/name) with the wrong
+  // media type, so a refusal cannot be explained by anything else.
   const url = `${ROUTES.upload}?alias=a&path=${encodeURIComponent('/srv/app')}&name=notes.txt`
   for (const [label, contentType] of [
     ['missing content-type', null],
@@ -713,15 +639,13 @@ check('the upload route is registered', upload !== undefined)
     }), res)
     check(`an upload with ${label} is refused with 415`, state.status === 415, `status=${state.status} body=${state.body}`)
     check(`an upload with ${label} writes NO bytes`, files.size === 0, `files=${[...files.keys()].join(',')}`)
-    // No staging file was opened and no directory was created: the refusal
-    // happened before the first remote call, not in the middle of the write.
+    // Refused before the first remote call: no staging file and no directory.
     check(`an upload with ${label} never reached SFTP`,
       localEngine.state.opened === 0 && localEngine.state.mkdirs.length === 0,
       `opened=${localEngine.state.opened} mkdirs=${localEngine.state.mkdirs.length}`)
   }
 
-  // The control: the same request WITH the right type succeeds, so the refusals
-  // above are caused by the media type and not by a broken fixture.
+  // Control: the same request with the right type succeeds.
   const files = new Map()
   const localEngine = mountedEngine(files)
   const localRoutes = makeRoutes({
@@ -738,20 +662,15 @@ check('the upload route is registered', upload !== undefined)
 }
 
 /**
- * A request double carrying a streamable body, for the routes that read bytes.
- *
- * The upload handler consumes `for await (const chunk of req)`, so the body is
- * exposed as an async iterator over fixed-size chunks — the same shape a real
- * IncomingMessage offers.
+ * A request double carrying a streamable body. The handler consumes
+ * for await (const chunk of req), so this exposes an async iterator.
  */
 function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST', contentType = 'application/octet-stream', remoteAddress = '127.0.0.1' }) {
   let index = 0
   return {
     method,
     url,
-    // `null` means "send no Content-Type at all": a default parameter would
-    // silently turn an explicit `undefined` into the accepted type, which is
-    // exactly the case this fixture exists to send.
+    // null sends no Content-Type; a default parameter would turn undefined into the accepted type.
     headers: contentType === null ? { host } : { host, 'content-type': contentType },
     socket: { remoteAddress, localPort: 4074 },
     on () {},
@@ -769,10 +688,7 @@ function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST',
 }
 
 // --- upload: the write path itself ---------------------------------------
-//
-// The refusals above never reach SFTP, so they cannot catch a broken write.
-// These drive the real body of the handler: bytes in, staged, renamed, and the
-// directory created when it does not exist yet.
+// The refusals above never reach SFTP; these drive bytes in, staged, renamed, with mkdir.
 {
   const files = new Map()
   const localEngine = mountedEngine(files)
@@ -804,11 +720,8 @@ function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST',
 }
 
 // --- upload: an empty file is still a real upload -------------------------
-//
-// A zero-byte file is not a no-op: the staging file must be created, published
-// by rename and reported as `bytes: 0`. Reported from the field as a failure,
-// so it is pinned here — `for await` over a stream with no chunk must still
-// reach the publish step instead of falling through as "nothing to send".
+// A zero-byte file must still be staged, published and reported as bytes: 0, so
+// for await over an empty stream cannot skip the publish step.
 {
   const files = new Map()
   const emptyEngine = mountedEngine(files)
@@ -833,14 +746,9 @@ function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST',
 }
 
 // --- upload: the chunked JSON transport -----------------------------------
-//
-// The desktop shell serves the panel from `dsh-app://app/`, where a request
-// body that is a Blob never reaches a handler: the network service fails it
-// with `net::ERR_UNEXPECTED` ("请求在 0 秒后中断" in the panel) before any code of
-// ours runs. JSON bodies are what every other action already posts through that
-// scheme, so the same bytes travel base64-encoded, one bounded chunk per
-// request. These pin the APPEND semantics, which is where a silent truncation
-// would live: chunk 2 must add to chunk 1 rather than replace it.
+// The desktop shell's dsh-app://app/ origin drops raw Blob bodies, so bytes travel
+// base64-encoded in bounded JSON chunks. These pin APPEND semantics: chunk 2 must
+// add to chunk 1 rather than replace it.
 const chunkRoute = routes.find(route => route.path === ROUTES.uploadChunk)
 check('the chunked upload route is registered', chunkRoute !== undefined)
 
@@ -925,17 +833,9 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- upload: the host's whole-request deadline ----------------------------
-//
-// The DSH web server builds `node:http` with DEFAULT options, so
-// `requestTimeout` is 300 000 ms — a deadline on receiving the ENTIRE request,
-// not on idleness. A browser sending a large file is cut off mid-body once five
-// minutes pass and reports it as `Failed to fetch`, a message that names
-// neither the size nor the deadline. The route raises the deadline for the
-// duration of the body read and restores it when the last upload ends.
-//
-// Every case here is a property of the WINDOW, not of a particular file size:
-// what can be asserted without waiting five minutes is that the value is raised
-// while a body is arriving, restored afterwards, and never left raised.
+// The web server's requestTimeout (300 s) bounds receiving the ENTIRE request, not
+// idleness; the route raises it while a body arrives and restores it afterwards.
+// These assert the window: raised on arrival, restored after, never left raised.
 {
   const server = { requestTimeout: 300_000, setTimeout () {} }
   const gated = makeRoutes({
@@ -950,9 +850,7 @@ async function postChunk (route, body, chunks = []) {
 
   {
     const { res, state } = fakeRes()
-    // Not awaited yet: the window opens synchronously at the top of the
-    // handler, which is the only instant at which the raised value is
-    // observable without holding a real socket open.
+    // The window opens synchronously at the handler's top, before the body is awaited.
     const running = gatedUpload.handler(fakeUploadReq({ url: ask('big.bin'), chunks: [Buffer.from('x')] }), res)
     check('an upload raises the host request deadline while its body is arriving',
       server.requestTimeout === 7_200_000, String(server.requestTimeout))
@@ -964,11 +862,8 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // Two uploads overlap, and one finishes FIRST. The deadline must stay
-    // raised until BOTH finish: restoring on the first would cut the second off
-    // at what it believes is a five-minute limit while a body is still
-    // arriving. The bodies are gated so the interleaving is real rather than
-    // merely microtask-scheduled.
+    // Two overlapping uploads: the deadline stays raised until BOTH finish, or the
+    // second hits a five-minute limit mid-body. Gated bodies force real interleaving.
     let openFirst
     let openSecond
     const firstGate = new Promise((resolve) => { openFirst = resolve })
@@ -1006,12 +901,9 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // The primary source. Node puts the `http.Server` on every accepted socket,
-    // so the route can raise the deadline from the response alone — without
-    // depending on the host exposing its server through a service field whose
-    // name we would otherwise have to guess. This deployment's `webServer`
-    // service documents `host` and `protocol`; whether it also carries the node
-    // server is not something the plugin should bet an upload on.
+    // Read the primary source: Node puts the http.Server on every accepted socket,
+    // so the route raises the deadline from the response alone instead of guessing
+    // at a host service field.
     const socketServer = { requestTimeout: 300_000, setTimeout () {} }
     const { res, state } = fakeRes()
     res.socket = { server: socketServer }
@@ -1033,8 +925,8 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // alone: writing a number over it would impose a limit that was
-    // deliberately absent, turning a working deployment into a failing one.
+    // Never write a number over a disabled deadline (0): that would impose a limit
+    // that was deliberately absent, turning a working deployment into a failing one.
     const disabled = { requestTimeout: 0, setTimeout () {} }
     const routesFor = makeRoutes({
       engine: mountedEngine(new Map()),
@@ -1049,9 +941,7 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // A deployment with no web server service (the route mounted elsewhere)
-    // must still serve the upload — the window is an optimisation, not a
-    // requirement.
+    // No web server service (route mounted elsewhere) must still serve the upload.
     const headless = makeRoutes({
       engine: mountedEngine(new Map()),
       router: mountedRouter(),
@@ -1072,18 +962,9 @@ async function postChunk (route, body, chunks = []) {
 {
   // A MULTI-CHUNK upload must land its bytes end to end.
   //
-  // This is the regression the shipped route actually had: `sftpWriteHandle`
-  // defaults its file offset to 0, and the upload loop called it without one, so
-  // every chunk was written at offset 0 and each overwrote the last. The route
-  // still answered `{ok: true, bytes: <the whole size>}` and published the
-  // fragment under the destination name — silent truncation with a success
-  // response. Measured against a real host: 300000 bytes on the wire, 65536 on
-  // disk.
-  //
-  // The check above (`'hello remote'`) could never catch it: two 6-byte chunks
-  // happen to produce the right content when the second overwrites the first
-  // from offset 0, because the second chunk IS the whole answer. So the payload
-  // here is deliberately several DISTINCT chunks of unequal length.
+  // sftpWriteHandle defaults its offset to 0, and the upload loop used to omit it,
+  // so every chunk overwrote the previous one while answering {ok: true}. Tiny
+  // equal-length chunks hid this; the payload uses distinct chunks of unequal length.
   const files = new Map()
   const localEngine = mountedEngine(files)
   const localRoutes = makeRoutes({
@@ -1102,9 +983,8 @@ async function postChunk (route, body, chunks = []) {
   check('a multi-chunk upload keeps EVERY chunk, not just the last',
     files.get('/srv/app/multi.bin')?.toString() === expected,
     JSON.stringify(String(files.get('/srv/app/multi.bin'))))
-  // Each chunk must be written at the offset it belongs at. Asserting the
-  // positions directly names the defect even if a future doppelganger appends
-  // instead of seeking.
+  // Each chunk must be written at its own offset; asserting positions names the
+  // defect even if a future implementation appends instead of seeking.
   const positions = (localEngine.state.writes ?? []).map(entry => entry.position)
   check('each chunk is written at its own offset, starting at 0',
     positions.length === 3 && positions[0] === 0 && positions[1] === 4 && positions[2] === 13,
@@ -1124,9 +1004,8 @@ async function postChunk (route, body, chunks = []) {
     url: `${ROUTES.upload}?alias=a&path=${encodeURIComponent('/')}&name=top.txt`,
     chunks: [Buffer.from('x')],
   }), res)
-  // `/top.txt` sits OUTSIDE the mounted `/srv`, so the fence refuses it —
-  // what this block still pins is that the join produced one slash, which the
-  // refusal quotes back. A doubled slash would read `ssh://a//top.txt`.
+  // /top.txt is outside /srv; the refusal quoting ssh://a/top.txt proves the join
+  // produced one slash rather than a doubled one.
   const rootBody = JSON.parse(state.body)
   check('an upload into the remote root is refused as outside the mount',
     state.status === 403, `${state.status} ${state.body}`)
@@ -1136,13 +1015,10 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- the browser's upload answers to the mounted-root fence ----------------
-//
-// The panel reaches `POST /upload` directly, not `ctx.fs`, so without this the
-// browser could land bytes where the model's own `write` was refused. The fence
-// is the SAME pair the router applies (mounted roots, then the server's
-// `realpath`), and it answers before a single byte is staged.
-// Policy (mode / session scope) is deliberately absent here: this is a user
-// action, and the mode governs the agent.
+// The panel posts directly to /upload, outside ctx.fs, so without this fence it
+// could write where the model's write is refused. It checks mounted roots then the
+// server realpath before staging a byte; session mode policy is absent because
+// this is a user action.
 {
   const servedDirs = new Set(['/srv', '/srv/app', '/etc', '/tmp', '/tmp/build'])
   const inRoots = new Map()
@@ -1169,9 +1045,8 @@ async function postChunk (route, body, chunks = []) {
       inRootsEngine.state.mkdirs.length === 0, JSON.stringify(inRootsEngine.state.mkdirs))
   }
   {
-    // The host temp area stays reachable, matching `write`: a panel upload that
-    // stages a build artifact outside the workspace must not fail for a reason
-    // the local file panel never hits.
+    // The host temp area stays reachable, matching write, so staging a build
+    // artifact outside the workspace succeeds as it does locally.
     const { res, state } = fakeRes()
     await upload.handler(fakeUploadReq({
       url: `${ROUTES.upload}?alias=a&path=${encodeURIComponent('/tmp/build')}&name=artifact.o`,
@@ -1192,14 +1067,10 @@ async function postChunk (route, body, chunks = []) {
       JSON.parse(state.body).ok === true, state.body)
   }
   {
-    // O-07's fix reached the agent tool but not this route for a long time: the
-    // route kept `pid-Date.now().toString(36)` as its staging token and opened
-    // `'w'`, so two uploads to one destination in the same millisecond shared a
-    // staging path and the loser's cleanup deleted the winner's file.
-    //
-    // Both halves are asserted here, because either alone is insufficient:
-    // randomness without O_EXCL still acts on a collision, and O_EXCL without
-    // randomness turns a common case into a spurious failure.
+    // Staging names once used pid-Date.now() with 'w', so same-millisecond uploads
+    // shared a staging path and cleanup deleted the winner's file. Both halves are
+    // asserted: randomness alone still collides without O_EXCL, and O_EXCL without
+    // randomness turns a common case into a failure.
     const { res, state } = fakeRes()
     await upload.handler(fakeUploadReq({
       url: `${ROUTES.upload}?alias=a&path=${encodeURIComponent('/srv/app')}&name=staged.txt`,
@@ -1213,19 +1084,15 @@ async function postChunk (route, body, chunks = []) {
     check('the upload opens its staging file with wx (O_EXCL)',
       stagingOpen?.flags === 'wx', JSON.stringify(stagingOpen))
     check('the staging name carries a random suffix, not just a timestamp',
-      // `pid-<base36 time>-<16 hex>`: the old spelling had no third segment, so
-      // this fails if the timestamp-only token comes back.
+      // The token is pid-<base36 time>-<16 hex>; the spelling fails if the timestamp-only form returns.
       /\.dsh-up-\d+-[0-9a-z]+-[0-9a-f]{16}$/u.test(stagingOpen?.target ?? ''),
       String(stagingOpen?.target))
   }
 }
 
 // --- the reverse-forward TOOL is registered and wired ---------------------
-//
-// The route half above can pass while no tool exists: a manager reachable from
-// the browser but not from the agent is half a feature, and the mutation that
-// unregistered the tool left every route assertion green. These two assertions
-// exist to make that impossible.
+// Without this, a manager reachable from the browser but not the agent is half a
+// feature; unregistering the tool would otherwise leave every route assertion green.
 {
   const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
   const reverseStub = { list: () => [], open: async () => ({ id: 'rfwd-9' }), close: () => true }
@@ -1234,8 +1101,7 @@ async function postChunk (route, body, chunks = []) {
   check('the agent is offered ssh_workspace_reverse_forward',
     names.includes('ssh_workspace_reverse_forward'), JSON.stringify(names))
 
-  // Without the manager the tool must be ABSENT rather than present-and-broken:
-  // a tool that always throws teaches the agent to stop calling it.
+  // Without the manager the tool is ABSENT, not present-and-broken.
   const withoutReverse = workspaceTools({ get: () => undefined }, engine, {}, forwards, undefined, undefined)
   check('no reverse tool is offered when the manager is absent',
     !withoutReverse.map(tool => tool.name).includes('ssh_workspace_reverse_forward'),
@@ -1249,13 +1115,9 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- reverse forwards through the SAME two routes -------------------------
-//
-// `ssh -R` reuses /forward and /unforward with `direction: 'reverse'` rather
-// than adding routes. What has to be proven here is the part the manager's own
-// suite cannot see: the ROUTE maps the request correctly, refuses a request it
-// cannot honour with a sentence the user can act on, and lets unforward close a
-// remote listener by its `rfwd-` id — the id space the local manager will
-// always decline.
+// ssh -R reuses /forward and /unforward with direction: 'reverse'. These prove the
+// route maps the request, reports what it cannot honour, and closes a remote
+// listener by its rfwd- id.
 {
   const calls = []
   const reverseForwards = {
@@ -1288,9 +1150,8 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // remotePort 0 is legal here (the HOST picks), localPort 0 is not (there is
-    // nothing to dial). Naming which one is missing is the difference between a
-    // fixable message and "invalid request".
+    // remotePort 0 lets the HOST pick; localPort 0 has nothing to dial. Naming the
+    // missing one is the difference between an actionable message and "invalid request".
     const state = await postTo(ROUTES.forward, { alias: 'a', direction: 'reverse', remotePort: 0 })
     check('a reverse request without localPort is refused',
       state.body?.ok === false && /localPort/iu.test(String(state.body?.error ?? '')),
@@ -1312,9 +1173,7 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // Without the manager the route must say so rather than silently report
-    // success: an unreachable feature that answers 200 is indistinguishable
-    // from a working one until the user checks the remote host.
+    // Without the manager the route must say so, not silently report success.
     const noReverse = makeRoutes({ engine, router: mountedRouter(), forwards: { list: () => [], open: async () => ({}), close: () => false }, shells, ctx: { get: () => undefined } })
     const route = noReverse.find(candidate => candidate.path === ROUTES.forward)
     const { res, state } = fakeRes()
@@ -1327,11 +1186,8 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- saved forwards -------------------------------------------------------
-//
-// These routes are the browser's whole control surface for a stored mapping, so
-// the refusals matter as much as the happy paths: an endpoint that accepted a
-// mapping with no fixed local port, or that let a rebinding page toggle a
-// tunnel, would be a real hole.
+// These are the browser's control surface for stored mappings: a mapping with no
+// fixed local port, or a page toggling a tunnel, would be a real hole.
 {
   const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
   const { ForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
@@ -1374,10 +1230,8 @@ async function postChunk (route, body, chunks = []) {
       check('status reports the auto-start preference', body.forwardSettings?.autoStart === false, JSON.stringify(body.forwardSettings))
     }
 
-    // The browser half greys a detached workspace's sessions, and a session row
-    // carries nothing but its own id — so /status has to ship the membership.
-    // Without it the group header greys while every session under it stays a
-    // live, clickable session whose workspace fence is shut.
+    // A session row carries only its id, so /status must ship membership; without it
+    // the group header greys while every session under it stays live.
     {
       const { res, state } = fakeRes()
       const statusRoutes = makeRoutes({
@@ -1392,8 +1246,7 @@ async function postChunk (route, body, chunks = []) {
               list: () => [
                 { id: 'ws-off', path: 'ssh://box/srv/off', title: 'off', sessionIds: ['s1', 's2'] },
                 { id: 'ws-on', path: 'ssh://box/srv/on', title: 'on', sessionIds: ['s3'] },
-                // A registry entry with no membership array must not crash the
-                // route: older hosts may omit it entirely.
+                // A registry entry with no membership array must not crash the route.
                 { id: 'ws-bare', path: 'ssh://box/srv/bare', title: 'bare' },
               ],
             },
@@ -1498,11 +1351,8 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- detach / enable ------------------------------------------------------
-//
-// The unmount endpoint is where an irreversible-looking action happens, so the
-// mode default and the archive reporting are worth pinning: detach (the
-// default) must keep the workspace record, and a session that could not be
-// archived must be reported rather than silently dropped.
+// Detach (the default) must keep the workspace record; a session that could not
+// be archived must be reported rather than silently dropped.
 {
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
@@ -1513,15 +1363,13 @@ async function postChunk (route, body, chunks = []) {
     const store = new HostConfigStore(path.join(dir, 'dsh-ssh.json'))
     const calls = { disabled: [], enabled: [], archived: [], unarchived: [], deleted: [], created: 0 }
     const record = { id: 'ws-1', path: 'ssh://alpha/home/dev/proj', title: 'proj', sessionIds: ['s1', 's2'] }
-    // Mutable on purpose: the "enable must not create a workspace" case below
-    // needs a registry that no longer knows the path.
+    // Mutable: the "enable must not create a workspace" case needs a registry missing the path.
     const records = [record]
     const registry = {
       list: () => records.slice(),
       async archiveSession (id) {
         calls.archived.push(id)
-        // A session with running work is refused by the registry; the route
-        // must still archive the others and report this one.
+        // A busy session is refused by the registry; the route still archives the others.
         if (id === 's2') throw new Error('the session is active (turn)')
       },
       async unarchiveSession (id) { calls.unarchived.push(id) },
@@ -1536,7 +1384,7 @@ async function postChunk (route, body, chunks = []) {
       addRoot (alias, remotePath) { return `ssh://${alias}${remotePath}` },
       assertEnabled () {},
     }
-    // `engine.store.entryStore` is where the route persists the disabled list.
+    // engine.store.entryStore is where the route persists the disabled list.
     const routeEngine = {
       ...engine,
       pool: new Map(),
@@ -1566,7 +1414,6 @@ async function postChunk (route, body, chunks = []) {
       check('unmount defaults to the detach mode', body.mode === 'detach', state.body)
       check('detach keeps the workspace record', body.deregistered === false, state.body)
       // Detach keeps the record, so the sidebar group and its sessions stay.
-      // Archiving here would empty the very group the user chose to keep.
       check('detach archives nothing, so the kept group stays populated',
         body.archived.length === 0, state.body)
       check('detach reports no archive failures either',
@@ -1575,16 +1422,12 @@ async function postChunk (route, body, chunks = []) {
       check('detach removed the workspace from the served roots', calls.disabled.includes(record.path))
     }
 
-    // An explicit deregister removes the record too — but still no session files.
-    // Requirement: "also delete the workspace record" must remove the row from
-    // BOTH surfaces. Deleting the record takes the sidebar row; the panel's
-    // detached list is driven by the persisted mark, so that mark has to come
-    // down as well — otherwise the panel keeps offering a re-enable button for a
-    // workspace that no longer exists, over a path the runtime still refuses.
+    // An explicit deregister removes the record too, but still no session files.
+    // Deleting the record clears the sidebar row and the persisted detached mark,
+    // otherwise the panel keeps offering Enable for a workspace that no longer exists.
     {
       calls.enabled.length = 0
-      // Pre-mark it detached, so the assertion below can tell "cleared" from
-      // "was never set".
+      // Pre-mark it detached so the assertion can tell "cleared" from "never set".
       store.disableWorkspace(record.path)
       const { res, state } = fakeRes()
       await findDetach(ROUTES.unmount).handler(fakeReq({
@@ -1602,9 +1445,7 @@ async function postChunk (route, body, chunks = []) {
         calls.enabled.includes(record.path), JSON.stringify(calls.enabled))
     }
 
-    // `forget` is the legacy spelling of the same mode: the two must not drift
-    // apart, because a caller using the old name would otherwise keep the
-    // re-enable button that this change exists to remove.
+    // forget is the legacy spelling of the same mode and must not drift from deregister.
     {
       calls.enabled.length = 0
       store.disableWorkspace(record.path)
@@ -1621,9 +1462,8 @@ async function postChunk (route, body, chunks = []) {
       check('forget lifts the runtime fence too', calls.enabled.includes(record.path), JSON.stringify(calls.enabled))
     }
 
-    // An explicit `archiveSessions` still wins over the mode default, so a
-    // caller that wants to hide the sessions while keeping the record can ask
-    // for it. This is what makes the default a policy rather than a hard rule.
+    // An explicit archiveSessions overrides the mode default, making the default
+    // a policy rather than a hard rule.
     {
       const before = calls.archived.length
       const { res, state } = fakeRes()
@@ -1638,8 +1478,7 @@ async function postChunk (route, body, chunks = []) {
       check('...and the failure is still reported', body.archiveFailed?.length === 1, state.body)
     }
 
-    // The reverse: archiveSessions:false on deregister keeps the sessions
-    // visible even though the row goes away.
+    // archiveSessions: false on deregister keeps sessions visible even though the row goes.
     {
       const before = calls.archived.length
       const { res } = fakeRes()
@@ -1679,11 +1518,8 @@ async function postChunk (route, body, chunks = []) {
       check('enable reports the workspace as registered', body.registered === true, state.body)
     }
 
-    // Enabling must NOT create a workspace record. The row is created by an
-    // explicit mount (or by a session running work there), never as a side
-    // effect of pressing "enable" on a detached path: after the user deletes
-    // the workspace and its sessions, one more enable used to bring a workspace
-    // back that nobody asked for.
+    // Enable must NOT create a workspace record: only an explicit mount or running
+    // work should. Otherwise Enable resurrected a workspace nobody asked for.
     {
       records.length = 0
       const { res, state } = fakeRes()
@@ -1724,15 +1560,9 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- test connection / disconnect ------------------------------------------
-//
-// Two requirements, both about what these two endpoints must NOT leave behind:
-//
-//   1. dropping the SSH connection takes its port forwards with it;
-//   2. "test" proves the host answers and then releases the connection, so a
-//      probe never quietly doubles as "connect".
-//
-// The second is asserted from the pool's own perspective: after a successful
-// test the alias must be ABSENT from the pool, not merely reported as released.
+// Two guarantees: dropping the connection takes its port forwards with it, and a
+// successful "test" proves the host answers then releases it — never doubles as
+// "connect". The second is checked by the alias being ABSENT from the pool.
 {
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
@@ -1743,8 +1573,7 @@ async function postChunk (route, body, chunks = []) {
   try {
     const store = new HostConfigStore(path.join(dir, 'dsh-ssh.json'))
 
-    // A pool double: `acquire` inserts, `forget` removes — the two operations
-    // the routes use to establish and release a connection.
+    // A pool double: acquire inserts and forget removes, as the routes do.
     const pool = new Map()
     const makeRecord = (holds = 0) => ({ alias: 'alpha', client: { end () {}, once () {}, off () {} }, holds, inFlight: 0, idleAt: Date.now(), broken: false })
     const forgets = []
@@ -1764,8 +1593,7 @@ async function postChunk (route, body, chunks = []) {
       async withSftp (_alias, fn) { return await fn({ stat: (_p, cb) => cb(undefined, { isDirectory: () => true }) }) },
     }
 
-    // A forward manager whose "connection" is the pool record above, so the
-    // hold bookkeeping is real code rather than a stub.
+    // A forward manager tied to the pool record so hold bookkeeping runs for real.
     const forwardsReal = new ForwardManager({ engine: probeEngine })
     const probeRoutes = makeRoutes({
       engine: probeEngine,
@@ -1795,8 +1623,7 @@ async function postChunk (route, body, chunks = []) {
       check('a successful test went through forget()', forgets.includes('alpha'), JSON.stringify(forgets))
     }
 
-    // A test whose connection is pinned by an open forward must NOT tear it
-    // down: doing so would break a tunnel the user never asked to close.
+    // A test whose connection is pinned by an open forward must NOT tear it down.
     {
       pool.clear()
       forgets.length = 0
@@ -1817,8 +1644,7 @@ async function postChunk (route, body, chunks = []) {
       check('a held connection explains why it stayed', String(body.heldBy).includes('forward'), state.body)
     }
 
-    // A connection the user ALREADY had open is not this probe's to drop.
-    // Releasing it would turn "check the host answers" into "disconnect me".
+    // A connection the user already had open is not this probe's to drop.
     {
       pool.clear()
       forgets.length = 0
@@ -1867,12 +1693,8 @@ async function postChunk (route, body, chunks = []) {
     }
 
     // --- a deliberate disconnect leaves saved tunnels like a manual close --
-    //
-    // With saved mappings present the route must NOT take the unplanned-drop
-    // path: that keeps `enabled` on and records "SSH connection closed", which
-    // the panel renders as a red "connection lost" line. The user asked for the
-    // shutdown, so the row has to end up exactly where the row's own close
-    // button leaves it.
+    // With saved mappings present the route must not take the unplanned-drop path,
+    // which would leave the row enabled and a red "connection lost" line.
     {
       const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
       pool.clear()
@@ -1915,16 +1737,13 @@ async function postChunk (route, body, chunks = []) {
       check('a deliberate route disconnect records no failure', row?.error === undefined, JSON.stringify(row?.error))
       savedForwards.closeAlias('alpha')
       store.deleteForward('fwd-route')
-      // Deliberately NOT disposing `forwardsReal`: the block below keeps using
-      // it, and a disposed manager throws on the next open.
+      // Intentionally not disposed: the block below keeps using it.
       forwardsReal.onClosed = undefined
     }
 
     // --- closing a forward must NOT disconnect the host -------------------
-    //
-    // The reverse direction: a tunnel going away is not a reason to drop the
-    // connection. Asserted because both actions touch the same record, and a
-    // future refactor that routed one through the other would be silent.
+    // A tunnel going away is not a reason to drop the connection; both actions
+    // touch the same record, so a refactor must not route one through the other.
     {
       pool.clear()
       const record = makeRecord()
@@ -1941,15 +1760,9 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- allowLan: the LAN-deployment fence ------------------------------------
-//
-// `allowLan` widens "who may call these endpoints" from the loopback interface
-// to this machine's own addresses, for deployments whose webserver is bound to
-// a LAN interface. Both halves of the fence must survive the widening: the
-// remote address has to be loopback or a PRIVATE network one (a public address
-// is still refused), and the Host header has to name this server — a rebound
-// page must send its own hostname, so the anti-rebinding property carries
-// over. The default mode keeps its historical wording byte for byte, asserted
-// here explicitly so a future rewording is a conscious act.
+// allowLan admits this machine's own LAN addresses besides loopback, but the remote
+// address must still be loopback or private (public is refused) and the Host header
+// must name this server to keep anti-rebinding. The default wording stays historical.
 {
   const doubles = () => ({
     engine: { pool: new Map(), store: { rows: () => [] } },
@@ -1959,9 +1772,7 @@ async function postChunk (route, body, chunks = []) {
     ctx: { get: () => undefined },
   })
 
-  // The engine behind the streaming routes must be able to serve a file, so
-  // the download assertions prove the fence PASSES and the bytes flow — not
-  // merely that the answer is not 403.
+  // The engine can serve a file, so downloads prove the fence PASSES and bytes flow.
   const lanEngine = Object.assign(mountedEngine(new Map([
     ['/srv/report.txt', Buffer.from('hello from the remote host')],
   ])), { pool: new Map() })
@@ -1979,9 +1790,7 @@ async function postChunk (route, body, chunks = []) {
     .filter(entry => entry?.internal === false && typeof entry?.address === 'string' && entry.address !== '')
     .map(entry => (entry.address.includes(':') ? `[${entry.address.toLowerCase()}]:4074` : `${entry.address.toLowerCase()}:4074`))
 
-  // A private origin with a configured extra Host passes the shared guard —
-  // and the configured value is normalized, so mixed case and stray spaces
-  // still match.
+  // A private origin with a configured extra Host passes; the value is normalized.
   {
     const { res, state } = fakeRes()
     await lanStatus.handler(fakeReq({ remoteAddress: '192.168.1.244', headers: { host: 'panel.lan:4074' } }), res)
@@ -1995,8 +1804,7 @@ async function postChunk (route, body, chunks = []) {
   } else {
     check("allowLan admits the machine's own interface Host", true, 'no non-internal interface on this machine — case not exercisable')
   }
-  // All private-network address classes are admitted: RFC1918, the mapped
-  // IPv4 spelling, IPv6 ULA and link-local (with its zone suffix).
+  // All private address classes are admitted: RFC1918, mapped IPv4, IPv6 ULA and link-local.
   for (const [address, label] of [
     ['10.0.0.5', 'RFC1918'],
     ['172.16.5.5', 'RFC1918 172.16/12'],
@@ -2008,8 +1816,7 @@ async function postChunk (route, body, chunks = []) {
     await lanStatus.handler(fakeReq({ remoteAddress: address, headers: { host: 'panel2.lan:4074' } }), res)
     check(`allowLan admits a ${label} origin`, state.status === 200, `${state.status} ${state.body}`)
   }
-  // A wrong Host is still refused, and the reason stays distinguishable from
-  // the origin refusal.
+  // A wrong Host is still refused, distinguishably from the origin refusal.
   {
     const { res, state } = fakeRes()
     await lanStatus.handler(fakeReq({ remoteAddress: '192.168.1.244', headers: { host: 'evil.example:4074' } }), res)
@@ -2022,8 +1829,7 @@ async function postChunk (route, body, chunks = []) {
     await lanStatus.handler(fakeReq({ remoteAddress: '192.168.1.244', headers: { host: '192.168.1.1:4074' } }), res)
     check('allowLan refuses a Host that names another machine', state.status === 403, String(state.status))
   }
-  // A public origin is refused even with a perfect Host, and the refusal says
-  // why rather than claiming "loopback-only".
+  // A public origin is refused even with a perfect Host, and the reason says so.
   {
     const { res, state } = fakeRes()
     await lanStatus.handler(fakeReq({ remoteAddress: '8.8.8.8', headers: { host: 'panel.lan:4074' } }), res)
@@ -2049,10 +1855,8 @@ async function postChunk (route, body, chunks = []) {
       `${state.status} ${state.body}`)
   }
   {
-    // `fakeReq` has no body iterator, so the handler used to fail past the
-    // fence with `req is not async iterable` and still answer 200 — which made
-    // "the route proceeds" pass for the wrong reason. The fixture now carries
-    // real bytes, so 200 here means the upload actually ran.
+    // fakeReq has no body iterator, so the handler used to fail past the fence with
+    // "req is not async iterable" and still answer 200. Real bytes make 200 meaningful.
     const { res, state } = fakeRes()
     await lanUpload.handler(fakeUploadReq({
       url: `${ROUTES.upload}?alias=a&path=${encodeURIComponent('/srv')}&name=x.txt`,
@@ -2105,13 +1909,8 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // --- the error contract: a failure is a status, not a 200 with ok:false ---
-//
-// The route family used to answer almost every business failure with
-// `200 + { ok: false, error }`, while parameter errors used 4xx. Two
-// conventions in one file meant a caller had to read `response.ok`, parse the
-// body, AND check `body.ok` — because either half could be the failure — and
-// a monitor saw a wall of 200s. This block pins the contract from the route
-// side, which is where the browser half's branches come from.
+// Routes once mixed 200 + { ok: false } with 4xx, forcing callers to inspect the
+// response, the JSON and both ok flags. These pin the uniform status contract.
 {
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
@@ -2129,9 +1928,8 @@ async function postChunk (route, body, chunks = []) {
       async acquire () { throw Object.assign(new Error('host unreachable'), { code: 'EHOSTUNREACH' }) },
       async withSftp () { throw Object.assign(new Error('no such file'), { code: 'FS_NOT_FOUND' }) },
     }
-    // One owned session, so a local path can be fenced the way the browser
-    // fences it: the transfer route resolves the destination first, and only a
-    // path inside this root reaches the remote read that answers 404.
+    // One owned session so the transfer route resolves a path inside its root and
+    // only then reaches the remote read that answers 404.
     const session = { id: 's-contract', header: { cwd: dir } }
     const sessions = { get: (id) => (id === session.id ? session : undefined), list: () => [session] }
     const contractRoutes = makeRoutes({
@@ -2177,9 +1975,7 @@ async function postChunk (route, body, chunks = []) {
       check('...and says what was wrong', typeof JSON.parse(state.body).error === 'string', state.body)
     }
 
-    // Tags had no way IN: the store kept them, the search box and the agent
-    // tool both matched them, and this route dropped the field on the floor —
-    // so the panel's editor could have posted anything and nothing was saved.
+    // Tags were stored, searched and matched but this route dropped the field.
     {
       const { res, state } = fakeRes()
       await findRoute(ROUTES.hostSave).handler(fakeReq({
@@ -2202,12 +1998,9 @@ async function postChunk (route, body, chunks = []) {
         JSON.stringify(rows.find(row => row.alias === 'alpha')?.tags))
     }
 
-    // A host that ALSO has a Host block in ~/.ssh/config is not the store's to
-    // remove or to edit. Deleting the shadowing record used to succeed and the
-    // host simply came back (as an ssh-config row) — "delete did nothing".
-    // Editing it silently changed what every other ssh client resolves, which
-    // is the harm the create-time alias check exists to prevent, skipped here
-    // because a store record already existed.
+    // A host shadowed by a ~/.ssh/config Host block is not the store's to remove or edit:
+    // deleting it made the host reappear as an ssh-config row, and editing it silently
+    // changed what every other ssh client resolves.
     {
       const realAliases = contractEngine.store.sshConfigAliases
       contractEngine.store.sshConfigAliases = () => ['alpha']
@@ -2257,10 +2050,8 @@ async function postChunk (route, body, chunks = []) {
       }
     }
 
-    // The 「开机自动连接」 box is a MARKER: the intent route writes the flag and
-    // nothing else — no dial, no teardown. The old wiring reused
-    // /hosts/reconnect and /hosts/disconnect, so ticking the box connected the
-    // host and unticking it dropped the connection the user was working in.
+    // The 「开机自动连接」 box is only an intent marker: the route writes the flag
+    // without dialing or tearing down (it once reused reconnect/disconnect).
     {
       const intentRoute = findRoute(ROUTES.hostIntent)
       check('the intent route exists', intentRoute !== undefined)
@@ -2288,8 +2079,7 @@ async function postChunk (route, body, chunks = []) {
         off.status === 200 && JSON.stringify(contractEngine.store.entryStore.autoConnectHosts()) === '[]',
         `${off.status} ${JSON.stringify(contractEngine.store.entryStore.autoConnectHosts())}`)
 
-      // An intent for an alias nothing defines would be dialed on every start
-      // and fail there; the route refuses it instead of writing a trap.
+      // Enabling an alias nothing defines would fail on every start; the route refuses it.
       const unknown = await mark({ alias: 'nobody', enabled: true })
       check('marking an unknown host answers 404', unknown.status === 404, `${unknown.status} ${JSON.stringify(unknown.body)}`)
       check('...and nothing was written',
@@ -2300,10 +2090,8 @@ async function postChunk (route, body, chunks = []) {
       check('a blank alias answers 400', empty.status === 400, `${empty.status} ${JSON.stringify(empty.body)}`)
     }
 
-    // The host form's 「测试」 posts the UNSAVED form: it must answer about what
-    // is on screen, and nothing may be written. A probe that saved first would
-    // make "test" a destructive verb, so the route hands the form straight to
-    // the descriptor builder and never touches the store.
+    // 「测试」 posts the UNSAVED form and must answer about it without writing; saving
+    // first would make test destructive.
     {
       const seen = []
       const probeEngine = {
@@ -2388,14 +2176,9 @@ async function postChunk (route, body, chunks = []) {
         state.status === 404, `${state.status} ${state.body}`)
     }
 
-    // The probe's download half, against the REAL disk the session owns: one
-    // existing file and one absent name, answered in the request's order. The
-    // session's root is the fence — the probe talks about the folder the
-    // transfer would write to, and about nothing else on this machine. The
-    // destination is a SUBfolder because that is what the writing route
-    // accepts: its fence proves the target's parent is inside the root, and a
-    // target that IS the root has its parent outside it — the probe inherits
-    // the same answer rather than inventing a laxer one.
+    // The probe against the real session disk: the session root fences what it may
+    // answer about. The destination is a SUBFOLDER because a target that IS the root
+    // has its parent outside the root and is refused by the writing route.
     const sub = path.join(dir, 'sub')
     mkdirSync(sub)
     writeFileSync(path.join(sub, 'probe-taken.txt'), 'already here')
@@ -2422,8 +2205,7 @@ async function postChunk (route, body, chunks = []) {
         `status=${state.status} body=${state.body}`)
     }
 
-    // A success keeps its shape: 200 plus ok:true, so a caller that checks
-    // either half agrees with a caller that checks the status.
+    // Success keeps its shape: 200 with ok:true.
     {
       const { res, state } = fakeRes()
       await findRoute(ROUTES.hostDisconnect).handler(fakeReq({
@@ -2441,10 +2223,8 @@ async function postChunk (route, body, chunks = []) {
 
 
 // --- the directory listing route -------------------------------------------
-// This route had no coverage at all until the cap was added, which is exactly
-// how it came to return every entry a directory held: nothing was asserting
-// anything about its response shape. These cases pin the cap, the accounting
-// that makes truncation visible, and the refusal of a nonsense `limit`.
+// This route once returned every entry unchecked. These pin the cap, the accounting
+// that makes truncation visible, and refusal of a nonsense limit.
 {
   const makeListingEngine = (entries) => {
     const calls = { limits: [] }
@@ -2502,8 +2282,7 @@ async function postChunk (route, body, chunks = []) {
   {
     const { body } = await lsRequest('&path=%2Fhome%2Fdev%2Fbig&limit=3')
     check('an explicit limit is honoured', body.entries.length === 3, String(body.entries.length))
-    // Directories must survive the cut: they are what a picker can navigate
-    // into, and the whole reason this route exists.
+    // Directories survive the cut: the picker needs them to navigate.
     check('directories are kept ahead of files when truncating',
       body.entries.some(entry => entry.name === 'zdir'), JSON.stringify(body.entries.map(e => e.name)))
   }
@@ -2523,10 +2302,8 @@ async function postChunk (route, body, chunks = []) {
     check('a limit above the ceiling is clamped, not accepted', body.limit === 2000, String(body.limit))
   }
 
-  // `dirs=1` is what the two directory pickers send. The filter has to run on
-  // the SERVER and BEFORE the cap: a picker that can only enter a directory
-  // cannot use a file row, and filtering in the browser would leave `total`
-  // counting files — "2000 of 4213" about the three directories on screen.
+  // dirs=1 filters on the SERVER and BEFORE the cap: otherwise files consume the
+  // budget while total misreports what the picker can use.
   {
     const { state, body } = await lsRequest('&path=%2Fhome%2Fdev%2Fbig&dirs=1')
     check('dirs=1 answers 200', state.status === 200, String(state.status))
@@ -2540,8 +2317,7 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // The cap still applies, and it now applies to the filtered set: 700 files
-    // must not consume the budget of a listing that only shows directories.
+    // The cap applies to the filtered set: files must not consume a directory-only budget.
     const { body } = await lsRequest('&path=%2Fhome%2Fdev%2Fbig&dirs=1&limit=1')
     check('dirs=1 caps the directories, not the files behind them',
       body.entries.length === 1 && body.entries[0].name === 'zdir',
@@ -2558,12 +2334,9 @@ async function postChunk (route, body, chunks = []) {
     check('a non-numeric dirs is refused', state.status === 400, String(state.status))
   }
 
-  // The pickers' listing is ONE exec, not an SFTP readdir. That is not a
-  // micro-optimisation: the protocol's `readdir` ships every entry's attributes
-  // (a per-entry stat on the server), so a 25 000-entry `/tmp` does not finish
-  // in 30 s, while one `ls` piped through the remote cap answers in a single
-  // round trip. The fast path is only taken when the answer has exactly the
-  // shape it expects; anything else falls back to the SFTP route.
+  // The pickers list via ONE exec, not SFTP readdir (which stats every entry and can
+  // time out on 25k entries). The fast path is used only when the answer shape matches;
+  // anything else falls back to the SFTP route.
   {
     const runListing = async (query, outcome, sftpEntries) => {
       const calls = { sftp: 0, exec: [] }
@@ -2586,7 +2359,7 @@ async function postChunk (route, body, chunks = []) {
           })
         },
         async exec (_alias, command, options) {
-          // The fallback's own `test -w` probe is a different command.
+          // The fallback's own test -w probe is a different command.
           if (command.startsWith('test -w ')) return { exitCode: 0, stdout: '', stderr: '' }
           calls.exec.push({ command, options })
           return outcome
@@ -2640,9 +2413,7 @@ async function postChunk (route, body, chunks = []) {
     }
 
     {
-      // A folded chain arrives as ONE row whose name carries the slashes. The
-      // picker joins it with the directory it is browsing, so the row has to
-      // stay a single entry rather than being split into three.
+      // A folded chain is ONE row whose name carries the slashes; splitting it would break the picker.
       const { body, calls } = await runListing(
         '&path=%2Fhome%2Fdev%2Fproject&dirs=1',
         { exitCode: 0, stdout: 'src/app\n', stderr: meta(1, 1, '/home/dev/project') },
@@ -2652,8 +2423,7 @@ async function postChunk (route, body, chunks = []) {
         JSON.stringify(body.entries))
       check('...and the listing still names the directory the caller asked for',
         body.path === '/home/dev/project', body.path)
-      // The fold has to happen on the remote side of the ONE round trip: doing
-      // it with one listing per level would cost what it saves.
+      // Folding must happen remotely in the same round trip, not via per-level listings.
       const script = calls.exec[0].command
       check('the fold runs inside that single command',
         script.includes('-mindepth 1 -maxdepth 1 -type d') && script.includes('prefix=') &&
@@ -2664,9 +2434,7 @@ async function postChunk (route, body, chunks = []) {
         script.includes('wc -l)" -eq 1 ] || break'), script.slice(0, 300))
       check('...and emitting the chain as the row, with no trailing slash',
         script.includes('printf \'%s/\\n\' "${prefix%/}"'), script.slice(0, 300))
-      // `find -type d` uses lstat, so a symlinked directory is never folded.
-      // That is not cosmetic: a link can leave the directory being browsed, and
-      // one pointing at its own parent would fold for ever.
+      // find -type d uses lstat so symlinked directories are never folded (a loop would fold forever).
       check('...and only real directories fold, so a symlink cannot walk out',
         script.includes('-type d') && !/find "\$dir"[^\n]*-type l/u.test(script))
       check('...with the marker echoing the root, not the end of the chain',
@@ -2684,8 +2452,7 @@ async function postChunk (route, body, chunks = []) {
     }
 
     {
-      // A non-POSIX login shell, a missing `awk`, a failed `ls`: all the same
-      // answer to the caller, "use SFTP".
+      // Non-POSIX login shell, missing awk or failed ls all fall back to SFTP.
       const { body, calls } = await runListing(
         '&path=%2Fhome%2Fdev%2Fproject&dirs=1',
         { exitCode: 127, stdout: '', stderr: 'sh: awk: not found\n' },
@@ -2707,8 +2474,7 @@ async function postChunk (route, body, chunks = []) {
     }
 
     {
-      // More names than the directory holds is not a shape this parser accepts
-      // (a name with a newline would look like two); SFTP answers instead.
+      // More names than the directory holds is not an accepted shape; fall back to SFTP.
       const { calls } = await runListing(
         '&path=%2Fhome%2Fdev%2Fproject&dirs=1&limit=5',
         { exitCode: 0, stdout: 'a\nb\nc\n', stderr: meta(2, 1, '/home/dev/project') },
@@ -2718,11 +2484,9 @@ async function postChunk (route, body, chunks = []) {
         calls.sftp === 1, `sftp=${calls.sftp}`)
     }
 
-    // There is one listing, and it lists DIRECTORIES. A file row was tried and
-    // taken back out: this picker can only enter a directory, so a file row is
-    // a control-shaped thing that does nothing. `all` is gone with it — an
-    // unknown flag must not be silently ignored, or a stale client would get a
-    // directory-only list while believing it asked for everything.
+    // There is one listing, of DIRECTORIES: file rows were removed because the picker
+    // can only enter directories. all is gone too — an unknown flag must not be
+    // silently ignored.
     {
       const { body } = await runListing(
         '&path=%2Fhome%2Fdev%2Fproject&dirs=1&limit=4',
@@ -2735,8 +2499,7 @@ async function postChunk (route, body, chunks = []) {
   }
 
   {
-    // A small directory must NOT be reported as truncated: a panel that warned
-    // on every listing would train the user to ignore the warning.
+    // A small directory must not report truncation; a warning that always fires is ignored.
     const small = makeListingEngine([{ name: 'a.txt', type: 'file' }, { name: 'd', type: 'directory' }])
     const smallRoutes = makeRoutes({
       engine: small,
@@ -2756,19 +2519,13 @@ async function postChunk (route, body, chunks = []) {
 }
 
 // ---------------------------------------------------------------------------
-// Every route answers with a fully composed plugin.
+// Every route answers with a fully composed plugin
 //
-// This is the regression test for a bug the rest of this file could not see:
-// `/status` called `schemeRules()`, which was listed in the composition
-// point's imports and not imported by the module the handler had moved into.
-// Every other check here drives routes whose deps are undefined or absent, so
-// the branch that called it never ran, and 276 green assertions coexisted with
-// a route that threw `ReferenceError` on every real request — the Host turns
-// that into a bare 400, which is what a user sees as "the panel reads nothing".
-//
-// The fix is the shape of this check: give EVERY route a fully populated deps
-// object and call it. A missing import cannot hide behind an undefined
-// dependency, because there are no undefined dependencies.
+// /status once called schemeRules() without importing it; the handler threw only
+// with real dependencies, so 276 green assertions coexisted with a route that
+// returned a bare 400. Giving EVERY route fully populated deps makes a missing
+// import impossible to hide behind an undefined dependency.
+// ---------------------------------------------------------------------------
 {
   const full = makeRoutes({
     engine: Object.assign(mountedEngine(new Map(), new Set()), {
@@ -2799,10 +2556,8 @@ async function postChunk (route, body, chunks = []) {
     full.length === expected && full.every(route => typeof route.handler === 'function'),
     `${full.length} route(s), expected ${expected}`)
 
-  // A GET with no parameters is the cheapest request every route can be given.
-  // Routes that need a parameter answer 400; what must NOT happen is a throw,
-  // because the Host converts a throw into an empty 400 and the user is told
-  // nothing at all.
+  // A GET with no parameters is the cheapest request each route can receive; 400s
+  // are fine, but a throw becomes an empty 400 at the Host and tells the user nothing.
   const threw = []
   for (const route of full) {
     const { res } = fakeRes()

@@ -1,15 +1,9 @@
 /**
- * Transfer checks: the upload/downpath paths must move bytes without ever
- * leaving a half-written destination observable.
+ * Transfer checks: upload and download must move bytes without leaving a
+ * half-written destination observable.
  *
- * These drive `transfer.js` against an in-memory SFTP double, so the properties
- * under test — staged publication, cleanup of staging on failure, and
- * chunk-by-chunk progress — are visible without a live host:
- *
- * - an upload publishes by rename, so the destination only ever holds the old
- *   content or the complete new content;
- * - a failed upload removes its staging file and leaves the destination alone;
- * - a download reports progress per chunk and lands the full byte sequence.
+ * These drive transfer.js against the in-memory SFTP double: staged publication
+ * by rename, cleanup on failure, and per-chunk progress and results.
  *
  * Run: node tests/transfer-smoke.mjs
  */
@@ -22,8 +16,7 @@ import { tmpdir } from 'node:os'
 import { Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-// transfer.js reaches the shared SFTP primitives, which resolve the DSH peer
-// packages; without an assembled tree there is nothing to resolve against.
+// transfer.js resolves DSH peer packages through shared SFTP primitives, so the assembled tree is required.
 const coreRoot = process.env.DSH_CORE_ROOT
 if (!coreRoot) {
   console.log('\n=== transfer smoke ===\n')
@@ -56,19 +49,10 @@ function sha256Of (bytes) {
 }
 
 /**
- * The shared in-memory SFTP tree (`tests/support/fake-sftp.mjs`), in the shape
- * this suite was written against.
- *
- * It used to be a hand-rolled Map double that overwrote on rename and never
- * advertised `posix-rename@openssh.com` — so every upload here silently took the
- * non-atomic fallback and the atomic publish was untested. The shared double
- * fails a rename onto an existing destination and advertises the extension, so
- * what runs below is the path production actually takes.
- *
- * `failAfter` is kept as a thin alias for `tree.failAfterWrites(n)`, which is how
- * the mid-transfer failure (and therefore the staging cleanup) is exercised.
- * `state.bytesWritten` deliberately ignores the resume sidecar, whose bytes are
- * bookkeeping rather than payload.
+ * The shared in-memory SFTP tree, which advertises posix-rename@openssh.com and
+ * fails a rename onto an existing destination — unlike the old hand-rolled double
+ * that silently took the non-atomic fallback. failAfter aliases
+ * tree.failAfterWrites(n), and state.bytesWritten ignores the resume sidecar.
  */
 function fakeSftp (options = {}) {
   const { sftp, tree } = createFakeSftp({
@@ -96,7 +80,7 @@ function fakeSftp (options = {}) {
   }
 }
 
-/** An engine whose only job is to hand the double to `withSftp`. */
+/** An engine whose only job is to hand the double to withSftp. */
 
 console.log('\n=== transfer smoke ===\n')
 
@@ -108,8 +92,7 @@ try {
     const payload = Buffer.from('x'.repeat(1024))
     await writeFile(source, payload)
     const { sftp, files, state } = fakeSftp({ dirs: ['/srv', '/srv/app'] })
-    // Seed the destination with its previous content: the property under test
-    // is that it survives until the rename flips it atomically.
+    // Seed previous content to prove it survives until an atomic rename flips it.
     files.set('/srv/app/artifact.bin', new Uint8Array(Buffer.from('old')))
     const progress = []
     const result = await transferFile(fakeSftpEngine(sftp), {
@@ -134,8 +117,7 @@ try {
   // --- a failed upload cleans up staging and leaves the destination intact ---
   {
     const source = path.join(scratch, 'failing.bin')
-    // Larger than one 256 KB chunk, so the transfer genuinely issues several
-    // writes and `failAfter: 0` refuses the very first one.
+    // Larger than one 256 KB chunk; failAfter: 0 refuses the very first write.
     await writeFile(source, Buffer.alloc(300 * 1024, 0x79))
     const { sftp, files, state } = fakeSftp({ dirs: ['/srv', '/srv/app'], failAfter: 0 })
     files.set('/srv/app/failing.bin', Buffer.from('previous'))
@@ -187,20 +169,16 @@ try {
     check('a missing remote source fails loudly', typeof message === 'string' && message.includes('does not exist'), message)
   }
 
-  // --- a write failure is the error reported, not the stream teardown ------
-  //
-  // A write stream emits `error` at most once. If the download path only
-  // listened just before `end()`, an ENOSPC/EACCES from a write in between was
-  // emitted into a throwaway listener; `end()` then reported only
-  // ERR_STREAM_DESTROYED and the truncated staging file was renamed into place
-  // as a success. These pin the two helpers that closing that hole relies on.
+  // --- a write failure is the reported error, not a stream teardown ---------
+  // A write stream emits error once; a write failing between reads used to be
+  // swallowed, then end() reported ERR_STREAM_DESTROYED and renamed a truncated staging file.
   {
     const sink = new Writable({
       write (chunk, encoding, done) { done(new Error('disk full')) },
     })
     const state = trackWriteFailure(sink)
     sink.write(Buffer.from('payload'))
-    // Let the write callback turn into an `error` event before anyone awaits.
+    // Let the write callback turn into an error event before anyone awaits.
     await new Promise((resolve) => setTimeout(resolve, 10))
     let message
     try {
@@ -219,8 +197,7 @@ try {
     } catch (error) { cleanError = error }
     check('a clean stream ends without an error', cleanError === undefined, cleanError?.message)
 
-    // Shape: the download must attach the tracker at creation, otherwise an
-    // error arriving between two reads is still swallowed.
+    // The tracker must attach at creation, or an error between reads is still swallowed.
     const source = readFileSync(path.join(pluginRoot, 'lib/transfer/transfer.js'), 'utf8')
     check('download tracks the write failure from the moment the stream exists',
       /const writeFailure = trackWriteFailure\(out\)[\s\S]{0,400}handle = await deadline\.step\(\(\) => sftpOpenHandle/.test(source))
@@ -245,11 +222,8 @@ try {
   }
 
   // --- a many-file tree walks each directory once -------------------------
-  //
-  // `uploadFile` used to re-run the full mkdirp walk for every file, so a
-  // 500-file tree on a 50 ms link spent minutes re-proving that the same five
-  // directories exist. The per-file fence stays (a leaf can be swapped after
-  // the directory was created); only the directory walk may be shared.
+  // uploadFile once re-ran the full mkdirp walk per file, spending minutes on a
+  // 500-file tree. The directory walk is shared; per-file leaf fences remain.
   {
     const { mkdir } = await import('node:fs/promises')
     const deep = path.join(scratch, 'deep')
@@ -262,18 +236,13 @@ try {
       JSON.stringify({ files: result.files, has: files.has('/srv/deep/a/b/c/f11.txt') }))
     const dirs = new Set(['/srv', '/srv/deep', '/srv/deep/a', '/srv/deep/a/b', '/srv/deep/a/b/c'])
     const directoryStats = tree.calls.filter(call => (call.method === 'stat' || call.method === 'lstat') && dirs.has(call.path)).length
-    // Twelve per-file mkdirp walks would be at least 60 stats on these five
-    // directories alone; the shared pass plus per-file leaf checks stays well
-    // under half of that.
+    // Four per-file walks would cost 60 stats here; shared pass plus leaf checks stays well under half.
     check('...without re-walking the same directories per file', directoryStats < 40, `${directoryStats} directory stats`)
   }
 
   // --- the upload tool answers to the session's sandbox mode ---------------
-  //
-  // `ssh_workspace_transfer` does not travel through `ctx.fs`, so the router's
-  // mode gate never sees it. Without its own check, a `read-only` session could
-  // upload a file while `write` was refused — the same hole, one tool over.
-  // It must resolve the policy from the calling agent's session itself.
+  // ssh_workspace_transfer bypasses ctx.fs and thus the router's mode gate; it
+  // must resolve policy from the session itself, or read-only could upload.
   {
     const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
     const modeOf = { current: undefined }
@@ -307,22 +276,18 @@ try {
     const allowed = await call('upload')
     check('workspace-write still uploads', allowed.ok === true, JSON.stringify(allowed))
 
-    // A deployment without a sandbox policy must behave as it always did: no
-    // policy service at all is "unconfined", not "read-only".
+    // No policy service means unconfined, as before — not read-only.
     modeOf.current = undefined
     const unconfinedResult = await call('upload', createHost().ctx)
     check('no policy service means unconfined, not read-only', unconfinedResult.ok === true, JSON.stringify(unconfinedResult))
 
-    // A policy that cannot resolve fails CLOSED for a mutation gate: a refused
-    // upload is retryable, while writing during "view only" is not detectable.
+    // A policy that cannot resolve fails CLOSED for mutations; a retryable refusal beats writing in view-only.
     const brokenCtx = createHost({ services: { sandboxPolicy: { resolve: () => { throw new Error('boom') } } } }).ctx
     const brokenResult = await call('upload', brokenCtx)
     check('an unresolvable policy refuses the upload rather than guessing', brokenResult.ok === false, JSON.stringify(brokenResult))
 
-    // An UPLOAD answers to the same workspace SCOPE rule as write / edit. The two
-    // are separate implementations — the tool resolves the policy itself while the
-    // router gets it as the fifth argument — so a drift between them would let an
-    // upload land exactly where a write is refused.
+    // Uploads share write/edit's workspace SCOPE rule; the tool resolves policy
+    // itself while the router gets it as the fifth argument, so drift would reopen the hole.
     {
       const scopedEngine = () => {
         const { sftp } = fakeSftp({ dirs: ['/srv', '/srv/app', '/srv/other'] })
@@ -363,12 +328,8 @@ try {
     }
 
   // --- the download tool answers to the same mode, and to the local roots ----
-  //
-  // A download writes THIS machine through `node:fs`, outside `ctx.fs` and
-  // therefore outside both the host sandbox and the router's fences. It used to
-  // be ungated: a read-only session could pull a remote file onto any local
-  // path (`~/.ssh/authorized_keys` included). These pin mode, temp and the
-  // session's local workspace as the three answers.
+  // A download writes this machine via node:fs, outside ctx.fs and all router fences;
+  // ungated, read-only could write anywhere locally. These pin mode, temp and workspace.
   {
     const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
     const makeDownload = () => {
@@ -388,8 +349,7 @@ try {
       { agent: { session: { id: 's1' } } },
     )
 
-    // A path inside the workspace but outside the machine temp area: nothing
-    // short of danger-full-access may write it.
+    // Inside the workspace but outside machine temp: only danger-full-access may write it.
     const outsideTemp = path.join(pluginRoot, 'tests', 'support', '.download-must-not-land.txt')
     {
       const result = await downloadTo(toolFor('read-only', scratch), outsideTemp)
@@ -419,9 +379,7 @@ try {
       check('...and the bytes arrived there too', existsSync(insideRoot) && readFileSync(insideRoot, 'utf8') === 'remote-log')
     }
     {
-      // The documented way out. This destination is inside the workspace (so
-      // the test process may write it) but outside the temp area, which is what
-      // makes it prove the mode branch rather than the temp allowance.
+    // danger-full-access is the documented way out; inside workspace but outside temp isolates the mode branch.
       const dangerPath = path.join(pluginRoot, `.download-danger-${process.pid}.txt`)
       const result = await downloadTo(toolFor('danger-full-access', 'ssh://test/srv/app'), dangerPath)
       check('danger-full-access downloads outside temp', result.ok === true, JSON.stringify(result))
@@ -439,19 +397,14 @@ try {
   }
 
   // --- the upload answers to the mounted-root fence ------------------------
-  //
-  // `ssh_workspace_transfer` does not travel through `ctx.fs`, so the router's
-  // write fence never sees it. Measured before this existed, an upload to a path
-  // outside every served root reached SFTP and staged its bytes there — while a
-  // `write` to the same spelling was refused with `FS_OUTSIDE_WORKSPACE`. These
-  // pin the two halves of the fence the router applies, so the two write paths
-  // really do agree.
+  // Upload bypasses ctx.fs, so the router's write fence never sees it; before this,
+  // writes outside every root reached SFTP while write was refused. These pin both
+  // halves so the two write paths agree.
   {
     const source = path.join(scratch, 'artifact.bin')
     const rootsFor = (...spelling) => new Set(spelling)
 
-    // A host this deployment serves nothing from: the destination is unreachable
-    // no matter how wide the mode is, because mounting is not a permission.
+    // Nothing is served from this host, so the destination is unreachable under any mode.
     const servedElsewhere = fakeSftp({ dirs: ['/srv', '/srv/app', '/etc'] })
     let unmounted
     try {
@@ -477,9 +430,7 @@ try {
     check('an upload to an unserved directory on the same host is refused',
       offRoot?.code === 'FS_OUTSIDE_WORKSPACE', String(offRoot?.code))
 
-    // The half the LEXICAL check cannot see: the spelling is inside a served
-    // root, but its parent directory is a symlink leading out of it. `write`
-    // refuses this; an upload used to accept it.
+    // Lexically inside a root, but its parent symlinks out; write refuses it and upload must too.
     const escaping = fakeSftp({
       dirs: ['/srv', '/srv/app', '/etc', '/etc/outside'],
       links: [['/srv/app/out', '/etc/outside']],
@@ -507,9 +458,7 @@ try {
     })
     check('an upload inside a served root still works with the fence in place', allowed.bytes > 0, JSON.stringify(allowed))
 
-    // The host temp area is reachable, mirroring `writableRoots`' `/tmp` entry:
-    // a build that stages outside the workspace must not fail for a reason its
-    // local twin never hits.
+    // The host temp area is writable, mirroring writableRoots' /tmp entry.
     const staged = fakeSftp({ dirs: ['/srv', '/srv/app', '/tmp', '/tmp/build'] })
     const toTemp = await transferFile(fakeSftpEngine(staged.sftp), {
       alias: 'test', direction: 'upload', localPath: source,
@@ -563,10 +512,8 @@ try {
   }
 
   // --- a DOWNLOAD is gated too: it writes this machine ----------------------
-  //
-  // This block used to assert the opposite ("read-only still allows a
-  // download"), which was the hole itself: a read-only agent could pull a
-  // remote file onto any local path.
+  // This block once asserted the opposite ("read-only still allows a download"),
+  // which was the hole: read-only could pull remote files to any local path.
   {
     const downloadSftp = fakeSftp({ dirs: ['/srv', '/srv/app'], files: [['/srv/app/down.txt', new Uint8Array(Buffer.from('x'))]] })
     const downloadTool = workspaceTools(policyCtx, { ...fakeSftpEngine(downloadSftp.sftp), assertNotDisabled () {} }, undefined, undefined, undefined)
@@ -583,9 +530,7 @@ try {
 }
   // --- a directory tree comes down, shape preserved -------------------------
   {
-    // The remote side is a directory listing the fake SFTP answers from a map.
-    // This is what a caller would otherwise have to write by hand before every
-    // `download` of a tree.
+    // The remote side is a map-backed directory listing the fake SFTP answers from.
     const remoteFiles = new Map([
       ['/remote', null],
       ['/remote/a.txt', Buffer.from('alpha')],
@@ -644,8 +589,7 @@ try {
 
   // --- a resumable upload continues where it stopped ------------------------
   {
-    // The scenario: the first attempt wrote 4 of 8 bytes and then the link
-    // died. The retry must send bytes 4..8, not 0..8.
+    // First attempt wrote 4 of 8 bytes before the link died; the retry must send bytes 4..8.
     const source = path.join(scratch, 'resume.bin')
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const info = await stat(source)
@@ -654,7 +598,7 @@ try {
     const identity = sourceIdentity({ size: info.size, mtimeMs: info.mtimeMs })
 
     const { sftp, files, state } = fakeSftp({ dirs: ['/srv'] })
-    // Seed: a partial staging file plus its sidecar, as a dead attempt leaves.
+    // Seed a partial staging file and its sidecar, as a dead attempt leaves.
     const staging = resumableStagingName('/srv/resume.bin')
     files.set(staging, Buffer.from('ABCD'))
     files.set(resumeSidecarName('/srv/resume.bin'), Buffer.from(JSON.stringify({
@@ -675,16 +619,13 @@ try {
     })
     check('the resumed upload reports the full size', result.bytes === 8, String(result.bytes))
     check('it published', state.renamed.length === 1, JSON.stringify(state.renamed))
-    // THE assertion: the destination is the source, exactly once. Appending the
-    // whole file to the seed would give "ABCDABCDEFGH" — 12 bytes, and a size
-    // check alone would not catch it, which is why this compares the content.
+    // The destination must equal the source once: appending the whole file to the
+    // seed would yield "ABCDABCDEFGH", which a size check alone would miss.
     check('the published file is the source and nothing else',
       Buffer.from(files.get('/srv/resume.bin') ?? []).toString() === 'ABCDEFGH',
       JSON.stringify(Buffer.from(files.get('/srv/resume.bin') ?? []).toString()))
-    // The count is of WRITE CALLS, which is an implementation detail (the
-    // helper splits large buffers). What matters is that the prefix was not
-    // rewritten — which the content assertion above already proves, and which
-    // the byte total below confirms independently of chunking.
+    // Write CALL count is an implementation detail (chunk splitting); the prefix
+    // must not be rewritten, which the content and byte total confirm.
     check('the upload did not rewrite the whole file',
       state.bytesWritten - bytesBefore === 4, `${state.bytesWritten - bytesBefore} bytes`)
   }
@@ -716,8 +657,7 @@ try {
       remotePath: '/srv/changed.bin',
       resume: true,
     })
-    // Appending "EFGH" onto "ZZZZ" would give "ZZZZEFGH" — the disaster this
-    // pins. Reading the destination is the only check that catches it.
+    // Appending "EFGH" onto "ZZZZ" would yield "ZZZZEFGH"; reading the destination catches it.
     check('the result is the source, not a mixture of old and new',
       Buffer.from(files.get('/srv/changed.bin') ?? []).toString() === 'ABCDEFGH',
       JSON.stringify(Buffer.from(files.get('/srv/changed.bin') ?? []).toString()))
@@ -729,10 +669,8 @@ try {
   }
 
   // --- a same-second rewrite is caught by the sidecar digest --------------
-  //
-  // The old upload stored only `size:whole-second` in the sidecar, so this
-  // exact sequence resumed from the stale prefix and published a mix of both
-  // versions. The digest in the sidecar makes content authoritative.
+  // The old sidecar stored only size:whole-second, resuming a stale prefix into a
+  // mix of two versions; the digest makes content authoritative.
   {
     const { hashLocalFile, resumableStagingName, resumeSidecarName, sourceIdentity } = await import(
       pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
@@ -809,8 +747,7 @@ try {
       dirs: ['/srv'],
       files: [[remotePath, remoteBytes]],
     })
-    // The double reports mtime in its own tick units, which the download path
-    // reads as whole seconds and turns into sourceMtimeMs.
+    // The double reports mtime in its own ticks, which download reads as whole seconds.
     const remoteSeconds = tree.mtimes.get(remotePath) ?? 0
     const identity = sourceIdentity({ size: remoteBytes.length, mtimeMs: remoteSeconds * 1000 })
 
@@ -880,10 +817,8 @@ try {
     const source = path.join(scratch, 'keep.bin')
     await writeFile(source, Buffer.from('0123456789'))
     const { sftp, tree, files } = fakeSftp({ dirs: ['/srv'] })
-    // Fail the PUBLISH, which is the last step: the partial must survive so the
-    // next attempt resumes. The refusal is aimed at the atomic rename rather
-    // than at `rename`, because the shared double advertises the extension —
-    // aiming at the fallback would let the upload succeed and prove nothing.
+    // Fail the PUBLISH (atomic rename, which the double advertises), so the partial
+    // survives for the next attempt; failing the fallback would allow success.
     tree.fail({ method: 'ext_openssh_rename', code: 4, message: 'link died' })
     let thrown
     try {
@@ -922,16 +857,10 @@ try {
   }
 
   // --- a pre-created staging name is refused, not followed -----------------
-  //
-  // A resumable upload uses a DETERMINISTIC staging name so a retry can find
-  // what the last attempt left. That determinism is also an attack surface: a
-  // writer in the destination directory can create that exact name as a
-  // symbolic link, and an `open` would follow it — writing the payload
-  // somewhere nobody fenced. The name is therefore `lstat`ed first, and a link
-  // is refused before any handle exists.
-  //
-  // These checks assert the refusal AND its timing: `tree.opens` staying empty
-  // is what separates "refused" from "refused after it already wrote".
+  // A resumable upload needs a deterministic staging name so retries find leftovers,
+  // but a writer in the destination directory could pre-create it as a symlink and
+  // open would follow. The name is lstat'ed first, and tree.opens staying empty
+  // separates "refused" from "refused after writing".
   {
     const source = path.join(scratch, 'linked.bin')
     await writeFile(source, Buffer.from('ABCDEFGH'))
@@ -941,14 +870,13 @@ try {
     const identity = sourceIdentity({ size: info.size, mtimeMs: info.mtimeMs })
 
     const staging = resumableStagingName('/srv/linked.bin')
-    // The link points INSIDE the mount, so only the "is this a regular file"
-    // rule can catch it — not a path fence that would otherwise mask the check.
+    // The link points INSIDE the mount, so only the regular-file rule can refuse it.
     const { sftp, tree, files } = fakeSftp({
       dirs: ['/srv', '/srv/decoy'],
       links: [[staging, '/srv/decoy/victim']],
     })
     files.set('/srv/decoy/victim', Buffer.from('do not touch'))
-    // A sidecar that would otherwise make this attempt resume from offset 0.
+    // A sidecar that would otherwise resume this attempt from offset 0.
     files.set(`${staging}.json`, Buffer.from(JSON.stringify({ version: 1, identity, totalBytes: 8, at: Date.now() })))
     const decoyBefore = Buffer.from(files.get('/srv/decoy/victim') ?? []).toString()
 
@@ -974,10 +902,8 @@ try {
   }
 
   {
-    // The sidecar is the other pre-creatable name, and it is read AND rewritten
-    // — so a link there would exfiltrate a write rather than a read. The
-    // staging name is a plain regular file here, so only the second guard can
-    // produce this refusal.
+    // The sidecar is also pre-creatable and is both read and rewritten; the staging
+    // name is a plain file, so only the second guard produces this refusal.
     const source = path.join(scratch, 'sidecar.bin')
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const { resumableStagingName, resumeSidecarName } = await import(
@@ -1010,9 +936,7 @@ try {
   }
 
   {
-    // Neither guard may be a blanket refusal: a plain regular partial must still
-    // resume. Without this, "refuses links" could be satisfied by refusing
-    // everything, which would have quietly deleted the feature.
+    // A plain regular partial must still resume, or "refuses links" could mean "refuses everything".
     const source = path.join(scratch, 'regular.bin')
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const info = await stat(source)
@@ -1040,21 +964,14 @@ try {
   }
 
   // --- the byte ceiling is enforced while the bytes move --------------------
-  //
-  // A size check at stat time is a promise about a file that may already be
-  // growing. What must hold instead is that the RUNNING TOTAL is refused, so an
-  // upload that grew past the ceiling stops there rather than after it has
-  // copied everything and compared once at the end.
-  //
-  // The ceiling is injectable (`maxBytes`) because the real one is 1 GiB: a
-  // suite that had to write a gigabyte to observe the boundary would not run,
-  // and an untested boundary is the one that moves.
+  // A stat-time size check cannot see a file that grows mid-transfer: the running
+  // total must be refused as it crosses the ceiling. maxBytes is injectable because
+  // the real 1 GiB limit is untestable directly.
   {
     const source = path.join(scratch, 'ceiling.bin')
     await writeFile(source, Buffer.from('x'.repeat(4096)))
     const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
-    // `growOnRead` makes the local file LARGER between the stat and the stream,
-    // which is the exact race the running check exists for.
+    // growOnRead makes the local file larger between stat and stream: the running-total race.
     const grown = path.join(scratch, 'grown.bin')
     const handle = await (await import('node:fs/promises')).open(grown, 'w')
     await handle.writeFile(Buffer.from('y'.repeat(1024)))
@@ -1081,14 +998,9 @@ try {
   }
 
   {
-    // The running total, on the DOWNLOAD side — the one direction where the
-    // "it grew after the stat" race can actually be reproduced.
-    //
-    // `uploadFile` stats and reads the SAME local file, so a file that grew
-    // before the transfer starts is simply a larger file: the pre-check catches
-    // it. A remote source is different — the server answers `stat` with one
-    // size and then hands over the bytes it has NOW. The double is told to
-    // report a small size while holding more, which is exactly that window.
+    // The running total on the DOWNLOAD side: uploadFile stats and reads the same local
+    // file, so its pre-check sees growth; a remote source can report a small stat then
+    // hand over more bytes. The double reproduces that window.
     const localTarget = path.join(scratch, 'grow-down.bin')
     const { sftp, tree, files } = fakeSftp({
       dirs: ['/srv'],
@@ -1123,10 +1035,8 @@ try {
 
   // --- an EMPTY remote directory still appears locally ----------------------
   {
-    // `downloadFile` creates its own parent, so a tree of nothing but files
-    // arrives whether or not the walk makes directories. An EMPTY directory is
-    // the case that only the walk can produce, and the one a build output's
-    // `logs/` or `cache/` folder hits immediately.
+    // downloadFile creates its parent, so files arrive regardless of the walk; empty
+    // directories can only come from the walk (e.g. logs/ or cache/).
     const remoteFiles = new Map([
       ['/shaped', null],
       ['/shaped/empty', null],
@@ -1180,8 +1090,7 @@ try {
 
   // --- a symlink in the remote tree is SKIPPED and reported -----------------
   {
-    // Following one turns "download this directory" into a walk with a size
-    // nobody pictured, so the honest behaviour is to say it was there.
+    // Following one turns a download into an unbounded walk; skip it and report it.
     const sftp = {
       readdir (dir, cb) {
         if (dir === '/linked') {
@@ -1251,8 +1160,7 @@ try {
       localPath: destination,
       onConflict: 'skip',
     })
-    // Per FILE, not per directory: the interesting tree is mostly-new with one
-    // collision, and refusing the whole tree would lose the rest.
+    // Policy is per FILE, not per directory: a mostly-new tree keeps its fresh files.
     check('the colliding file is skipped', result.skipped === 1, JSON.stringify(result))
     check('the new file still arrives', result.files === 1, String(result.files))
     check('the existing file keeps its content',
@@ -1263,10 +1171,8 @@ try {
 
   // --- the conflict policy reaches the transfer, not just the helper -------
   {
-    // The mutation this pins removed the decision from `transferFile`, and the
-    // suite stayed green because nothing here ever asked for a non-default
-    // policy. A helper that decides correctly and is never consulted is the
-    // same defect as no helper.
+  // Removing the decision from transferFile once stayed green because no test here
+  // asked for a non-default policy.
     const source = path.join(scratch, 'conflict.bin')
     await writeFile(source, Buffer.from('new'))
 
@@ -1330,8 +1236,7 @@ try {
         Buffer.from(files.get('/srv/conflict.bin') ?? []).toString())
     }
 
-    // overwrite (the default) still replaces, so the new knob did not change
-    // the behaviour every existing caller relies on.
+    // overwrite (default) still replaces, so existing callers are unchanged.
     {
       const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
       files.set('/srv/conflict.bin', new Uint8Array(Buffer.from('old')))
@@ -1350,8 +1255,7 @@ try {
 
   // --- verification reports itself honestly --------------------------------
   {
-    // An engine that answers the hasher probe with "nothing installed": the
-    // copy is UNVERIFIED, which must never render as verified.
+    // The hasher probe reports nothing installed: the copy is UNVERIFIED, which must not read as verified.
     const engine = {
       async withSftp (_alias, operation) {
         return await operation(fakeSftp({ dirs: ['/srv'] }).sftp)
@@ -1380,8 +1284,7 @@ try {
 
   // --- a real digest mismatch is reported as a mismatch ---------------------
   {
-    // The engine claims the remote copy hashes to something different from the
-    // local file, which is what a truncated upload would look like.
+    // The engine claims a different digest for the remote copy — what a truncated upload looks like.
     const engine = {
       async withSftp (_alias, operation) {
         return await operation(fakeSftp({ dirs: ['/srv'] }).sftp)
@@ -1409,11 +1312,8 @@ try {
   }
 
   // --- a download verifies the two sides the copy actually touched -----------
-  //
-  // The upload cases above never reached this branch. `verify` used to hand the
-  // remote hasher the LOCAL destination name (a real host logged
-  // `sha256sum 'F:\…\probe-downloaded.txt'`) and hashed the pre-conflict local
-  // path, so every verified download came back unverified.
+  // Upload cases never reached this branch: verify once hashed the pre-conflict local
+  // path and handed the remote hasher a local destination name, so downloads never verified.
   {
     const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
     files.set('/srv/source.bin', new Uint8Array(Buffer.from('download payload')))
@@ -1433,9 +1333,7 @@ try {
     check('...with the destination holding the source bytes', await readFile(destination, 'utf8') === 'download payload')
   }
 
-  // A rename conflict is the second half of the same bug: the copy lands at
-  // `.1`, so verification must hash the file that was WRITTEN, not the old one
-  // the caller named.
+  // A rename conflict lands at .1, so verification hashes the file WRITTEN, not the old name.
   {
     const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
     files.set('/srv/renamed.bin', new Uint8Array(Buffer.from('renamed payload')))
@@ -1458,10 +1356,7 @@ try {
     check('...leaving the original file alone', await readFile(destination, 'utf8') === 'old local')
   }
 
-  // The upload mirror of the same rename case: the copy publishes at `.1`
-  // remotely, so verification must hash the file that was WRITTEN, not the
-  // destination the caller named. The download cases above cover one side of
-  // the symmetry; this pins the other.
+  // The upload mirror: a remote .1 publish must verify the actual written file.
   {
     const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
     files.set('/srv/renamed-up.bin', new Uint8Array(Buffer.from('old remote')))
@@ -1486,9 +1381,7 @@ try {
       Buffer.from(files.get('/srv/renamed-up.bin') ?? []).toString())
   }
 
-  // A skip moves nothing, so verification has nothing to compare: the contract
-  // is "skipped, not verified". Pinning it keeps a future change from quietly
-  // hashing a file this call did not write.
+  // A skip writes nothing, so the contract is "skipped, not verified" — never hash what was not written.
   {
     const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
     files.set('/srv/skip-up.bin', new Uint8Array(Buffer.from('already there')))
@@ -1510,10 +1403,8 @@ try {
   }
 
   // --- the direction-to-sides invariant is named and pinned -----------------
-  //
-  // Verification compares the two sides the copy actually touched: the target
-  // actually written (including a rename-chosen `decision.path`) and the
-  // source. `sidesOfTransfer` is the only direction-to-sides mapping.
+  // Verification compares the source with the target actually written (including a
+  // rename-chosen decision.path); sidesOfTransfer is the only direction mapping.
   {
     const localSource = path.join(scratch, 'sides-local.bin')
     const remoteTarget = '/srv/sides-target.bin'
@@ -1542,11 +1433,8 @@ try {
 }
 
 // --- staging names never collide -----------------------------------------
-//
-// The old name was `pid + Date.now()`, which two transfers to the same
-// destination can share: same process, same millisecond. They then opened the
-// same staging file with 'w' and interleaved their bytes, and the loser's
-// cleanup deleted the winner's file.
+// The old pid + Date.now() let two same-millisecond transfers to one destination
+// share a staging file, interleave bytes, and delete the winner on cleanup.
 {
   const { stagingNameOf } = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/transfer.js')).href)
   const names = new Set()
@@ -1560,11 +1448,9 @@ try {
     stagingNameOf('/tmp/out.log', 'down') !== stagingNameOf('/tmp/out.log', 'down'), 'collision')
 }
 
-// --- a download whose write stream fails does not hang ---------------------
-//
-// `out.once('drain', resolve)` alone hangs forever when the stream errors: a
-// broken stream never drains, so the wait has nothing to wake it. The race
-// against 'error' is what turns a full disk into a prompt failure.
+// --- a download whose write stream fails does not hang --------------------
+// out.once('drain', resolve) alone hangs on error (a broken stream never drains);
+// racing 'error' turns a full disk into a prompt failure.
 {
   const { EventEmitter } = await import('node:events')
   const stream = new EventEmitter()
@@ -1585,15 +1471,9 @@ try {
 }
 
 // --- a tree upload HONOURS the conflict policy ---------------------------
-//
-// Measured before this: `uploadTree` accepted `onConflict` and never read it,
-// so a tree upload overwrote existing remote files even with
-// `onConflict: 'refuse'` — it reported success and the destination held the new
-// bytes. `downloadTree` had decided per file since it was written, so the two
-// halves of one feature disagreed about the one thing a caller cannot undo.
-//
-// Each policy is exercised against a destination that already exists, because
-// a test that only uses a FREE destination passes with the policy ignored.
+// uploadTree once accepted onConflict and ignored it, overwriting remote files even
+// on 'refuse', while downloadTree decided per file. Each policy runs against an
+// existing destination, since a free destination passes with the policy ignored.
 {
   const { mkdir } = await import('node:fs/promises')
   const tree = path.join(scratch, 'conflict-tree')
@@ -1602,7 +1482,7 @@ try {
   await writeFile(path.join(tree, 'fresh.txt'), 'FRESH')
   await writeFile(path.join(tree, 'nested', 'deep.txt'), 'DEEP')
 
-  /** Run one tree upload against a host that already holds `taken.txt`. */
+  /** Run one tree upload against a host that already holds taken.txt. */
   const upload = async (onConflict) => {
     const { sftp, files } = fakeSftp({
       files: [['/srv/ct/taken.txt', Buffer.from('OLD')]],
@@ -1626,9 +1506,7 @@ try {
     check('a tree upload refuses before overwriting', error !== undefined && /refuse/u.test(error.message), error?.message)
     check('refuse left the existing remote file untouched',
       files.get('/srv/ct/taken.txt')?.toString() === 'OLD', JSON.stringify(files.get('/srv/ct/taken.txt')?.toString()))
-    // A refusal on the FIRST colliding file is not a licence to have written the
-    // others: the walk is sorted, `fresh.txt` < `taken.txt`, so this also pins
-    // that the failure is a real abort rather than "continue and report".
+    // Refusal on the first colliding file aborts the walk; fresh.txt sorts before taken.txt.
     check('refuse did not publish the files that sorted after it',
       files.has('/srv/ct/nested/deep.txt') === false, JSON.stringify([...files.keys()]))
   }
@@ -1660,17 +1538,14 @@ try {
       files.get('/srv/ct/taken.txt')?.toString() === 'NEW', JSON.stringify(files.get('/srv/ct/taken.txt')?.toString()))
   }
 
-  // An omitted policy must behave like the documented default, not like
-  // "no policy at all" — that spelling is what a caller who never read the
-  // option uses.
+  // Omitted policy means the documented default, not "no policy" for callers who never set it.
   {
     const { error, files } = await upload(undefined)
     check('an omitted tree policy defaults to overwrite', error === undefined
       && files.get('/srv/ct/taken.txt')?.toString() === 'NEW', JSON.stringify(files.get('/srv/ct/taken.txt')?.toString()))
   }
 
-  // A tree that collides in a NESTED directory is decided the same way: the
-  // check has to run inside `walk`, not once at the root.
+  // Collisions in nested directories are decided the same way; the check must run inside the walk.
   {
     const nestedTree = path.join(scratch, 'nested-tree')
     await mkdir(path.join(nestedTree, 'a', 'b'), { recursive: true })
@@ -1691,15 +1566,9 @@ try {
       JSON.stringify(files.get('/srv/nt/a/b/deep.txt')?.toString()))
   }
 
-  // The pre-pass is a LOOK, so it cannot be the last word: something can create
-  // the destination between the look and the write (another process, another
-  // client, an editor saving). The per-file decision therefore has to stay in
-  // place as the authoritative check, and this is the only way to reach it now
-  // that the pre-pass catches the ordinary case.
-  //
-  // The window is made real rather than simulated: the double starts reporting
-  // `taken.txt` as existing only AFTER the pre-pass has already asked, which is
-  // exactly the interleaving a second writer produces.
+  // The pre-pass is only a LOOK: another writer can create the destination before
+  // the write. The per-file decision remains authoritative. The double starts
+  // reporting taken.txt only after the pre-pass asks, reproducing that window.
   {
     const raceTree = path.join(scratch, 'race-tree')
     await mkdir(raceTree, { recursive: true })
@@ -1737,10 +1606,8 @@ try {
     check('the race actually went through the per-file decision', statsForTaken >= 2, `${statsForTaken} stat(s)`)
   }
 
-  // A `refuse` collision that lives ONLY in a nested directory must still abort
-  // before anything is published. Without this the pre-pass could look at the
-  // top level only and still pass every assertion above, because the flat
-  // fixture collides at the root.
+  // A refuse collision in a nested directory must still abort before publishing;
+  // the pre-pass looking only at the root would pass the flat fixture above.
   {
     const deepTree = path.join(scratch, 'deep-tree')
     await mkdir(path.join(deepTree, 'x', 'y'), { recursive: true })
@@ -1760,8 +1627,7 @@ try {
       })
     } catch (caught) { error = caught }
     check('a nested collision aborts a refuse tree upload', error !== undefined && /refuse/u.test(error.message), error?.message)
-    // `aaa.txt` sorts BEFORE `x/y/zzz.txt`, so a per-file decision would already
-    // have published it by the time the collision was found.
+    // aaa.txt sorts BEFORE x/y/zzz.txt, so per-file decisions would have already published it.
     check('and the earlier file was never published',
       files.has('/srv/dt/aaa.txt') === false, JSON.stringify([...files.keys()]))
     check('and the nested destination kept its old bytes',
@@ -1771,10 +1637,8 @@ try {
 }
 
 // --- chunked browser uploads compare the recorded digest -----------------
-//
-// The client sends `sha256` with its final chunk, and the sidecar already
-// stores it. Without this check, a same-size same-second source made both the
-// probe and the append look valid and published a mixture of two versions.
+// The client sends sha256 with the final chunk and the sidecar stores it;
+// otherwise a same-size same-second source published a mixture of versions.
 {
   const { writeUploadChunk } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'transfer-bytes.js')).href)
   const { resumeRecord, resumeSidecarName } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
@@ -1839,18 +1703,13 @@ try {
 }
 
 // --- one limit, both doors -----------------------------------------------
-//
-// `docs/features.md` states "单文件上限 1 GiB" as a property of the plugin.
-// Measured before this: the agent's tool enforced it and both browser routes did
-// not, so the same 2 GiB file was refused through one door and accepted through
-// the other. These checks pin the constant's VALUE and that every door reads the
-// same one — a duplicated `1024 ** 3` in the route family would drift silently.
+// docs/features.md promises a 1 GiB single-file limit; the tool enforced it while
+// both browser routes did not. These pin the constant's value and that every door
+// reads the same one instead of duplicating 1024 ** 3.
 {
   const { DEFAULT_MAX_BYTES, oversizeMessage } = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/transfer.js')).href)
-  // The byte-moving helpers moved into routes/transfer-bytes.js; the routes that
-  // call them stayed in routes/transfers.js. The checks below ask "does the code
-  // that moves bytes import the shared limit and bound it", so they read the
-  // file that moves bytes.
+  // Byte-moving helpers live in routes/transfer-bytes.js, routes in routes/transfers.js;
+  // these read the module that moves bytes and check it imports and applies the limit.
   const routesSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'transfer-bytes.js'), 'utf8')
   const transferSource = readFileSync(path.join(pluginRoot, 'lib/transfer/transfer.js'), 'utf8')
 
@@ -1864,36 +1723,26 @@ try {
   check('the refusal message names the number and the limit',
     oversizeMessage('upload', 5000) === 'refusing to upload 5000 bytes (limit 1073741824)',
     oversizeMessage('upload', 5000))
-  // Both browser doors must consult it; a limit defined and unused is the
-  // "looks enforced, is not" shape this repository keeps finding.
+  // Both browser doors must consult the limit; a defined-but-unused limit enforces nothing.
   check('the browser upload route bounds the running total',
     /written > DEFAULT_MAX_BYTES/u.test(routesSource), 'no running-total check')
   check('the browser upload route also pre-checks the declared length',
     /declared > DEFAULT_MAX_BYTES/u.test(routesSource), 'no declared-length check')
-  // The download's size check is in the ROUTE, not the helper: it decides before
-  // `writeHead`, which is the whole point of the next assertion.
+  // The download's size check is in the ROUTE before writeHead; after that, only content remains.
   const downloadSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'transfers.js'), 'utf8')
   check('the browser download route bounds the file size',
     /size > DEFAULT_MAX_BYTES/u.test(downloadSource), 'no size check')
-  // A 200 with an error body is indistinguishable from content once the headers
-  // are out, so the download refusal must happen before `writeHead`.
+  // A 200 with an error body is indistinguishable from content once headers are out.
   {
-    // Anchor on the 200 writeHead, not a literal content-type: inline preview
-    // made the type a variable, and the 206 range response writes headers before
-    // the size fence on purpose (ranges never buffer the whole file).
+    // Anchor on the 200 writeHead, not a content-type literal: inline preview made the
+    // type variable, and the 206 range path writes headers before its size fence on purpose.
     const headAt = downloadSource.indexOf('res.writeHead(200, {')
     const checkAt = downloadSource.indexOf('size > DEFAULT_MAX_BYTES')
     check('the download refusal precedes the response headers',
       checkAt > 0 && headAt > 0 && checkAt < headAt, `check@${checkAt} head@${headAt}`)
   }
-  // BOTH status mappers need the case, and counting occurrences is what makes
-  // this assertion able to fail: one shared regex over the whole file matches
-  // either occurrence, so mutating one mapper to 500 left the other one green.
-  //
-  // Both mappers now live in routes/kit.js, next to each other. Reading them
-  // from one file is the point: the bug this guards against was the two of them
-  // drifting apart, and keeping them in one module makes that harder rather than
-  // easier. The count is still 2 because there are still two mappers.
+  // BOTH status mappers need the case; counting occurrences is what lets the assertion
+  // fail if one drifts. Both live in routes/kit.js so they cannot diverge; the count is 2.
   const kitSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'kit.js'), 'utf8')
   const tooLarge413 = (kitSource.match(/case 'FS_TOO_LARGE': return 413/gu) ?? []).length
   check('an oversize transfer maps to 413 in BOTH status mappers', tooLarge413 === 2, `${tooLarge413} mapping(s)`)
@@ -1902,19 +1751,15 @@ try {
 }
 
 // --- the two transfer deadlines -------------------------------------------
-//
-// A dead link does not fail SFTP promises: the callback simply never runs.
-// The double can hold one call forever (`tree.stall`), which is exactly the
-// shape the deadlines exist for; the waits here are tens of milliseconds, not
-// the production 30s / 10min.
+// A dead SFTP link never settles its promise; tree.stall holds one call forever.
+// These tests use tens of milliseconds, not the production 30s / 10min.
 console.log('\n[transfer deadlines]')
 {
   const { DEFAULT_STALL_TIMEOUT_MS, DEFAULT_TRANSFER_TIMEOUT_MS } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'deadline.js')).href)
   check('the stall window defaults to 30s', DEFAULT_STALL_TIMEOUT_MS === 30_000, String(DEFAULT_STALL_TIMEOUT_MS))
   check('the per-file ceiling defaults to 10min', DEFAULT_TRANSFER_TIMEOUT_MS === 600_000, String(DEFAULT_TRANSFER_TIMEOUT_MS))
 
-  // A junk ceiling must fail BEFORE the host is touched: silently falling back
-  // to "no limit" would re-create the infinite wait the option bounds.
+  // A junk ceiling must fail BEFORE touching the host; falling back to "no limit" would recreate the infinite wait.
   {
     const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
     tree.write('/srv/x.txt', 'x')
@@ -1948,8 +1793,7 @@ console.log('\n[transfer deadlines]')
     check('a stalled download removes its staging file', leftovers.length === 0, leftovers.join(','))
   }
 
-  // The total ceiling is independent of progress: with a smaller ceiling than
-  // the stall window, the ceiling is what fires, and the message says which.
+  // The total ceiling fires independently of progress; with a smaller ceiling than stall, it names itself.
   {
     const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
     tree.write('/srv/y.txt', 'hello')
@@ -1964,9 +1808,7 @@ console.log('\n[transfer deadlines]')
     check('the ceiling error states the ceiling it exceeded', typeof message === 'string' && message.includes('ceiling'), message)
   }
 
-  // Slow but alive: two 100ms raw reads with a 250ms stall window. The window
-  // bounds one awaited step, not the whole transfer, so a step that takes
-  // longer than one raw round trip but less than the window must complete.
+  // Slow but alive: 100ms reads under a 250ms stall window; the window bounds one step, not the transfer.
   {
     const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
     tree.write('/srv/slow.txt', 'slow-but-alive')
@@ -1983,8 +1825,7 @@ console.log('\n[transfer deadlines]')
     check('the slow transfer still lands its content', await readFile(target, 'utf8') === 'slow-but-alive')
   }
 
-  // An upload that stalls mid-write: staging goes, the destination keeps its
-  // previous content (the publication discipline and the deadline together).
+  // A mid-write stall removes staging and leaves the destination's previous content.
   {
     const source = path.join(scratch, 'stalling-up.bin')
     await writeFile(source, Buffer.alloc(300 * 1024, 0x61))
@@ -2004,10 +1845,8 @@ console.log('\n[transfer deadlines]')
     check('a stalled upload removes its staging file', stagingLeft.length === 0, stagingLeft.join(','))
   }
 
-  // Cleanup is bounded: with BOTH the read and the close held forever, the
-  // failure still returns (a close on the dead link that caused it must not
-  // hang the cleanup). Generous wall bound: the bounded close is
-  // min(5s, stallTimeoutMs) = 60ms here.
+  // Cleanup is bounded too: even with read and close both held forever, the failure
+  // returns (bounded close is min(5s, stallTimeoutMs) = 60ms here).
   {
     const { sftp, tree } = fakeSftp({ dirs: ['/srv'] })
     tree.write('/srv/z.txt', 'hello')
