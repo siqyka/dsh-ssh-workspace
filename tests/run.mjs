@@ -106,6 +106,7 @@ const SUITES = [
   'file-editor',
   'markdown',
   'backdrop-dismiss',
+  'directory-flow-compat',
   'projection-relax',
   'projection-real',
   'tree-transfer',
