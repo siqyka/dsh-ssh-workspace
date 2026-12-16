@@ -1,0 +1,45 @@
+name: Update contributors
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Catch contributor changes from merges that did not trigger a push.
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: contributors-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-contributors:
+    name: Sync contributor list into READMEs
+    if: github.repository == 'siqyka/dsh-ssh-workspace'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Regenerate contributor sections
+        run: node scripts/update-contributors.mjs
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Commit and push if changed
+        run: |
+          if git diff --quiet -- README.md README.en.md; then
+            echo "Contributor list unchanged; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md README.en.md
+          git commit -m "docs(readme): sync contributor list from GitHub API"
+          git pull --rebase origin main
+          git push origin HEAD:main

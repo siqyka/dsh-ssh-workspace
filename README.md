@@ -311,6 +311,18 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | 安全策略：凭据如何存储、主机密钥校验、已知边界、漏洞报告 |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | 更新日志：各版本的新增、修复与变更 |
 
+## 贡献者
+
+<!-- CONTRIBUTORS:START -->
+<p align="center">
+  <a href="https://github.com/siqyka"><img src="https://github.com/siqyka.png?size=64" width="48" height="48" alt="siqyka" title="siqyka" /></a>
+  <a href="https://github.com/diannaojiang"><img src="https://github.com/diannaojiang.png?size=64" width="48" height="48" alt="diannaojiang" title="diannaojiang" /></a>
+</p>
+<p align="center">
+  <sub><a href="https://github.com/siqyka/dsh-ssh-workspace/graphs/contributors">查看全部贡献者</a></sub>
+</p>
+<!-- CONTRIBUTORS:END -->
+
 ---
 
 ## 许可证

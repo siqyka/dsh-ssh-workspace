@@ -334,6 +334,18 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |
 
+## Contributors
+
+<!-- CONTRIBUTORS:START -->
+<p align="center">
+  <a href="https://github.com/siqyka"><img src="https://github.com/siqyka.png?size=64" width="48" height="48" alt="siqyka" title="siqyka" /></a>
+  <a href="https://github.com/diannaojiang"><img src="https://github.com/diannaojiang.png?size=64" width="48" height="48" alt="diannaojiang" title="diannaojiang" /></a>
+</p>
+<p align="center">
+  <sub><a href="https://github.com/siqyka/dsh-ssh-workspace/graphs/contributors">View all contributors</a></sub>
+</p>
+<!-- CONTRIBUTORS:END -->
+
 ---
 
 ## License
