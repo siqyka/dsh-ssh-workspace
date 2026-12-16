@@ -12,6 +12,7 @@
 
 ### 修复
 
+- **DSH 0.3.0 的「新建本地工作区」不再回落原生选择器**：`directory-picker-browse` 不再直接占用目录选择槽位，改由自适应选择器 `DirectoryFlowOutlet` 转发到 `directory.browser` 工厂；旧检测只认直接占用者，本地分支于是回落到 `pick()`，在只有 `browse` 能力的部署上报 `directory-picker/unavailable`。现在按组件形状识别转发器（组件名 `DirectoryFlowOutlet`，本插件自己的占用者带 `sshwspFlowSlot` 标记跳过），通过宿主提供的 `renderFactorySlot` 渲染同一个 `directory.browser` 工厂；旧直连组件与 `pick()` 兜底不变，旧宿主无 `renderFactorySlot` 时仍走原路径。
 - **浏览器「未校验」不再错误归因**：`verified:false` 且未报告原因时，队列文案不再断言「宿主没有 SHA-256 工具」——false 也可能来自摘要不符或哈希失败；改为「未报告原因」。
 - **packed 树校验不再把模式名当原因**：工具卡与树下载 JSON 的 `verification` 归一为真实原因句，`matches:false` 不再呈现为 `(unverified: archive)` 这类无信息文案。
 - **浏览器队列显示跳过**：skipped 的传输此前只显示完成文案、丢掉跳过原因；新增 skipped 分支与「已跳过：{原因}」文案（缺原因时回退「目标已存在」）。
@@ -24,7 +25,7 @@
 
 ### 测试
 
-- 新增 `transfer-copy-smoke`（64 项）钉校验呈现三方契约；`transfer` 213 项（上传同秒改写端到端、下载 digest 续传、路由 `FS_CONFLICT` 清理）、`transfer-rules` 117 项、`transfer-queue` 147 项（kernel probe 携带 digest）、`host-shapes` 50 项（代次表与探测入口）。守卫类修复均做过「删掉修复套件变红」的变异自证。真实宿主树 `client-chunk` 33 项、`projection-real` 17 项全绿；真实 SSH 主机 `transfer-retry` 8 项（真实 socket 断线续传）通过；`npm run check` 100 套件 0 失败。
+- 新增 `transfer-copy-smoke`（64 项）钉校验呈现三方契约、`directory-flow-compat-smoke`（25 项）钉目录选择器在新旧宿主组合下的行为与接线；`transfer` 213 项（上传同秒改写端到端、下载 digest 续传、路由 `FS_CONFLICT` 清理）、`transfer-rules` 117 项、`transfer-queue` 147 项（kernel probe 携带 digest）、`host-shapes` 50 项（代次表与探测入口）。守卫类修复均做过「删掉修复套件变红」的变异自证。真实宿主树 `client-chunk` 33 项、`projection-real` 17 项全绿；真实 SSH 主机 `transfer-retry` 8 项（真实 socket 断线续传）通过；`npm run check` 101 套件 0 失败。
 - **`lifecycle` 的路由钉数自 0.4.3 起就少数一个**：加入 `transfer-probe` 后 `ROUTES` 已是 44 条而钉数停在 43，真实树上套件本会假红；裸检出的全量检查因该套件需要宿主树而 SKIP，从未拦住。现钉 44，并反向验证过（改回 43 有四条断言变红）。
 
 ## [0.4.4] - 2026-12-14

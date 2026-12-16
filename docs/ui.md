@@ -58,9 +58,11 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 
 插件占两个 directoryFlow 槽：`sidebar.workspaces.directoryFlow` 与 `conversation.hero.workspace.directoryFlow`，
 以负优先级 `-100` 遮蔽部署自带的本地选择器（插槽核心渲染**最低**优先级的占用者，且不卸载内建实现）。弹出
-锚定菜单（宽 250px，`FLOW_MENU_WIDTH_ROOMY`）两行：**本地**（FolderIcon，渲染本部署已装的 browse occupant，
-经 `ctx.slots.entries(hole)` 取原始条目复用；没有时才回落 `__DSH_DIRECTORY_PICKER__` /
-`uiWorkspace.pickDirectory()`）与**远程**（`RemoteMarkIcon`，打开「新建远程工作区」）。
+锚定菜单（宽 250px，`FLOW_MENU_WIDTH_ROOMY`）两行：**本地**（FolderIcon，先渲染本部署已装的直接 browse occupant，
+经 `ctx.slots.entries(hole)` 取原始条目复用；DSH 0.2.3 起槽里改放转发器 `DirectoryFlowOutlet`，则经宿主提供的
+`renderFactorySlot` 渲染同一个 `directory.browser` 工厂——本插件自己的占用者带 `sshwspFlowSlot` 标记，不参与
+转发器识别；两侧都没有时才回落 `__DSH_DIRECTORY_PICKER__` / `uiWorkspace.pickDirectory()`）与**远程**
+（`RemoteMarkIcon`，打开「新建远程工作区」）。
 
 锚定：触发按钮不传给占用者，所以插件在捕获阶段监听 `mousedown` 记住最近一次按钮位置（3 秒内有效，避免键盘
 打开时菜单瞬移），菜单定位在按钮右侧 8px 并钳制在视口内，resize 重算；点外部或 Esc 关闭。

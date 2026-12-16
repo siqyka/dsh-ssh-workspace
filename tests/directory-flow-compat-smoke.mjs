@@ -66,9 +66,15 @@ console.log('[the forwarder detector]')
   const browse = function BrowseDirectoryFlow () {}
   const native = function NativeDirectoryFlow () {}
   const mine = function FlowSlot () {}
+  const markedOutlet = function DirectoryFlowOutlet () {}
+  markedOutlet.sshwspFlowSlot = true
 
   check('a DirectoryFlowOutlet occupant counts as a forwarder',
     hasForwardingDirectoryFlow({ slots: { entries: () => [{ component: outlet }] } }, 'sidebar.workspaces.directoryFlow') === true)
+  check('a marked self occupant named DirectoryFlowOutlet is still skipped',
+    hasForwardingDirectoryFlow({ slots: { entries: () => [{ component: markedOutlet }] } }, 'h') === false)
+  check('the plugin own FlowSlot beside the shipped outlet still counts the shipped one',
+    hasForwardingDirectoryFlow({ slots: { entries: () => [{ component: mine }, { component: outlet }] } }, 'h') === true)
   check('a BrowseDirectoryFlow occupant does not (legacy composition)',
     hasForwardingDirectoryFlow({ slots: { entries: () => [{ component: browse }] } }, 'h') === false)
   check('a NativeDirectoryFlow occupant does not',
