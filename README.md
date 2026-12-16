@@ -157,7 +157,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | 字段 | 默认 | 含义 |
 | --- | --- | --- |
 | `enabled` | `true` | 总开关 |
-| `announceToAgent` | `false` | 是否向每个 agent 注入能力说明（系统提示词段落） |
+| `announceToAgent` | `false` | 是否向 `ssh://` 会话注入能力说明（系统提示词段落） |
 | `localPassthrough` | `['$DSH_HOME/attachments', '$DSH_HOME/plugins']` | 在 `ssh://` 会话中保留本机语义的**本机绝对前缀**；`false` / `[]` 关闭。只做词法前缀匹配，不接受整目录 `$DSH_HOME` |
 | `localPassthroughScheme` | `local` | 显式点名本机路径的 scheme 名（`local:/abs/path`）。**≥ 3 个字符**，小写字母、数字与 `+ - .`；`ssh` / `file` / `sftp` / `dsh-app` 与常见 URL scheme 是保留名（清单由 `/status` 下发）；**一次只能配一个**，换名字即整体替换；前缀名不区分大小写、路径按平台。**只是首次默认**，面板里存过之后以存储为准 |
 | `localPassthroughFallback` | `false` | `@` 点名的 POSIX 绝对路径先按远端解析，远端**确实不存在**时是否回退读本机同名文件（只读）；同样只是首次默认，面板里保存过之后以 `dsh-ssh.json` 为准 |
@@ -195,6 +195,8 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 安全语义的完整说明见 [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md)。
 
 ## Agent 工具
+
+仅当会话工作目录为 `ssh://` 路径时，Agent 才能使用以下工具。在本地工作区仍可通过「远程工作区」面板添加主机、挂载远端目录。
 
 | 工具 | 用途 |
 | --- | --- |
