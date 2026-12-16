@@ -130,6 +130,7 @@ const SUITES = [
   'transfer-packed',
   'transfer-incremental',
   'transfer-queue',
+  'transfer-copy',
   'transfer-conflict',
   'mode-gate',
   'terminal',
