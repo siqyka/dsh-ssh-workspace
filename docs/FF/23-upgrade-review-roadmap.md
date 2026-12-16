@@ -47,13 +47,13 @@
 - **M2 — 已完成（预防性收口）**。落地前探查确认三类替身宿主知识当前各为**单点**（非四处重复），本项按「预先收进共享处」落地：`tests/support/host-doubles.mjs`（`staticModuleRegistrations` / `clientModuleManifest` / `createClientModuleSystem` / `makeThenableDisposer`）与 `tests/support/fake-transfer-engine.mjs`（`unquoteSingleQuoted` / `sha256Engine`，逐字平移保持行为）；`client-chunk` / `projection-real` / `transfer-smoke` 已指向共享实现。lifecycle 与 local-changes-remote 对这三类零命中，无改动。
 - **M3 — 已完成**。两处 `new ClientModuleSystem(...)` 统一走 `createClientModuleSystem`，`registrationTarget` 与 `loadBundle` 差异留在各自调用处；真实宿主树（0.3.0）验证 `client-chunk` 33 项、`projection-real` 17 项全绿。
 
-## Future（触发条件出现才立项）
+## Future（F2–F5 已完成，2026-12-16；F1 未立项）
 
-- **F1 树传输逐文件校验**。packed 模式只校验整包 tar 归档；一次 `exec` 批量 `sha256sum` 比清单可给出逐文件结论。触发：用户报告「大目录里单个文件坏了但整包校验通过」这类问题。
-- **F2 校验 digest 参与 resume 身份**。断点续传的 `sourceIdentity` 只有大小 + mtime（秒粒度），同秒改写会误判「同一文件」；上一次 `verify` 算出的 digest 正好可以留给 resume 比对。触发：resume 语义下一轮动工时。
-- **F3 宿主形状版本表**。四个门控套件各自把 0.3.0 内部形状钉死在断言里，宿主 0.4 再改形状会再次假红。先例已在：`lib/core/host-shapes.js` 的投影代次表、`projection-real` 的 LEGACY 分支。把「按代次找形状」收敛成一张表 + 一个探测入口，门控断言从表里读期望。触发：宿主 0.4 形状变化真的发生，或第三个套件需要按代次分叉。
-- **F4 共享 `describeVerification`**。浏览器队列文案、工具卡 render、测试替身三处各写一遍「verified / unverified 是什么意思」；抽出共享后语义只改一处。触发：校验文案下一次要改时。
-- **F5 0.3.x GA 跟踪**。`projection-real` 第一组断言按设计会在上游修掉 `refine(isAbsolute)` 缺陷时变红；届时按文件里的 `DELETE_THE_WORKAROUND` 记号删 UPSTREAM-1 对应分支，而不是改断言迁就。
+- **F1 树传输逐文件校验**。未立项：packed 模式仍只校验整包 tar 归档；一次 `exec` 批量 `sha256sum` 比清单可给出逐文件结论。触发条件（用户报告「大目录里单个文件坏了但整包校验通过」）未出现。
+- **F2 — 已完成**。digest 参与 resume 身份：双侧 digest 在场即权威（同秒等长改写判变化、digest 相等时身份不同也放行），缺任一侧回退 `size:mtime` 身份比较；无记录的满长暂存不再直接发布（full-size 早退移到身份/digest 检查之后）。落地时与原文的一处**有意偏差**：原文设想「复用上一次 verify 算出的 digest」，但 sidecar 成功即删、跨成功持久化会留永久垃圾，改为每次 `resume && verify` 尝试在 staging 起点计算源 digest 写进本次 sidecar（代价是每次尝试多一次源全文读，仅双开关同开时发生）。浏览器侧收口：kernel 的 probe 与每个块携带源 SHA-256、final 复用缓存值，首次上传请求形式不变。验证：七套件 0 failed、真机 `transfer-retry` 8/8（真实 socket 断线续传）。
+- **F3 — 已完成（探查修正前提）**。落地前探查修正：真正钉 0.3.0 宿主内部形状的门控套件只有 `client-chunk` 与 `projection-real` 两个——`lifecycle` 钉的是插件自有工具/路由表，`local-changes-remote` 钉的是插件导出的 `ByteWindow`，都不随宿主升级假红。落地内容：`HOST_GENERATIONS`（0.3.0 `viewCells` / 0.2.x `registrations`，只收已证明字段）与 `detectHostGeneration` 收敛散落三处的代次知识（host-shapes 投影行、`patch-projection` 的表序、`projection-real` 的 LEGACY 判定）；`projection-real` 的「无 `viewCells` 即当 0.2.x」**负向推断**改为探测——两表皆无或注册表非对象报 `unprobeable` 并整件 SKIP，宿主 0.4 若改形状不再错走旧分支。验证：真树 `projection-real` 17/17（`[generation: 0.3.0 viewCells]`）、`host-shapes` 42→50、变异自证红→绿。
+- **F4 — 已完成（探查修正范围）**。落地前探查修正：原文「三处各写一遍」实为**两处运行时文案 + 一层产端契约断言**，且无构建约束下浏览器（非 ESM、loader 只服务 `lib/client/`）与 Node 侧共享单一实现不可行。按「修真实语义分歧 + core 归一 + 契约测试」落地：① 浏览器缺省原因不再误称「宿主没有 SHA-256 工具」（false 也可能来自 mismatch 或哈希失败）；② packed 的 `verification` 归一为真实原因句，`(unverified: archive)` 不再可能出现；③ 浏览器新增 skipped 分支，跳过原因不再丢；⑤ 递归树下载 JSON 透传校验字段。归一函数 `classifyTransferVerification` 落在新建 `lib/core/transfer-verification.js`（`shared.js` 只收 3+ 调用者的单表达式叶子，校验分类不属此类）。契约套件 `transfer-copy-smoke`（64 项）把同一组样本喂 core、真实浏览器 bundle 与工具卡 render，三方判定类别一致；工具卡英文输出不变。验证：真树 `client-chunk` 33/33、`client-map` / `client-deps` 绿、变异红→绿。
+- **F5 — 已核实（无可构建内容）**。2026-12-16 真树重跑 `projection-real` 17/17，断言明示 UPSTREAM-1 仍 load-bearing、上游 `refine(isAbsolute)` 未修；保持信号跟踪，上游修好时按 `DELETE_THE_WORKAROUND` 记号删分支。
 
 ## 测试建议（未做项）
 
@@ -62,7 +62,7 @@
 | 真机下载 `verify` 端到端 | 已验（2026-12-15，`qiyk` 三笔 `(sha256 verified)`） |
 | 0 字节文件 + `verify` | 已验（2026-12-15，两侧同为 `e3b0c44…` 判 verified） |
 | 含单引号路径真机往返 | 已验（2026-12-15，`it's.txt` 的远端哈希命令未 match 失败） |
-| packed 树 + `verify` 的 render 断言 | 仍欠：render 已显示 mode 字符串，但工具套件没有断言钉住这个呈现 |
+| packed 树 + `verify` 的 render 断言 | 已钉（2026-12-16，F4：packed `verification` 归一为真实原因句，`transfer-copy-smoke` 64 项三方判定类别一致，工具卡 render 不再可能显示模式名） |
 
 ## 交接待确认（来自审查，用户拍板）
 

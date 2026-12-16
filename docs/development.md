@@ -16,8 +16,8 @@
 | HTTP routes | 44 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 92 | recursive listing |
-| test suites | 99 | `tests/run.mjs` |
+| modules under `lib/` | 93 | recursive listing |
+| test suites | 100 | `tests/run.mjs` |
 | passing assertions (sampled) | 7329 | measured 2026-12-07 |
 
 <!-- doc-numbers:end -->
@@ -209,7 +209,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `repo-checks-smoke` | 无 | 141 | 仓库自己的测试基础设施：`partial` 不被折叠、远端清理前必须证明路径是 scratch、源码扫描器读不到文件要报错而不是给空答案、DOM harness 对真实组件含变异负控 |
 | `doc-numbers-smoke` | 无 | 56 | 数字由源码生成而非手写、陈旧文档会被检出；**计数器不许把「找不到」答成 0**；生成器自己声明哪些页面归它管，套件按那份声明逐页校验，不硬编码文件名 |
 | `upstream-contract-smoke` | 无 | 49 | 每个补丁声明它碰的宿主符号，双向校验；上游改名而补丁照常安装，就是「命令静默地跑在本机」 |
-| `host-shapes-smoke` | 无 | 42 | 「装上了」不等于「装对了」：形状成表，安装**之前**逐条探测，**证伪才拒绝**——读不到只是 `unprobeable`，照装并标注 |
+| `host-shapes-smoke` | 无 | 50 | 「装上了」不等于「装对了」：形状成表，安装**之前**逐条探测，**证伪才拒绝**——读不到只是 `unprobeable`，照装并标注；代次表（0.3.0 `viewCells` / 0.2.x `registrations`）与探测入口单钉——缺 key 不等于旧代，两表皆无报 `unprobeable`，**不做负向推断** |
 
 **补丁与接缝**
 
@@ -240,12 +240,13 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `transfer-smoke` | 无 | 180 | 单文件流式拷贝、原子替换、失败清理；模式门禁矩阵；**上传的范围与可达性围栏**（根外拒绝且不落一字节、父目录 symlink 逃逸拒绝、`/tmp` 放行）；冲突策略真的被采用；目录下载与 mkdirp 去重 |
-| `transfer-rules-smoke` | 无 | 103 | 动手前的三个纯判定：续传计划（暂存名由「目标 + 源身份」推导、sidecar 记录归谁）、摘要校验（缺失值不得判为相同）、冲突四态（`skip` 是结果不是错误）；身份口径单钉——间隔一秒即不同、同一秒内等长改写是**写明的盲区** |
-| `transfer-packed-smoke` | `DSH_CORE_ROOT` | 72 | `packed` 快路：用同一份 `tarStream` / `tarEntries` 造包与解包，所以断言的是**发送字节**而非桩；`refuse` 在第一个字节之前失败；目录成员必须可穿越（Windows 的 `stat` 对什么都报 `0o666`） |
+| `transfer-smoke` | 无 | 213 | 单文件流式拷贝、原子替换、失败清理；模式门禁矩阵；**上传的范围与可达性围栏**（根外拒绝且不落一字节、父目录 symlink 逃逸拒绝、`/tmp` 放行）；冲突策略真的被采用；目录下载与 mkdirp 去重；上传同秒等长改写端到端丢弃旧前缀、下载 digest 续传（对则续、错则从零）、路由 probe/块 digest 比对与 `FS_CONFLICT` 清理 |
+| `transfer-rules-smoke` | 无 | 117 | 动手前的三个纯判定：续传计划（暂存名由「目标 + 源身份」推导、sidecar 记录归谁）、摘要校验（缺失值不得判为相同）、冲突四态（`skip` 是结果不是错误）；身份口径单钉——间隔一秒即不同；**digest 在场即权威**，同秒等长改写判变化、缺任一侧才退回身份比较（`size:mtime` 的同秒盲区只在无 digest 时保留） |
+| `transfer-packed-smoke` | `DSH_CORE_ROOT` | 84 | `packed` 快路：用同一份 `tarStream` / `tarEntries` 造包与解包，所以断言的是**发送字节**而非桩；`refuse` 在第一个字节之前失败；目录成员必须可穿越（Windows 的 `stat` 对什么都报 `0o666`） |
 | `transfer-incremental-smoke` | `DSH_CORE_ROOT` | 41 | 无 `tar` 时的快路：一次 `find -printf` 取远端身份，`大小:mtime` 相同就不传；落位后写回 mtime，所以第二遍真的跳过 |
 | `transfer-retry-smoke` | `DSH_CORE_ROOT` | 8 | 真 socket 中途断开：第一次失败留下暂存 + sidecar，重连后续传只补缺失字节；`refuse` 在重试时重新判定 |
-| `transfer-queue-smoke` | 无 | 138 | 浏览器队列：同主机串行 / 跨主机上限 2、取消排队立即生效而取消运行项要等 worker 确认、进度单调且被总量夹住、按字节加权而非各项百分比平均 |
+| `transfer-queue-smoke` | 无 | 147 | 浏览器队列：同主机串行 / 跨主机上限 2、取消排队立即生效而取消运行项要等 worker 确认、进度单调且被总量夹住、按字节加权而非各项百分比平均；重试/续传的 probe 与每个块都携带源 SHA-256（首次上传不携带、`verify` 只在重试的 final） |
+| `transfer-copy-smoke` | 无 | 64 | 校验呈现契约：同一组 `verified` / `unverified` / `skipped` 样本分别喂 core 归一函数、真实浏览器 bundle 的 `transferVerificationNote` 与工具卡 render，三方**判定类别**必须一致；文案分层（agent 英文 / 界面双语）是刻意设计，只比类别不比字符串 |
 | `transfer-conflict-smoke` | 无 | 25 | 同名「询问」策略的决策函数：从 client.js 按标记抬起整段真实代码，注入探测 / 对话框 / 排队桩；覆盖 / 跳过 / 改名 / 取消四个答案各自落到引擎 `onConflict` 或批次过滤，handle 方向改名客户端先行、path 方向交给服务端 `freeName`；探测失败照旧传输、超 500 名不问 |
 | `tree-transfer-smoke` | 无 | 56 | 目录树上传、原子发布、递归与失败路径；浏览器两半都改为经队列 |
 | `archive-smoke` | 无（Python 可选） | 128 | tar / zip 两个 writer，字节级断言之外再用 `python -m tarfile` / `zipfile` 独立读回；都**不支持符号链接 / 硬链接 / 归属** |

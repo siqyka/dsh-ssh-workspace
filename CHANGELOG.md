@@ -2,6 +2,31 @@
 
 本文件记录 dsh-ssh-workspace 的版本变更。0.1.16 之前的版本为未公开的本地迭代，未收录。
 
+## [未发布]
+
+### 新增
+
+- **断点续传认源指纹（SHA-256）**：续传 sidecar 新增可选 `sha256`，判定时双侧 digest 在场即权威——同秒等长改写判「源已变化」从零重传，digest 相等时即使 `size:mtime` 读数不同也放行续传；任一侧缺席回退原身份比较，`size:mtime` 的同秒盲区仅在无 digest 时保留。重试/续传的 probe 与每个上传块都携带源 SHA-256、final 复用同一值（不再二次全文读）；首次上传的请求形式不变。
+- **校验呈现的统一归类**：新增 `lib/core/transfer-verification.js` 把 verified / unverified / skipped 归一成判定类别，工具卡与浏览器队列各自呈现、判定一致；`transfer-copy-smoke` 用同一组样本钉三方类别一致，文案分层（agent 英文 / 界面双语）是刻意设计、只比类别不比字符串。
+- **宿主投影代次表与探测入口**：`HOST_GENERATIONS`（0.3.0 `viewCells` / 0.2.x `registrations`，只收已对真实宿主或生产代码证明的字段）与 `detectHostGeneration` 收敛散落三处的代次知识；两表皆无或注册表非对象报 `unprobeable`，不做「缺 key 即旧代」的负向推断。
+
+### 修复
+
+- **浏览器「未校验」不再错误归因**：`verified:false` 且未报告原因时，队列文案不再断言「宿主没有 SHA-256 工具」——false 也可能来自摘要不符或哈希失败；改为「未报告原因」。
+- **packed 树校验不再把模式名当原因**：工具卡与树下载 JSON 的 `verification` 归一为真实原因句，`matches:false` 不再呈现为 `(unverified: archive)` 这类无信息文案。
+- **浏览器队列显示跳过**：skipped 的传输此前只显示完成文案、丢掉跳过原因；新增 skipped 分支与「已跳过：{原因}」文案（缺原因时回退「目标已存在」）。
+- **树下载带出校验结论**：递归下载的 JSON 分支此前不透传 `verified` / `verification`，浏览器对树下载看不到校验结论；现与单文件同路透传。
+
+### 变更
+
+- **无记录的满长暂存不再直接发布**：full-size 快速放行移到身份/digest 检查之后——满长暂存若身份不符或记录缺失，从零重传而不是发布一个头属于别的源的字节流。开启 `resume && verify` 的每次尝试会在 staging 起点多读一遍源文件算 digest：sidecar 成功即删，跨成功持久化 digest 会留永久垃圾，故按本尝试取证。
+- **宿主投影形状不可辨认时整件跳过**：`projection-real` 此前「无 `viewCells` 即当 0.2.x」——宿主若两表皆无会错走旧分支炸在 restore；现在探测为 `unprobeable` 时整件 SKIP 并说明原因。
+
+### 测试
+
+- 新增 `transfer-copy-smoke`（64 项）钉校验呈现三方契约；`transfer` 213 项（上传同秒改写端到端、下载 digest 续传、路由 `FS_CONFLICT` 清理）、`transfer-rules` 117 项、`transfer-queue` 147 项（kernel probe 携带 digest）、`host-shapes` 50 项（代次表与探测入口）。守卫类修复均做过「删掉修复套件变红」的变异自证。真实宿主树 `client-chunk` 33 项、`projection-real` 17 项全绿；真实 SSH 主机 `transfer-retry` 8 项（真实 socket 断线续传）通过；`npm run check` 100 套件 0 失败。
+- **`lifecycle` 的路由钉数自 0.4.3 起就少数一个**：加入 `transfer-probe` 后 `ROUTES` 已是 44 条而钉数停在 43，真实树上套件本会假红；裸检出的全量检查因该套件需要宿主树而 SKIP，从未拦住。现钉 44，并反向验证过（改回 43 有四条断言变红）。
+
 ## [0.4.4] - 2026-12-14
 
 ### 修复
