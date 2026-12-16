@@ -333,6 +333,7 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | Contributing: environment, the three test tiers, code conventions, before you ship |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |
+| [CHANGELOG_OLD.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/CHANGELOG_OLD.md) | Older changelog: version changes before 0.4.0 |
 
 ## Contributors
 
@@ -357,7 +358,6 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 <sub>SSH distance, local feel.</sub>
 
 </div>
-
 
 
 

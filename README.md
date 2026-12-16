@@ -310,6 +310,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | 参与开发：环境、三种测试、代码约定、改完之后 |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | 安全策略：凭据如何存储、主机密钥校验、已知边界、漏洞报告 |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | 更新日志：各版本的新增、修复与变更 |
+| [CHANGELOG_OLD.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/CHANGELOG_OLD.md) | 旧版更新日志：0.4.0 之前的版本变更 |
 
 ## 贡献者
 
@@ -334,7 +335,6 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 <sub>用 SSH 的距离，换来本地的手感。</sub>
 
 </div>
-
 
 
 

@@ -20,6 +20,7 @@
 | [upstream-workaround-pattern.md](./upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——七件套、三种对照、状态集、信号通道、反模式与本仓库现状 | 完成 |
 | [troubleshooting.md](./troubleshooting.md) | 排查与常见问题：12 类症状各自的判据与处置 | 完成 |
 | [manual-test-checklist.md](./manual-test-checklist.md) | **手动验收清单**：15 组条目全保留（前置环境 / 主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11 / 会话窗查看文件），表格为 `# / 操作 / 判定 / 手测` 四列 | 完成 |
+| [CHANGELOG_OLD.md](./CHANGELOG_OLD.md) | **旧版更新日志**：0.4.0 之前的版本变更（0.3.6 至 0.1.16）；0.4.0 及之后见根目录 [CHANGELOG.md](../CHANGELOG.md) | 完成 |
 | [FF/README.md](./FF/README.md) | **工作流索引**：01–13、15、20、22、23 已完成（22 的完成范围为阶段 0–2，M3 按触发条件另立；23 的完成范围为立即修复，S / M / F 段是路线图）；14、19、21 为待实施任务书；16–18 已废弃并归入「判定不做」；保留 client chunk 宿主事实 | 完成 |
 | [FX/README.md](./FX/README.md) | **问题任务书索引**：P1–P33 的问题总表（证据 + 处置 + 落点）；FX/01–03 已完成并删除任务书，FX/04–07 已于 2026-12-05 实施、2026-12-07 补齐测试并随 0.4.2 发布（97 套件 87 通过 / 0 失败），任务书已删除；P32–P33 已于 2026-12-13 随 FX/08 修复；实现记录见 [implemented-notes.md](./FX/implemented-notes.md) | 完成 |
 
