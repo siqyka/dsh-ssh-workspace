@@ -5,6 +5,8 @@
  * Both drive real host code that expects exact 0.3.0-rc.1 shapes: a module
  * system fed loader registrations and a parsed boot manifest, and a
  * session-data registration whose disposer is a function and a thenable.
+ * These 0.3.0 shapes are registered under the 0.3.0 generation in
+ * `lib/core/host-shapes.js` (`HOST_GENERATIONS`; consumer: client-chunk).
  *
  * @module tests/support/host-doubles
  */

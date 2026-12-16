@@ -35,7 +35,8 @@ const pluginRoot = path.resolve(here, '..')
 const requireFrom = createRequire(import.meta.url)
 
 const {
-  HOST_SHAPES, SHAPE_KEYS, SHAPE_STATE, declaredParameters, parameterCount, probeShape, probeShapes, shapesOf,
+  HOST_GENERATIONS, HOST_SHAPES, SHAPE_KEYS, SHAPE_STATE, declaredParameters, detectHostGeneration, parameterCount,
+  probeShape, probeShapes, shapesOf,
 } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/host-shapes.js')).href)
 const { installSeam } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/seams.js')).href)
 
@@ -387,6 +388,60 @@ try {
 } finally {
   rmSync(temporary, { recursive: true, force: true })
 }
+
+// ---------------------------------------------------------------------------
+// [8] the generation table and its single detection entry
+// ---------------------------------------------------------------------------
+console.log('\n[8] HOST_GENERATIONS is newest-first and detectHostGeneration never guesses')
+
+const PINNED_GENERATIONS = ['0.3.0', '0.2.x']
+check('HOST_GENERATIONS lists the pinned generations newest to oldest',
+  HOST_GENERATIONS.length === PINNED_GENERATIONS.length &&
+    PINNED_GENERATIONS.every((id, index) => HOST_GENERATIONS[index]?.id === id),
+  JSON.stringify(HOST_GENERATIONS.map(generation => generation.id)))
+check('every generation carries a non-empty registryKey',
+  HOST_GENERATIONS.every(generation => typeof generation.registryKey === 'string' && generation.registryKey !== ''),
+  JSON.stringify(HOST_GENERATIONS.map(generation => generation.registryKey)))
+
+const modernGeneration = HOST_GENERATIONS.find(generation => generation.id === '0.3.0')
+const legacyGeneration = HOST_GENERATIONS.find(generation => generation.id === '0.2.x')
+check('0.3.0 names viewCells with an erased def whose wire viewSchema/view/summary are readable',
+  modernGeneration?.registryKey === 'viewCells' &&
+    modernGeneration?.defShape?.stateSchema === 'absent (erased)' &&
+    modernGeneration?.defShape?.wire?.viewSchema === 'readable' &&
+    modernGeneration?.defShape?.wire?.view === 'readable' &&
+    modernGeneration?.defShape?.wire?.summary === 'readable',
+  JSON.stringify(modernGeneration))
+check('0.2.x names registrations and keeps stateSchema and wire.viewSchema readable',
+  legacyGeneration?.registryKey === 'registrations' &&
+    legacyGeneration?.defShape?.stateSchema === 'readable' &&
+    legacyGeneration?.defShape?.wire?.viewSchema === 'readable',
+  JSON.stringify(legacyGeneration))
+
+check('only viewCells is detected as 0.3.0',
+  detectHostGeneration({ viewCells: new Map() }).generation === '0.3.0',
+  JSON.stringify(detectHostGeneration({ viewCells: new Map() })))
+check('only registrations is detected as 0.2.x',
+  detectHostGeneration({ registrations: new Map() }).generation === '0.2.x',
+  JSON.stringify(detectHostGeneration({ registrations: new Map() })))
+check('both tables present is 0.2.x: registrations wins in production',
+  detectHostGeneration({ registrations: new Map(), viewCells: new Map() }).generation === '0.2.x',
+  JSON.stringify(detectHostGeneration({ registrations: new Map(), viewCells: new Map() })))
+
+const UNREADABLE_REGISTRIES = [
+  ['empty object', {}],
+  ['non-Map tables', { registrations: {}, viewCells: [] }],
+  ['null', null],
+  ['undefined', undefined],
+  ['number', 42],
+  ['string', 'viewCells'],
+]
+const guessed = UNREADABLE_REGISTRIES.filter(([, registry]) => {
+  const detected = detectHostGeneration(registry)
+  return detected.generation !== 'unprobeable' || typeof detected.reason !== 'string' || detected.reason === ''
+})
+check('no readable table or a non-object registry is unprobeable with a reason, never an inferred generation',
+  guessed.length === 0, guessed.map(([label]) => label).join(', '))
 
 if (failures > 0) {
   console.log('\nfailures:')

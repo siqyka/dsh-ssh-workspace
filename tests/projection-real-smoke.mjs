@@ -25,7 +25,10 @@
  *   Host's own real zod chain.
  *
  * SKIPs without DSH_CORE_ROOT pointing at a real tree: a stub root cannot stand
- * in for zod, and a false pass would be worse than an honest skip.
+ * in for zod, and a false pass would be worse than an honest skip. It also
+ * SKIPs when the registry exposes neither `registrations` nor `viewCells` as a
+ * Map: that shape is `unprobeable`, and a missing `viewCells` must never be
+ * read as 0.2.x by negative inference.
  *
  * Run: DSH_CORE_ROOT=/path/to/node_modules node tests/projection-real-smoke.mjs
  */
@@ -38,6 +41,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { skipWithoutRealPeers } from './support/peer-mode.mjs'
 import { makeThenableDisposer } from './support/host-doubles.mjs'
+import { detectHostGeneration } from '../lib/core/host-shapes.js'
 
 const coreRoot = process.env.DSH_CORE_ROOT
 if (!coreRoot) {
@@ -145,7 +149,14 @@ function sessionDataDouble () {
 function mountRegistry (ctx) {
   new SessionProjectionRegistry(ctx)
   if (LEGACY === undefined) {
-    LEGACY = !(ctx.sessionProjections.viewCells instanceof Map)
+    const detected = detectHostGeneration(ctx.sessionProjections)
+    if (detected.generation === 'unprobeable') {
+      console.log(`[generation: unprobeable — ${detected.reason ?? 'no reason reported'}]`)
+      console.log('  SKIP  宿主投影注册表形状不可辨认，既非 registrations 也非 viewCells')
+      console.log('\n=== 0 passed, 0 failed, 1 suite skipped ===')
+      process.exit(0)
+    }
+    LEGACY = detected.generation === '0.2.x'
     console.log(`[generation: ${LEGACY ? '0.2.x registrations' : '0.3.0 viewCells'}]`)
   }
   if (!LEGACY) ctx.sessionData = sessionDataDouble()
