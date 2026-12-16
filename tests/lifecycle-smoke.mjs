@@ -58,7 +58,7 @@ const EXPECTED_TOOLS = [
 // lib/routes/routes.js: hosts, host save/delete/forget-key/disconnect/reconnect,
 // host intent/toggle, test, ls, git-history, status, mount, unmount, enable,
 // forward, unforward, the six saved-forward routes (save/toggle/delete/remember/
-// probe/settings), transfer, download, upload, upload-chunk, rename, delete,
+// probe/settings), transfer, download, upload, upload-chunk, transfer-probe, rename, delete,
 // mkdir, create-file, mutation-policy, read/write/edit text, download-tree,
 // support-bundle, self-check, passthrough settings, preferences, audit,
 // audit settings and html.
@@ -69,7 +69,7 @@ const EXPECTED_TOOLS = [
 // covers the other half — a path that IS in ROUTES but never reached the
 // web server — without giving up the acknowledgement this pin forces: adding a
 // route still turns the count assertion red until someone edits this number.
-const EXPECTED_ROUTES = 43
+const EXPECTED_ROUTES = 44
 
 // The one route that carries a bound on HOW MUCH of a repository it may read,
 // and the only one whose entire input is a Session id. Named here so that
