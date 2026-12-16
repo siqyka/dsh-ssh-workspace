@@ -70,12 +70,24 @@ console.log('[1] the source identity')
   // Second granularity, on purpose: SFTP `setstat`, tar headers and the `find`
   // sweep all carry whole seconds, so a millisecond token could never match a
   // copy this plugin made (measured on a real host: skipped was 0 forever).
+  // The resulting same-second blind spot is closed by the SHA-256 digest:
+  // when both sides carry one, a same-second rewrite is caught as changed.
   check('milliseconds below the second are dropped',
     sourceIdentity({ size: 1, mtimeMs: 1000.7 }) === sourceIdentity({ size: 1, mtimeMs: 1000.2 }),
     `${sourceIdentity({ size: 1, mtimeMs: 1000.7 })} vs ${sourceIdentity({ size: 1, mtimeMs: 1000.2 })}`)
-  check('a rewrite within the same second is the documented blind spot',
-    sourceIdentity({ size: 1, mtimeMs: 1000.0 }) === sourceIdentity({ size: 1, mtimeMs: 1999.0 }),
-    'a one-second tick is the resolution of every carrier on the path')
+  const sameSecondBefore = sourceIdentity({ size: 1, mtimeMs: 1000.0 })
+  const sameSecondAfter = sourceIdentity({ size: 1, mtimeMs: 1999.0 })
+  const sameSecondRewrite = planResume({
+    partialBytes: 1,
+    recordedIdentity: sameSecondBefore,
+    currentIdentity: sameSecondAfter,
+    totalBytes: 1,
+    recordedSha256: 'a'.repeat(64),
+    currentSha256: 'b'.repeat(64),
+  })
+  check('a same-second rewrite is caught when digests are present',
+    sameSecondBefore === sameSecondAfter && sameSecondRewrite.resume === false && sameSecondRewrite.offset === 0 &&
+      /sha256 mismatch/u.test(sameSecondRewrite.reason), JSON.stringify(sameSecondRewrite))
   check('one second apart is a different token',
     sourceIdentity({ size: 1, mtimeMs: 1000 }) !== sourceIdentity({ size: 1, mtimeMs: 2000 }))
   check('missing stats do not throw', typeof sourceIdentity({}) === 'string', sourceIdentity({}))
@@ -236,6 +248,117 @@ console.log('[10] every refusal restarts, none of them appends')
     check(`refusal at ${JSON.stringify(input)} starts at 0`, plan.resume === false && plan.offset === 0,
       JSON.stringify(plan))
   }
+}
+
+// ---------------------------------------------------------------------------
+// 11. Digest evidence is authoritative and travels in the sidecar
+// ---------------------------------------------------------------------------
+console.log('[11] digests decide resume and travel in the sidecar')
+{
+  const oldDigest = 'a'.repeat(64)
+  const newDigest = 'b'.repeat(64)
+
+  const mismatch = planResume({
+    partialBytes: 400,
+    recordedIdentity: '1000:1700000000000',
+    currentIdentity: '1000:1700000000000',
+    totalBytes: 1000,
+    recordedSha256: oldDigest,
+    currentSha256: newDigest,
+  })
+  check('mismatching digests reject a resume even when identity matches',
+    mismatch.resume === false && mismatch.offset === 0, JSON.stringify(mismatch))
+  check('the mismatch reason says sha256 overrides matching size and mtime',
+    mismatch.reason === 'the source content changed (sha256 mismatch) even though size and mtime read the same',
+    mismatch.reason)
+
+  const match = planResume({
+    partialBytes: 400,
+    recordedIdentity: '1000:1700000000000',
+    currentIdentity: '1000:1700000000001',
+    totalBytes: 1000,
+    recordedSha256: oldDigest,
+    currentSha256: oldDigest,
+  })
+  check('matching digests resume even when the identity string differs',
+    match.resume === true && match.offset === 400, JSON.stringify(match))
+
+  const matchFull = planResume({
+    partialBytes: 1000,
+    recordedIdentity: '1000:1700000000000',
+    currentIdentity: '1000:1700000000001',
+    totalBytes: 1000,
+    recordedSha256: oldDigest,
+    currentSha256: oldDigest,
+  })
+  check('matching digests let a full-size file publish despite a different identity',
+    matchFull.resume === true && matchFull.offset === 1000 && /publishing/u.test(matchFull.reason),
+    JSON.stringify(matchFull))
+
+  const fallbackCases = [
+    { name: 'recorded digest missing', recordedSha256: undefined, currentSha256: newDigest },
+    { name: 'current digest missing', recordedSha256: oldDigest, currentSha256: undefined },
+    { name: 'both digests missing', recordedSha256: undefined, currentSha256: undefined },
+  ]
+  for (const item of fallbackCases) {
+    const same = planResume({
+      partialBytes: 400,
+      recordedIdentity: 'same',
+      currentIdentity: 'same',
+      totalBytes: 1000,
+      recordedSha256: item.recordedSha256,
+      currentSha256: item.currentSha256,
+    })
+    const changed = planResume({
+      partialBytes: 400,
+      recordedIdentity: 'old',
+      currentIdentity: 'new',
+      totalBytes: 1000,
+      recordedSha256: item.recordedSha256,
+      currentSha256: item.currentSha256,
+    })
+    check(`${item.name}: identity decides (match resumes, mismatch rejects)`,
+      same.resume === true && same.offset === 400 && changed.resume === false && changed.offset === 0,
+      JSON.stringify({ same, changed }))
+  }
+
+  const fullSizeMismatch = planResume({
+    partialBytes: 1000,
+    recordedIdentity: '1000:1',
+    currentIdentity: '1000:1',
+    totalBytes: 1000,
+    recordedSha256: oldDigest,
+    currentSha256: newDigest,
+  })
+  check('a full-size staged file with a wrong digest is rejected, not published',
+    fullSizeMismatch.resume === false && fullSizeMismatch.offset === 0, JSON.stringify(fullSizeMismatch))
+
+  const fullSizeIdentityMismatch = planResume({
+    partialBytes: 1000,
+    recordedIdentity: '1000:1',
+    currentIdentity: '1000:2',
+    totalBytes: 1000,
+  })
+  check('a full-size staged file with a different identity is rejected',
+    fullSizeIdentityMismatch.resume === false && fullSizeIdentityMismatch.offset === 0,
+    JSON.stringify(fullSizeIdentityMismatch))
+
+  const fullSizeNoRecord = planResume({ partialBytes: 1000, currentIdentity: '1000:1', totalBytes: 1000 })
+  check('a full-size staged file with no record is re-sent',
+    fullSizeNoRecord.resume === false && fullSizeNoRecord.offset === 0 && /no record/u.test(fullSizeNoRecord.reason),
+    JSON.stringify(fullSizeNoRecord))
+
+  const record = resumeRecord({ identity: 'a:b', totalBytes: 10, source: '/tmp/x', sha256: oldDigest })
+  check('the sidecar carries the digest and stays version 1',
+    record.sha256 === oldDigest && record.version === 1, JSON.stringify(record))
+  const parsed = parseResumeRecord(JSON.stringify(record))
+  check('the parsed sidecar returns the digest',
+    parsed?.sha256 === oldDigest && parsed?.identity === 'a:b', JSON.stringify(parsed))
+  const noDigest = resumeRecord({ identity: 'a:b', totalBytes: 10 })
+  check('a record without a digest omits the field', !('sha256' in noDigest), JSON.stringify(noDigest))
+  const legacy = parseResumeRecord(JSON.stringify({ version: 1, identity: 'a:b', totalBytes: 10 }))
+  check('a legacy sidecar parses with no digest',
+    legacy?.identity === 'a:b' && legacy?.sha256 === undefined, JSON.stringify(legacy))
 }
 
 

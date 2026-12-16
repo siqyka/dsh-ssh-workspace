@@ -802,6 +802,50 @@ console.log('\n[chunked sender: progress and cancellation]')
   }
 
   {
+    // The probe is the first request a retry makes, so the source digest has
+    // to be on it: without it the host falls back to identity and cannot tell
+    // a same-second rewrite from the bytes the sidecar describes.
+    const file = makeFile(4 * 1024 * 1024 + 300 * 1024)
+    const expected = createHash('sha256').update(makeBytes(file.size)).digest('hex')
+    const transport = recordingFetch(null, (request) => request.probe === true
+      ? { ok: true, bytes: 2 * 1024 * 1024, offset: 2 * 1024 * 1024, resume: true }
+      : { ok: true, bytes: request.offset + (request.data === '' ? 0 : Buffer.from(request.data, 'base64').length) })
+    const { postFileInChunks } = bind(transport.fetchImpl)
+    await postFileInChunks('dev', '/tmp/queue', file, {
+      uploadId: 'f'.repeat(32),
+      identity: `${file.size}:123`,
+      attempt: 1,
+    })
+    const probe = transport.calls[0]
+    const chunks = transport.calls.filter(call => call.probe !== true)
+    check('a retry probe carries the source SHA-256 for the host digest decision',
+      probe?.probe === true && probe?.sha256 === expected,
+      String(probe?.sha256))
+    check('...and every chunk of that retry carries the same source SHA-256',
+      chunks.length === 2 && chunks.every(call => call.sha256 === expected),
+      JSON.stringify(chunks.map(call => [call.offset, call.final, call.sha256])))
+    check('...with verify asked only on the final chunk',
+      chunks.filter(call => call.verify === true).length === 1 &&
+        chunks.at(-1)?.final === true && chunks.at(-1)?.verify === true,
+      JSON.stringify(chunks.map(call => [call.final, call.verify])))
+  }
+
+  {
+    // A first upload stays lean: no digest is computed or sent, and verify is
+    // not requested, so the attempt-0 wire shape is unchanged.
+    const file = makeFile(4 * 1024 * 1024 + 300 * 1024)
+    const transport = recordingFetch()
+    const { postFileInChunks } = bind(transport.fetchImpl)
+    await postFileInChunks('dev', '/tmp/queue', file, { identity: `${file.size}:456` })
+    check('a first upload (attempt 0, no resume) carries no source SHA-256 on any request',
+      transport.calls.length === 3 && transport.calls.every(call => !('sha256' in call)),
+      JSON.stringify(transport.calls.map(call => call.sha256 ?? null)))
+    check('...and never asks the host to verify',
+      transport.calls.every(call => !('verify' in call)),
+      JSON.stringify(transport.calls.map(call => call.verify ?? null)))
+  }
+
+  {
     // THE pause contract: a pause must interrupt the chunk in flight, not wait
     // for it to finish. The fetch below never resolves unless its signal
     // aborts, so a sender that only checks between chunks would hang here.

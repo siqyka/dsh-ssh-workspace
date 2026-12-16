@@ -15,8 +15,9 @@
  */
 
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -47,6 +48,11 @@ function check (label, ok, detail) {
     failures += 1
     console.log(`  FAIL  ${label}${detail === undefined ? '' : ` — ${detail}`}`)
   }
+}
+
+/** SHA-256 hex of an in-memory fixture, matching the transfer rules' digest. */
+function sha256Of (bytes) {
+  return createHash('sha256').update(bytes).digest('hex')
 }
 
 /**
@@ -720,6 +726,153 @@ try {
       `${state.bytesWritten - bytesBefore} bytes`)
     check('the stale sidecar did not survive', !files.has(resumeSidecarName('/srv/changed.bin')),
       JSON.stringify([...files.keys()]))
+  }
+
+  // --- a same-second rewrite is caught by the sidecar digest --------------
+  //
+  // The old upload stored only `size:whole-second` in the sidecar, so this
+  // exact sequence resumed from the stale prefix and published a mix of both
+  // versions. The digest in the sidecar makes content authoritative.
+  {
+    const { hashLocalFile, resumableStagingName, resumeSidecarName, sourceIdentity } = await import(
+      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+    const source = path.join(scratch, 'same-second.bin')
+    const fixedTime = new Date(1_700_000_000_000)
+    const firstContent = Buffer.alloc(600 * 1024, 0x41)
+    await writeFile(source, firstContent)
+    await utimes(source, fixedTime, fixedTime)
+    const before = await stat(source)
+    const { sftp, files, tree, state } = fakeSftp({ dirs: ['/srv'] })
+    // Budget: the sidecar write plus the first 256 KiB staging chunk.
+    tree.failAfterWrites(2)
+    let firstError
+    try {
+      await transferFile(sha256Engine(sftp, files, []), {
+        alias: 'test',
+        direction: 'upload',
+        localPath: source,
+        remotePath: '/srv/same-second.bin',
+        resume: true,
+        verify: true,
+      })
+    } catch (error) { firstError = error }
+    const stagingPath = resumableStagingName('/srv/same-second.bin')
+    const sidecarPath = resumeSidecarName('/srv/same-second.bin')
+    check('the interrupted upload leaves a partial prefix',
+      firstError !== undefined && (files.get(stagingPath)?.length ?? 0) === 256 * 1024,
+      `${String(firstError)} staged=${files.get(stagingPath)?.length ?? 0}`)
+    const firstRecord = JSON.parse(Buffer.from(files.get(sidecarPath) ?? '{}').toString('utf8'))
+    check('...and its sidecar records the source SHA-256',
+      firstRecord.sha256 === await hashLocalFile(source), JSON.stringify(firstRecord))
+
+    const secondContent = Buffer.alloc(600 * 1024, 0x42)
+    await writeFile(source, secondContent)
+    await utimes(source, fixedTime, fixedTime)
+    const after = await stat(source)
+    check('the rewrite keeps the size and the whole-second identity',
+      before.size === after.size &&
+        sourceIdentity({ size: before.size, mtimeMs: before.mtimeMs }) ===
+          sourceIdentity({ size: after.size, mtimeMs: after.mtimeMs }),
+      JSON.stringify({ before: [before.size, before.mtimeMs], after: [after.size, after.mtimeMs] }))
+
+    tree.failAfterWrites(Infinity)
+    const bytesBefore = state.bytesWritten
+    const result = await transferFile(sha256Engine(sftp, files, []), {
+      alias: 'test',
+      direction: 'upload',
+      localPath: source,
+      remotePath: '/srv/same-second.bin',
+      resume: true,
+      verify: true,
+    })
+    check('the digest mismatch discards the old prefix',
+      tree.unlinks.includes(stagingPath), JSON.stringify(tree.unlinks))
+    check('...and the whole new source is re-sent from zero',
+      state.bytesWritten - bytesBefore === secondContent.length,
+      `${state.bytesWritten - bytesBefore} of ${secondContent.length} bytes`)
+    check('...publishing only the new content, not a mixture',
+      Buffer.compare(files.get('/srv/same-second.bin') ?? Buffer.alloc(0), secondContent) === 0,
+      JSON.stringify(Buffer.from(files.get('/srv/same-second.bin') ?? []).subarray(0, 16).toString('utf8')))
+    check('...and verification passes against the new source', result.verified === true, JSON.stringify(result))
+    check('...with the digest kept out of the public outcome', result.digests === undefined, JSON.stringify(result))
+    check('...and the sidecar is removed after publication', !files.has(sidecarPath), JSON.stringify([...files.keys()]))
+  }
+
+  // --- a download resumes from a digest-backed sidecar --------------------
+  {
+    const { resumableStagingName, resumeSidecarName, resumeRecord, sourceIdentity } = await import(
+      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+    const remotePath = '/srv/resume-down.bin'
+    const remoteBytes = Buffer.from('ABCDEFGH')
+    const fullDigest = sha256Of(remoteBytes)
+    const { sftp, files, tree } = fakeSftp({
+      dirs: ['/srv'],
+      files: [[remotePath, remoteBytes]],
+    })
+    // The double reports mtime in its own tick units, which the download path
+    // reads as whole seconds and turns into sourceMtimeMs.
+    const remoteSeconds = tree.mtimes.get(remotePath) ?? 0
+    const identity = sourceIdentity({ size: remoteBytes.length, mtimeMs: remoteSeconds * 1000 })
+
+    {
+      const target = path.join(scratch, 'resume-down.bin')
+      const staging = resumableStagingName(target)
+      const sidecar = resumeSidecarName(target)
+      await writeFile(staging, remoteBytes.subarray(0, 4))
+      await writeFile(sidecar, JSON.stringify(resumeRecord({
+        identity,
+        totalBytes: remoteBytes.length,
+        source: remotePath,
+        sha256: fullDigest,
+      })))
+      const progress = []
+      const result = await transferFile(sha256Engine(sftp, files, []), {
+        alias: 'test',
+        direction: 'download',
+        localPath: target,
+        remotePath,
+        resume: true,
+        verify: true,
+        onProgress: event => progress.push(event),
+      })
+      check('a digest-backed download resumes from the staged offset',
+        progress[0]?.bytes === 4 && progress[0]?.totalBytes === 8, JSON.stringify(progress))
+      check('...and lands the complete source',
+        await readFile(target, 'utf8') === 'ABCDEFGH', await readFile(target, 'utf8').catch(error => error.message))
+      check('...and reports a verified copy', result.verified === true, JSON.stringify(result))
+      check('...and leaves no staging or sidecar behind',
+        !existsSync(staging) && !existsSync(sidecar), JSON.stringify({ staging: existsSync(staging), sidecar: existsSync(sidecar) }))
+    }
+
+    {
+      const target = path.join(scratch, 'resume-down-wrong-digest.bin')
+      const staging = resumableStagingName(target)
+      const sidecar = resumeSidecarName(target)
+      await writeFile(staging, Buffer.from('ZZZZ'))
+      await writeFile(sidecar, JSON.stringify(resumeRecord({
+        identity,
+        totalBytes: remoteBytes.length,
+        source: remotePath,
+        sha256: '0'.repeat(64),
+      })))
+      const progress = []
+      const result = await transferFile(sha256Engine(sftp, files, []), {
+        alias: 'test',
+        direction: 'download',
+        localPath: target,
+        remotePath,
+        resume: true,
+        verify: true,
+        onProgress: event => progress.push(event),
+      })
+      check('a download with a stale sidecar digest restarts from zero',
+        progress[0]?.bytes === 8, JSON.stringify(progress))
+      check('...and replaces the stale prefix with the source',
+        await readFile(target, 'utf8') === 'ABCDEFGH', await readFile(target, 'utf8').catch(error => error.message))
+      check('...and verifies against the current source', result.verified === true, JSON.stringify(result))
+      check('...and removes the staging file and sidecar',
+        !existsSync(staging) && !existsSync(sidecar), JSON.stringify({ staging: existsSync(staging), sidecar: existsSync(sidecar) }))
+    }
   }
 
   // --- a failed resumable attempt KEEPS its partial ------------------------
@@ -1614,6 +1767,74 @@ try {
     check('and the nested destination kept its old bytes',
       files.get('/srv/dt/x/y/zzz.txt')?.toString() === 'OLD-ZZZ',
       JSON.stringify(files.get('/srv/dt/x/y/zzz.txt')?.toString()))
+  }
+}
+
+// --- chunked browser uploads compare the recorded digest -----------------
+//
+// The client sends `sha256` with its final chunk, and the sidecar already
+// stores it. Without this check, a same-size same-second source made both the
+// probe and the append look valid and published a mixture of two versions.
+{
+  const { writeUploadChunk } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'transfer-bytes.js')).href)
+  const { resumeRecord, resumeSidecarName } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+  const remotePath = '/srv/chunk-digest.bin'
+  const uploadId = 'f2-digest'
+  const staging = `${remotePath}.dsh-up-${uploadId}`
+  const sidecar = resumeSidecarName(staging)
+  const identity = '4:1700000000'
+  const digestA = sha256Of(Buffer.from('AAAA'))
+  const digestB = sha256Of(Buffer.from('BBBB'))
+  const fixture = (digest, recordedIdentity = identity) => {
+    const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
+    files.set(staging, Buffer.from('AAAA'))
+    files.set(sidecar, Buffer.from(JSON.stringify(resumeRecord({
+      identity: recordedIdentity,
+      totalBytes: 8,
+      source: remotePath,
+      sha256: digest,
+    }))))
+    return { sftp, files }
+  }
+
+  {
+    const { sftp, files } = fixture(digestA)
+    const probe = await writeUploadChunk(sha256Engine(sftp, files, []), undefined, {
+      alias: 'test', remotePath, uploadId, offset: 4, bytes: Buffer.alloc(0), final: false,
+      probe: true, identity, totalBytes: 8, sha256: digestB,
+    })
+    check('the route probe rejects a same-identity request with another digest',
+      probe.resume === false && probe.offset === 0 && probe.discarded === true &&
+        /sha256 mismatch/u.test(probe.reason ?? ''),
+      JSON.stringify(probe))
+    check('...and discards the stale staging prefix and sidecar',
+      !files.has(staging) && !files.has(sidecar), JSON.stringify([...files.keys()]))
+  }
+
+  {
+    const { sftp, files } = fixture(digestA, '4:1700000001')
+    const probe = await writeUploadChunk(sha256Engine(sftp, files, []), undefined, {
+      alias: 'test', remotePath, uploadId, offset: 4, bytes: Buffer.alloc(0), final: false,
+      probe: true, identity, totalBytes: 8, sha256: digestA,
+    })
+    check('the route probe trusts equal digests even when the recorded identity differs',
+      probe.resume === true && probe.offset === 4 && probe.bytes === 4, JSON.stringify(probe))
+  }
+
+  {
+    const { sftp, files } = fixture(digestA)
+    let refusal
+    try {
+      await writeUploadChunk(sha256Engine(sftp, files, []), undefined, {
+        alias: 'test', remotePath, uploadId, offset: 4, bytes: Buffer.from('BBBB'), final: true,
+        identity, totalBytes: 8, sha256: digestB,
+      })
+    } catch (error) { refusal = error }
+    check('a later chunk whose digest differs from the sidecar is refused',
+      refusal?.code === 'FS_CONFLICT', String(refusal?.code ?? refusal))
+    check('...and its staging prefix and sidecar are discarded',
+      !files.has(staging) && !files.has(sidecar) && !files.has(remotePath),
+      JSON.stringify([...files.keys()]))
   }
 }
 
