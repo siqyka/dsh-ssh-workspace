@@ -1858,6 +1858,12 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
       /const targetName = typeof hooks\?\.targetName === 'string' && hooks\.targetName !== '' \? hooks\.targetName : file\.name/u.test(client) &&
       /name: targetName,/u.test(client),
     'the chunked sender would still post the source name after a manual rename')
+  check('the rename dialog shows three fields at most and scrolls the rest',
+    /if \(list\.children\.length <= 3\)/u.test(client) &&
+      /const span = third\.offsetTop \+ third\.offsetHeight - first\.offsetTop/u.test(client) &&
+      /if \(span > 0\) list\.style\.maxHeight = `\$\{span\}px`/u.test(client) &&
+      /window\.addEventListener\('resize', fitRenameList\)/u.test(client),
+    'a long colliding batch would stretch the dialog past three visible fields')
 }
 
 console.log('\n[the toast window, measured on the code that ships]')
