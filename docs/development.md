@@ -17,7 +17,7 @@
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
 | modules under `lib/` | 93 | recursive listing |
-| test suites | 101 | `tests/run.mjs` |
+| test suites | 102 | `tests/run.mjs` |
 | passing assertions (sampled) | 7329 | measured 2026-12-07 |
 
 <!-- doc-numbers:end -->
@@ -221,6 +221,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `projection-real-smoke` | `DSH_CORE_ROOT` | ※ | 对真实 `SessionProjectionRegistry` 复现缺陷 → 打补丁后通过 → 报告 `broken`（按宿主代次各选读面）。第一节断言**缺陷仍然存在**，红 = 删补丁 |
 | `lifecycle-smoke` | `DSH_CORE_ROOT` | ※ | 真实 Cordis 下 5 种装配顺序的接管 / 路由 / 工具注册 |
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需别名） | ※ | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用 |
+| `agent-scope-smoke` | 无（用生成的替身即可） | 4 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性 |
 | `tool-schemas-smoke` | `DSH_CORE_ROOT` | ※ | 工具 schema 过真实 `assertSupportedJsonSchema` |
 | `tool-results-smoke` | 无（用生成的替身即可） | 36 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次 |
 

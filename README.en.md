@@ -172,7 +172,7 @@ become inaccessible since the host no longer exists.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
-| `announceToAgent` | `false` | Whether to inject a capability description (a system-prompt section) into every agent |
+| `announceToAgent` | `false` | Include SSH guidance in the system prompt for `ssh://` sessions |
 | `localPassthrough` | `['$DSH_HOME/attachments', '$DSH_HOME/plugins']` | **Host absolute prefixes** that keep their local meaning inside an `ssh://` session; `false` / `[]` disables it. Matching is lexical only, and the whole `$DSH_HOME` root is refused |
 | `localPassthroughScheme` | `local` | Scheme name for explicitly naming a host path (`local:/abs/path`). At least **3 characters**; lowercase letters, digits and `+ - .`; `ssh` / `file` / `sftp` / `dsh-app` and the common URL schemes are reserved (the list is published by `/status`); **only one prefix at a time**, saving another replaces it; the name is case-insensitive while the path follows the platform. **First default only** — once saved in the panel, the store wins |
 | `localPassthroughFallback` | `false` | Whether an `@`-named POSIX absolute path falls back to the host copy after the remote reports it absent. Also a first default only |
@@ -216,6 +216,8 @@ malfunction. With `allowLan: true`:
 See [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) for the full security discussion.
 
 ## Agent tools
+
+These tools are available only in sessions with an `ssh://` working directory. In a local workspace, use the Remote Workspaces panel to add a host or mount a remote directory.
 
 | Tool | Purpose |
 | --- | --- |

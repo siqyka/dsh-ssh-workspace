@@ -224,7 +224,7 @@ Node ≥ 20；DSH ≥ 0.2.0-rc.1；面板与路由只接受回环来源。
 | 字段 | 默认 | 含义 |
 | --- | --- | --- |
 | `enabled` | `true` | 总开关；`false` 时插件完全不安装 |
-| `announceToAgent` | `false` | 是否向每个 agent 注入能力说明 |
+| `announceToAgent` | `false` | 是否向 `ssh://` 会话注入能力说明 |
 | `localPassthrough` | `['$DSH_HOME/attachments', '$DSH_HOME/plugins']` | 保留本机语义的前缀；`false` / `[]` 关闭 |
 | `localPassthroughScheme` | `local` | 显式点名本机的 scheme，≥ 3 字符，同时只能配一个 |
 | `localPassthroughFallback` | `false` | `@` 点名的路径远端不存在时是否回退本机，只影响读 |

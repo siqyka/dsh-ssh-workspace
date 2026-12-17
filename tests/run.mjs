@@ -145,6 +145,7 @@ const SUITES = [
   'routes',
   'dirs-listing',
   'boot',
+  'agent-scope',
   'tool-schemas',
   'tool-results',
   'live',

@@ -1,6 +1,6 @@
 # Agent 工具参考
 
-十一个 `ssh_workspace_*` 工具：补主机发现、挂载 / 卸载、状态，与**不依赖挂载的远端执行**。`ssh://` 会话下 pwsh / bash、glob / grep、git 已在远端。
+仅向工作目录为 `ssh://` 的会话提供以下十一个 `ssh_workspace_*` 工具：补主机发现、挂载 / 卸载、状态，与**不依赖挂载的远端执行**。`ssh://` 会话下 pwsh / bash、glob / grep、git 已在远端。
 
 | 工具 | 用途 | `read-only` |
 | --- | --- | --- |
