@@ -246,9 +246,9 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `transfer-packed-smoke` | `DSH_CORE_ROOT` | 84 | `packed` 快路：用同一份 `tarStream` / `tarEntries` 造包与解包，所以断言的是**发送字节**而非桩；`refuse` 在第一个字节之前失败；目录成员必须可穿越（Windows 的 `stat` 对什么都报 `0o666`） |
 | `transfer-incremental-smoke` | `DSH_CORE_ROOT` | 41 | 无 `tar` 时的快路：一次 `find -printf` 取远端身份，`大小:mtime` 相同就不传；落位后写回 mtime，所以第二遍真的跳过 |
 | `transfer-retry-smoke` | `DSH_CORE_ROOT` | 8 | 真 socket 中途断开：第一次失败留下暂存 + sidecar，重连后续传只补缺失字节；`refuse` 在重试时重新判定 |
-| `transfer-queue-smoke` | 无 | 147 | 浏览器队列：同主机串行 / 跨主机上限 2、取消排队立即生效而取消运行项要等 worker 确认、进度单调且被总量夹住、按字节加权而非各项百分比平均；重试/续传的 probe 与每个块都携带源 SHA-256（首次上传不携带、`verify` 只在重试的 final） |
+| `transfer-queue-smoke` | 无 | 149 | 浏览器队列：同主机串行 / 跨主机上限 2、取消排队立即生效而取消运行项要等 worker 确认、进度单调且被总量夹住、按字节加权而非各项百分比平均；重试/续传的 probe 与每个块都携带源 SHA-256（首次上传不携带、`verify` 只在重试的 final）；逐文件改名目标作为分片的远端 name 发送，未改名时仍发源名 |
 | `transfer-copy-smoke` | 无 | 64 | 校验呈现契约：同一组 `verified` / `unverified` / `skipped` 样本分别喂 core 归一函数、真实浏览器 bundle 的 `transferVerificationNote` 与工具卡 render，三方**判定类别**必须一致；文案分层（agent 英文 / 界面双语）是刻意设计，只比类别不比字符串 |
-| `transfer-conflict-smoke` | 无 | 25 | 同名「询问」策略的决策函数：从 client.js 按标记抬起整段真实代码，注入探测 / 对话框 / 排队桩；覆盖 / 跳过 / 改名 / 取消四个答案各自落到引擎 `onConflict` 或批次过滤，handle 方向改名客户端先行、path 方向交给服务端 `freeName`；探测失败照旧传输、超 500 名不问 |
+| `transfer-conflict-smoke` | 无 | 38 | 同名「询问」策略的决策函数：从 client.js 按标记抬起整段真实代码，注入探测 / 对话框 / 排队桩；覆盖 / 跳过 / 改名 / 取消四个答案各自落到引擎 `onConflict` 或批次过滤，上传改名打开逐文件弹窗、直接确定回落 `onConflict: 'rename'`、自定义名走 `renameTo` 且校验单段/批次/重复/已存在，handle 方向改名客户端先行、path 方向交给服务端 `freeName`；探测失败照旧传输、超 500 名不问 |
 | `tree-transfer-smoke` | 无 | 56 | 目录树上传、原子发布、递归与失败路径；浏览器两半都改为经队列 |
 | `archive-smoke` | 无（Python 可选） | 128 | tar / zip 两个 writer，字节级断言之外再用 `python -m tarfile` / `zipfile` 独立读回；都**不支持符号链接 / 硬链接 / 归属** |
 | `tar-entries-smoke` | 无 | 56 | TAR 成员解析：八种逃逸名逐一报 `EIMPORT` 且点名成员、坏成员在末尾时**整档拒绝而不半写** |
@@ -327,7 +327,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `client-shape-smoke` | 无 | 423 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯三态不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有 |
+| `client-shape-smoke` | 无 | 441 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯三态不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有；上传冲突改名弹窗与 `targetName` 贯穿分片发送的连线 |
 | `presentation-tokens-smoke` | 无 | 80 | 样式表切三段断言：令牌块之外**不得有游离色字面量**；根列表由源码反推；死规则（`-busy` 必须在样式表**之外**找到生产者）；`@media` 不加特异性，位置写错就等于没写 |
 | `client-deps-smoke` | 无 | 194 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回 |
 | `client-chunk-smoke` | 真实 `dsh-client-modules` | ※ | 宿主模块系统能装上、bundle 能 materialize、chunk 能按名取回；真跑一次 `apply`，断言启动集由声明决定 |

@@ -677,6 +677,24 @@ console.log('\n[chunked sender: progress and cancellation]')
   }
 
   {
+    // A rename typed in the upload conflict dialog changes only the remote
+    // name: every chunk (including the abort/probe share of `base`) must name
+    // the destination, while a plain upload keeps sending its source name.
+    const transport = recordingFetch()
+    const { postFileInChunks } = bind(transport.fetchImpl)
+    await postFileInChunks('dev', '/tmp/queue', makeFile(10), { targetName: 'renamed.bin' })
+    check('a per-file rename target is sent as the remote name on the chunked upload',
+      transport.calls.length === 1 && transport.calls[0]?.name === 'renamed.bin' &&
+        transport.calls[0]?.path === '/tmp/queue' && transport.calls[0]?.final === true,
+      JSON.stringify(transport.calls))
+    const plain = recordingFetch()
+    const { postFileInChunks: sendPlain } = bind(plain.fetchImpl)
+    await sendPlain('dev', '/tmp/queue', makeFile(10), {})
+    check('without a custom rename target the source name is still sent',
+      plain.calls[0]?.name === 'blob.bin', JSON.stringify(plain.calls))
+  }
+
+  {
     // A cancel between chunks must become an ABORT request, not a silent stop:
     // the staging file is on the remote host and only the server can remove it.
     const file = makeFile(5 * 1024 * 1024)

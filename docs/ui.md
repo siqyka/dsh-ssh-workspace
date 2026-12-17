@@ -464,13 +464,17 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 | --- | --- |
 | 覆盖 | 传给引擎 `onConflict: 'overwrite'`，发布时替换 |
 | 跳过 | 从本批剔除撞名文件，全部跳过则整批不入队；队首注明跳过了几个 |
-| 改名 | handle 方向客户端先改 `suggestedName`（`name.1`，句点前编号、扩展名保留、目录同名计入）；path 方向传 `onConflict: 'rename'` 由服务端 `freeName` 落地 |
+| 上传改名 | 打开逐文件改名弹窗（`openTransferRenameDialog`）：按批次顺序为每个撞名文件预填一个输入框，可分别改名；留空或保持原名走引擎规则（`onConflict: 'rename'`，服务端 `freeName` 写 `name.1`、`name.2…`），改了名的文件走 `renameTo`，校验单段合法、不与本批其他文件名或彼此重复、不在目标目录已存在；关闭 / 取消整批不入队 |
+| 下载改名 | handle 方向客户端先改 `suggestedName`（`name.1`，句点前编号、扩展名保留、目录同名计入）；path 方向传 `onConflict: 'rename'` 由服务端 `freeName` 落地 |
 | 取消 | 什么都不入队，一句静默 toast 说明 |
 
 策略存 `preferences.transferPolicy`（默认 `ask`，面板「设置」→「传输」两态分段开关可改回 `overwrite`，
 与文件查看共用同一条 `POST /preferences`）；行菜单上传项的副标题跟策略走，完成的行在服务端改了落点名时
 注明改成了什么。单文件下载不经此策略（系统保存对话框自己回答同名问题）；探测失败（连不上、围栏拒绝、
 超上限）的降级是**照旧传输**——一个问不出来的问题不该挡住用户要传的文件。
+
+上传的改名弹窗里，Enter 在非末项跳到下一个输入框，末项 Enter 等同提交；错误留在弹窗内并把焦点放回出错的字段。
+自定义名探测失败不阻断上传，改名仍随分片传 `onConflict: 'rename'`，晚到的同名由引擎 `freeName` 兜底。
 
 ## 二十一、文件面板与文档预览
 

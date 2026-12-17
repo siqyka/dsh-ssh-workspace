@@ -1842,6 +1842,22 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
       /'transfer\.conflictSkip'/u.test(client) &&
       /'transfer\.conflictRename'/u.test(client),
     'an answer without an executor would look like a choice and act like none')
+  check('the upload rename answer opens the per-file rename dialog with the batch names',
+    /if \(action === 'rename'\) \{\s*\n\s*const renameTo = await openTransferRenameDialog\(\{ alias, dir, names: conflicting, batchNames: names \}\)/u.test(client) &&
+      /resolveUploadRenamePlan\(request\.alias, request\.dir, request\.names, inputs\.map\(input => input\.value\), request\.batchNames \?\? request\.names\)/u.test(client),
+    'Rename would silently auto-name files instead of letting the user edit each one')
+  check('the rename dialog leaves untouched fields to the engine rule and keeps typed names per file',
+    /if \(name === '' \|\| name === original\) continue/u.test(client) &&
+      /return renameTo instanceof Map && renameTo\.size > 0\s*\n\s*\? \{ onConflict: 'rename', renameTo \}\s*\n\s*: \{ onConflict: 'rename' \}/u.test(client) &&
+      /enqueueUploads\(alias, dir, accepted, note, decision\.onConflict, decision\.renameTo\)/u.test(client),
+    'the outside name.1/name.2 rule or the per-file map would be lost on the way to the queue')
+  check('a custom upload name travels through the queue item into every chunk',
+    /const targetName = typeof chosen === 'string' && chosen !== '' \? chosen : undefined/u.test(client) &&
+      /runUploadJob\(\{ alias, dir, file, ctx, uploadId, identity, onConflict, targetName \}\)/u.test(client) &&
+      /\.\.\.\(typeof targetName === 'string' && targetName !== '' \? \{ targetName \} : \{\}\)/u.test(client) &&
+      /const targetName = typeof hooks\?\.targetName === 'string' && hooks\.targetName !== '' \? hooks\.targetName : file\.name/u.test(client) &&
+      /name: targetName,/u.test(client),
+    'the chunked sender would still post the source name after a manual rename')
 }
 
 console.log('\n[the toast window, measured on the code that ships]')

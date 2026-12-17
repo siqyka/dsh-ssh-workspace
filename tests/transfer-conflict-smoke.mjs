@@ -55,7 +55,7 @@ const END = "// ---- the ask policy's decisions end"
 /** Everything the region reaches that a scenario supplies (not lifted). */
 const INJECTED = [
   'savedViewPreferences', 'fetchJson', 'API', 'translate', 'notifyUser',
-  'enqueueUploads', 'openTransferConflictDialog', 'toastError', 'oversizeTransferText',
+  'enqueueUploads', 'openTransferConflictDialog', 'openTransferRenameDialog', 'toastError', 'oversizeTransferText',
   'dropFolderNames',
 ]
 
@@ -67,6 +67,7 @@ function liftDecisions (deps) {
     return {
       transferPolicyOf,
       decideUploadOnConflict,
+      resolveUploadRenamePlan,
       resolveDownloadConflicts,
       queueTreeUploads,
       firstFreeHandleName,
@@ -76,7 +77,7 @@ function liftDecisions (deps) {
   `)
   return factory(
     deps.savedViewPreferences, deps.fetchJson, deps.API, deps.translate, deps.notifyUser,
-    deps.enqueueUploads, deps.openTransferConflictDialog, deps.toastError, deps.oversizeTransferText,
+    deps.enqueueUploads, deps.openTransferConflictDialog, deps.openTransferRenameDialog, deps.toastError, deps.oversizeTransferText,
     deps.dropFolderNames,
   )
 }
@@ -85,30 +86,36 @@ function liftDecisions (deps) {
  * A scenario's injected halves, with every call recorded.
  *
  * `probe` answers the probe route; a thrown value simulates a transport death.
- * `answer` is what the collision dialog resolves with.
+ * `answer` is what the collision dialog resolves with; `renameAnswer` is what
+ * the per-file rename dialog resolves with (a Map, a function, or null).
  */
-function scenario ({ policy = 'ask', probe = { ok: true, existing: [] }, answer = null, probeThrows = false } = {}) {
-  const calls = { fetches: [], dialogs: [], notices: [], enqueues: [] }
+function scenario ({ policy = 'ask', probe = { ok: true, existing: [] }, answer = null, renameAnswer = new Map(), probeThrows = false } = {}) {
+  const calls = { fetches: [], dialogs: [], renameDialogs: [], notices: [], enqueues: [] }
   const deps = {
     savedViewPreferences: policy === 'overwrite' ? { transferPolicy: 'overwrite' } : { transferPolicy: 'ask' },
     fetchJson: async (url, init) => {
-      calls.fetches.push({ url, body: JSON.parse(init.body) })
+      const body = JSON.parse(init.body)
+      calls.fetches.push({ url, body })
       if (probeThrows) throw new Error('link is down')
-      return probe
+      return typeof probe === 'function' ? probe(body) : probe
     },
     API: { transferProbe: '/api/dsh-ssh-workspace/transfer-probe' },
     // Translations stay distinguishable: the assertions read the KEY back, not
     // the wording, so this suite does not break when a locale is edited.
     translate: (key, args) => `${key}${args ? `:${JSON.stringify(args)}` : ''}`,
     notifyUser: (text, kind) => calls.notices.push({ text, kind }),
-    enqueueUploads: (alias, dir, files, note, onConflict) => {
+    enqueueUploads: (alias, dir, files, note, onConflict, renameTo) => {
       const split = { accepted: files.map(file => file.name), rejected: [] }
-      calls.enqueues.push({ alias, dir, names: split.accepted, note, onConflict })
+      calls.enqueues.push({ alias, dir, names: split.accepted, note, onConflict, renameTo })
       return split
     },
     openTransferConflictDialog: async (request) => {
       calls.dialogs.push(request)
       return answer
+    },
+    openTransferRenameDialog: async (request) => {
+      calls.renameDialogs.push(request)
+      return typeof renameAnswer === 'function' ? renameAnswer(request) : renameAnswer
     },
     toastError: (text) => String(text),
     oversizeTransferText: (rejected) => `oversize:${rejected.length}`,
@@ -206,10 +213,40 @@ console.log('\n[upload answers]')
 }
 
 {
-  const { api } = scenario({ probe: { ok: true, existing: ['a.txt'] }, answer: 'rename' })
+  const { api, calls } = scenario({ probe: { ok: true, existing: ['a.txt'] }, answer: 'rename' })
   const decision = await api.decideUploadOnConflict('a', '/srv', files('a.txt', 'b.txt'))
-  check('a rename answer becomes the engine\'s onConflict: the server picks the landing name',
-    decision.onConflict === 'rename', JSON.stringify(decision))
+  check('a rename answer opens the per-file rename dialog for the colliding files',
+    calls.renameDialogs.length === 1 &&
+      calls.renameDialogs[0]?.alias === 'a' && calls.renameDialogs[0]?.dir === '/srv' &&
+      JSON.stringify(calls.renameDialogs[0]?.names) === JSON.stringify(['a.txt']) &&
+      JSON.stringify(calls.renameDialogs[0]?.batchNames) === JSON.stringify(['a.txt', 'b.txt']),
+    JSON.stringify(calls.renameDialogs))
+  check('confirming the rename dialog untouched keeps the engine\'s rename rule: the server picks the landing name',
+    decision.onConflict === 'rename' && decision.renameTo === undefined, JSON.stringify(decision))
+}
+
+{
+  const custom = new Map([['a.txt', 'custom.txt']])
+  const { api, calls } = scenario({ probe: { ok: true, existing: ['a.txt'] }, answer: 'rename', renameAnswer: custom })
+  const decision = await api.decideUploadOnConflict('a', '/srv', files('a.txt', 'b.txt'))
+  check('custom names from the rename dialog ride the decision as renameTo',
+    decision.onConflict === 'rename' && decision.renameTo === custom &&
+      decision.renameTo?.get('a.txt') === 'custom.txt', JSON.stringify(decision))
+  const split = await api.queueTreeUploads('a', '/srv', files('a.txt', 'b.txt'), [])
+  check('the queue intake receives the per-file rename map alongside onConflict',
+    split.accepted.length === 2 && calls.enqueues.length === 1 &&
+      calls.enqueues[0]?.renameTo?.get('a.txt') === 'custom.txt' &&
+      calls.enqueues[0]?.onConflict === 'rename',
+    JSON.stringify(calls.enqueues))
+}
+
+{
+  const { api, calls } = scenario({ probe: { ok: true, existing: ['a.txt'] }, answer: 'rename', renameAnswer: null })
+  const split = await api.queueTreeUploads('a', '/srv', files('a.txt', 'b.txt'), [])
+  check('cancelling the rename dialog aborts the upload batch without queueing',
+    JSON.stringify(split.accepted) === '[]' && calls.enqueues.length === 0 &&
+      calls.notices.length === 1 && calls.notices[0]?.text === 'transfer.conflictCanceled',
+    JSON.stringify({ split, notices: calls.notices }))
 }
 
 {
@@ -249,6 +286,72 @@ console.log('\n[upload answers]')
     JSON.stringify(split.accepted) === '[]' && calls.enqueues.length === 0 &&
       calls.notices.length === 1 && calls.notices[0]?.text === 'transfer.conflictCanceled',
     JSON.stringify({ split, notices: calls.notices }))
+}
+
+console.log('\n[upload rename dialog answers]')
+{
+  const { api, calls } = scenario()
+  const plan = await api.resolveUploadRenamePlan(
+    'a', '/srv', ['a.txt', 'b.txt'], ['a.txt', '   '], ['a.txt', 'b.txt'],
+  )
+  check('untouched or blank rename fields fall back to the outside rule without probing',
+    plan.error === undefined && plan.renameTo instanceof Map && plan.renameTo.size === 0 && calls.fetches.length === 0,
+    JSON.stringify({ plan, fetches: calls.fetches.length }))
+}
+
+{
+  const { api, calls } = scenario({ probe: (body) => ({ ok: true, existing: body.names.filter(name => name === 'taken.txt') }) })
+  const plan = await api.resolveUploadRenamePlan(
+    'a', '/srv', ['a.txt', 'b.txt'], ['  my copy.txt  ', 'b.txt'], ['a.txt', 'b.txt'],
+  )
+  check('a typed name is trimmed and kept as that file\'s custom destination',
+    plan.error === undefined && plan.renameTo?.get('a.txt') === 'my copy.txt' && plan.renameTo?.size === 1,
+    JSON.stringify(plan))
+  check('...and only the typed custom name is probed in the destination',
+    calls.fetches.length === 1 &&
+      JSON.stringify(calls.fetches[0]?.body?.names) === JSON.stringify(['my copy.txt']) &&
+      calls.fetches[0]?.body?.direction === 'upload' && calls.fetches[0]?.body?.dir === '/srv',
+    JSON.stringify(calls.fetches))
+  const exists = await api.resolveUploadRenamePlan(
+    'a', '/srv', ['a.txt'], ['taken.txt'], ['a.txt'],
+  )
+  check('a custom name already present in the destination is refused with its name',
+    exists.error === 'transfer.conflictRenameExists:{"name":"taken.txt"}' && exists.name === 'taken.txt' &&
+      exists.renameTo === undefined,
+    JSON.stringify(exists))
+}
+
+{
+  const { api, calls } = scenario()
+  const bad = await api.resolveUploadRenamePlan('a', '/srv', ['a.txt'], ['dir/a.txt'], ['a.txt'])
+  check('a custom name with a path separator is refused before any probe',
+    bad.error?.startsWith('transfer.conflictRenameInvalid:') === true && bad.name === 'dir/a.txt' &&
+      calls.fetches.length === 0,
+    JSON.stringify({ bad, fetches: calls.fetches.length }))
+  const dot = await api.resolveUploadRenamePlan('a', '/srv', ['a.txt'], ['..'], ['a.txt'])
+  check('a custom name of ".." is refused as invalid',
+    dot.error?.startsWith('transfer.conflictRenameInvalid:') === true, JSON.stringify(dot))
+  const duplicate = await api.resolveUploadRenamePlan(
+    'a', '/srv', ['a.txt', 'b.txt'], ['same.txt', 'same.txt'], ['a.txt', 'b.txt'],
+  )
+  check('two files cannot be given the same custom name',
+    duplicate.error === 'transfer.conflictRenameClash:{"name":"same.txt"}' && duplicate.name === 'same.txt' &&
+      calls.fetches.length === 0,
+    JSON.stringify({ duplicate, fetches: calls.fetches.length }))
+  const batchClash = await api.resolveUploadRenamePlan(
+    'a', '/srv', ['a.txt'], ['b.txt'], ['a.txt', 'b.txt'],
+  )
+  check('a custom name matching another file in the same upload batch is refused',
+    batchClash.error === 'transfer.conflictRenameClash:{"name":"b.txt"}' && batchClash.name === 'b.txt',
+    JSON.stringify(batchClash))
+}
+
+{
+  const { api } = scenario({ probeThrows: true })
+  const plan = await api.resolveUploadRenamePlan('a', '/srv', ['a.txt'], ['my copy.txt'], ['a.txt'])
+  check('a failed custom-name probe does not block the rename: the engine rename policy stays as the guard',
+    plan.error === undefined && plan.renameTo?.get('a.txt') === 'my copy.txt',
+    JSON.stringify(plan))
 }
 
 console.log('\n[download answers: a folder handle]')
