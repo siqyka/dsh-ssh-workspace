@@ -4,7 +4,9 @@
 
 ## 未发布
 
-- **本地会话不再加载 SSH 能力说明和 11 个 `ssh_workspace_*` 工具**，减少初始上下文占用。远程会话保留原有工具和说明，仍可通过面板挂载远程工作区。
+- **本地会话不再加载 SSH 能力说明和 11 个 `ssh_workspace_*` 工具（行为变更）**，减少初始上下文占用。远程会话保留原有工具和说明，仍可通过面板挂载远程工作区；但本地会话里也不能再由 Agent 调用 `ssh_workspace_hosts` / `ssh_workspace_mount` / `ssh_workspace_exec` 等工具，挂载远端与远端命令需先进入 `ssh://` 会话或使用面板。
+- **DSH 0.3.x 的 SSH 工具按会话包含后仍出现在未作用域视图**：`ctx.tools.include` 源在 `scope === undefined` 时照常列出 11 个工具（与宿主 `AgentToolRegistry` 的约定一致），`restrict({ allow })`、子智能体 `toolFilter.allow`、工具顺序与包含时的重名检查都还能点名这些工具；只有传入 Agent scope 时才按会话 `cwd` 过滤。
+- **DSH 0.2.0 / 0.2.1 的本地屏蔽不再可能打断 agent 创建**：`restrict({ deny })` 前先筛出当前已注册的工具名，失败只记警告；安装时已存在的本地 agent 也会补上屏蔽。这两个版本只在 agent 创建时求值一次，会话中途在本地与 `ssh://` 之间切换不会增删工具（0.2.2+ 每步或每次查询求值，不受影响）。
 
 ## [0.4.5] - 2026-12-17
 

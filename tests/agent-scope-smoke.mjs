@@ -45,7 +45,11 @@ function run (version, announceToAgent = true) {
       const tools = registry.getAll(remote)
       assert.equal(tools.length, 11)
       for (const tool of tools) assert.equal(registry.get(tool.name, remote), tool)
-      for (const scope of [local, windows, malformed, undefined]) {
+      // The unscoped view lists every registered tool: DSH reads it for
+      // restriction allow-lists, tool order and include conflict checks.
+      assert.deepEqual(registry.getAll(), tools)
+      for (const tool of tools) assert.equal(registry.get(tool.name), tool)
+      for (const scope of [local, windows, malformed]) {
         assert.deepEqual(registry.getAll(scope), [])
         assert.equal(registry.get('ssh_workspace_exec', scope), undefined)
       }
@@ -70,6 +74,17 @@ function run (version, announceToAgent = true) {
       ctx.emit('agent/created', { agent: { ...local, ctx: agentCtx } })
       assert.equal(denied.length, 11)
       assert.deepEqual(denied, [...host.tools.keys()])
+      // A name the registry does not know yet is left out instead of being
+      // thrown into the serial agent/created listener.
+      const unknown = [...host.tools.keys()][0]
+      host.tools.delete(unknown)
+      denied.length = 0
+      ctx.emit('agent/created', { agent: { ...local, ctx: agentCtx } })
+      assert.equal(denied.length, 10)
+      assert.ok(!denied.includes(unknown))
+      // A refusing host also must not turn agent creation into a failure.
+      const refusing = { get: () => ({ restrict: () => { throw new Error('refused') } }) }
+      assert.doesNotThrow(() => ctx.emit('agent/created', { agent: { ...local, ctx: refusing } }))
     }
   } finally {
     // The fs teardown reads ctx.get('fs') while the fiber is still live.
