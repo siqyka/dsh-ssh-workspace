@@ -343,6 +343,7 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 <p align="center">
   <a href="https://github.com/siqyka"><img src="https://github.com/siqyka.png?size=64" width="48" height="48" alt="siqyka" title="siqyka" /></a>
   <a href="https://github.com/diannaojiang"><img src="https://github.com/diannaojiang.png?size=64" width="48" height="48" alt="diannaojiang" title="diannaojiang" /></a>
+  <a href="https://github.com/gjj2828"><img src="https://github.com/gjj2828.png?size=64" width="48" height="48" alt="gjj2828" title="gjj2828" /></a>
 </p>
 <p align="center">
   <sub><a href="https://github.com/siqyka/dsh-ssh-workspace/graphs/contributors">View all contributors</a></sub>
