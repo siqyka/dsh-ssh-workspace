@@ -1240,6 +1240,30 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
     bodyOf('handleEntry').includes('const handleEntry = ') && bodyOf('runUploadJob').includes('async function runUploadJob'),
     'an arrow helper slices to nothing, so every assertion about it is vacuous')
 
+  {
+    const placeMenuAt = new Function(`${bodyOf('placeMenuAt')}; return placeMenuAt`)()
+    const cases = [
+      ['room below and right', placeMenuAt(300, 600, 160, 100, 1280, 800), { left: 300, top: 600 }],
+      ['near bottom flips above the pointer', placeMenuAt(300, 740, 160, 180, 1280, 800), { left: 300, top: 560 }],
+      ['near the bottom with no room above is clamped inside', placeMenuAt(300, 150, 160, 250, 1280, 300), { left: 300, top: 42 }],
+      ['near right edge flips left of the pointer', placeMenuAt(1150, 400, 200, 100, 1280, 800), { left: 950, top: 400 }],
+      ['wider than the room on either side is clamped left', placeMenuAt(50, 400, 260, 100, 300, 800), { left: 32, top: 400 }],
+    ]
+    for (const [name, got, want] of cases) {
+      check(`menu placement: ${name}`, got.left === want.left && got.top === want.top, JSON.stringify(got))
+    }
+  }
+
+  check('the menu is measured in both directions before placing',
+    liveIn('openMenuAt', /const box = el\.getBoundingClientRect\(\)/u) &&
+      liveIn('openMenuAt', /const sheetHeight = box\.height > 0 \? box\.height/u) &&
+      liveIn('openMenuAt', /placeMenuAt\(x, y, sheetWidth, sheetHeight, window\.innerWidth, window\.innerHeight\)/u) &&
+      !liveIn('openMenuAt', /window\.innerHeight - 120/u),
+    'a hard-coded reserve clips menus taller than it when opened near the bottom')
+  check('scrolling a menu\'s own list keeps it open',
+    liveIn('openMenuAt', /if \(target instanceof Node && el\.contains\(target\)\) return/u),
+    'the capture scroll listener would dismiss a tall menu on wheel or keyboard focus scroll')
+
   check('the browser dialog claims the dialog role',
     liveIn('DirectoryBrowser', /useDialogA11y\(\{/u) &&
       liveIn('DirectoryBrowser', /className: 'sshwsp-dialog sshwsp-dialog-fill', \.\.\.dialog\.props/u),
@@ -1495,8 +1519,8 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
   check('...and a content-sized sheet is measured, not assumed',
     // Clamp reads the mounted element; subtracting a fixed 220px would slide a 360px menu
     // off-screen. The constant remains only as a not-yet-laid-out fallback.
-    /const sheetWidth = el\.getBoundingClientRect\(\)\.width/u.test(source) &&
-      /el\.appendChild|document\.body\.appendChild\(el\)[\s\S]{0,600}?getBoundingClientRect\(\)\.width/u.test(source) &&
+    /const sheetWidth = box\.width > 0 \? box\.width : FLOW_MENU_WIDTH/u.test(source) &&
+      /document\.body\.appendChild\(el\)[\s\S]{0,600}?const box = el\.getBoundingClientRect\(\)/u.test(source) &&
       !/window\.innerWidth - FLOW_MENU_WIDTH - 8/u.test(source),
     'the clamp went back to a fixed width, so a wide menu can overflow')
   check('...through the SAME route the browser dialog uses',
