@@ -203,6 +203,9 @@ if (!coreRoot) {
       { id: 's-weird', header: { cwd: 'ssh://box/srv/app' }, mode: 'yolo-mode' },
       // A session whose own workspace is the SECOND mount.
       { id: 's-other', header: { cwd: 'ssh://other/srv/other' }, mode: 'workspace-write' },
+      // A session whose recorded root is itself a doubled spelling: the target
+      // side and the session-root side have to agree on the folded form.
+      { id: 's-doubled', header: { cwd: 'ssh://box/srv/app/ssh://box/srv/app' }, mode: 'workspace-write' },
     ]
     const ctx = createHost({
       services: {
@@ -278,6 +281,20 @@ if (!coreRoot) {
       bareRead.json?.path === notes, bareRead.body)
     check('...with the same tokens the ssh:// form answers',
       bareRead.json?.version === read.json.version && bareRead.json?.revision === read.json.revision, bareRead.body)
+
+    // A doubled spelling the Host joined to the Session directory: the read
+    // target is folded to the innermost remote spelling and the answer names
+    // that one spelling.
+    const doubledPath = 'ssh://box/srv/app/ssh://box/srv/app/notes.md'
+    const doubledRead = await get(routes, `${ROUTES.readText}?${q({ sessionId: 's-rw', path: doubledPath })}`)
+    check('a doubled read target is folded to the file it names',
+      doubledRead.status === 200 && doubledRead.json?.text === 'alpha\nbeta\n', doubledRead.body)
+    check('...and the answer carries the folded spelling',
+      doubledRead.json?.path === notes, doubledRead.body)
+
+    const doubledRootRead = await get(routes, `${ROUTES.readText}?${q({ sessionId: 's-doubled', path: bare })}`)
+    check('a doubled session root still resolves a bare remote path',
+      doubledRootRead.status === 200 && doubledRootRead.json?.path === notes, doubledRootRead.body)
 
     const bareProbe = await get(routes, `${ROUTES.readText}?${q({ sessionId: 's-rw', path: bare, probe: '1' })}`)
     check('a probe on a bare remote path answers too', bareProbe.status === 200 && bareProbe.json?.editable === true,

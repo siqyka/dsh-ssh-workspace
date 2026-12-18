@@ -331,9 +331,12 @@ profile 名 → 部署自带树（`app.asar/dsh/node_modules` 等，由 `process
 
 **下载与预览是同一条路由**：`GET /download` 直接写字节（base64 会放大三分之一、且受 4 MiB
 请求体上限约束），`inline=1` 时支持单区间 `Range`，图片、音视频与 PDF 能直接喂给
-`<img>/<video>/<embed>`。**活动内容不按调用方说的来**：`contentPolicyFor()` 是 `/download` 与
-`/html` 共用的唯一判定点，HTML / SVG / XML / JS 一律不许 inline——它们会与插件的管理路由
-**同源**执行，工作区里谁写进一个 HTML，预览时就拿到了调用 `/hosts` `/status` 的身份。
+`<img>/<video>/<embed>`。**活动内容不按调用方说的来**：`contentPolicyFor()` 是 `/download`
+的 disposition 与 content-type 判定点，HTML / SVG / XML / JS 一律不许 inline——它们会与插件的
+管理路由**同源**执行，工作区里谁写进一个 HTML，预览时就拿到了调用 `/hosts` `/status` 的身份。
+显式 HTML 预览走独立的 `/html`：它只在沙箱 iframe 里打开页面，响应头直接带 `SANDBOX_CSP`
+（`sandbox` 指令、`default-src 'none'`，无 `allow-scripts`）与 `x-content-type-options: nosniff`，
+iframe 上也没有 `allow-same-origin`。
 
 **目录选择器改成一转往返**：`readdir` 对每条都要服务器 `lstat`，几万条的目录在慢链路上几十秒
 不返回。选择器只要名字、只要目录，于是改走一次 `ls -1ap` 过 `awk`，上限在远端就生效。任何

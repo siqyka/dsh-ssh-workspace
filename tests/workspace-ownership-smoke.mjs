@@ -137,6 +137,11 @@ check(
   canonicalSpelling('ssh:///home/one') === 'ssh:///home/one',
   canonicalSpelling('ssh:///home/one'),
 )
+check(
+  'a doubled spelling folds to the same workspace identity',
+  canonicalSpelling(`ssh://${ALIAS}/home/one/proj/ssh://${ALIAS}/home/one/proj/`) === WORKSPACE,
+  canonicalSpelling(`ssh://${ALIAS}/home/one/proj/ssh://${ALIAS}/home/one/proj/`),
+)
 check('a non-string canonicalizes to the empty sentinel', canonicalSpelling(undefined) === '')
 
 // ---------------------------------------------------------------------------

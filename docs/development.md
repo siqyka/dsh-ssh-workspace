@@ -304,7 +304,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 114 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 114 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
-| `file-preview-smoke` | 无 | 238 | 「点击文件在会话窗查看」的四个半边：偏好规则、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列） |
+| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 252 | 「点击文件在会话窗查看」的四个半边：偏好规则、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱 |
 | `file-editor-smoke` | 无 | 258 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话 |
 | `commit-history-smoke` | 无 | 158 | 同 key 遮蔽官方 tab、渲染官方组件 + 提交条、**官方文案座位取自官方条目自己的命名空间**、折叠状态写 `localStorage` 且只认 `'1'` |
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |
@@ -317,7 +317,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `mode-gate-smoke` | 无 | 119 | 门禁的三个解析结果、六条路径的放行与拒绝、**拒绝时未触达主机**（直接数 `exec` / `acquire` / `openChannel`）、`workspace-write` 收窄到会话工作区而主机 `/tmp` 同主机放行、换主机不跟 |
 | `command-approval-smoke` | 无 | 97 | 策略匹配是字面量（不假装是沙箱）、无人可问时的失败语义；网关对审批服务的每一种返回都真的拒绝，且两个命令工具都确实经过它——通过调用验证，不靠 grep |
-| `content-policy-smoke` | 无 | 47 | 活动内容策略：`contentPolicyFor` 让声明类型**互相不能洗白**（`innocent.png` 声明成 `text/html` 仍降级成附件）；单区间 `Range` 与 16 MiB 上限 |
+| `content-policy-smoke` | 无 | 48 | 活动内容策略：`contentPolicyFor` 让声明类型**互相不能洗白**（`innocent.png` 声明成 `text/html` 仍降级成附件）；单区间 `Range` 与 16 MiB 上限 |
 | `remote-env-smoke` | 无 | 28 | 环境变量白名单：`DSH_` / `GIT_` / `LC_` 三前缀 + 八个具名项放行，`GITHUB_TOKEN` / `PATH` / `HOME` / 小写名一律拒绝；`undefined` 省略而**不字符串化成 `'undefined'`** |
 | `remote-git-env-smoke` | 无 | 16 | 同上一条的真机后果：桥若把 `undefined` 导出成字符串 `undefined`，`GIT_DIR: undefined` 会让远端 git 读到 `./undefined`、以 128 退出，面板于是把仓库误报成「不是 Git 仓库」 |
 | `workspace-ownership-smoke` | 无 | 153 | 会话归属补偿**全在账上**：只在规范化后完全相等时认领、子会话不算候选、先挂根后认领的顺序、认领后回读 `sessionIds` 验证、每次激活无条件重建宿主索引 |

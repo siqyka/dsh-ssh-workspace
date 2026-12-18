@@ -361,6 +361,31 @@ if (!coreRoot) {
     check('a missing parent directory is a 404',
       madeMissing.status === 404 && /does not exist/u.test(madeMissing.body), JSON.stringify(madeMissing))
 
+    // ---- a doubled spelling the Host joined to the Session directory ---------
+    // The path reaches the route as a whole spelling with another `ssh://`
+    // inside it. Every mutation entry folds it first; otherwise the alias is
+    // the outer host and the inner scheme is part of the remote path.
+    const doubledRoot = 'ssh://qy/srv/proj/ssh://qy/srv/proj'
+    socketPaths.set('/srv/proj/fold.txt', { type: 'file' })
+    const doubledRename = await post(routes, ROUTES.rename, {
+      path: `${doubledRoot}/fold.txt`, newName: 'folded.txt', sessionId: 's-remote',
+    })
+    check('renaming through a doubled spelling renames the folded target',
+      doubledRename.status === 200 &&
+        calls.renames.some(([from, to]) => from === '/srv/proj/fold.txt' && to === '/srv/proj/folded.txt'),
+      JSON.stringify({ doubledRename, renames: calls.renames }))
+    check('...and the response reports the folded spelling, not the joined one',
+      JSON.parse(doubledRename.body).path === 'ssh://qy/srv/proj/fold.txt' &&
+        JSON.parse(doubledRename.body).renamedTo === 'ssh://qy/srv/proj/folded.txt',
+      doubledRename.body)
+    const doubledMkdir = await post(routes, ROUTES.mkdir, { path: doubledRoot, name: 'doubled', sessionId: 's-remote' })
+    check('creating a folder through a doubled spelling uses the folded parent',
+      doubledMkdir.status === 200 && calls.mkdirs.includes('/srv/proj/doubled'), JSON.stringify(doubledMkdir))
+    const doubledRootDelete = await post(routes, ROUTES.deleteEntry, { path: doubledRoot, sessionId: 's-remote' })
+    check('a doubled spelling of the workspace root is still refused as the root itself',
+      doubledRootDelete.status === 403 && /workspace root itself cannot be renamed or deleted/u.test(doubledRootDelete.body),
+      JSON.stringify(doubledRootDelete))
+
     // ---- remote create-file -------------------------------------------------
     const createdFile = await post(routes, ROUTES.createFile, { path: 'ssh://qy/srv/proj', name: 'notes.md', sessionId: 's-remote' })
     check('creating a file below the mounted root works',

@@ -24,7 +24,7 @@
  * Run: node tests/capture-bridge-smoke.mjs
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -472,6 +472,64 @@ try {
     const learned = await notesFor(true)
     check('once a path is learned, the same write reports no degradation',
       learned.length === 0, JSON.stringify(learned))
+  }
+
+  // ---------------------------------------------------------------------
+  // 11. copyFile with doubled spellings: the source's bytes and the mirror's
+  //     host must come from the SAME folded parse. Reading from the inner host
+  //     while staging the change-tracker mirror on the outer one would put the
+  //     bytes on a machine that cannot use them.
+  // ---------------------------------------------------------------------
+  {
+    const aliases = []
+    const { sftp, tree } = createFakeSftp({
+      files: { '/home/dev/proj/src/a.ts': 'from the inner host\n' },
+      dirs: ['/home/dev/proj', '/home/dev/proj/src'],
+    })
+    const engine = {
+      async withSftp (alias, work) {
+        aliases.push(alias)
+        return await work(sftp, { alias })
+      },
+      isDisabledTarget: () => false,
+      diagnostics: { record () {} },
+    }
+    // A real instance: the write path invalidates metadata through a private
+    // method, which an object built with `Object.create` cannot call.
+    const router = new RemoteFileSystem({ engine })
+    router.roots.add('ssh://otherbox/home/dev/proj')
+    const realTmp = realpathSync(tmpdir())
+    const scratch = mkdtempSync(path.join(realTmp, 'dsh-ws-mirror-'))
+    const destination = path.join(scratch, 'staged.txt')
+    const doubledSource = `ssh://${ALIAS}${ROOT}/ssh://otherbox/home/dev/proj/src/a.ts`
+    const doubledDestination = `ssh://${ALIAS}${ROOT}/ssh://otherbox/home/dev/proj/dst.txt`
+    installBuiltinBridge({ engine, router, logger: quietLogger })
+    try {
+      await fsPromises.copyFile(doubledSource, destination)
+      check('a doubled remote source reads by its innermost host',
+        aliases.length >= 2 && aliases.every(alias => alias === 'otherbox'), JSON.stringify(aliases))
+      check('...and the local copy holds the inner host bytes',
+        await fsPromises.readFile(destination, 'utf8') === 'from the inner host\n')
+      const relative = path.relative(realTmp, destination).split(path.sep).join('/')
+      // The mirror table lowercases host paths on Windows, as the plugin does.
+      const mirrorPath = `/tmp/${process.platform === 'win32' ? relative.toLowerCase() : relative}`
+      check('...and the scratch mirror lands on that same inner host',
+        tree.has(mirrorPath) && tree.read(mirrorPath) === 'from the inner host\n',
+        JSON.stringify({ mirrorPath, calls: tree.calls.slice(-8) }))
+
+      const localSource = path.join(scratch, 'local.txt')
+      writeFileSync(localSource, 'from the host\n')
+      const before = aliases.length
+      await fsPromises.copyFile(localSource, doubledDestination)
+      const targetAliases = aliases.slice(before)
+      check('a doubled remote destination writes to its innermost host',
+        targetAliases.length === 1 && targetAliases[0] === 'otherbox', JSON.stringify(targetAliases))
+      check('...and lands at the folded remote path',
+        tree.has('/home/dev/proj/dst.txt') && tree.read('/home/dev/proj/dst.txt') === 'from the host\n')
+    } finally {
+      uninstallBuiltinBridge()
+      rmSync(scratch, { recursive: true, force: true })
+    }
   }
 } finally {
   uninstallBuiltinBridge()

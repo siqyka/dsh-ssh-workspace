@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHost } from './support/plugin-host.mjs'
 import { fakeUploadEngine } from './support/fake-upload-sftp.mjs'
 import { clientSource } from './support/client-source.mjs'
+import { resolveRemoteTarget } from '../lib/routes/remote-target.js'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -118,6 +119,20 @@ console.log('\n=== routes smoke ===\n')
   const client = clientSource(pluginRoot)
   check('...under the name the panel reads',
     /status\.provenance\?\.capabilities/u.test(client), 'panel reads a different field')
+}
+
+// ---------------------------------------------------------------------------
+// The byte routes' target splitter repairs a doubled spelling
+// ---------------------------------------------------------------------------
+{
+  const doubled = resolveRemoteTarget('', 'ssh://box/srv/app/ssh://other/x/a.ts')
+  check('a doubled ssh:// target folds to its innermost host and path',
+    doubled?.alias === 'other' && doubled?.remotePath === '/x/a.ts', JSON.stringify(doubled))
+  const explicit = resolveRemoteTarget('given', 'ssh://box/srv/app/ssh://other/x/a.ts')
+  check('...and an explicit alias still wins over the folded prefix',
+    explicit?.alias === 'given' && explicit?.remotePath === '/x/a.ts', JSON.stringify(explicit))
+  check('a broken prefix is still a bad request after folding',
+    resolveRemoteTarget('qiyk', 'ssh://broken') === undefined)
 }
 
 const coreRoot = process.env.DSH_CORE_ROOT
@@ -1520,6 +1535,36 @@ async function postChunk (route, body, chunks = []) {
 
     // Enable must NOT create a workspace record: only an explicit mount or running
     // work should. Otherwise Enable resurrected a workspace nobody asked for.
+    //
+    // A doubled spelling (the Host joined an ssh:// path to the Session
+    // directory) folds before the mount list, the detached mark and the
+    // registry lookup — otherwise the same workspace would be addressed twice.
+    {
+      calls.disabled.length = 0
+      calls.enabled.length = 0
+      const doubled = `ssh://alpha/home/dev/proj/ssh://alpha/home/dev/proj`
+      const { res: unmountRes, state: unmountState } = fakeRes()
+      await findDetach(ROUTES.unmount).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { workspacePath: doubled },
+      }), unmountRes)
+      check('unmount folds a doubled workspacePath before disabling it',
+        JSON.parse(unmountState.body).ok === true && calls.disabled.includes(record.path) &&
+          store.isWorkspaceDisabled(record.path), JSON.stringify({ body: unmountState.body, disabled: calls.disabled }))
+      const { res: enableRes, state: enableState } = fakeRes()
+      await findDetach(ROUTES.enable).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { workspacePath: doubled },
+      }), enableRes)
+      const enabled = JSON.parse(enableState.body)
+      check('enable folds a doubled workspacePath before mounting and matching the record',
+        enabled.ok === true && enabled.workspacePath === record.path && enabled.registered === true &&
+          !store.isWorkspaceDisabled(record.path),
+        JSON.stringify({ body: enableState.body, enabledCalls: calls.enabled }))
+    }
+
     {
       records.length = 0
       const { res, state } = fakeRes()

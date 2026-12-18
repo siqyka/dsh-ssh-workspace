@@ -13,13 +13,21 @@
  * both orders, then pins the three behaviours that make the failure impossible:
  * reads happen at call time, an empty borrow falls back to the literal box, and
  * the mark keeps the size it was given.
+ *
+ * The marks chunk also borrows `unfoldRemoteSpelling`, and the browser copy of
+ * that rule lives in `client.kernel.js` — hand-written, with no build step to
+ * keep it in sync. The suite lifts the kernel function out of the shipped chunk
+ * and runs the shared vector table against it and the Node version, so the
+ * label repair below executes the mirror the page actually uses.
  */
 
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
-import { unfoldRemoteSpelling } from '../lib/core/protocol.js'
+import { unfoldRemoteSpelling as nodeUnfoldRemoteSpelling } from '../lib/core/protocol.js'
+import { clientPartSource, clientRegion } from './support/client-source.mjs'
+import { UNFOLD_VECTORS } from './support/unfold-vectors.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -36,6 +44,32 @@ function check (label, ok, detail) {
 }
 
 console.log('\n=== remote mark smoke ===')
+
+// The kernel chunk's mirror of `unfoldRemoteSpelling`, evaluated from the
+// shipped text. An empty string means the marker moved, which must fail loudly.
+let kernelUnfoldRemoteSpelling
+let kernelUnfoldProblem
+try {
+  const lifted = clientRegion(pluginRoot, {
+    start: '    function unfoldRemoteSpelling (absPath) {',
+    end: "    /**\n     * Copy one row's remote path to the clipboard",
+    text: clientPartSource(pluginRoot, 'client.kernel.js'),
+  })
+  if (lifted === '') throw new Error('the kernel chunk no longer contains the mirror')
+  kernelUnfoldRemoteSpelling = new Function(`${lifted}; return unfoldRemoteSpelling`)()
+} catch (error) {
+  kernelUnfoldProblem = error instanceof Error ? error.message : String(error)
+}
+check('the kernel chunk ships an unfoldRemoteSpelling mirror', typeof kernelUnfoldRemoteSpelling === 'function', kernelUnfoldProblem)
+if (typeof kernelUnfoldRemoteSpelling === 'function') {
+  for (const vector of UNFOLD_VECTORS) {
+    const browser = kernelUnfoldRemoteSpelling(vector.input)
+    const node = nodeUnfoldRemoteSpelling(vector.input)
+    check(`the kernel mirror matches the Node rule: ${vector.label}`,
+      browser === node && node === vector.expected,
+      `kernel=${JSON.stringify(browser)} node=${JSON.stringify(node)} expected=${JSON.stringify(vector.expected)}`)
+  }
+}
 
 // ---------------------------------------------------------------- fake DOM --
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -241,7 +275,7 @@ const FALLBACK = '10.5 6.25 11.5 15'
     TREE_ROW_SELECTOR: 'x',
     rowReferenceKind: () => null,
     REMOTE_MARK_VIEWBOX: '',
-    unfoldRemoteSpelling,
+    unfoldRemoteSpelling: kernelUnfoldRemoteSpelling ?? nodeUnfoldRemoteSpelling,
   })
   runPass(world)
   const text = world.directory.childNodes[0].data

@@ -220,6 +220,9 @@ console.log('\n[3] path.resolve, path.relative, and empty-passthrough fallback')
     check('path.resolve keeps a relative path under the remote cwd',
       nodePath.resolve(SSH_CWD, 'src/a.js') === `ssh://${ALIAS}${REMOTE_ROOT}/src/a.js`,
       nodePath.resolve(SSH_CWD, 'src/a.js'))
+    check('path.resolve folds a doubled remote spelling to its innermost target',
+      nodePath.resolve(`${SSH_CWD}/ssh://other/x/a.ts`) === 'ssh://other/x/a.ts',
+      nodePath.resolve(`${SSH_CWD}/ssh://other/x/a.ts`))
 
     installBuiltinBridge({ engine: {}, router: {}, passthrough: empty })
     check('a hot reload to an empty matcher restores the old remote spelling',

@@ -153,6 +153,8 @@ check('a single window is capped at 16 MiB', MAX_RANGE_BYTES === 16 * 1024 * 102
 check('the sandbox CSP denies everything by default',
   SANDBOX_CSP.includes('default-src \'none\''), SANDBOX_CSP)
 check('...starts with the sandbox directive', SANDBOX_CSP.startsWith('sandbox;'), SANDBOX_CSP)
+check('...and grants neither same-origin nor script permission',
+  !/allow-same-origin|allow-scripts/u.test(SANDBOX_CSP), SANDBOX_CSP)
 check('...and still allows images and media to be painted',
   SANDBOX_CSP.includes('img-src * data: blob:') && SANDBOX_CSP.includes('media-src * data: blob:'))
 

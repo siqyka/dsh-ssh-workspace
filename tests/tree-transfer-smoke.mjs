@@ -60,7 +60,7 @@ function extractFunction (name) {
 }
 
 // eslint-disable-next-line no-new-func
-const remoteTargetOf = new Function(`${extractFunction('remoteTargetOf')}; return remoteTargetOf`)()
+const remoteTargetOf = new Function(`${extractFunction('unfoldRemoteSpelling')}; ${extractFunction('remoteTargetOf')}; return remoteTargetOf`)()
 // eslint-disable-next-line no-new-func
 const remoteDirOf = new Function(`${extractFunction('remoteDirOf')}; return remoteDirOf`)()
 

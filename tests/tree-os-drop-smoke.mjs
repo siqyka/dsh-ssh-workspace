@@ -228,6 +228,7 @@ function makeApi (document, overrides = {}) {
     const TREE_ROW_SELECTOR = '[data-files-entry][data-files-path]'
     const TREE_BODY_SELECTOR = '[data-files-body]'
     const OS_DROP_ATTR = 'data-sshwsp-osdrop'
+    ${functionText('unfoldRemoteSpelling')}
     ${functionText('remoteTargetOf')}
     ${functionText('remoteDirOf')}
     ${functionText('dropFolderNames')}

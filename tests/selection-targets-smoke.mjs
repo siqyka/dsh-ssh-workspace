@@ -86,6 +86,7 @@ function sliceBetween (startMarker, endMarker, label) {
 // and the counter's region is resolved with its closure so `DELETE_COUNT_LIMIT`
 // and `listRemoteForCount` come with it.
 const kernelSource = clientPartSource(pluginRoot, 'client.kernel.js')
+const unfoldRemoteSpellingSrc = functionText('    function unfoldRemoteSpelling (absPath) {', kernelSource)
 const remoteTargetOfSrc = functionText('    function remoteTargetOf (absPath) {', kernelSource)
 const entryNameOfSrc = functionText('    function entryNameOf (target) {', kernelSource)
 const resolveTargetsSrc = functionText('    function resolveTargets (clickedRow, selection) {', kernelSource)
@@ -194,6 +195,7 @@ function build (options = {}) {
     'toastError', 'refreshFilesPanel', 'countDeleteContents', 'pickDirTarget',
     'enqueueDownloadsInto', 'downloadTreeRow',
     `
+    ${unfoldRemoteSpellingSrc}
     ${remoteTargetOfSrc}
     ${entryNameOfSrc}
     ${resolveTargetsSrc}
@@ -258,6 +260,18 @@ function build (options = {}) {
 }
 
 // ---- resolveTargets: the whole matrix --------------------------------------
+
+console.log('\n[remoteTargetOf]')
+{
+  const { remoteTargetOf } = build()
+  const repaired = remoteTargetOf('ssh://h/srv/app/ssh://other/x/a.ts')
+  check('a doubled spelling is split at its innermost remote spelling',
+    repaired?.alias === 'other' && repaired?.remotePath === '/x/a.ts', JSON.stringify(repaired))
+  const plain = remoteTargetOf('ssh://h/srv/app/a.ts')
+  check('a plain spelling still splits at its own alias',
+    plain?.alias === 'h' && plain?.remotePath === '/srv/app/a.ts', JSON.stringify(plain))
+  check('a non-string is not a remote target', remoteTargetOf(undefined) === null)
+}
 
 console.log('\n[resolveTargets]')
 

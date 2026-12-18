@@ -356,6 +356,47 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
   check('...and claims no session was unarchived', enable.unarchived.length === 0, JSON.stringify(enable))
 }
 
+// A doubled workspacePath (the Host joined an ssh:// path to the Session
+// directory) must probe, mount and match the registry record by the folded
+// spelling, exactly as the route does.
+{
+  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+  // No real host store: this block only exercises the tool's spelling repair.
+  const engine = new SshWorkspaceEngine({
+    store: { entryStore: { enableWorkspace () {}, disableWorkspace () {} } },
+  })
+  const probes = []
+  engine.withSftp = async (alias, fn) => {
+    probes.push(alias)
+    return await fn({ stat: (_path, cb) => cb(undefined, { isDirectory: () => true }) })
+  }
+  const router = new RemoteFileSystem({ engine })
+  const record = { id: 'ws-fold', path: 'ssh://alpha/home/dev/proj', sessionIds: [] }
+  const registry = {
+    list: () => [record],
+    async unarchiveSession () { throw new Error('there are no sessions to restore') },
+  }
+  const tools = workspaceTools({ get: name => (name === 'workspaceRegistry' ? registry : undefined) }, engine, router, { list: () => [] }, { list: () => [] })
+  const enable = await tools.find(tool => tool.name === 'ssh_workspace_enable')
+    .execute({ workspacePath: 'ssh://alpha/home/dev/proj/ssh://alpha/home/dev/proj' }, {})
+  check('the toggle folds a doubled workspacePath before probing the host',
+    enable.ok === true && probes.length === 1 && probes[0] === 'alpha' && enable.workspacePath === record.path,
+    JSON.stringify({ enable, probes }))
+  check('...and the registry lookup matches the folded record',
+    enable.registered === true, JSON.stringify(enable))
+  check('...and the folded root is the one mounted',
+    router.listRoots().includes(record.path), JSON.stringify(router.listRoots()))
+
+  const manifest = await tools.find(tool => tool.name === 'ssh_workspace_unmount')
+    .execute({ workspacePath: 'ssh://alpha/home/dev/proj/ssh://alpha/home/dev/proj', mode: 'detach' }, {})
+  check('the unmount tool folds a doubled workspacePath too',
+    manifest.ok === true && manifest.wasMounted === true &&
+      router.listRoots().includes(record.path) === false,
+    JSON.stringify({ manifest, roots: router.listRoots() }))
+  check('...and marks the folded workspace detached',
+    engine.disabledWorkspaces.has(record.path), JSON.stringify([...engine.disabledWorkspaces]))
+}
+
 // The probe's FAILURE has to name what it probed.
 //
 // SFTP's own text for a missing path is "No such file": true and useless. The

@@ -1,13 +1,15 @@
 /**
  * Pure protocol checks: the `ssh://` path grammar every other layer builds on.
  *
- * Imports only `lib/core/protocol.js`, which has no dependencies at all — this
- * suite runs anywhere, including CI without the DSH peers installed.
+ * Imports `lib/core/protocol.js` (no dependencies at all) and the vector table
+ * it shares with the browser-mirror suite — this runs anywhere, including CI
+ * without the DSH peers installed.
  *
  * Run: node tests/protocol-smoke.mjs
  */
 
 import { parseRemotePath, isRemotePath, normalizeRemotePath, formatRemotePath, formatRemoteFileUrl, isRemotePathUnder, remoteBasename, remoteDirname, isDetachedTarget, unfoldRemoteSpelling } from '../lib/core/protocol.js'
+import { UNFOLD_VECTORS } from './support/unfold-vectors.mjs'
 
 const passes = []
 const failures = []
@@ -49,29 +51,10 @@ check('false for a Windows path', isRemotePath('E:/work/file.txt') === false)
 check('false for a POSIX path', isRemotePath('/home/user/file.txt') === false)
 
 console.log('\n[unfoldRemoteSpelling: a spelling the Host joined to the Session directory]')
-check('a doubled spelling collapses to its tail',
-  unfoldRemoteSpelling('ssh://box/srv/app/ssh://box/srv/app/a.ts') === 'ssh://box/srv/app/a.ts',
-  unfoldRemoteSpelling('ssh://box/srv/app/ssh://box/srv/app/a.ts'))
-check('the tail wins even when it names another host',
-  unfoldRemoteSpelling('ssh://box/srv/app/ssh://other/x/a.ts') === 'ssh://other/x/a.ts',
-  unfoldRemoteSpelling('ssh://box/srv/app/ssh://other/x/a.ts'))
-check('triple doubling keeps the innermost spelling',
-  unfoldRemoteSpelling('ssh://box/ssh://box/ssh://box/x/a.ts') === 'ssh://box/x/a.ts',
-  unfoldRemoteSpelling('ssh://box/ssh://box/ssh://box/x/a.ts'))
-check('a single spelling is untouched',
-  unfoldRemoteSpelling('ssh://box/srv/app/a.ts') === 'ssh://box/srv/app/a.ts')
-check('the alias root is untouched', unfoldRemoteSpelling('ssh://box/') === 'ssh://box/')
-check('a bare POSIX path is untouched', unfoldRemoteSpelling('/srv/app/a.ts') === '/srv/app/a.ts')
-check('a Windows path is untouched', unfoldRemoteSpelling('E:/work/a.ts') === 'E:/work/a.ts')
-check('a non-string is untouched', unfoldRemoteSpelling(undefined) === undefined)
-check('a directory named ssh: is not a nested spelling',
-  unfoldRemoteSpelling('ssh://box/srv/ssh:/app/a.ts') === 'ssh://box/srv/ssh:/app/a.ts',
-  unfoldRemoteSpelling('ssh://box/srv/ssh:/app/a.ts'))
-check('a doubled scheme with no alias is left for parseRemotePath to reject',
-  unfoldRemoteSpelling('ssh://box/srv/app/ssh://') === 'ssh://box/srv/app/ssh://',
-  unfoldRemoteSpelling('ssh://box/srv/app/ssh://'))
-check('a tail naming an alias but no path is not a spelling either',
-  unfoldRemoteSpelling('ssh://box/srv/app/ssh://other') === 'ssh://box/srv/app/ssh://other')
+for (const vector of UNFOLD_VECTORS) {
+  const actual = unfoldRemoteSpelling(vector.input)
+  check(vector.label, actual === vector.expected, `${json(actual)} vs ${json(vector.expected)}`)
+}
 
 console.log('\n[normalizeRemotePath]')
 check('collapses duplicate and dot segments', normalizeRemotePath('/a//b/./c') === '/a/b/c')

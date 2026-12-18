@@ -16,9 +16,9 @@
  * here, the same way the tree-gesture suites drive their reducers. The rest are
  * source-level claims, and the store/rules half runs the real code.
  *
- * The route is checked as source rather than imported: `lib/routes/workspaces.js`
- * pulls the DSH peer packages, and a suite that needs the assembled host would
- * skip exactly where it is most useful.
+ * The `/html` response itself is driven through the real route handler when the
+ * assembled peer tree is present (`DSH_CORE_ROOT`, which `tests/run.mjs`
+ * supplies); without it that section reports SKIP instead of passing.
  *
  * Run: node tests/file-preview-smoke.mjs
  */
@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { HostConfigStore } from '../lib/hosts/store.js'
 import { DEFAULT_PREFERENCES, EDITOR_FONT_MAX, EDITOR_FONT_MIN, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
+import { createFakeSftp, fakeSftpEngine } from './support/fake-sftp.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -683,6 +684,76 @@ console.log('\n[html view]')
   const route = readFileSync(path.join(ROOT, 'lib/routes/view.js'), 'utf8')
   check('the route refuses documents past its window', /HTML_TOO_LARGE/u.test(route))
   check('the route serves html with an explicit type', /text\/html; charset=utf-8/u.test(route))
+
+  const coreRoot = process.env.DSH_CORE_ROOT
+  if (!coreRoot) {
+    console.log('  SKIP  DSH_CORE_ROOT is not set (the /html response check needs the assembled peer tree)')
+  } else {
+    process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
+    const { viewRoutes } = await load('lib/routes/view.js')
+    const { ROUTES } = await load('lib/routes/routes.js')
+    const { SANDBOX_CSP } = await load('lib/routes/byte-range.js')
+    const seeded = createFakeSftp({
+      files: {
+        '/srv/page.html': '<!doctype html><link rel="stylesheet" href="./style.css"><script>window.x = 1</script><p>ok</p>',
+      },
+      dirs: ['/srv'],
+    })
+    const engine = fakeSftpEngine(seeded.sftp)
+    const routes = viewRoutes({
+      engine,
+      router: { roots: new Set(['ssh://a/srv']) },
+      guard: () => true,
+      ctx: {},
+    })
+    const htmlRoute = routes.find(entry => entry.path === ROUTES.html)
+    const state = { status: undefined, headers: {}, body: Buffer.alloc(0) }
+    const res = {
+      get headersSent () { return state.status !== undefined },
+      writeHead (status, headers) {
+        state.status = status
+        state.headers = headers ?? {}
+        return res
+      },
+      write (chunk) {
+        state.body = Buffer.concat([state.body, Buffer.from(chunk)])
+        return true
+      },
+      end (chunk) {
+        if (chunk !== undefined) state.body = Buffer.concat([state.body, Buffer.from(chunk)])
+        return res
+      },
+      on () {},
+    }
+    await htmlRoute.handler({
+      method: 'GET',
+      url: `${ROUTES.html}?alias=a&path=${encodeURIComponent('/srv/page.html')}`,
+      headers: { host: 'localhost:4074' },
+      socket: { remoteAddress: '127.0.0.1', localPort: 4074 },
+      on () {},
+    }, res)
+    check('the /html response answers 200', state.status === 200, String(state.status))
+    check('its CSP is the sandbox policy byte for byte',
+      state.headers['content-security-policy'] === SANDBOX_CSP,
+      JSON.stringify(state.headers['content-security-policy']))
+    check('...and that policy carries the sandbox directive without any allow token',
+      /^sandbox;/u.test(String(state.headers['content-security-policy'])) &&
+        !/allow-same-origin|allow-scripts/u.test(String(state.headers['content-security-policy'])),
+      JSON.stringify(state.headers['content-security-policy']))
+    check('the response is nosniff',
+      state.headers['x-content-type-options'] === 'nosniff',
+      JSON.stringify(state.headers['x-content-type-options']))
+    check('the response is typed as UTF-8 HTML',
+      state.headers['content-type'] === 'text/html; charset=utf-8',
+      JSON.stringify(state.headers['content-type']))
+    check('the declared length matches the bytes actually written',
+      state.headers['content-length'] === String(state.body.length),
+      `${state.headers['content-length']} vs ${state.body.length}`)
+    check('the body is the rewritten document',
+      state.body.includes(Buffer.from('<p>ok</p>')) &&
+        state.body.includes(Buffer.from(`${ROUTES.download}?path=%2Fsrv%2Fstyle.css&inline=1&alias=a`)),
+      state.body.toString('utf8').slice(0, 200))
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -754,15 +825,20 @@ console.log('\n[media]')
       chunk.includes("else if (typeof sessionId === 'string' && sessionId !== '') query.set('sessionId', sessionId)") &&
       chunk.includes("const source = byteUrlOf(API.html, path, sessionId)"),
     'two hand-built URLs drifted apart once already')
-  check('the frame is remounted when scripts are unlocked', (() => {
+  check('the frame is always strictly sandboxed, with no script or same-origin escape', (() => {
     const chunk = clientPartSource(pluginRoot, 'client.fileview.js')
-    return /key: unlocked \? 'unlocked' : 'sandboxed'/u.test(chunk) &&
-      /sandbox: unlocked \? 'allow-scripts allow-forms allow-popups' : ''/u.test(chunk) &&
-      !/allow-same-origin/u.test(chunk)
-  })(), 'sandbox flags apply at navigation: flipping the attribute alone changes nothing, and allow-same-origin would let a page reach the app')
-  check('the unlock banner does not claim a remote host',
-    /preview\.htmlUnlocked': '脚本已允许：页面可以运行自己的代码/u.test(clientPartSource(pluginRoot, 'client.locale.js')),
-    'local files reach the same viewer')
+    return /sandbox: ''/u.test(chunk) &&
+      !/allow-same-origin/u.test(chunk) &&
+      !/allow-scripts/u.test(chunk)
+  })(), 'a previewed page must never run scripts or reach the app origin')
+  check('the HTML preview offers no unlock control', (() => {
+    const chunk = clientPartSource(pluginRoot, 'client.fileview.js')
+    const locale = clientPartSource(pluginRoot, 'client.locale.js')
+    return !/htmlview-toggle/u.test(chunk) &&
+      !/\bunlocked\b/u.test(chunk) &&
+      !/preview\.htmlUnlocked|preview\.htmlUnlock|preview\.htmlLock/u.test(locale) &&
+      /preview\.htmlSandboxed/u.test(locale)
+  })(), 'the CSP is fixed, so a toggle that claims to unlock scripts would be a lie')
   check('a failed media preview quotes the route',
     chunk.includes('sshwsp-filepane-reason') &&
       chunk.includes("typeof body?.error === 'string'"),

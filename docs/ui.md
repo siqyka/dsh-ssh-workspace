@@ -649,7 +649,7 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 | 内容 | 同一个 `FileEditorPanel` 以 inline 渲染（不进 portal、不 `fixed`），`flex: 1 1 auto` 铺满 `.viewArea`，透明无边框；名在标签上，面板不重复标头路径、无「取消」；`Esc` 归编辑器 |
 | 双面板 | 按 `session × surface` 分持，同开不互关、草稿共享；未保存按「会话 + 文件」，有改动才出现「未保存」，关标签先确认 |
 | Markdown | 右上「预览 / 源码」胶囊，默认预览；正文成阅读列（最宽 1240px），`data-sshwsp-mode` 落面板根；源码模式是可编辑 CodeMirror，两模式读同一条 `read-text`；有未保存不许切预览：点「预览」不生效，胶囊左侧给原因 |
-| HTML | 默认允许脚本、条上说明取舍，可切回沙箱禁用；sandbox 在导航时定死，故用 `key` 重建帧；无 `allow-same-origin`（有它 + `allow-scripts` 等于交出宿主页面） |
+| HTML | 始终在严格沙箱 iframe 里渲染：条上写明脚本已禁用，无解锁开关，`sandbox` 不带 `allow-scripts` / `allow-same-origin`；`/html` 响应另带 `SANDBOX_CSP` 的 `sandbox` 指令与 `nosniff` |
 | 媒体 | 页面走 iframe，样式与图片由服务端把相对引用改写成字节路由 URL；图片 / 音视频 / PDF 走同一路由的 `inline=1`（真实 media type、支持 `Range`），无「源码」 |
 | 栏宽 | 预览「22px 侧距 + 1240px 阅读列」；内联编辑器也收进同列（含侧距 1284px、居中、底部 28px），按钮右缘与正文右缘同一竖线 |
 | 令牌 | 会话文件面板不在 `.sshwsp` 根下，拿不到 `--sshwsp-*`（`var()` 失败让整条声明作废）；令牌块深浅两处都带 `.sshwsp-filepane`，继承到 `.sshwsp-md`（`file-preview-smoke` 钉住） |
