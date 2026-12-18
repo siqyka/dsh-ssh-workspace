@@ -117,7 +117,7 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 
 ## FX/08 升级审查修复（P32–P33，2026-12-13）
 
-来源：宿主升到 0.3.0-rc.1 后的全功能排查发现，随即修复，没有独立任务书；修复集另做了一轮代码审查，其优化 / 重构 / Future 结论沉淀为 [FF/23 路线图](../FF/23-upgrade-review-roadmap.md)。
+来源：宿主升到 0.3.0-rc.1 后的全功能排查发现，随即修复，没有独立任务书；修复集另做了一轮代码审查，其优化 / 重构 / Future 结论沉淀为 [FF 实施记录](../FF/implemented-notes.md)。
 
 **P32 校验错线**。取证：真机排查时传输校验的失败命令记录里出现 `sha256sum 'F:\…\probe-downloaded.txt'`——下载把**本机目标名**交给了远端 hash。连线原本不分方向一律 `remotePath: target`：上传方向恰好正确（`target` 正是远端实际写入路径），下载方向则 `target` 是本机路径，远端 `sha256sum` 对它报「文件不存在」，于是每次校验下载都回 unverified。落点：`lib/transfer/transfer.js` 的 verify 连线改按方向取「实际写入的两侧」（rename 冲突校验实际发布的新路径），`verifyTransfer` 不再接收 `direction`；`lib/surface/tools.js` 的 render 呈现 `(sha256 verified)` / `(unverified: 原因)` / `— skipped: 原因`。
 

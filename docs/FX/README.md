@@ -8,7 +8,7 @@
 >
 > **01–03 已完成**（2026-11-28），三份任务书已于 2026-11-29 删除（与 FF 02–10 同一约定）；实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)。
 > **04–07 已实施并验证**（2026-12-05 逐条提交，2026-12-07 补齐测试并发布 0.4.2）：访问边界、传输完整性、存储/生命周期、客户端可靠性四组已确认问题。四份任务书随完成一并删除，与 01–03 同一约定：提交号、有意偏差、反向验证与未验证范围全部收在 [implemented-notes.md](./implemented-notes.md#fx0407-审查修复2026-12-052026-12-06-验证)，本页只留问题、证据与落点。
-> **P32–P33 已修复**（2026-12-13，随 0.3.0-rc.1 升级全功能排查，发现即修、无独立任务书）：校验错线与门控假红两组，随后的代码审查又补了 upload rename 镜像、skip 契约与含引号路径的替身修正；取证与取舍见 [implemented-notes.md](./implemented-notes.md#fx08-升级审查修复p32p332026-12-13)，优化 / 重构 / Future 沉淀在 [FF/23](../FF/23-upgrade-review-roadmap.md)。
+> **P32–P33 已修复**（2026-12-13，随 0.3.0-rc.1 升级全功能排查，发现即修、无独立任务书）：校验错线与门控假红两组，随后的代码审查又补了 upload rename 镜像、skip 契约与含引号路径的替身修正；取证与取舍见 [implemented-notes.md](./implemented-notes.md#fx08-升级审查修复p32p332026-12-13)，优化 / 重构 / Future 沉淀见 [FF 实施记录](../FF/implemented-notes.md)。
 
 ## 问题总表
 
@@ -46,7 +46,7 @@
 | P30 | 行操作/toast/队列/面板错误处理会污染新状态或吞错 | `lib/client/client.js`、`client.queue.js`、`client.panel.js` | 已实施（FX/07） | `lib/client/client.kernel.js` 的 `createOperationController`；`client.js`、`client.panel.js` |
 | P31 | Markdown 递归解析无深度限制且阻塞主线程 | `lib/client/client.markdown.js` 的 blockquote 解析与 `useMemo` 调用 | 已实施（FX/07） | `lib/client/client.markdown.js` 的 `MAX_MARKDOWN_CHARS` / `MAX_BLOCK_DEPTH`；`client.markdown-worker.js` |
 | P32 | `verify: true` 的下载方向校验错线：两侧一律取调用方传入的 `remotePath: target`，而下载方向那正是**本机**目标名，远端 `sha256sum` 对它报「文件不存在」，每次校验下载都回 unverified；工具卡又不呈现 `verified`，调用方看到的只是字节数 | 真机排查的失败命令记录（`sha256sum 'F:\…\probe-downloaded.txt'`）；`lib/transfer/transfer.js` 的 verify 连线 | 已完成（2026-12-13，FX/08） | `lib/transfer/transfer.js` 按方向取「实际写入的两侧」（rename 校验 `.1` 新路径；skip 不搬动、不校验、结论里明说）、`lib/surface/tools.js` 的 render 呈现 `(sha256 verified)` / `(unverified: 原因)` / `— skipped: 原因`；`tests/transfer-smoke.mjs` 下载 / 上传 rename / skip 三组断言；见 [implemented-notes.md](./implemented-notes.md#fx08-升级审查修复p32p332026-12-13) |
-| P33 | 四个门控套件钉死 0.2.x 内部形状，宿主升 0.3.0 后假红——红不再代表坏，门控失效 | `tests/lifecycle-smoke.mjs` 的路由清单少 6 条、`tests/local-changes-remote-smoke.mjs` 仍导入已改名的 `StreamTail`、`tests/client-chunk-smoke.mjs` 的 staticModules 仍是 0.2.x 注册形态、`tests/projection-real-smoke.mjs` 的 effect 双返回纯 Promise（cordis `safeCollect` 只收函数） | 已完成（2026-12-13，FX/08） | 四个套件各自对齐 0.3.0-rc.1 形状（路由清单、`ByteWindow` 导出、registration 数组 + `isolation` + `loadBundleImpl` + `initialUrl`、「函数 + thenable」两性 effect 双）；按代次找形状的先例在 `lib/core/host-shapes.js`，收敛成版本表是 [FF/23](../FF/23-upgrade-review-roadmap.md) 的 F3 |
+| P33 | 四个门控套件钉死 0.2.x 内部形状，宿主升 0.3.0 后假红——红不再代表坏，门控失效 | `tests/lifecycle-smoke.mjs` 的路由清单少 6 条、`tests/local-changes-remote-smoke.mjs` 仍导入已改名的 `StreamTail`、`tests/client-chunk-smoke.mjs` 的 staticModules 仍是 0.2.x 注册形态、`tests/projection-real-smoke.mjs` 的 effect 双返回纯 Promise（cordis `safeCollect` 只收函数） | 已完成（2026-12-13，FX/08） | 四个套件各自对齐 0.3.0-rc.1 形状（路由清单、`ByteWindow` 导出、registration 数组 + `isolation` + `loadBundleImpl` + `initialUrl`、「函数 + thenable」两性 effect 双）；按代次找形状的先例在 `lib/core/host-shapes.js`，收敛成版本表是 FF/23 的 F3 |
 
 ## 为什么这样分组
 
