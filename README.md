@@ -309,7 +309,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——七件套、三种对照、状态集、信号通道、反模式与本仓库现状 |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | 排查与常见问题：12 类症状各自的判据与处置 |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **手动验收清单**：15 组条目全保留（前置环境 / 主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11 / 会话窗查看文件），表格为 `# / 操作 / 判定 / 手测` 四列 |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做与已拍板清单**：D1 补审结论与发现（另记任务）、已排期待实施的任务书 21、触发条件未到的 Future 项（FF/23 F1、FF/22 阶段 3） |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做与已拍板清单**：D1 补审结论与发现（另记任务）、已排期待实施的任务书 21、触发条件未到的 Future 项（FF/22 阶段 3） |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | 参与开发：环境、三种测试、代码约定、改完之后 |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | 安全策略：凭据如何存储、主机密钥校验、已知边界、漏洞报告 |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | 更新日志：各版本的新增、修复与变更 |
@@ -339,5 +339,4 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 <sub>用 SSH 的距离，换来本地的手感。</sub>
 
 </div>
-
 
