@@ -50,7 +50,7 @@
 只在出现下列证据时立项：
 
 - 真实 Windows OpenSSH 主机需求 → Host Capability Adapters（原 FF/19 已判定不做，仅在触发条件出现时按本项立项）。
-- HTML 预览无法安全隔离 → 评估独立 origin/sandbox worker。
+- HTML 预览无法安全隔离 → 评估独立 origin/sandbox worker（2026-12-18 核验：原生 sandbox iframe + CSP 已满足，不再触发）。
 - 多进程审计频繁 → Append-only Audit。
 - 真实性能测量显示瓶颈 → 缓存、预取或增量索引。
 - 宿主升级导致接缝漂移 → 扩展插件契约测试。

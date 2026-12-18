@@ -1,6 +1,6 @@
 # FF/24 · 未做与已拍板清单
 
-> 状态：**清单页，不是任务书**（2026-12-18）。只登记 FF/22、FF/23 收尾后仍没有做的事项；是否立项、何时开工由用户拍板。D1 已于 2026-12-18 拍板补审并完成（只审不改），发现另记「二、D1 审查发现（另记任务）」；其余为已排期任务书与触发条件未到的 Future 项。功能任务书沿用各自优先级，复杂度与前置见各条目。
+> 状态：**清单页，不是任务书**（2026-12-18）。只登记 FF/22、FF/23 收尾后仍没有做的事项；是否立项、何时开工由用户拍板。D1 已于 2026-12-18 拍板补审并完成（只审不改），发现另记「二、D1 审查发现（另记任务）」；FF/22 阶段 3 已于 2026-12-18 依据现状复核（3.2 已满足，其余保留；调研发现见「五、FF/22 阶段 3 调研发现」）；其余为已排期任务书与触发条件未到的 Future 项。功能任务书沿用各自优先级，复杂度与前置见各条目。
 > 本文不重复方案细节，也不预先决定触发条件未到的项；方案原文在各自的路线图或任务书里，链接见每一条。
 
 ## 一、拍板记录
@@ -46,19 +46,28 @@
 
 ### FF/22 · 阶段 3
 
-FF/22 的阶段 0–2 已完成；阶段 3 整段仍是 Future（3.1 原与 FF/19 共用调查结论，FF/19 已判定不做）。
+FF/22 的阶段 0–2 已完成；3.2 隔离预览已于 2026-12-18 核验为已满足（见 [22-optimization-roadmap.md](./22-optimization-roadmap.md)），不再列入；其余 3.1、3.3–3.5 仍是未立项的 Future 项（3.1 原与 FF/19 共用调查结论，FF/19 已判定不做）。
 
 | # | 事项 | 现状 | 启动条件（原文口径） |
 | --- | --- | --- | --- |
-| 3.1 | Host Capability Adapters：在 FX/01 的形状探测之上，把 POSIX、Windows OpenSSH、BusyBox 的能力差异收敛为 adapter | 未立项 | Windows OpenSSH 真机需求；先做挂载 / 列目录 / 终端最小闭环，再谈批量传输优化 |
-| 3.2 | 隔离预览：对 HTML/SVG 提供独立 origin 或 sandbox worker 预览，活动内容永不与插件管理接口同源 | 未立项 | 隔离预览需求；浏览器若无法提供可靠隔离则保持附件下载，不追求「能看就行」 |
-| 3.3 | Append-only Audit：整文件替换演进为 append-only JSONL + 明确 rotation | 未立项 | 多进程审计成为长期需求；保留现有脱敏、容量与查询语义，不记录命令输出正文 |
-| 3.4 | 可重复性能基线：先校准测量工具，再建立 100 / 1000 / 10000 文件的传输与刷新基线 | 未立项 | 真实性能瓶颈；只有数据证明瓶颈后才考虑缓存、预取或增量索引 |
-| 3.5 | 插件契约测试：把 FX/01 的形状探测扩展为可插拔契约套件（真实装配 / peer stubs / 最小宿主三种植入） | 未立项 | 宿主契约漂移；让每次宿主升级都能回答「哪个接缝坏了」 |
+| 3.1 | Host Capability Adapters：在 `probeCapabilities` / `capabilities.js` 与路径、暂存、执行假设之上，把 POSIX、Windows OpenSSH、BusyBox 的能力差异收敛为 adapter | 未立项（无 adapter / 远端 OS 探测；staging 根硬编码 `/tmp`，路径按 POSIX 归一） | Windows OpenSSH 真机需求；先做挂载 / 列目录 / 终端最小闭环，再谈批量传输优化 |
+| 3.3 | Append-only Audit：整文件替换演进为 append-only JSONL + 明确 rotation | 未立项（现状仍是单 JSON 文档 + 锁内合并后整文件原子替换，无 append / rotation） | 多进程审计成为长期需求；立项前补真实两进程 CommandLog 合并测试（现套件未覆盖） |
+| 3.4 | 可重复性能基线：先校准测量工具，再建立 100 / 1000 / 10000 文件的传输与刷新基线 | 未立项（无可重复测量工具与基线；2.2 的 1000 文件测量并入本项） | 真实性能瓶颈；只有数据证明瓶颈后才考虑缓存、预取或增量索引 |
+| 3.5 | 插件契约测试：把 FX/01 的形状探测扩展为可插拔契约套件（真实装配 / peer stubs / 最小宿主三种植入） | 未立项（三种植入已零散存在，但 `assertHostShapes` 尚无调用者） | 宿主契约漂移；让每次宿主升级都能回答「哪个接缝坏了」 |
 
 来源与完成判定：[22-optimization-roadmap.md](./22-optimization-roadmap.md)「阶段 3：Future Roadmap」与「实施进度」。
 
-## 五、不是待办（避免误读）
+## 五、FF/22 阶段 3 调研发现（另记任务）
+
+2026-12-18 依据当前 HEAD `f97792a` 复核阶段 3 时顺带发现的三处文档 / 测试缺口，尚未开工：
+
+| # | 严重度 | 位置 | 问题 | 建议下一步 |
+| --- | --- | --- | --- | --- |
+| P3-a | 中 | `lib/client/client.fileview.js:331`、`lib/routes/byte-range.js:76`、`docs/ui.md:652`、`lib/client/client.locale.js:395-398`、`CHANGELOG.md:145` | 「解锁脚本」开关与 CSP 冲突：解锁时 iframe 带 `allow-scripts`，但 `SANDBOX_CSP` 的 `sandbox` 不带 `allow-scripts` 且无 `script-src`，脚本实际永不执行；界面称默认允许 / 可切，CHANGELOG 称默认关，文档与代码相互矛盾 | 删掉解锁开关，或在仍不带 `allow-same-origin` 的前提下让脚本可执行并改 CSP；同步 ui / locale / CHANGELOG 与测试 |
+| P3-b | 低（文档） | `docs/architecture.md:334-336` | 称 `/download` 与 `/html` 共用 `contentPolicyFor()`，实际 `/html` 直接使用 `SANDBOX_CSP`（`lib/routes/view.js:91`） | 修正文档描述，与实现对齐 |
+| P3-c | 低（测试） | `tests/file-preview-smoke.mjs:757-762`、`tests/content-policy-smoke.mjs` | 只静态钉 iframe 的 sandbox 属性（无 `allow-same-origin`）；未断言 `/html` 响应头里的 CSP / nosniff，也无浏览器级 opaque-origin 验证 | 补 `/html` 响应头字节断言与浏览器级隔离验证 |
+
+## 六、不是待办（避免误读）
 
 - **FF/23 F5 是跟踪信号，不是欠账**：`projection-real` 的 UPSTREAM-1 断言按设计会在上游修掉 `refine(isAbsolute)` 时变红，届时按 `DELETE_THE_WORKAROUND` 记号删分支，而不是改断言迁就。
 - **FF/22「非目标」与既有「判定不做」不重开**：不整体 TypeScript 重写、不引入构建链、不自实现完整 `ssh_config` 语义、不做远端命令沙箱、不承诺断线恢复运行中命令；FF 14、16–19 已判定不做 / 废弃并记入 [docs/FF/README.md](./README.md)「判定不做」。
