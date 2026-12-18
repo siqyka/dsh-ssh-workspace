@@ -332,7 +332,7 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The upstream-patch retirement pattern**: the reusable method — seven-piece set, three comparisons, the state set, signal channels, anti-patterns, and this repository status |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | Troubleshooting: criteria and handling for the 12 symptom classes |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **Manual acceptance checklist**: all 15 groups kept, compressed to `# / action / verdict / manual` columns |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog and pending decisions**: the review call (D1), task books 14 / 19 / 21 awaiting work, and trigger-gated Future items (FF/23 F1, FF/22 phase 3) |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog and settled decisions**: the D1 review outcome and its follow-up findings, task books 14 / 19 / 21 awaiting work, and trigger-gated Future items (FF/23 F1, FF/22 phase 3) |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | Contributing: environment, the three test tiers, code conventions, before you ship |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |
@@ -362,7 +362,6 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 <sub>SSH distance, local feel.</sub>
 
 </div>
-
 
 
 

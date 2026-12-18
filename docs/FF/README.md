@@ -8,7 +8,7 @@
 > **13、15、20 已完成**，任务书已于 2026-11-29 删除（同 01–12 的约定）：落点见下表，实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)；FX/01–03 的同类记录在 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)。
 > **22 已完成（当前范围：阶段 0–2）**（2026-12-05）：M0（FX/04–07）、M1、M2.1–M2.4 均已落地；M3 保持 Future，只在触发条件出现时另立任务。方案与任务书分别见 [22-optimization-roadmap.md](./22-optimization-roadmap.md) 与 [22-optimization-roadmap-prompt.md](./22-optimization-roadmap-prompt.md)，实施取舍见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证)。
 > **23 已完成（含 Future 段 F2–F5；F1 未立项）**（立即修复 2026-12-13；短期与中期 2026-12-15；Future 2026-12-16）：0.3.0-rc.1 升级审查抓出的校验错线与四个假红门控已修（问题见 [FX P32–P33](../FX/README.md)）；真机下载 `verify` 往返已在 `qiyk` 上三笔全过，S2 被发版事实超越；中期 `sidesOfTransfer` 单一入口、替身宿主知识收进 `tests/support/`、client-chunk 构造统一均已落地；Future 的 digest 续传身份、宿主投影代次表（含负向推断修复）、校验呈现归一（探查修正为语义收敛 + 契约测试）均已落地，F5 核实上游未修保持跟踪，F1 触发条件未出现——细节见 [23-upgrade-review-roadmap.md](./23-upgrade-review-roadmap.md)。
-> **24 是未做与待拍板清单**（2026-12-18）：汇总 FF/22 与 FF/23 收尾后仍没有做的事项——待用户拍板的 D1（0.4.3 在途十个文件是否单独补审）、已排期待实施的功能任务书 14 / 19 / 21、以及触发条件未到的 Future 项（FF/23 F1、FF/22 阶段 3 的 3.1–3.5）。见 [24-open-items.md](./24-open-items.md)。
+> **24 是未做与已拍板清单**（2026-12-18）：汇总 FF/22 与 FF/23 收尾后仍没有做的事项——D1 已补审（发现另记「D1 审查发现」）、已排期待实施的功能任务书 14 / 19 / 21、以及触发条件未到的 Future 项（FF/23 F1、FF/22 阶段 3 的 3.1–3.5）。见 [24-open-items.md](./24-open-items.md)。
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
 ## 已完成的工作流
