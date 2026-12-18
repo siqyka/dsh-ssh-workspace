@@ -112,7 +112,7 @@
 ### 3.1 Host Capability Adapters
 
 - 在 FX/01 的形状探测之上，把 POSIX、Windows OpenSSH、BusyBox 的能力差异收敛为 adapter。
-- 与 FF/19 共用调查结论；先做挂载/列目录/终端的最小闭环，再谈批量传输优化。
+- 原 FF/19（非 POSIX 远端）已判定不做；先做挂载/列目录/终端的最小闭环，再谈批量传输优化。
 
 ### 3.2 隔离预览
 

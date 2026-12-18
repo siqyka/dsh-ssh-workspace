@@ -24,15 +24,13 @@
 
 ## 三、已排期、尚未实施的功能任务书
 
-来自 [docs/FF/README.md](./README.md) 的「功能任务书（14、19、21 待实施）」。这三份各自有完整任务书，不是「触发才立项」的 Future 项。
+来自 [docs/FF/README.md](./README.md) 的「功能任务书（21 待实施）」。这些任务书不是「触发才立项」的 Future 项；原 14（远端 Git 操作闭环）、19（非 POSIX 远端）已于 2026-12-18 判定不做、任务书删除，理由见 FF/README「判定不做」。
 
 | # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
 | --- | --- | --- | --- | --- |
-| 14 | 远端 Git 操作闭环：stage / unstage / discard / commit，固定 argv、路径过围栏、只做面板 | P0 / 中高 | 无 | [14-git-ops-prompt.md](./14-git-ops-prompt.md) |
 | 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传 | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
-| 19 | 非 POSIX 远端（Windows OpenSSH）：只做挂载 / 列目录 / `pwsh` 终端 / 读写 | P3 / 高 | FX/01（已实施） | [19-non-posix-remote-prompt.md](./19-non-posix-remote-prompt.md) |
 
-路线图口径（[docs/FF/README.md](./README.md)）：**近期** 14、21；**远期** 19。
+路线图口径（[docs/FF/README.md](./README.md)）：**近期** 21；**远期** 为 FF/22 阶段 3 的 Future 触发项。
 
 ## 四、触发条件未到的 Future 项（未立项）
 
@@ -48,7 +46,7 @@
 
 ### FF/22 · 阶段 3
 
-FF/22 的阶段 0–2 已完成；阶段 3 整段仍是 Future。其中 3.1 与 FF/19 共用调查结论。
+FF/22 的阶段 0–2 已完成；阶段 3 整段仍是 Future（3.1 原与 FF/19 共用调查结论，FF/19 已判定不做）。
 
 | # | 事项 | 现状 | 启动条件（原文口径） |
 | --- | --- | --- | --- |
@@ -63,7 +61,7 @@ FF/22 的阶段 0–2 已完成；阶段 3 整段仍是 Future。其中 3.1 与 
 ## 五、不是待办（避免误读）
 
 - **FF/23 F5 是跟踪信号，不是欠账**：`projection-real` 的 UPSTREAM-1 断言按设计会在上游修掉 `refine(isAbsolute)` 时变红，届时按 `DELETE_THE_WORKAROUND` 记号删分支，而不是改断言迁就。
-- **FF/22「非目标」与既有「判定不做」不重开**：不整体 TypeScript 重写、不引入构建链、不自实现完整 `ssh_config` 语义、不做远端命令沙箱、不承诺断线恢复运行中命令；FF 16–18 已废弃并记入 [docs/FF/README.md](./README.md)「判定不做」。
+- **FF/22「非目标」与既有「判定不做」不重开**：不整体 TypeScript 重写、不引入构建链、不自实现完整 `ssh_config` 语义、不做远端命令沙箱、不承诺断线恢复运行中命令；FF 14、16–19 已判定不做 / 废弃并记入 [docs/FF/README.md](./README.md)「判定不做」。
 - **已落定项不回头**：FF/23 的 S1 真机验证、CHANGELOG 切分方式、F2–F5 的取舍与偏差记录见各自路线图；FF/22 阶段 0–2 的取舍见 [implemented-notes.md](./implemented-notes.md)。
 
 ## 相关
