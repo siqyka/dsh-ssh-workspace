@@ -3,12 +3,12 @@
 > 这个目录原先放的是**待实施的设计方案 + 一次性任务书**：`NN-<topic>.md` 是方案，`NN-<topic>-prompt.md` 是任务书。
 > 01–10 全部完成后，按约定**方案与任务书均已删除**；本页只留一行索引，指向每个工作流最终沉淀下来的文档位置。
 > 11、12 是**调查文档**（11 = fork 审阅 + 待建功能调查；12 = 会话窗查看文件 + 两个设置项）。两份都已实施，11 的 ①–⑤ 与 12 的全部内容都落在下表与各文档里；按本页约定，方案页在实施后删除——**两份指针页已于 2026-11-27 删除**，落点只由下表给出。
-> **21 是待实施的功能任务书**（13–20 为 2026-11-27 架构审查产出，21 为 2026-11-29 可行性调查产出；每份自带背景、复用、改造、步骤、约束、验收、风险）；14（远端 Git 操作闭环）、19（非 POSIX 远端）已于 2026-12-18 判定不做、任务书删除，判定见下方「判定不做」表。与任务书配套的**问题**任务书在 [docs/FX](../FX/README.md)；两边的依赖关系见 FX 索引的「依赖关系」一节。
+> **21、25 是待实施的功能任务书**（13–20 为 2026-11-27 架构审查产出，21 为 2026-11-29 可行性调查产出，25 为 2026-12-19 命令审计落盘方案；每份自带背景、复用、改造、步骤、约束、验收、风险）；14（远端 Git 操作闭环）、19（非 POSIX 远端）已于 2026-12-18 判定不做、任务书删除，判定见下方「判定不做」表。与任务书配套的**问题**任务书在 [docs/FX](../FX/README.md)；两边的依赖关系见 FX 索引的「依赖关系」一节。
 > **16、17、18 已于 2026-12-07 废弃**，任务书删除，判定记在下方「判定不做」表；它们对应的 FX 问题条目（P7、P11）保留诊断描述，但不再以这三份方案为出路。
 > **13、15、20 已完成**，任务书已于 2026-11-29 删除（同 01–12 的约定）：落点见下表，实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)；FX/01–03 的同类记录在 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)。
 > **22 已完成（当前范围：阶段 0–2）**（2026-12-05）：M0（FX/04–07）、M1、M2.1–M2.4 均已落地；M3 保持 Future，只在触发条件出现时另立任务。路线图与原任务书已按约定删除，实施取舍见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证)。
 > **23 已完成（含 Future 段 F2–F5）**（立即修复 2026-12-13；短期与中期 2026-12-15；Future 2026-12-16）：0.3.0-rc.1 升级审查抓出的校验错线与四个假红门控已修（问题见 [FX P32–P33](../FX/README.md)）；真机下载 `verify` 往返已在 `qiyk` 上三笔全过，S2 被发版事实超越；中期 `sidesOfTransfer` 单一入口、替身宿主知识收进 `tests/support/`、client-chunk 构造统一均已落地；Future 的 digest 续传身份、宿主投影代次表（含负向推断修复）、校验呈现归一（探查修正为语义收敛 + 契约测试）均已落地，F5 核实上游未修保持跟踪——路线图已按约定删除，实施取舍见 [implemented-notes.md](./implemented-notes.md)。
-> **24 是未做清单**（2026-12-18）：汇总仍没有做的事项——已排期待实施的功能任务书 21、以及触发条件未到的 Future 项（FF/22 阶段 3 的 3.1 与 3.3–3.5）。见 [24-open-items.md](./24-open-items.md)。
+> **24 是未做清单**（2026-12-18）：汇总仍没有做的事项——已排期待实施的功能任务书 21、25，以及触发条件未到的 Future 项（FF/22 阶段 3 的 3.1 与 3.4–3.5；3.3 已立项为 FF/25）。见 [24-open-items.md](./24-open-items.md)。
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
 ## 已完成的工作流
@@ -33,14 +33,15 @@
 | 22 | **已完成（当前范围：阶段 0–2）**：统一 access boundary、共享 byte window、operation controller、错误出口；共享 file lock/atomic write；transfer backend、operation journal、Markdown worker。阶段 3 保留为 Future，按触发条件立项；3.2 隔离预览已于 2026-12-18 核验为已满足，其余见 [24-open-items.md](./24-open-items.md) | `lib/routes/boundary.js`、`lib/core/{file-lock,atomic-write,byte-window}.js`、`lib/engine/operation-journal.js`、`lib/transfer/packed.js` 的 `selectTreeBackend()`、`lib/client/client.markdown-worker.js`；取舍与未验证项见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证) |
 | 23 | **已完成（含 Future F2–F5）**：0.3.0-rc.1 升级审查——`verify` 按方向取「实际写入的两侧」（rename 校验 `.1` 新路径、skip 不校验）、工具卡呈现校验结论与跳过原因、四个门控套件对齐 0.3.0 形状；短期 S1 真机下载 `verify` 往返已验（2026-12-15）、S2 被发版超越；中期 `sidesOfTransfer` 唯一映射点（`lib/transfer/transfer-rules.js`）、替身宿主知识收进 `tests/support/host-doubles.mjs` 与 `fake-transfer-engine.mjs`、client-chunk 构造统一均已落地；Future（2026-12-16）：续传 digest 权威判定与 kernel probe 携带源摘要、`lib/core/host-shapes.js` 的 `HOST_GENERATIONS` 代次表与探测入口（修掉负向推断）、`lib/core/transfer-verification.js` 归一 + `transfer-copy-smoke` 契约，F5 核实上游未修保持跟踪 | `lib/transfer/transfer.js`、`lib/transfer/transfer-rules.js`、`lib/surface/tools.js`、`lib/client/client.kernel.js`、`tests/transfer-smoke.mjs` + 四个门控套件；取舍见 [implemented-notes.md](./implemented-notes.md#ff23-03x-升级审查立即修复2026-12-13) |
 
-## 功能任务书（21 待实施）
+## 功能任务书（21、25 待实施）
 
 | # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
 | --- | --- | --- | --- | --- |
 | 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传（`path` 带相对目录、`name` 只放基名，服务端零改动） | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
+| 25 | Append-only 命令审计：单 JSON 文档 → JSONL 固定 4 段轮转、跨进程合并读盘、启动迁移旧文件；新增用户可配置「磁盘上限」，保留条数同时约束磁盘总行数 | P1 / 中高 | 无 | [25-append-only-audit-prompt.md](./25-append-only-audit-prompt.md) |
 
 
-路线图口径：**近期** 21（13、20、22 已完成；[FX/03](../FX/README.md) 等小修已落地）；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
+路线图口径：**近期** 21、25（13、20、22 已完成；[FX/03](../FX/README.md) 等小修已落地）；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
 
 ## 客户端 chunk 的宿主事实（04 的方案摘要）
 
