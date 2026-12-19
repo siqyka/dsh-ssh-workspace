@@ -1,14 +1,8 @@
 /**
- * Rename / delete / mkdir / create-file: the pure rules, the route fences, and
- * the local authority.
- *
- * The pure half runs on a bare checkout. The route half needs the assembled DSH
- * tree (`DSH_CORE_ROOT`) because the route family imports the host's peer packages,
- * and it is skipped without one — the same rule as `routes-smoke`.
- *
- * The load-bearing assertion is the local one: a request may NAME a root, but it
- * may not DEFINE one. A request that names a root no session owns must be
- * refused even when it also carries a perfectly plausible absolute path.
+ * Rename / delete / mkdir / create-file: pure rules, route fences, and local
+ * authority. The pure half runs on a bare checkout; the route half needs the
+ * assembled DSH tree (`DSH_CORE_ROOT`) and skips without one. A request may
+ * NAME a root but never DEFINE one: a root no session owns is refused.
  *
  * Run: node tests/mutations-smoke.mjs
  */

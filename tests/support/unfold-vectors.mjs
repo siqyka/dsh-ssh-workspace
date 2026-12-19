@@ -1,10 +1,7 @@
 /**
  * Inputs and expected outputs of `unfoldRemoteSpelling`, shared by the Node
- * protocol suite and the suite that runs the browser half's kernel mirror.
- *
- * One table, two implementations: the protocol suite pins the Node function and
- * `remote-mark-smoke` compares the kernel chunk's hand-written copy against it
- * vector by vector, so the two cannot drift apart without one suite going red.
+ * protocol suite and the browser kernel mirror's suite so the two
+ * implementations cannot drift apart.
  *
  * @module tests/support/unfold-vectors
  */

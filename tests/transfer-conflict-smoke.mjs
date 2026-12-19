@@ -1,26 +1,11 @@
 /**
  * The "ask" transfer policy's decisions, lifted from the shipped bundle.
- *
- * ## What this suite is about
- *
- * A name collision used to be answered one way: silently overwrite. The policy
- * adds a question before the queue is built — "these names are taken, what
- * should happen?" — and every answer must be one the TRANSFER half already
- * knows how to execute: `overwrite` and `rename` are the engine's own
- * `onConflict` behaviours, `skip` is a filter on the batch, and cancel stops
- * the intake without queueing anything.
- *
- * The decision functions are the interesting half: they decide WHAT travels,
- * before any byte does. They are lifted out of the real `client.js` region and
- * driven here with the probes, the dialog and the queue intake injected — the
- * same rule `transfer-queue-smoke` follows for the scheduler.
- *
- * ## What is NOT covered here
- *
- * The dialog's DOM (`openTransferConflictDialog`), the workers that honour
- * `onConflict` against a real host, and the probe route itself. The dialog's
- * wiring is pinned by `client-shape-smoke`; the route is driven for real in
- * `routes-smoke`; the engine's four policies are `transfer-rules-smoke`.
+ * Collisions are answered before the queue is built: `overwrite` and `rename`
+ * are the engine's `onConflict` behaviours, `skip` filters the batch, and
+ * cancel stops intake without queueing. The decision functions run with probes,
+ * dialog and queue intake injected. Not covered: the dialog DOM (pinned by
+ * client-shape-smoke), the probe route (routes-smoke), and the engine's
+ * policies (transfer-rules-smoke).
  *
  * Run: node tests/transfer-conflict-smoke.mjs
  */

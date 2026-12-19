@@ -1,9 +1,7 @@
 /**
  * Pure protocol checks: the `ssh://` path grammar every other layer builds on.
- *
- * Imports `lib/core/protocol.js` (no dependencies at all) and the vector table
- * it shares with the browser-mirror suite — this runs anywhere, including CI
- * without the DSH peers installed.
+ * Imports `lib/core/protocol.js` and the vector table shared with the
+ * browser-mirror suite; runs anywhere without the DSH peers.
  *
  * Run: node tests/protocol-smoke.mjs
  */

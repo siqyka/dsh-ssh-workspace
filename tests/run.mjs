@@ -1,42 +1,25 @@
 /**
  * Smoke-test runner for dsh-ssh-workspace.
  *
- * Runs every `*-smoke.mjs` suite in this directory, in a fixed order, each as
- * its own child process so a crashed suite cannot take the others down.
- * Suites that need a live SSH host or the assembled DSH tree skip themselves
- * (exit 0 with a SKIP note) when their environment variables are unset, so a
- * bare checkout always runs the pure suites.
+ * Runs every `*-smoke.mjs` suite in this directory in a fixed order, each as
+ * its own child process so one crash cannot take the others down. Suites that
+ * need a live SSH host or the assembled DSH tree skip themselves when their
+ * environment variables are unset.
  *
- * Three suites need the host's own framework rather than a stand-in — Cordis
- * service ordering (lifecycle), profile boot (boot), and the enforced schema
- * subset (tool-schemas). Those still skip unless DSH_CORE_ROOT names a REAL
- * assembled tree; a stub cannot verify what they exist to verify, and a false
- * pass would be worse than an honest skip.
- *
- * ## Four outcomes, not two
- *
- * A skipping suite exits 0, which is indistinguishable from a passing one at the
- * process level. That is how a summary could read "all green" while several
- * suites had never executed. The runner therefore classifies each suite as
- * pass / partial / skip / fail and prints the non-passing ones by name, so a
- * reader can see exactly which evidence is missing.
- *
- * `partial` is the case that used to be invisible: the suite ran its own assertions
- * successfully and then skipped one environment-dependent section. It is not
- * a failure (the sections that could run did pass), but it is also not a pass
- * and must never be folded into the pass count.
+ * Four outcomes, not two: pass / partial / skip / fail. A skipping suite exits
+ * 0 like a passing one, and `partial` is a suite that passed some assertions
+ * and skipped an environment-dependent section — it is neither a pass nor a
+ * failure and is never folded into the pass count. The runner prints every
+ * non-passing suite by name.
  *
  * Usage:
  *   node tests/run.mjs                 # everything (live suites skip if not configured)
  *   node tests/run.mjs live acceptance # only the named suites
  *
  * Environment (all optional):
- *   DSH_CORE_ROOT     node_modules dir holding @deepseek-ai/* and ssh2
- *                     (e.g. an assembled copy of the installed app's tree).
- *                     When unset, a minimal stub root is generated under
- *                     tests/.peer-stubs so the peer-dependent suites RUN instead
- *                     of skipping — a skipped suite cannot fail, and one such
- *                     skip is how a broken route shipped green.
+ *   DSH_CORE_ROOT     node_modules dir holding @deepseek-ai/* and ssh2.
+ *                     Unset: a minimal stub root is generated under
+ *                     tests/.peer-stubs so peer-dependent suites RUN.
  *   DSH_NO_PEER_STUBS set to 1 to never generate the stub root
  *   DSH_WS_TEST_ALIAS an alias from the host store / ~/.ssh/config to test against
  *   DSH_WS_TEST_DIR   remote scratch parent dir (default /tmp/dsh-ssh-workspace-test)
@@ -186,14 +169,9 @@ if (!childEnv.DSH_CORE_ROOT && childEnv.DSH_NO_PEER_STUBS !== '1') {
 }
 
 /**
- * Per-suite outcomes, in four states.
- *
- * A suite that skips exits 0, exactly like one that passes, so "everything
- * green" used to be able to mean "several suites never ran". The exit code is
- * the only channel a child process has, so classification reads the summary the
- * suite prints plus its line-leading SKIP lines. `partial` is a suite that
- * passed at least one assertion and skipped a section, which is neither a pass
- * nor a skip.
+ * Per-suite outcomes, in four states. A skip exits 0 like a pass, so
+ * classification reads the suite's summary and SKIP lines; `partial` is a suite
+ * that passed assertions and skipped a section.
  *
  * @type {Array<{name: string, state: 'pass'|'partial'|'skip'|'fail', passed: number, failed: number, skipLines: string[], detail?: string}>}
  */

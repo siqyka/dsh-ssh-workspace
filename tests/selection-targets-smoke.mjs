@@ -1,29 +1,15 @@
 /**
  * "Which rows does this action act on?" — asked once, answered once.
  *
- * ## Why this suite exists
+ * The row menu once carried two verbs per action (the row under the pointer,
+ * and the selected rows), with the count computed from a different array than
+ * the delete walked. Now: ONE uncounted label per verb; ONE `resolveTargets`
+ * chooses "this row" or "these rows" and its selection is painted before the
+ * menu opens; the scope is stated in the delete confirmation and download
+ * destination dialog from the SAME array the action uses.
  *
- * The row menu used to carry TWO verbs per action: "delete" acted on the row
- * under the pointer, and a separate "删除所选（N 项）" acted on the selection.
- * Two labels for one verb means two code paths, and the count in the label was
- * computed from a DIFFERENT array than the one the delete then walked — so a
- * menu could promise three rows and remove one.
- *
- * The rule now is:
- *
- *  - ONE label per verb ("删除", "下载到本机"), never a count;
- *  - ONE function, `resolveTargets`, decides between "this row" and "these
- *    rows", and the selection it returns is painted BEFORE the menu opens;
- *  - the scope is stated where the consequence is — the delete confirmation and
- *    the download destination dialog — from the SAME array the action uses.
- *
- * ## What is lifted
- *
- * The shipped functions, not a retyped copy: `resolveTargets`,
- * `countDeleteContents` (with its real `listRemoteForCount`), `requestRowDelete`,
- * `requestBatchDownload` and `downloadRows` are read out of `lib/client/client.js` and
- * driven with doubles for `document`, `fetch`, the folder picker and the
- * dialog. A copy would prove nothing about what the browser runs.
+ * The shipped functions are lifted out of `lib/client/client.js` and driven
+ * with doubles for DOM, fetch, folder picker and dialog.
  *
  * Run: node tests/selection-targets-smoke.mjs
  */
@@ -140,12 +126,9 @@ function makeElement (tag = 'div') {
 const documentDouble = { createElement: (tag) => makeElement(tag) }
 
 /**
- * The shipped Chinese dictionary, evaluated rather than parsed.
- *
- * It is a JS object literal with comments, so it is not JSON — the same lift
- * `locale-register-smoke` uses. The `{x}` placeholders are filled by
- * `translate` below, which is deliberately dumb: these assertions compare
- * sentences the dialogs build, not the interpolation engine.
+ * The shipped Chinese dictionary, evaluated rather than parsed (not JSON —
+ * same lift as `locale-register-smoke`). `{x}` placeholders are filled by
+ * `translate` below, which only compares sentences the dialogs build.
  *
  * @param {string} name - `zh` or `en`.
  * @returns {object} the dictionary.

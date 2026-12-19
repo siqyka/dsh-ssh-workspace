@@ -1,10 +1,7 @@
 /**
- * Command audit: persistence, retention, rotation, and typing capture.
- *
- * The durable half of the audit is a set of JSONL segments bounded by a user
- * configurable byte budget and the same retention that sizes the ring. This
- * suite covers the line format, normal appends, rotation, strict trimming,
- * legacy migration, cross-instance reads, settings validation and wiring.
+ * Command audit: persistence, retention, rotation, and typing capture — line
+ * format, appends, rotation, strict trimming, legacy migration, cross-instance
+ * reads, settings validation and wiring.
  */
 import * as fs from 'node:fs'
 import * as os from 'node:os'

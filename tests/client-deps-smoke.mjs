@@ -1,40 +1,14 @@
 /**
  * The client chunk declarations, checked without a Host.
  *
- * `lib/client/client.js` is one hand-written bundle and every other client part
- * is a sibling chunk fetched with `require.async`. No build step generates the
- * module graph, so the declarations are hand-written too: each chunk's `CHUNK`
- * constant says what it borrows from the bundle, and `client.chunks.js` says
- * which chunks load at boot and which must be published first. This suite is the
- * always-on check that those declarations still describe the code.
- *
- * It runs with or without `DSH_CORE_ROOT`: everything here reads source and
- * evaluates the manifest chunk, which needs no Host. `client-chunk-smoke` keeps
- * the half that needs the real `@deepseek-ai/dsh-client-modules`: that a chunk
- * can actually reach the bundle, and that `apply` fetches the boot set.
- *
- * The checks, in one place because they all answer "can a chunk get the name it
- * is about to read":
- *
- *   1. every chunk declares, and the declaration names its own file;
- *   2. the declared borrows are exactly the names the code actually reads
- *      (destructured at factory time, or read through `require` at call time);
- *   3. every borrowed name has a provider — the bundle's exports block, or
- *      another chunk;
- *   4. the boot graph is solvable, and a provider's batch is strictly earlier
- *      than the borrower's;
- *   5. the bundle loads by declaration (no hand-written batch sequence, no
- *      `republishBootNames`), and its fetcher table names exactly the manifest's
- *      chunks;
- *   6. the tripwire reports a borrow that is still `undefined`, and the known
- *      limit (a value-shaped stand-in) is stated rather than implied;
- *   7. no chunk uses a bundle name it never carried across, and no chunk
- *      destructures a name the bundle does not export (the two bugs the split
- *      shipped, both silent until a user opened the right dialog);
- *   8. the shared checker's own verdict;
- *   9. the two areas mounted into the panel RENDER from their props — a name
- *      that is neither defined nor borrowed is invisible to 1-7, and that is
- *      exactly how the first cut of the port-forward split lost `forwardUrlOf`.
+ * Each chunk's `CHUNK` constant declares what it borrows from the bundle, and
+ * `client.chunks.js` declares boot order. This always-on suite checks that the
+ * declarations still describe the code: every chunk declares; borrows equal
+ * the names the code actually reads; every borrowed name has a provider; the
+ * boot graph is solvable and providers sit in earlier batches; the loader uses
+ * the manifest table; the undefined-borrow tripwire works (with its stated
+ * value-shaped limit); no chunk uses an undeclared bundle name; the shared
+ * checker's verdict; and mounted panel areas render from their props alone.
  */
 
 import path from 'node:path'
@@ -263,16 +237,10 @@ if (manifest !== null) {
 // ---------------------------------------------------------------------------
 // [7] every chunk carries across every bundle name it borrows
 // ---------------------------------------------------------------------------
-// The bug this exists for, twice over: `client.dialogs.js` called `fetchJson`
-// three times without destructuring it, and then reached for
-// `BROWSE_LIST_LIMIT` — a constant that was not even exported yet. Both were
-// invisible until a user opened the directory picker, because an undeclared
-// identifier is a load-time nothing and a run-time ReferenceError.
-//
-// The question is narrow on purpose: does a chunk name something the main
-// bundle declares, without either destructuring it from the bundle or declaring
-// it locally? That needs no scope analysis, and over-approximating it can only
-// hide a bug.
+// A chunk once called `fetchJson` without destructuring it and reached for
+// `BROWSE_LIST_LIMIT` (not even exported) — both silent until a dialog opened.
+// The check: does a chunk name a bundle declaration without destructuring it
+// or declaring it locally? No scope analysis needed; over-approximation is safe.
 console.log('\n[7] every chunk carries what it borrows')
 const available = bundleNames(bundle)
 check('the bundle makes names available to its chunks', available.size > 0, String(available.size))
@@ -306,13 +274,9 @@ for (const file of files) {
 // ---------------------------------------------------------------------------
 // [9] the areas mounted into the panel render from their props alone
 // ---------------------------------------------------------------------------
-// The declarations above say which BUNDLE names a chunk reaches for. They say
-// nothing about a name the chunk used but did not define and did not borrow —
-// and that is the failure this split actually produced: the port-forward area
-// called `forwardUrlOf` while the helper had stayed behind in the panel. It is
-// a load-time nothing and a render-time ReferenceError, invisible to a static
-// list of borrows, so the component is CALLED here with a representative prop
-// set and the jsx runtime stubbed to plain objects.
+// The port-forward area once called `forwardUrlOf`, which had stayed in the
+// panel — invisible to a static borrow list, so the component is CALLED here
+// with representative props and a stubbed jsx runtime.
 console.log('\n[9] the mounted areas render from their props alone')
 {
   /**

@@ -35,11 +35,9 @@ function check (name, condition, detail) {
 }
 
 /**
- * Whether the text matching re is live code rather than a comment.
- *
- * Static assertions are greps; commented-out rendering would keep them green.
- * Counting starts at function RemoteWorkspacePanel because injected CSS contains
- * block-comment tokens. Heuristic, errs toward failing loudly.
+ * Whether a regex matches live code rather than a comment. Static assertions
+ * are greps; commented-out rendering would keep them green. Counting starts at
+ * `RemoteWorkspacePanel` because injected CSS contains block-comment tokens.
  * @param {string} source - file text.
  * @param {RegExp} re - pattern; the first match decides.
  * @returns {boolean} true when a match exists and is not inside a comment.
@@ -793,12 +791,10 @@ console.log('\n[a11y: the menu contract]')
 // ---------------------------------------------------------------------------
 // The self-check card survives a page switch, and its header expands
 //
-// The card once used rows from React state (checkReports), which die with the panel,
-// while missing survived in /status: the count stayed but the names vanished. The
-// section is now gated off (SHOW_SELF_CHECK_SECTION = false as requested) instead of
-// commented out, because commented JSX would keep every grep green while rendering
-// nothing. These assertions pin the gated tree; flipping the flag back must restore
-// the 0.2.8 behaviour without the bug.
+// The card once used rows from React state, which died with the panel while
+// the count survived in /status. The section is now gated off by
+// SHOW_SELF_CHECK_SECTION instead of commented out, so greps cannot stay green
+// while nothing renders. Flipping the flag must restore the 0.2.8 behaviour.
 // ---------------------------------------------------------------------------
 {
   const source = clientSource(packageRoot)

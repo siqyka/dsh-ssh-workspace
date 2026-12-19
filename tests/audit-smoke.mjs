@@ -1,26 +1,9 @@
 /**
  * The command audit: what was run on a host, bounded, redacted, and honest.
- *
- * This is the "auditable before isolable" half of F-07. It does not prevent
- * anything — it cannot, and the plugin says so — so the properties that matter
- * are the ones that make a RECORD trustworthy:
- *
- *  1. **The ring keeps what was typed; the exports mask.** The record is the
- *     user's own log of what they ran on their own machine, so `<redacted>` in
- *     the table would make it unable to answer its only question. The two edges
- *     that leave the machine — `exportText()` and the support bundle — mask on
- *     the way out, and the tests pin both halves so neither drifts.
- *  2. **Redaction keeps the command readable.** Over-redacting makes the log
- *     useless ("what did I run?"), so the tests pin both directions: the secret
- *     is gone AND the shape of the command survives.
- *  3. **A refusal is recorded.** It is the one case where "did anything run?"
- *     has a definite answer (no), and a log with a gap there is worse than no
- *     log — the reader cannot tell "not run" from "not recorded".
- *  4. **Bounded, with `seq` surviving eviction.** A session left open for days
- *     must not grow, and a reader must be able to tell a gap from a repeat.
- *  5. **Infallible.** Every call site is inside a command path; a record that
- *     throws would turn "the command ran" into "the command ran and the log
- *     broke".
+ * Properties asserted: the ring keeps raw commands and exports mask on the way
+ * out; redaction removes secrets but keeps the command readable; a refused
+ * command is recorded; the ring is bounded with `seq` surviving eviction; and
+ * recording never throws into a command path. No host is needed.
  *
  * Run: node tests/audit-smoke.mjs
  */

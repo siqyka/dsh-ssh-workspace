@@ -1,21 +1,9 @@
 /**
  * The text-editing routes: read, write, and the two-token conflict check.
- *
- * The properties worth proving here are the ones a user would only discover by
- * losing work, so every one of them is asserted against real bytes rather than
- * against a call log:
- *
- *  - a save whose `version` still matches but whose content does not is REFUSED
- *    (the same-second, same-size rewrite an `ino:size:mtime` token cannot see);
- *  - a refused save leaves the file exactly as it was, re-read afterwards;
- *  - CRLF stays CRLF and LF stays LF, and a BOM survives;
- *  - a truncated read cannot be saved at all (its revision is null);
- *  - the fence refuses an escape on both halves, and the read-only mode refuses
- *    a save while still allowing a read.
- *
- * The remote half runs on the in-memory SFTP double, so the real
- * `RemoteFileSystem`, the real publish sequence and the real fences are what
- * execute. The local half runs on real files in a temp directory.
+ * Asserted against real bytes: a same-second same-size rewrite is refused; a
+ * refused save leaves the file untouched; CRLF/LF and BOM survive; a truncated
+ * read cannot be saved; and fences/read-only apply while reads stay allowed.
+ * The remote half uses the in-memory SFTP double; the local half real files.
  *
  * Run: node tests/text-routes-smoke.mjs
  */
@@ -264,15 +252,10 @@ if (!coreRoot) {
 
     // ---- the bare remote spelling -------------------------------------------
     //
-    // The document preview hands the button `ctx.fs.processPath(target)`, and
-    // for a remote target that is the REMOTE POSIX path — deliberately, because
-    // every other consumer of that value runs on the far side. The route needs
-    // the `ssh://` form (the alias is the only way to name the host), so it
-    // recovers it from the session's own workspace root.
-    //
-    // This is the bug the user hit: the button rendered, the click worked, and
-    // nothing happened, because `/srv/app/notes.md` was read as a LOCAL path and
-    // refused with "the session workspace is remote".
+    // The document preview passes `ctx.fs.processPath(target)`, which for a
+    // remote target is the bare remote POSIX path. The route needs the
+    // `ssh://` form, recovered from the session's own workspace root; without
+    // it the click read the path as local and refused with "workspace is remote".
     const bare = '/srv/app/notes.md'
     const bareRead = await get(routes, `${ROUTES.readText}?${q({ sessionId: 's-rw', path: bare })}`)
     check('a bare remote path is resolved through the session root',

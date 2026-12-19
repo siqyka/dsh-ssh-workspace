@@ -1,21 +1,8 @@
 /**
- * The transfer queue's scheduler, driven as a pure state machine.
- *
- * ## Why this suite lifts code out of the bundle
- *
- * `lib/client/client.js` is a single browser bundle with no build step: its parts are
- * not importable modules. The queue's interesting half was therefore written as
- * a pure reducer — no clock, no DOM, no translation, no `fetch` — and this
- * suite slices that region out of the SHIPPED file and runs it. A retyped copy
- * would prove nothing about the code users actually get, and that is the same
- * rule `client-shape-smoke` follows for the toasts.
- *
- * ## What is NOT covered here
- *
- * The workers (`runUploadJob`, `runDownloadJob`), the toast rewriting and the
- * popover are browser-side effects. They need a DOM, a `fetch` and a real
- * server, so the shape suite pins their wiring and this suite pins the rules
- * that decide what they are allowed to do.
+ * The transfer queue's scheduler, driven as a pure state machine. The reducer
+ * is lifted out of the shipped `client.queue.js` (a copy would prove nothing);
+ * workers, toast rewriting and the popover are browser-side and covered by
+ * client-shape-smoke instead.
  *
  * Run: node tests/transfer-queue-smoke.mjs
  */
@@ -52,12 +39,8 @@ const START = '// ---- queue state machine (pure: no clock, no DOM, no translati
 const END = '// The pure surface.'
 
 /**
- * Lift the reducer and its helpers out of the shipped chunk.
- *
- * Read from `client.queue.js` rather than from the concatenation: the point of
- * this suite is to drive the REAL code users get, and the pure half now lives in
- * exactly one file. Slicing it out of the bundle by markers stopped meaning
- * anything the moment the bundle only kept a stub.
+ * Lift the reducer and its helpers out of the shipped chunk: the point is to
+ * drive the REAL code users get, and the pure half lives in one file now.
  *
  * @returns {object} the pure API, bound to no DOM and no clock.
  */
@@ -187,12 +170,9 @@ function idsIn (state, status) {
 
 /**
  * Lift the queue DRIVER (state + workers + notices) out of the shipped bundle.
- *
- * The reducer is pure, but the interesting failure modes live one layer up:
- * does a settled item actually start the next one, does a cancel reach the
- * worker's context, and does a batch end as ONE merged sentence? Those are
- * driven here with a fake transport (a promise the test resolves) and a fake
- * toast that records every line it is given.
+ * Driven with a fake transport and a fake toast log to cover: a settled item
+ * starts the next one, cancel reaches the worker, and a batch ends as ONE
+ * merged sentence.
  *
  * @returns {object} the runtime API plus the toast log.
  */

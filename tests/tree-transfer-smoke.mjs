@@ -1,16 +1,9 @@
 /**
- * Behaviour checks for the transfers the plugin adds to DSH's own file tree.
- *
- * The panel dialog has its own upload/download, but the files users actually
- * work with are listed by DSH's "Files" panel, whose rows this plugin already
- * hooks for @ references. Those rows carry full `ssh://alias/abs/path`
- * spellings, so the transfer helpers have to split them back into an alias and
- * a POSIX path before any route can act.
- *
- * The client bundle is a plain script (no module system of its own), so this
- * suite lifts the two pure helpers out of the source and runs them directly:
- * a wrong split would silently write to the wrong remote directory, which no
- * structural check would catch.
+ * Behaviour checks for DSH's own file-tree transfers: rows carry full
+ * `ssh://alias/abs/path` spellings, which the helpers split back into alias
+ * and POSIX path before any route acts. The bundle is a plain script, so the
+ * two pure helpers are lifted and run directly; a wrong split would silently
+ * write to the wrong remote directory.
  *
  * Run: node tests/tree-transfer-smoke.mjs
  */

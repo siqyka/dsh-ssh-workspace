@@ -1,24 +1,10 @@
 /**
- * File viewing preferences and the conversation view that shows a file.
- *
- * The feature has three halves that can drift apart, so each is pinned where it
- * actually lives:
- *
- *  - the RULES own `{ fileView, showFiles }`, normalize a hand-edited bad value
- *    back to the defaults, and validate a POST body with the same table
- *    (`lib/hosts/preferences.js` — dependency-free, so this suite runs alone);
- *  - the STORE persists the section without disturbing the shared host file;
- *  - the CLIENT decides synchronously (`isPreviewablePath` /
- *    `filePreviewDecision`) and shows the file in its own `conversation.view`
- *    tab, which exists only while a file is open.
- *
- * The pure client helpers are lifted out of the shipped bundle and executed
- * here, the same way the tree-gesture suites drive their reducers. The rest are
- * source-level claims, and the store/rules half runs the real code.
- *
- * The `/html` response itself is driven through the real route handler when the
- * assembled peer tree is present (`DSH_CORE_ROOT`, which `tests/run.mjs`
- * supplies); without it that section reports SKIP instead of passing.
+ * File viewing preferences and the conversation view that shows a file:
+ * the pure RULES own and validate `{ fileView, showFiles }`, the STORE persists
+ * them without disturbing the shared host file, and the CLIENT decides
+ * synchronously and shows the file in its own `conversation.view` tab. The
+ * `/html` response is driven through the real route handler when the assembled
+ * tree is present (`DSH_CORE_ROOT`); otherwise that section SKIPs.
  *
  * Run: node tests/file-preview-smoke.mjs
  */

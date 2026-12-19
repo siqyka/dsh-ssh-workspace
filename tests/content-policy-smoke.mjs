@@ -1,25 +1,10 @@
 /**
  * How one download/preview response may be delivered.
  *
- * The plugin's routes share an origin with its management API, so an HTML or
- * SVG document served inline is not "a preview": it is script that can call
- * `/api/dsh-ssh-workspace/*` with the user's own session. P15 fixed that by
- * routing every byte response through one decision function. This suite drives
- * that function directly — the alternative, a route-level test, would need a
- * live host to reach the branch that matters.
- *
- * Two properties are the whole point and both are asserted from both sides:
- *
- *  - **Active content is never inline**, whichever side of the decision says so —
- *    the declared `type`, the inferred extension, or an extension that is active
- *    even when the caller claims otherwise.
- *  - **A harmless file keeps the disposition its caller asked for**, because a
- *    blanket `attachment` would break every image preview and pass a test that
- *    only looks for the refusal.
- *
- * `parseByteRange` lives in the same module and is covered here too: a seek
- * that is answered with the wrong window shows up as a video that jumps, which
- * no assertion on the happy path would catch.
+ * The plugin's routes share an origin with its management API, so active content
+ * must never be served inline. This suite drives the decision function directly:
+ * active content is refused whichever side declares it, harmless files keep the
+ * caller's disposition, and `parseByteRange` answers the correct window.
  *
  * Run: node tests/content-policy-smoke.mjs
  */

@@ -1,30 +1,15 @@
 /**
  * Session ownership: the compensation that puts `ssh://` sessions back on their
  * workspace after a startup that indexed the session table without this plugin.
- *
- * The failure this suite is built around is asymmetric, which is why it needs
- * its own file: the Host does not lose the SESSION FILES, it loses the membership
- * row. The sessions disappear from the sidebar, nothing throws, and every later
- * write to that workspace makes the loss durable. So the assertions below are
- * about accounting, not about files:
- *
- *  - a claim happens only on EXACT path equality, because the Host's rule is
- *    exact equality — claiming a subdirectory session would invent an
- *    inconsistency instead of repairing one;
- *  - an attach is verified, not assumed: the Host short-circuits when its raw
- *    record already holds the id, leaving the session invisible, and counting
- *    that as success is the exact "silent" behaviour this module exists to end;
- *  - the Host session index is rebuilt ONCE per activation, unconditionally:
- *    a stale index is indistinguishable from a healthy one from here (the
- *    entity's `sessionIds` is already FILTERED, and the raw record is not on
- *    its public surface), and a wrong "healthy" verdict is exactly the
- *    reinstall bug this pass exists to repair;
- *  - failures travel with a reason that carries no alias, and a run without a
- *    readable session list reports ZERO known misses instead of inventing a
- *    number.
+ * The Host loses the MEMBERSHIP row, not session files, so assertions cover:
+ * exact path equality only (a subdirectory session is not claimed); an attach
+ * is read back, not assumed; the Host session index is rebuilt once per
+ * activation, unconditionally; failures carry a reason with no alias; and a
+ * missing session list reports zero misses instead of inventing a number.
  *
  * Run: node tests/workspace-ownership-smoke.mjs
  */
+
 
 import { readFileSync } from 'node:fs'
 import path from 'node:path'

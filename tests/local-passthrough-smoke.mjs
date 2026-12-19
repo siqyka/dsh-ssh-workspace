@@ -1,12 +1,7 @@
 /**
- * Local-path passthrough smoke.
- *
- * A chat upload is stored on the machine running DSH, but a session whose
- * workspace is `ssh://<alias>/<path>` treats a bare absolute path as remote.
- * This suite pins the explicit-prefix exception: configured host prefixes keep
- * their local meaning, every other spelling keeps the remote meaning, and the
- * router never hands a remote cwd back to the patched local backend (which
- * would recurse).
+ * Local-path passthrough: configured host prefixes keep their local meaning
+ * inside an `ssh://` session, every other spelling keeps the remote meaning,
+ * and the router never hands a remote cwd back to the patched local backend.
  *
  * Run: node tests/local-passthrough-smoke.mjs
  */
@@ -160,17 +155,10 @@ console.log('\n[2] lexical matching boundaries')
   check('looksLocalAbsolute rejects ssh:// and relative spellings',
     !looksLocalAbsolute(`ssh://${ALIAS}/x`) && !looksLocalAbsolute('src/x.js'))
 
-  // Case folding is a PLATFORM rule, not the process's: a matcher pinned to
-  // `win32` folds the path behind the prefix, one pinned to `darwin` does not
-  // (see the comment on `compareSpelling`). Pin both and assert each BOTH ways,
-  // so a "helpful" darwin fold cannot pass by being right on only one side.
-  // The old assertion here was `check('POSIX case-insensitivity is not
-  // applicable on this platform', true)` — a constant `true`, i.e. no test at
-  // all on every non-Windows host; that is exactly how a darwin regression
-  // could have shipped unnoticed.
-  // The fixture is Windows-shaped on purpose: a matcher pinned to `win32` must
-  // fold a Windows path, and reusing the host's own spelling would make the
-  // assertion true for the wrong reason on Windows and false on POSIX.
+  // Case folding is a PLATFORM rule: a matcher pinned to `win32` folds paths
+  // behind the prefix, a `darwin` matcher does not. Both are pinned both ways so
+  // a "helpful" darwin fold cannot pass. The fixture is Windows-shaped so the
+  // win32 assertion is true for the right reason.
   const windowsPinned = buildPassthrough(['C:\\Users\\me\\.dsh\\attachments'], {
     env: { DSH_HOME: 'C:\\Users\\me\\.dsh' },
     home: 'C:\\Users\\me',

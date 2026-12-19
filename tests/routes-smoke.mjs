@@ -1,9 +1,7 @@
 /**
- * Route-level checks for the transfer/download surface.
- *
- * The download and upload routes re-apply the loopback/write fences themselves
- * outside ctx.fs; these tests drive registered handlers with request and response
- * doubles, so no server or SSH host is involved.
+ * Route-level checks for the transfer/download surface. The download and
+ * upload routes re-apply the loopback/write fences outside ctx.fs; these tests
+ * drive registered handlers with request/responses doubles, no server or host.
  *
  * Run: node tests/routes-smoke.mjs
  */
@@ -43,10 +41,8 @@ console.log('\n=== routes smoke ===\n')
 // ---------------------------------------------------------------------------
 // Bare-identifier audit (runs even when the DSH tree is absent)
 //
-// The route family needs @deepseek-ai/dsh-fs, so the suite skips on a plain
-// checkout — how a missing remoteParentOf/sftpUnlink import shipped once. This
-// reads the source instead and proves every SFTP helper is imported or declared.
-// ---------------------------------------------------------------------------
+// The route family needs @deepseek-ai/dsh-fs and skips on a plain checkout;
+// this reads the source and proves every SFTP helper is imported or declared.
 // ---------------------------------------------------------------------------
 {
   const source = routeSource(pluginRoot)
@@ -79,14 +75,12 @@ console.log('\n=== routes smoke ===\n')
   }
 }
 
-// The route family resolves the DSH peer packages; the suite needs the assembled
-// tree even though it never opens a connection.
-// ---------------------------------------------------------------------------
-// Dependency direction: the route layer must not reach the engine module
+// The route family resolves the DSH peer packages; the suite needs the
+// assembled tree even though it never opens a connection.
 //
+// Dependency direction: the route layer must not reach the engine module.
 // Importing the engine evaluates requirePeer('ssh2'), opens the host store and
 // schedules reconnects. The walk is transitive because the bug was transitive.
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 {
   const routeDir = path.join(pluginRoot, 'lib', 'routes')
@@ -146,10 +140,9 @@ process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean
 // ---------------------------------------------------------------------------
 // The dynamic half: the routes load with ssh2 unresolvable
 //
-// A resolve hook refuses ssh2, then imports the route family, proving the
-// consequence of the static walk. Uses module.registerHooks (Node >= 22.15); on
-// Node 20 the probe reports that it did not run instead of claiming proof.
-// ---------------------------------------------------------------------------
+// A resolve hook refuses ssh2, then imports the route family. Uses
+// module.registerHooks (Node >= 22.15); on Node 20 the probe reports that it
+// did not run instead of claiming proof.
 // ---------------------------------------------------------------------------
 {
   const probeDir = mkdtempSync(path.join(os.tmpdir(), 'sshwsp-routes-'))
@@ -2566,11 +2559,11 @@ async function postChunk (route, body, chunks = []) {
 // ---------------------------------------------------------------------------
 // Every route answers with a fully composed plugin
 //
-// /status once called schemeRules() without importing it; the handler threw only
-// with real dependencies, so 276 green assertions coexisted with a route that
-// returned a bare 400. Giving EVERY route fully populated deps makes a missing
-// import impossible to hide behind an undefined dependency.
+// /status once called schemeRules() without importing it: 276 green
+// assertions coexisted with a route that returned a bare 400. Fully populated
+// deps make a missing import impossible to hide behind an undefined dependency.
 // ---------------------------------------------------------------------------
+
 {
   const full = makeRoutes({
     engine: Object.assign(mountedEngine(new Map(), new Set()), {

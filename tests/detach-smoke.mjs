@@ -1,18 +1,9 @@
 /**
- * Behavioural checks for detaching a remote workspace.
- *
- * Two properties are load-bearing and neither is visible from a happy-path
- * call:
- *
- * 1. A detached workspace is refused for EVERY operation — reading a file,
- *    listing a directory, writing, observing, running a command, opening a
- *    terminal, spawning a subprocess, transferring bytes — not just for
- *    writes. Leaving reads open would mean the panel says "off" while the
- *    file panel still serves content.
- *
- * 2. Detaching is durable and reversible: the registration survives so the
- *    sidebar row stays visible, the disabled list survives a restart, and the
- *    sessions are archived rather than deleted.
+ * Behavioural checks for detaching a remote workspace: a detached workspace is
+ * refused for EVERY operation (reads, listing, writes, observing, commands,
+ * terminals, subprocesses, transfers — not just writes), and detaching is
+ * durable and reversible: the registration survives, the disabled list
+ * survives a restart, and sessions are archived rather than deleted.
  *
  * Run: node tests/detach-smoke.mjs
  */
@@ -286,13 +277,9 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
 // ---------------------------------------------------------------------------
 // Re-enabling must not be blocked by the fence it is lifting
 // ---------------------------------------------------------------------------
-//
-// Both `ssh_workspace_mount` and `ssh_workspace_enable` verify the remote
-// directory exists before writing anything durable. Probing through `engine.fs`
-// looks natural and is WRONG: that router is the fence, and it refuses every
-// read inside a detached workspace — so enabling a detached workspace, or
-// mounting it again, would have been impossible by construction. Both now go
-// through the raw connection, which this block pins.
+// `mount` and `enable` verify the remote directory before writing anything
+// durable. Probing through `engine.fs` would hit the fence that refuses reads
+// inside a detached workspace, so both go through the raw connection instead.
 {
   const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
   const engine = new SshWorkspaceEngine({})
@@ -397,16 +384,9 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
     engine.disabledWorkspaces.has(record.path), JSON.stringify([...engine.disabledWorkspaces]))
 }
 
-// The probe's FAILURE has to name what it probed.
-//
-// SFTP's own text for a missing path is "No such file": true and useless. The
-// caller handed over an alias AND a path, either of which could be the typo, so
-// a message that names neither leaves the model guessing — and guessing is how
-// a mistyped directory becomes a "the host is broken" report.
-//
-// This assertion lived only in `boot-smoke`, which needs a real host and
-// therefore never ran in CI: the message asserted there had never existed.
-// Pinned here, against a fake connection, so it runs everywhere.
+// The probe's FAILURE has to name what it probed: "No such file" alone leaves
+// the model guessing whether the alias or the path was the typo. Pinned against
+// a fake connection (the boot-smoke copy needs a real host and never ran in CI).
 {
   const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
   /** The error ssh2 reports for a path that is not there. */
@@ -464,16 +444,9 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
 // ---------------------------------------------------------------------------
 // The sandbox mode fence: a remote write must honour read-only
 // ---------------------------------------------------------------------------
-//
-// The deployment's sandbox is enforced inside `SandboxedFileSystem`, a LOCAL
-// implementation whose `checkedTarget` realpaths the target on this machine. A
-// remote target never reaches it — the router answers — so if the router ignores
-// the per-call policy, a `read-only` session silently rewrites files on the
-// remote host. No error, no marker: the model cannot tell it happened.
-//
-// Every assertion below proves the refusal happens BEFORE any SFTP work, which
-// is what makes it a policy answer rather than a failed connection: `withSftp`
-// records that it was reached.
+// The local sandbox never sees a remote target, so if the router ignored the
+// per-call policy a read-only session could silently rewrite remote files.
+// Assertions prove refusal happens BEFORE any SFTP work (`withSftp` not reached).
 {
   const engine = new SshWorkspaceEngine({})
   let reachedSftp = 0

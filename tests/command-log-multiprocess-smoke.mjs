@@ -1,10 +1,7 @@
 /**
- * Two real Node processes appending to one command log at the same time.
- *
- * The single-process suite covers rotation, migration and trimming. This suite
- * checks the property only a second process can prove: the cross-process lock
- * serializes appends and trimming, rows from both writers survive the merge
- * without duplicate ids, and every segment stays valid JSONL under both lids.
+ * Two real Node processes appending to one command log at the same time: the
+ * cross-process lock serializes appends and trimming, rows from both writers
+ * survive the merge without duplicate ids, and every segment stays valid JSONL.
  */
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'

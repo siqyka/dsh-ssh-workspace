@@ -1,25 +1,10 @@
 /**
- * The Host's own file capture must reach a remote file.
- *
- * `@deepseek-ai/dsh-workspace-changes` builds the per-file before/after text of
- * the Changes panel with `captureFile()`: `node:fs` open + read, on
- * `ctx.fs.processPath(target)`. For a remote target that spelling is the BARE
- * remote path (`/home/dev/proj/a.ts`) — git's execution world — not the
- * `ssh://` one the seam uses. The bridge in `fs-shim.js` only diverted
- * `ssh://` spellings and learned scratch mirrors, so both captures answered
- * ENOENT, `sameCapture()` called the two absent reads equal, and the record was
- * dropped.
- *
- * The fix is a learned namespace (`lib/fs/capture-paths.js`): a command that
- * runs in `ssh://box/home/dev/proj` teaches the bridge that bare spellings
- * under `/home/dev/proj` belong to `box`, and the shim serves those reads over
- * the live connection. These checks pin the whole contract:
- *
- *  - before learning, the bug reproduces (both captures absent, record lost);
- *  - after learning, the text is the file's bytes, exactly;
- *  - no capture ever dials (the Host must not connect while rendering a panel);
- *  - the mounted-root fence and the detached-workspace fence still apply;
- *  - only bytes under the cap are ever put in front of a diff.
+ * The Host's own file capture must reach a remote file. The change tracker
+ * opens a BARE remote path (`/home/dev/proj/a.ts`) for a remote cwd; this
+ * suite pins the learned-namespace fix (`lib/fs/capture-paths.js`) and the
+ * contract around it: before learning both captures are absent, after learning
+ * the text is exactly the file's bytes, captures never dial, the mounted-root
+ * and detached fences still apply, and only bytes under the cap enter a diff.
  *
  * Run: node tests/capture-bridge-smoke.mjs
  */

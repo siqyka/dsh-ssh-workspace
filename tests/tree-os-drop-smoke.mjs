@@ -1,11 +1,7 @@
 /**
- * System-file drops onto DSH's own Files tree.
- *
- * The tree belongs to the host, so this suite runs the SHIPPED target resolver
- * against a DOM double shaped like the host's nested rows, and then pins the
- * document-capture wiring at the source. The split is deliberate: a fake DOM
- * can prove "which directory owns this spot", while a source assertion is the
- * only way to show the browser's file-drop event never reaches the host's
+ * System-file drops onto DSH's own Files tree: the SHIPPED target resolver runs
+ * against a DOM double shaped like the host's rows, and the document-capture
+ * wiring is pinned at the source so a browser drop never reaches the host's
  * attachment intake.
  *
  * Run: node tests/tree-os-drop-smoke.mjs

@@ -1,24 +1,13 @@
 /**
  * Does the sidebar mark survive a stale borrow?
  *
- * `client.marks.js` builds the remote-workspace glyph from a viewBox it borrows
- * from the icons chunk. That borrow used to be a destructure at factory time,
- * which freezes whatever the bundle exported at the moment the chunk was
- * materialized. When the chunk was materialized before the icons published, the
- * frozen value was `''` — and an svg with an empty viewBox draws its paths
- * outside a 16-unit box, so the sidebar showed a squashed sliver instead of the
- * mark (reported twice as "the remote workspace mark is broken again").
- *
- * This suite runs the REAL chunk against a small fake DOM and a fake bundle for
- * both orders, then pins the three behaviours that make the failure impossible:
- * reads happen at call time, an empty borrow falls back to the literal box, and
- * the mark keeps the size it was given.
- *
- * The marks chunk also borrows `unfoldRemoteSpelling`, and the browser copy of
- * that rule lives in `client.kernel.js` — hand-written, with no build step to
- * keep it in sync. The suite lifts the kernel function out of the shipped chunk
- * and runs the shared vector table against it and the Node version, so the
- * label repair below executes the mirror the page actually uses.
+ * `client.marks.js` borrows the mark's viewBox from the icons chunk; that
+ * borrow used to be destructured at factory time, freezing `''` when the icons
+ * had not published yet, and an empty viewBox drew a squashed sliver. This
+ * suite runs the real chunk against a fake DOM for both orders and pins:
+ * reads at call time, an empty borrow falling back to the literal box, and the
+ * mark keeping its size. It also runs the shared vector table against the
+ * hand-written kernel mirror that repairs the browser's remote spelling.
  */
 
 import { readFileSync } from 'node:fs'
