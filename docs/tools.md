@@ -43,7 +43,7 @@
 | `events[]` | `{seq,at,kind,message,alias?}`，最多 10 条、最新在后（面板 20、环 40） |
 | `seams[]` / `upstreamWorkarounds[]` | `installed`/`absent`/`failed`；`absent` = 该组装没挂载该服务，非故障 |
 | `selfCheck[]` | `{alias,missing[],rows[],text}`；`rows` 三态，只有 `absent` 带 `install` |
-| `commands[]` | 最近 20 条原样记录：`seq/at/alias/command/channel/durationMs/exitCode/timedOut` + 可选 `outcomeUnknown`/`refused`/`cwd`/`error`；只渲染失败 / 超时 / 结果未知 / 被拒，`refused: true` 是唯一确定「没跑」的条目 |
+| `commands[]` | 最近 20 条原样记录：`seq/at/alias/command/channel/origin/durationMs/exitCode/timedOut` + 可选 `outcomeUnknown`/`refused`/`cwd`/`error`；只渲染失败 / 超时 / 结果未知 / 被拒，`refused: true` 是唯一确定「没跑」的条目 |
 | `diagnosis` | `{version,state,warn,unknown,findings[],notes[],text}`；`state` 三值 `ok`/`warn`/`unknown`，只有要处理的事项进 `findings`（空即 `ok`），`notes` 是自检观察、**不计入判定** |
 
 - `kind` 十种：`connect` `disconnect` `reconnect` `degraded` `forward` `upstream` `seam` `ownership` `remote-skills` `write`；`degraded` = `inotifywait` 失效退回轮询，`write` 只记路径 / 字节 / 结果、**不记内容**。`generation` = 本会话成功连接次数，第 2 代起只报代次（远端进程断连后可能仍在跑）；`supportBundle` 是完整报告（凭据已脱敏）。

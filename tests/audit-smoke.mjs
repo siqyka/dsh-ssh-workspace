@@ -30,7 +30,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { CommandAudit, AUDIT_CAPACITY, redactCommand } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+const { CommandAudit, AUDIT_CAPACITY, AUDIT_ORIGINS, redactCommand } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
 const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
 
 let passed = 0
@@ -85,6 +85,36 @@ for (const [label, command, secrets] of SECRET_CASES) {
   const plain = 'git status --short && ls -la /tmp'
   check('an ordinary command is unchanged', redactCommand(plain) === plain, redactCommand(plain))
   check('a quoted argument survives', redactCommand(`sh -c 'echo hello world'`) === `sh -c 'echo hello world'`, redactCommand(`sh -c 'echo hello world'`))
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n[origin names the caller, not the channel]')
+
+{
+  const audit = new CommandAudit()
+  const probe = audit.record({ alias: 'h', command: 'probe', origin: 'probe', durationMs: 0, exitCode: 0 })
+  check('a valid origin is stored', probe.origin === 'probe', String(probe.origin))
+  const shell = audit.record({ alias: 'h', command: 'pwd', channel: 'shell', durationMs: 0, exitCode: 0 })
+  check('an explicit channel fills a missing origin', shell.origin === 'shell', String(shell.origin))
+  const tool = audit.record({ alias: 'h', command: 'ls', origin: 'tool', durationMs: 0, exitCode: 0 })
+  check('tool origin is stored', tool.origin === 'tool', String(tool.origin))
+  const other = audit.record({ alias: 'h', command: 'x', origin: 'not-a-real-origin', durationMs: 0, exitCode: 0 })
+  check('an unknown origin falls back to other', other.origin === 'other', String(other.origin))
+  check('the origin vocabulary is bounded',
+    Array.isArray(AUDIT_ORIGINS) && AUDIT_ORIGINS.includes('probe') && !AUDIT_ORIGINS.includes('not-a-real-origin'),
+    JSON.stringify(AUDIT_ORIGINS))
+
+  const restored = new CommandAudit()
+  restored.restore([
+    { seq: 1, at: 1, alias: 'h', command: 'probe', origin: 'probe', durationMs: 0, exitCode: 0 },
+    { seq: 2, at: 2, alias: 'h', command: 'pwd', channel: 'shell', durationMs: 0, exitCode: 0 },
+    { seq: 3, at: 3, alias: 'h', command: 'old', durationMs: 0, exitCode: 0 },
+  ])
+  const rows = restored.list()
+  check('restore keeps a valid origin', rows[0].origin === 'probe', String(rows[0].origin))
+  check('restore fills origin from an explicit legacy channel', rows[1].origin === 'shell', String(rows[1].origin))
+  check('restore leaves an old exec row unmarked', rows[2].origin === undefined, String(rows[2].origin))
+  check('export names the origin', restored.exportText().includes(' probe '), restored.exportText())
 }
 
 // ---------------------------------------------------------------------------

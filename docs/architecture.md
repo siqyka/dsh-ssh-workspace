@@ -314,6 +314,11 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 `dsh-ssh-commands.json` 在启动或首次写入时迁移，成功后删除；损坏的旧文件保留并告警一次，
 其字节仍计入磁盘用量。读盘失败时 `readRows()` 返回 `diskError`，`GET /audit` 把它带给面板，
 内存环里的行仍然可用；无磁盘写入器时的回退路径先按完整环计算 `total`，再截取 `limit`。
+每条记录还带一个受限的 `origin` 来源：能力探测与 shell 探测记 `probe`，模型命令记 `tool`，
+后台命令记 `background`，持久 shell 与终端分别记 `shell` / `terminal`，传输、文件删除与
+面板探测分别记 `transfer` / `fs` / `route`，测试可显式记 `test`；未知调用者记 `other`。
+旧记录没有该字段时，`shell` / `terminal` / `background` 按通道补全，其余旧 `exec` 行保持
+未标注，不按命令文本猜测。
 上界各管一层：保留条数 1–2000 同时约束内存环、界面窗口与磁盘总行数，字段写入时就截断，
 脱敏只在两条出口做。写入失败保留待写队列并退避重试，记 `warn` 与诊断环——一份日志不能
 让它描述的那条命令失败；诊断导出里的命令计数取内存环当前条数，不再拿本进程 `sequence`

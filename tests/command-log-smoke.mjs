@@ -585,6 +585,12 @@ const panelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel.js'
 const auditPaneSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel-audit.js'), 'utf8')
 const kernelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.kernel.js'), 'utf8')
 const localeSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.locale.js'), 'utf8')
+const statusSource = fs.readFileSync(path.join(ROOT, 'lib/surface/status.js'), 'utf8')
+const patchShellSource = fs.readFileSync(path.join(ROOT, 'lib/patch/patch-shell.js'), 'utf8')
+const transferSource = fs.readFileSync(path.join(ROOT, 'lib/transfer/packed.js'), 'utf8')
+const transferRulesSource = fs.readFileSync(path.join(ROOT, 'lib/transfer/transfer-rules.js'), 'utf8')
+const fsShimSource = fs.readFileSync(path.join(ROOT, 'lib/fs/fs-shim.js'), 'utf8')
+const entriesSource = fs.readFileSync(path.join(ROOT, 'lib/routes/entries.js'), 'utf8')
 
 console.log('\n[the audit reaches every channel]')
 {
@@ -594,10 +600,20 @@ console.log('\n[the audit reaches every channel]')
   check('...with the session id from the spec env', /spec\.env\.DSH_SESSION_ID/u.test(terminalSource))
   check('the shell manager records its own runs', /channel: 'shell'/u.test(shellSource))
   check('...after a real run, not on a refusal', /const result = await shell\.run[\s\S]{0,1600}?this\.engine\?\.audit\?\.record/u.test(shellSource))
-  check('the exec tool passes its channel and session', /channel: 'exec',\s*\n\s*sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
+  check('the exec tool passes its channel, origin and session', /channel: 'exec',\s*\n\s*origin: 'tool',\s*\n\s*sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
   check('background runs get their own channel', /channel: 'background'/u.test(toolsSource))
   check('the refusal rows carry the session too', /refused: true,[\s\S]{0,200}?sessionId: sessionIdOf\(exec\)/u.test(toolsSource))
   check('engine.exec forwards the session to the ring', /sessionId: options\.sessionId/u.test(engineSource))
+  check('engine.exec forwards origin to the ring', /origin: options\.origin/u.test(engineSource))
+  check('the capability probe marks its origin', /origin: 'probe'/u.test(engineSource))
+  check('the shell sweep probe marks its origin', /channel: 'exec',\s*\n\s*origin: 'probe'/u.test(shellSource))
+  check('the persistent shell marks its origin', /channel: 'shell',\s*\n\s*origin: 'shell'/u.test(shellSource))
+  check('the patch shell marks its origin', /channel: 'shell',\s*\n\s*origin: 'shell'/u.test(patchShellSource))
+  check('the terminal marks its origin', /channel: 'terminal',\s*\n\s*origin: 'terminal'/u.test(terminalSource))
+  check('transfer commands mark their origin', /origin: 'transfer'/u.test(transferSource) && /origin: 'transfer'/u.test(transferRulesSource))
+  check('file deletion marks its origin', /origin: 'fs'/u.test(fsShimSource))
+  check('the route probe marks its origin', /origin: 'route'/u.test(entriesSource))
+  check('the status schema declares origin', /origin: \{ type: 'string' \}/u.test(statusSource))
 }
 
 console.log('\n[the audit is readable, and both settings are writable]')
@@ -639,8 +655,10 @@ console.log('\n[the panel has a tab for it]')
   check('the summary does not fall back to the per-process sequence',
     !/status\.audit\?\.sequence/u.test(auditPaneSource))
   check('the panel surfaces a partial disk read error', /payload\?\.diskError/u.test(panelSource))
+  check('the audit table has an origin column', /audit\.col\.origin/u.test(auditPaneSource))
+  check('an old row renders as unmarked', /audit\.origin\.unknown/u.test(auditPaneSource))
   check('the kernel names both routes', /audit: '\/api\/dsh-ssh-workspace\/audit'/u.test(kernelSource) && /auditSettings: '\/api\/dsh-ssh-workspace\/audit\/settings'/u.test(kernelSource))
-  for (const key of ['audit.tab', 'audit.summary', 'audit.retention', 'audit.disk', 'audit.diskHint', 'audit.empty', 'audit.workspace', 'audit.noWorkspace', 'panel.tabAudit']) {
+  for (const key of ['audit.tab', 'audit.summary', 'audit.retention', 'audit.disk', 'audit.diskHint', 'audit.empty', 'audit.workspace', 'audit.noWorkspace', 'panel.tabAudit', 'audit.col.origin', 'audit.origin.unknown', 'audit.origin.probe', 'audit.origin.tool']) {
     check(`'${key}' is defined in both dictionaries`,
       (localeSource.match(new RegExp(`'${key.replace(/\./gu, '\\.')}':`, 'gu')) ?? []).length === 2)
   }

@@ -396,8 +396,9 @@ console.log('\n[9] the mounted areas render from their props alone')
       events: [{ at: Date.now(), kind: 'fs', message: 'saved' }],
     },
     auditRows: [
-      { sessionId: 's1', command: 'ls', alias: 'box', at: Date.now(), exitCode: 0 },
-      { command: 'probe', alias: 'box', at: Date.now(), timedOut: true },
+      { sessionId: 's1', command: 'ls', alias: 'box', origin: 'tool', at: Date.now(), exitCode: 0 },
+      { command: 'probe', alias: 'box', origin: 'probe', at: Date.now(), timedOut: true },
+      { command: 'old', alias: 'box', at: Date.now(), exitCode: 0 },
     ],
     auditTotal: 12,
     auditBusy: false,
@@ -421,6 +422,12 @@ console.log('\n[9] the mounted areas render from their props alone')
   check('...the table and its window', auditText.includes('sshwsp-audit sshwsp-audit-full') && auditText.includes('"cap":15'), 'the capped table did not render')
   check('...the workspace filter and the events ring',
     auditText.includes('sshwsp-audit-toolbar') && auditText.includes('sshwsp-event-list'), 'a section went missing with the move')
+  check('...the source column names each row and marks legacy rows',
+    auditText.includes('t:audit.col.origin') &&
+      auditText.includes('t:audit.origin.tool') &&
+      auditText.includes('t:audit.origin.probe') &&
+      auditText.includes('t:audit.origin.unknown'),
+    'the origin column or its labels did not render')
 }
 
 // ---------------------------------------------------------------------------
