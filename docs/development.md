@@ -18,7 +18,7 @@
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
 | modules under `lib/` | 93 | recursive listing |
 | test suites | 103 | `tests/run.mjs` |
-| passing assertions (sampled) | 7849 | measured 2026-12-19 |
+| passing assertions (sampled) | 7885 | measured 2026-12-19 |
 
 <!-- doc-numbers:end -->
 
@@ -290,7 +290,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `store-secrets-smoke` | 无 | 81 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序 |
 | `state-primitives-smoke` | 无 | 40 | 原子写与文件锁：暂存名不可预测、mode 默认 0600；锁 **fail closed**、**陈旧锁拒绝而不接管**（要求人工确认） |
-| `command-log-smoke` | 无 | 144 | JSONL 追加与四段轮转、字节与行数严格上限、旧文档迁移、半行修复、跨实例合并读取、设置校验、恢复与保留条数、终端击键状态机 |
+| `command-log-smoke` | 无 | 180 | JSONL 追加与四段轮转、字节与行数严格上限、预算下调与启动裁剪、批量失败回滚、陈旧锁退避、坏行与读盘失败告警、权限收紧、旧文档迁移、半行修复、完整缺换行行保留、跨实例合并读取、设置校验、恢复与保留条数、终端击键状态机 |
 | `command-log-multiprocess-smoke` | 无 | 17 | 两个真实 Node 子进程并发追加同一日志：锁串行、分段轮转、字节与行数上限、合并读取去重排序、锁与临时文件清理 |
 | `operation-journal-smoke` | 无 | 62 | begin / commit / abort 三段与落盘；`FS_*` 一族按「拒绝」记而非 `unknown`；恢复出的行一律 `unknown`（宁可说不知道也不能谎报失败） |
 | `audit-smoke` | 无 | 70 | **环存原样、出口脱敏**；有界环与 `seq` 跨淘汰单调；拒绝条目说「未执行」、`outcome: 'unknown'` 与超时各自成态 |

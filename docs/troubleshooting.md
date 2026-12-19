@@ -230,6 +230,14 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 | 端口 / 网络 | 本地 `ssh -p <port> user@host` 能通 | 查凭据与来源（store 覆盖 `~/.ssh/config`） |
 | 面板接口 403 | 只服务本机（回环地址且 `Host` 头为 `localhost` / `127.0.0.1` / `[::1]`） | 反代或自定义域名访问被拒属预期——防 DNS rebinding |
 
+### 命令审计日志被陈旧锁卡住
+
+审计日志的跨进程锁是 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh-commands.jsonl.lock`。锁文件超过
+`LOCK_STALE_MS`（10 秒）仍未释放时，`CommandLog` 会告警一次并把重试退避到 30 秒，不会删除
+锁文件，也不会自动抢锁。确认没有其他 DSH 实例正在写该日志后，手动删除这个 `.lock` 文件，
+下一次重试会把待写队列补写到磁盘。锁持续存在期间待写队列最多保留 2000 行，超出时丢弃最旧
+的行并告警；不要把删除锁当成并发写入的解决办法。
+
 ## 十一、`run_in_background` 的两个旧报错
 
 ### `session "[object Object]" has no live agent`
