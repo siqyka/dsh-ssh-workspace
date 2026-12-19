@@ -17,8 +17,8 @@
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
 | modules under `lib/` | 93 | recursive listing |
-| test suites | 102 | `tests/run.mjs` |
-| passing assertions (sampled) | 7329 | measured 2026-12-07 |
+| test suites | 103 | `tests/run.mjs` |
+| passing assertions (sampled) | 7849 | measured 2026-12-19 |
 
 <!-- doc-numbers:end -->
 
@@ -178,7 +178,7 @@ node tests/run.mjs live acceptance
 
 ### 断言总数的口径
 
-每个套件收尾都打印同一形状的 `=== N passed, M failed ===`，**加总收尾行**就是断言总数。
+每个套件收尾都打印一行带 `N passed, M failed` 的数字行（多数为 `=== N passed, M failed ===`，少数带套件名前缀，如 `=== file preview smoke: ... ===`），**加总这些收尾数字行**就是断言总数。
 
 不要逐行数 `PASS`：`toast-smoke` 用的是 `ok` 而不是 `PASS`，按 token 数会少算几十项。
 runner 尾行只报套件状态，不报断言数。这个口径是修出来的——此前有五个套件的收尾格式各不
@@ -290,7 +290,8 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `store-secrets-smoke` | 无 | 81 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序 |
 | `state-primitives-smoke` | 无 | 40 | 原子写与文件锁：暂存名不可预测、mode 默认 0600；锁 **fail closed**、**陈旧锁拒绝而不接管**（要求人工确认） |
-| `command-log-smoke` | 无 | 81 | 审计落盘的形状与四层上界、`restore()` 走与 live 相同的清洗、容量与保留条数、终端击键状态机 |
+| `command-log-smoke` | 无 | 144 | JSONL 追加与四段轮转、字节与行数严格上限、旧文档迁移、半行修复、跨实例合并读取、设置校验、恢复与保留条数、终端击键状态机 |
+| `command-log-multiprocess-smoke` | 无 | 17 | 两个真实 Node 子进程并发追加同一日志：锁串行、分段轮转、字节与行数上限、合并读取去重排序、锁与临时文件清理 |
 | `operation-journal-smoke` | 无 | 62 | begin / commit / abort 三段与落盘；`FS_*` 一族按「拒绝」记而非 `unknown`；恢复出的行一律 `unknown`（宁可说不知道也不能谎报失败） |
 | `audit-smoke` | 无 | 70 | **环存原样、出口脱敏**；有界环与 `seq` 跨淘汰单调；拒绝条目说「未执行」、`outcome: 'unknown'` 与超时各自成态 |
 | `shell-audit-smoke` | 无 | 16 | shell 路线一次运行只记一行、记调用者原样的命令而不是包装脚本、未开通道时环里不留行 |
@@ -329,7 +330,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `client-shape-smoke` | 无 | 449 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯三态不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有；上传冲突改名弹窗与 `targetName` 贯穿分片发送的连线；菜单按实测宽高翻转/夹回视口 |
 | `presentation-tokens-smoke` | 无 | 80 | 样式表切三段断言：令牌块之外**不得有游离色字面量**；根列表由源码反推；死规则（`-busy` 必须在样式表**之外**找到生产者）；`@media` 不加特异性，位置写错就等于没写 |
-| `client-deps-smoke` | 无 | 194 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回 |
+| `client-deps-smoke` | 无 | 195 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回 |
 | `client-chunk-smoke` | 真实 `dsh-client-modules` | ※ | 宿主模块系统能装上、bundle 能 materialize、chunk 能按名取回；真跑一次 `apply`，断言启动集由声明决定 |
 | `remote-mark-smoke` | 无 | 12 | 侧栏标记的**借用时序**：曾经 factory 期解构 `REMOTE_MARK_VIEWBOX`，空字符串让 svg 失去 viewBox，侧栏只剩一小截斜线（用户报过两次） |
 | `panel-ctx-smoke` | 无 | 14 | 缺一个绑定是 `ReferenceError` 不是 `undefined`；失败**不可见**（渲染期 ReferenceError 让宿主卸载整个 slot，页面只剩空白） |

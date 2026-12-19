@@ -102,6 +102,7 @@ const SUITES = [
   'file-preview',
   'host-disable',
   'command-log',
+  'command-log-multiprocess',
   'text-encoding',
   'file-editor',
   'markdown',

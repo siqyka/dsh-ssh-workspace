@@ -134,3 +134,27 @@ M1：`sidesOfTransfer(direction, {source, target})` 落在 `lib/transfer/transfe
 M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / `clientModuleManifest` / `createClientModuleSystem` / `makeThenableDisposer`）与 `tests/support/fake-transfer-engine.mjs`（`unquoteSingleQuoted` / `sha256Engine`）。有意偏差与事实修正：探查发现路线图设想的「四个门控套件各自钉一套」并不成立——三类知识当时各为单点（thenable disposer 在 projection-real、staticModules 形状在 client-chunk、sha256Engine 在 transfer-smoke），lifecycle 与 local-changes-remote 零命中，因此本项是**预防性收口**而非去重；`reactStub` 随 `staticModuleRegistrations` 一起搬进 host-doubles（它是注册数组的依赖）。`unquoteSingleQuoted` 保持替身自持：不 import 生产的 `shellQuote`。`tests/packed-host.mjs` 的弱化 `quotedAfter` 与 `transfer-retry-smoke.mjs:181` 的正则不在本项范围，将来可换用。
 
 验证：`npm run check` 全绿（lint 247 模块、`run.mjs` 89 passed / 3 partial / 7 SKIP / 0 failed、pack dry-run 通过）；裸检出 SKIP 的 `client-chunk` / `projection-real` 用真实宿主树（`temp/host-tree`，0.3.0）单独跑过：33 / 17 项全绿。`transfer-smoke` 的 `sha256Engine` import 切换随 M1 提交落地（两个实施批次串行执行，避开同文件并发）。提交：`c6d1b4b`（M2+M3）、`e79593a`（M1）。
+
+---
+
+## FF/25 Append-only 命令审计（2026-12-19）
+
+落点：
+
+- `lib/engine/audit-limits.js`：新增磁盘上限默认 4 MiB、范围 256 KiB–64 MiB、固定 4 段、单行 16 KiB、待写队列上限 2000；`auditSettingsPatchOf` 接受 `{ retention?, diskBytes? }` 的部分更新，`auditRetentionPatchOf` 保留为只收保留条数的薄封装。
+- `lib/engine/engine.js`：`CommandAudit` 增加 `writerId`（进程启动时生成 UUID），每条记录携带 `id = writerId:seq`；`restore()` 按 `id` 去重、按 `(at, writerId, seq)` 排序，并只把本进程的 `sequence` 续到本 writer 的最大 `seq`，其他进程的 `seq` 不影响本进程编号。
+- `lib/engine/command-log.js`：活动段 `dsh-ssh-commands.jsonl` 加 `.1.jsonl`–`.3.jsonl`，默认磁盘预算按四段均分；追加逐行 `open('a')` + `writeSync` + `fsyncSync`，在跨进程文件锁内追加、轮转、字节裁剪与行数裁剪；行数上限优先删整段，最旧段超出时才原子重写该段；读取在锁内合并四段与本进程内存环（按 `id` 去重，合并时同 id 以内存环为准）并按会话过滤；旧 `dsh-ssh-commands.json` 启动或首次写入时迁移，成功后删除，损坏旧文件保留并告警；半行截断、临时文件清理与索引缓存均落在锁内。
+- `lib/index.js`：启动时从 store 读取 retention/diskBytes 构造 `CommandLog`，把 `engine.diagnostics` 传入以便写入失败/队列溢出进入诊断环；`engine.commandLog` 挂给路由，`onChange` 对单条记录入队，对 `setCapacity`/`restore` 等变更调用 `trimNow()`。
+- `lib/routes/workspaces.js`：`GET /audit` 优先读 `engine.commandLog.readRows()`，返回 `entries / total / retention / sequence / diskBytes`，对外剥离 `id / writerId`；`POST /audit/settings` 校验后先写 store，再更新内存环与磁盘写入器，返回 `ok / retention / diskBytes / sequence / total`；`GET /status.audit` 增加 `diskBytes` 与 `diskUsage`。
+- `lib/client/`：审计面板新增「磁盘上限（MiB）」输入框（0.25–64，默认 4），保留条数说明改为同时约束内存、界面与磁盘总行数；tooltip 采用合并后的 `total`，行 key 改为 `seq + 下标` 以避免不同进程的 `seq` 重复。
+- 测试：`tests/command-log-smoke.mjs` 扩展到 144 项；新增 `tests/command-log-multiprocess-smoke.mjs`（17 项，真实两个 Node 子进程并发追加、轮转、裁剪与合并读取），`tests/support/command-log-child.mjs` 为子进程脚本；`tests/client-deps-smoke.mjs` 的审计 fixture 补齐磁盘 props。
+- 文档：`docs/architecture.md`、`docs/hosts.md`、`docs/ui.md`、`docs/features.md`、`docs/manual-test-checklist.md`、`CHANGELOG.md` 同步。
+
+有意偏差：
+
+1. `readRows()` 读取四段全部内容后合并，而不是从最新段向前读到凑满 retention 即停；默认预算 4 MiB、上限 64 MiB，一次读全盘仍是有界的，换来的是与内存环合并后能正确计算过滤与跨进程总数。
+2. 面板状态命名用 `auditDiskMb` / `saveAuditDisk`（界面单位 MiB，提交时换算字节），而不是任务书草案里的 `auditDiskBytes`；对外契约与路由仍用字节字段 `diskBytes`。
+3. 旧文档迁移时遇到重复 `id` 跳过并记一条 warn；`withFileLock` 的陈旧锁策略保持原样，没有在本次引入自动抢锁。
+4. 手动项未在真实宿主上点面板（本机无装配好的可加载宿主）；真实两进程并发由子进程套件验证，非真实远端主机场景。
+
+验证：`node tests/run.mjs audit shell-audit redaction-report panel-ctx client-shape client-deps command-log command-log-multiprocess host-intent` 9 套件全绿（含新增 144 + 17 与 client-deps 195 项）；`npm run check` 全绿（lint 256 模块；`run.mjs` 93 passed / 3 partial / 7 skipped / 0 failed，103 套件、7849 条断言；pack dry-run 通过）。

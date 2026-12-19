@@ -5,14 +5,13 @@
 
 ## 一、已排期、尚未实施的功能任务书
 
-来自 [docs/FF/README.md](./README.md) 的「功能任务书（21、25 待实施）」。这些任务书不是「触发才立项」的 Future 项。
+来自 [docs/FF/README.md](./README.md) 的「功能任务书（21 待实施）」。这些任务书不是「触发才立项」的 Future 项。
 
 | # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
 | --- | --- | --- | --- | --- |
 | 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传 | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
-| 25 | Append-only 命令审计：JSONL 固定 4 段轮转、跨进程合并读盘、启动迁移旧文件；新增用户可配置「磁盘上限」，保留条数同时约束磁盘总行数 | P1 / 中高 | 无 | [25-append-only-audit-prompt.md](./25-append-only-audit-prompt.md) |
 
-路线图口径（[docs/FF/README.md](./README.md)）：**近期** 21、25；**远期** 为 FF/22 阶段 3 的 Future 触发项。
+路线图口径（[docs/FF/README.md](./README.md)）：**近期** 21；**远期** 为 FF/22 阶段 3 的 Future 触发项。
 
 ## 二、触发条件未到的 Future 项（未立项）
 
@@ -20,7 +19,7 @@
 
 ### FF/22 · 阶段 3
 
-下列 3.1、3.4–3.5 仍是未立项的 Future 项（3.1 原与 FF/19 共用调查结论）。原 3.3（Append-only Audit）已于 2026-12-19 立项为 [FF/25 任务书](./25-append-only-audit-prompt.md)，不再列在未立项清单中。
+下列 3.1、3.4–3.5 仍是未立项的 Future 项（3.1 原与 FF/19 共用调查结论）。原 3.3（Append-only Audit）已于 2026-12-19 完成并删除任务书，不再列在未立项清单中。
 
 | # | 事项 | 现状 | 启动条件（原文口径） |
 | --- | --- | --- | --- |
@@ -39,5 +38,4 @@
 
 - [docs/FF/README.md](./README.md) — 工作流索引与完成范围
 - [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) — 待实施任务书
-- [25-append-only-audit-prompt.md](./25-append-only-audit-prompt.md) — 待实施任务书
 - [implemented-notes.md](./implemented-notes.md) — 各工作流实施取舍

@@ -1,11 +1,10 @@
 /**
- * Command audit: persistence, retention, and typing capture.
+ * Command audit: persistence, retention, rotation, and typing capture.
  *
- * Three subjects that share one file because they share one fact — "what ran on
- * this host, and how much of it is kept". The ring itself is covered by
- * audit-smoke; this suite covers what happens around it: the document on disk,
- * the retention setting that sizes it, and the terminal recorder that feeds it
- * from keystrokes.
+ * The durable half of the audit is a set of JSONL segments bounded by a user
+ * configurable byte budget and the same retention that sizes the ring. This
+ * suite covers the line format, normal appends, rotation, strict trimming,
+ * legacy migration, cross-instance reads, settings validation and wiring.
  */
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -37,18 +36,34 @@ const {
 const {
   CommandLog,
   commandLogPath,
+  segmentPath,
+  legacyCommandLogPath,
+  commandLogIndexPath,
   serializeCommandLog,
   parseCommandLog,
+  commandLogLine,
+  serializeCommandLogLines,
+  parseCommandLogLine,
+  parseCommandLogLines,
+  publicAuditRow,
   MAX_LOG_BYTES,
   LOG_VERSION,
 } = await load('lib/engine/command-log.js')
-const { auditRetentionPatchOf } = await load('lib/engine/audit-limits.js')
+const {
+  auditRetentionPatchOf,
+  auditSettingsPatchOf,
+  AUDIT_DISK_BYTES_DEFAULT,
+  AUDIT_DISK_BYTES_MAX,
+  AUDIT_DISK_BYTES_MIN,
+  AUDIT_SEGMENTS,
+} = await load('lib/engine/audit-limits.js')
 const { TerminalTyping, TYPED_LINE_CHARS } = await load('lib/patch/terminal-typing.js')
 const { HostConfigStore } = await load('lib/hosts/store.js')
 
 function row (overrides = {}) {
-  return {
+  const base = {
     seq: 1,
+    writerId: 'writer',
     at: 1_700_000_000_000,
     alias: 'box',
     command: 'ls',
@@ -58,61 +73,117 @@ function row (overrides = {}) {
     timedOut: false,
     ...overrides,
   }
+  return { ...base, id: overrides.id ?? `${base.writerId}:${base.seq}` }
 }
 
-// ---- the document shape
+/** Read every durable segment directly; memory rows are intentionally excluded. */
+function diskRows (file) {
+  const rows = []
+  for (let index = AUDIT_SEGMENTS - 1; index >= 0; index -= 1) {
+    let text = ''
+    try { text = fs.readFileSync(segmentPath(file, index), 'utf8') } catch { continue }
+    rows.push(...parseCommandLogLines(text))
+  }
+  return rows
+}
 
-console.log('\n[the document round-trips]')
+function segmentNames (file) {
+  const directory = path.dirname(file)
+  const base = path.basename(file).replace(/\.jsonl$/u, '')
+  return fs.readdirSync(directory).filter(name => name === `${base}.jsonl` || /^dsh-ssh-commands\.\d+\.jsonl$/u.test(name))
+}
+
+// ---- the line and legacy document shapes
+
+console.log('\n[the JSONL line round-trips]')
+{
+  const line = commandLogLine(row({ seq: 7 }))
+  check('a line ends with a newline', line.endsWith('\n'))
+  check('a line parses back to its row', parseCommandLogLine(line)?.seq === 7)
+  check('the version marker is stripped from the row', parseCommandLogLine(line)?.v === undefined)
+  check('two lines parse into two rows', parseCommandLogLines(line + commandLogLine(row({ seq: 8 }))).length === 2)
+  check('a malformed or torn line is skipped, not guessed', parseCommandLogLine('{ not json') === null)
+  check('a blank line is skipped', parseCommandLogLine('   ') === null)
+  check('an unknown version is skipped', parseCommandLogLine(JSON.stringify({ v: 99, seq: 1 })) === null)
+  check('empty text parses to nothing', parseCommandLogLines('').length === 0)
+  check('the serializer joins lines', serializeCommandLogLines([row({ seq: 1 }), row({ seq: 2 })]).split('\n').filter(Boolean).length === 2)
+}
+
+console.log('\n[the legacy document still round-trips]')
 {
   const text = JSON.stringify({ version: LOG_VERSION, entries: [row()] })
-  check('a document parses back to its rows', parseCommandLog(text).length === 1)
-  check('an unknown version is ignored, not guessed', parseCommandLog(JSON.stringify({ version: 99, entries: [row()] })).length === 0)
-  check('a non-array entries field is ignored', parseCommandLog(JSON.stringify({ version: 1, entries: {} })).length === 0)
+  check('a legacy document parses back to its rows', parseCommandLog(text).length === 1)
+  check('an unknown legacy version is ignored', parseCommandLog(JSON.stringify({ version: 99, entries: [row()] })).length === 0)
+  check('a non-array legacy entries field is ignored', parseCommandLog(JSON.stringify({ version: 1, entries: {} })).length === 0)
   check('a torn document is not an error', parseCommandLog('{ not json').length === 0)
-  check('the empty document parses to nothing', parseCommandLog('').length === 0)
+  check('the empty legacy document parses to nothing', parseCommandLog('').length === 0)
 }
 
-console.log('\n[the byte ceiling drops the OLDEST rows]')
+console.log('\n[the legacy byte ceiling drops the OLDEST rows]')
 {
   const big = 'x'.repeat(4000)
   const rows = Array.from({ length: 300 }, (_, index) => row({ seq: index + 1, command: `${index} ${big}` }))
   const { text, entries } = serializeCommandLog(rows)
-  check('the serialized document fits the ceiling', Buffer.byteLength(text, 'utf8') <= MAX_LOG_BYTES)
+  check('the serialized legacy document fits its ceiling', Buffer.byteLength(text, 'utf8') <= MAX_LOG_BYTES)
   check('...and it dropped rows rather than the shape', entries.length > 0 && entries.length < rows.length)
   check('...keeping the NEWEST', entries[entries.length - 1].seq === 300)
 }
 
+console.log('\n[public rows drop internal identity]')
+{
+  const visible = publicAuditRow(row({ seq: 3, id: 'w:3', writerId: 'w' }))
+  check('id is not sent to the panel', visible.id === undefined && visible.writerId === undefined)
+  check('the command and sequence stay', visible.seq === 3 && visible.command === 'ls')
+}
+
 // ---- the writer
 
-console.log('\n[the writer is atomic, bounded, and idempotent]')
+console.log('\n[normal writes append, rotate, and stay bounded]')
 {
+  const directory = path.join(tmpRoot, 'writer')
+  const file = commandLogPath(directory)
   const audit = new CommandAudit(10)
-  audit.record(row({ command: 'echo one' }))
-  const file = path.join(tmpRoot, 'state', 'dsh-ssh-commands.json')
-  const log = new CommandLog({ file, audit, delayMs: 0 })
-  const wrote = log.flush()
-  check('the first flush writes the file', wrote === true && fs.existsSync(file))
-  check('the written document parses', parseCommandLog(fs.readFileSync(file, 'utf8')).length === 1)
-  check('an unchanged ring does not rewrite', log.flush() === false)
-  audit.record(row({ seq: 2, command: 'echo two' }))
-  check('a changed ring rewrites', log.flush() === true)
-  check('...and the new row is on disk', parseCommandLog(fs.readFileSync(file, 'utf8')).length === 2)
-  check('the temp file is gone, not left beside it', fs.readdirSync(path.dirname(file)).every(name => !name.endsWith('.tmp')))
+  const log = new CommandLog({ file, audit, delayMs: 0, retention: 10, diskBytes: AUDIT_DISK_BYTES_DEFAULT })
+
+  check('no path disables the writer instead of throwing',
+    new CommandLog({ file: undefined, audit, delayMs: 0 }).flush() === false &&
+    new CommandLog({ file: undefined, audit, delayMs: 0 }).load().length === 0)
+
+  const first = audit.record(row({ command: 'echo one' }))
+  log.enqueue(first)
+  check('the first flush appends the active segment', log.flush() === true && fs.existsSync(file))
+  check('the active segment parses', parseCommandLogLines(fs.readFileSync(file, 'utf8')).length === 1)
+  check('an empty pending queue does not append', log.flush() === false)
+
+  const second = audit.record(row({ command: 'echo two' }))
+  log.enqueue(second)
+  check('a later row appends instead of replacing',
+    log.flush() === true &&
+    fs.readFileSync(file, 'utf8') === serializeCommandLogLines([first, second]),
+    fs.readFileSync(file, 'utf8'))
+  check('the row count is two', diskRows(file).length === 2)
+  check('the temp file is gone, not left beside it',
+    fs.readdirSync(directory).every(name => !name.includes('.tmp-')))
   if (process.platform !== 'win32') {
     const mode = fs.statSync(file).mode & 0o777
-    check('the file is owner-only', mode === 0o600, `mode ${mode.toString(8)}`)
+    check('the segment is owner-only', mode === 0o600, `mode ${mode.toString(8)}`)
   }
+  check('the segment cache is written beside the log', fs.existsSync(commandLogIndexPath(file)))
 
   const loaded = new CommandAudit(10)
   loaded.restore(log.load())
   check('load() seeds a fresh ring', loaded.list().length === 2)
-  check('...and seq continues past what was read', loaded.record(row())?.seq === 3)
+  check('...and a fresh writer continues from its OWN sequence',
+    loaded.record(row({ command: 'own' }))?.seq === 1)
 
   const noFile = new CommandLog({ file: undefined, audit, delayMs: 0 })
-  check('no path disables the writer instead of throwing', noFile.flush() === false && noFile.load().length === 0)
+  check('no path disables the writer instead of throwing',
+    noFile.flush() === false && noFile.load().length === 0)
+
+  log.dispose()
 }
 
-console.log('\n[restore goes through the same sanitizer]')
+console.log('\n[rows keep their text through restore, export masks them]')
 {
   const audit = new CommandAudit(10)
   const kept = audit.restore([
@@ -122,12 +193,113 @@ console.log('\n[restore goes through the same sanitizer]')
     'nope',
   ])
   check('malformed rows are dropped', kept === 2)
-  // The ring is the local record and keeps what was written; the export is the
-  // edge that masks, so the file's secret must be gone from the TEXT, not the row.
   check('a restored row keeps its text', audit.list()[0].command.includes('sk-live-123'), audit.list()[0].command)
   check('...and the export masks it', !audit.exportText().includes('sk-live-123'), audit.exportText())
   check('a restored session id is bounded', audit.list()[1].sessionId.length === 64)
-  check('rows are ordered by seq', audit.list()[0].seq === 4 && audit.list()[1].seq === 5)
+  check('rows are ordered by writer sequence', audit.list()[0].seq === 4 && audit.list()[1].seq === 5)
+}
+
+console.log('\n[series from another writer do not move this writer forward]')
+{
+  const audit = new CommandAudit(10)
+  audit.restore([row({ seq: 900, writerId: 'other', id: 'other:900' }), row({ seq: 2, writerId: 'other', id: 'other:2' })])
+  check('restored rows sort by seq for the same writer', audit.list()[0].seq === 2 && audit.list()[1].seq === 900)
+  check('this writer starts at one', audit.record(row({ command: 'mine' }))?.seq === 1)
+}
+
+console.log('\n[rotation uses four segments and the byte ceiling is strict]')
+{
+  const directory = path.join(tmpRoot, 'rotation')
+  const file = commandLogPath(directory)
+  const audit = new CommandAudit(2000)
+  const log = new CommandLog({ file, audit, delayMs: 0, retention: 2000, diskBytes: AUDIT_DISK_BYTES_MIN })
+  for (let index = 0; index < 560; index += 1) {
+    log.enqueue(audit.record(row({ command: `${index} ${'x'.repeat(400)}` })))
+  }
+  check('a large pending queue flushes', log.flush() === true)
+  const names = segmentNames(file)
+  check('at most four segments exist', names.length <= AUDIT_SEGMENTS, names.join(','))
+  check('the active segment exists', fs.existsSync(file))
+  check('rotated segments appeared', fs.existsSync(segmentPath(file, 1)))
+  check('the oldest segment was reused rather than growing forever', !fs.existsSync(segmentPath(file, AUDIT_SEGMENTS)))
+  check('bytes stay within the configured budget', log.diskUsage() <= AUDIT_DISK_BYTES_MIN, String(log.diskUsage()))
+  check('total rows on disk stay within retention', diskRows(file).length <= 2000, String(diskRows(file).length))
+  check('the newest row survived', diskRows(file).some(entry => entry.command.startsWith('559 ')))
+  check('the oldest rows were dropped', !diskRows(file).some(entry => entry.command.startsWith('0 ')))
+  log.dispose()
+}
+
+console.log('\n[row retention trims whole segments and rewrites the oldest when needed]')
+{
+  const directory = path.join(tmpRoot, 'rowtrim')
+  const file = commandLogPath(directory)
+  const audit = new CommandAudit(10)
+  const log = new CommandLog({ file, audit, delayMs: 0, retention: 10, diskBytes: AUDIT_DISK_BYTES_DEFAULT })
+  for (let index = 0; index < 35; index += 1) log.enqueue(audit.record(row({ command: `cmd-${index}` })))
+  log.flush()
+  check('the durable row count is capped at retention', diskRows(file).length === 10, String(diskRows(file).length))
+  check('the newest durable row is kept', diskRows(file).at(-1).command === 'cmd-34')
+  check('the oldest durable row is dropped', !diskRows(file).some(entry => entry.command === 'cmd-0'))
+  check('readRows merges and returns the retained window', log.readRows({ retention: 10 }).entries.length === 10)
+  check('a smaller retention trims immediately', log.configure({ retention: 5 }).retention === 5 && diskRows(file).length === 5)
+  check('a larger disk budget is accepted', log.configure({ diskBytes: AUDIT_DISK_BYTES_MIN }).diskBytes === AUDIT_DISK_BYTES_MIN)
+  log.dispose()
+}
+
+console.log('\n[reads merge disk rows with another process and deduplicate]')
+{
+  const directory = path.join(tmpRoot, 'merge')
+  const file = commandLogPath(directory)
+  const auditA = new CommandAudit(10)
+  const auditB = new CommandAudit(10)
+  const logA = new CommandLog({ file, audit: auditA, delayMs: 0, retention: 10, diskBytes: AUDIT_DISK_BYTES_DEFAULT })
+  const logB = new CommandLog({ file, audit: auditB, delayMs: 0, retention: 10, diskBytes: AUDIT_DISK_BYTES_DEFAULT })
+  const a1 = auditA.record(row({ command: 'from-a', at: 1_000 }))
+  logA.enqueue(a1)
+  logA.flush()
+  const b1 = auditB.record(row({ command: 'from-b', at: 2_000 }))
+  logB.enqueue(b1)
+  logB.flush()
+  const view = logA.readRows({ retention: 10 })
+  check('both writers are visible in the merged view', view.total === 2, JSON.stringify(view.entries.map(entry => entry.command)))
+  check('same id appears once', new Set(view.entries.map(entry => entry.id)).size === 2)
+  check('the rows are ordered by time', view.entries[0].command === 'from-a' && view.entries[1].command === 'from-b')
+  check('the public view strips identity', logA.readRows({ retention: 10 }).entries.map(publicAuditRow).every(entry => entry.id === undefined && entry.writerId === undefined))
+  check('session filtering happens after merge', logA.readRows({ sessionId: 'missing' }).total === 0)
+  logA.dispose()
+  logB.dispose()
+}
+
+console.log('\n[a legacy whole-document file migrates and is removed]')
+{
+  const directory = path.join(tmpRoot, 'migrate')
+  const file = commandLogPath(directory)
+  const legacy = legacyCommandLogPath(file)
+  fs.mkdirSync(path.dirname(legacy), { recursive: true })
+  fs.writeFileSync(legacy, JSON.stringify({ version: 1, entries: [row({ seq: 1, command: 'old-one' }), row({ seq: 2, command: 'old-two' })] }), 'utf8')
+  const audit = new CommandAudit(10)
+  const log = new CommandLog({ file, audit, delayMs: 0, retention: 10, diskBytes: AUDIT_DISK_BYTES_DEFAULT })
+  const loaded = log.load()
+  check('legacy rows are loaded into the ring', loaded.length === 2 && loaded[0].command === 'old-one')
+  check('the new active segment received them', diskRows(file).length === 2)
+  check('the legacy file is removed after success', !fs.existsSync(legacy))
+  log.dispose()
+}
+
+console.log('\n[a malformed legacy file is left untouched, a partial tail is repaired]')
+{
+  const directory = path.join(tmpRoot, 'migrate-bad')
+  const file = commandLogPath(directory)
+  const legacy = legacyCommandLogPath(file)
+  fs.mkdirSync(path.dirname(legacy), { recursive: true })
+  fs.writeFileSync(legacy, '{ broken', 'utf8')
+  const log = new CommandLog({ file, audit: new CommandAudit(10), delayMs: 0, retention: 10, diskBytes: AUDIT_DISK_BYTES_DEFAULT })
+  check('a malformed legacy file loads as nothing', log.load().length === 0)
+  check('...and stays where it was', fs.existsSync(legacy))
+  fs.writeFileSync(file, commandLogLine(row({ command: 'complete' })) + '{"seq":2', 'utf8')
+  const repaired = log.load()
+  check('a partial trailing line is removed', repaired.length === 1 && fs.readFileSync(file, 'utf8').endsWith('\n'))
+  log.dispose()
 }
 
 // ---- the ring's capacity
@@ -143,30 +315,42 @@ console.log('\n[capacity is one number, enforced in one place]')
   check('the bounds are the advertised ones', AUDIT_MIN_CAPACITY === 1 && AUDIT_MAX_CAPACITY === 2000)
 }
 
-console.log('\n[the retention body is validated, not coerced]')
+console.log('\n[the settings body is validated, not coerced]')
 {
-  check('a whole number passes', auditRetentionPatchOf({ retention: 50 }).ok === true)
-  check('...and comes back unchanged', auditRetentionPatchOf({ retention: 50 }).retention === 50)
-  check('a float is refused', auditRetentionPatchOf({ retention: 5.5 }).ok === false)
-  check('a string is refused', auditRetentionPatchOf({ retention: '50' }).ok === false)
-  check('a missing field is refused', auditRetentionPatchOf({}).ok === false)
-  check('below the floor is refused', auditRetentionPatchOf({ retention: 0 }).ok === false)
-  check('above the ceiling is refused', auditRetentionPatchOf({ retention: 2001 }).ok === false)
-  check('an unknown key is refused, not ignored', auditRetentionPatchOf({ retention: 5, extra: 1 }).ok === false)
-  check('a non-object body is refused', auditRetentionPatchOf(null).ok === false)
+  check('a whole retention passes', auditSettingsPatchOf({ retention: 50 }).ok === true)
+  check('...and comes back unchanged', auditSettingsPatchOf({ retention: 50 }).patch.retention === 50)
+  check('a float retention is refused', auditSettingsPatchOf({ retention: 5.5 }).ok === false)
+  check('a string retention is refused', auditSettingsPatchOf({ retention: '50' }).ok === false)
+  check('a missing field is refused', auditSettingsPatchOf({}).ok === false)
+  check('below the floor is refused', auditSettingsPatchOf({ retention: 0 }).ok === false)
+  check('above the ceiling is refused', auditSettingsPatchOf({ retention: 2001 }).ok === false)
+  check('an unknown key is refused, not ignored', auditSettingsPatchOf({ retention: 5, extra: 1 }).ok === false)
+  check('a non-object body is refused', auditSettingsPatchOf(null).ok === false)
+  check('the retention-only wrapper still works', auditRetentionPatchOf({ retention: 5 }).ok === true && auditRetentionPatchOf({ diskBytes: AUDIT_DISK_BYTES_MIN }).ok === false)
+  check('a disk budget in bytes passes', auditSettingsPatchOf({ diskBytes: 1024 * 1024 }).patch.diskBytes === 1024 * 1024)
+  check('a disk budget below the floor is refused', auditSettingsPatchOf({ diskBytes: AUDIT_DISK_BYTES_MIN - 1 }).ok === false)
+  check('a disk budget above the ceiling is refused', auditSettingsPatchOf({ diskBytes: AUDIT_DISK_BYTES_MAX + 1 }).ok === false)
+  check('a float disk budget is refused', auditSettingsPatchOf({ diskBytes: 1.5 }).ok === false)
+  check('both settings can travel together', auditSettingsPatchOf({ retention: 20, diskBytes: 512 * 1024 }).ok === true)
+  check('the defaults are 200 rows and 4 MiB', AUDIT_CAPACITY === 200 && AUDIT_DISK_BYTES_DEFAULT === 4 * 1024 * 1024)
+  check('four segments are the rotation constant', AUDIT_SEGMENTS === 4)
 }
 
 // ---- the store's section
 
-console.log('\n[the store keeps the retention]')
+console.log('\n[the store keeps both audit settings]')
 {
-  // An explicit path keeps this away from the real store the wrapper reads.
   const store = new HostConfigStore(path.join(tmpRoot, 'store.json'))
-  check('a fresh store reports the default', store.audit().retention === AUDIT_CAPACITY)
-  check('setAudit keeps the number', store.setAudit(77).retention === 77)
+  check('a fresh store reports the row default', store.audit().retention === AUDIT_CAPACITY)
+  check('...and the disk default', store.audit().diskBytes === AUDIT_DISK_BYTES_DEFAULT)
+  check('setAudit keeps a legacy number', store.setAudit(77).retention === 77)
   check('...and a re-read agrees', store.audit().retention === 77)
-  check('an out-of-range save falls back to the default', store.setAudit(5000).retention === AUDIT_CAPACITY)
-  check('...and the file agrees', store.audit().retention === AUDIT_CAPACITY)
+  check('setAudit updates only the disk budget', store.setAudit({ diskBytes: 512 * 1024 }).diskBytes === 512 * 1024 && store.audit().retention === 77)
+  check('setAudit updates both together', store.setAudit({ retention: 40, diskBytes: 1024 * 1024 }).retention === 40)
+  check('...and a re-read agrees', store.audit().retention === 40 && store.audit().diskBytes === 1024 * 1024)
+  check('an out-of-range row save falls back to the default', store.setAudit(5000).retention === AUDIT_CAPACITY)
+  check('an out-of-range disk save falls back to the default', store.setAudit({ diskBytes: 1 }).diskBytes === AUDIT_DISK_BYTES_DEFAULT)
+  check('...and the file agrees', store.audit().retention === AUDIT_CAPACITY && store.audit().diskBytes === AUDIT_DISK_BYTES_DEFAULT)
 }
 
 // ---- typing capture
@@ -207,9 +391,6 @@ const routesSource = fs.readFileSync(path.join(ROOT, 'lib/routes/workspaces.js')
 const routesTable = fs.readFileSync(path.join(ROOT, 'lib/routes/routes.js'), 'utf8')
 const indexSource = fs.readFileSync(path.join(ROOT, 'lib/index.js'), 'utf8')
 const panelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel.js'), 'utf8')
-// The table itself moved to its own chunk; the panel keeps the state, the route
-// call and the tab. Both files are the audit tab, so the assertions below split
-// along exactly that line rather than pretending one file holds it all.
 const auditPaneSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel-audit.js'), 'utf8')
 const kernelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.kernel.js'), 'utf8')
 const localeSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.locale.js'), 'utf8')
@@ -228,18 +409,22 @@ console.log('\n[the audit reaches every channel]')
   check('engine.exec forwards the session to the ring', /sessionId: options\.sessionId/u.test(engineSource))
 }
 
-console.log('\n[the audit is readable, and the retention writable]')
+console.log('\n[the audit is readable, and both settings are writable]')
 {
   check('the route table declares the audit read', /audit: '\/api\/dsh-ssh-workspace\/audit'/u.test(routesTable))
-  check('...and the retention write', /auditSettings: '\/api\/dsh-ssh-workspace\/audit\/settings'/u.test(routesTable))
+  check('...and the settings write', /auditSettings: '\/api\/dsh-ssh-workspace\/audit\/settings'/u.test(routesTable))
   const auditReadBlock = routesSource.slice(routesSource.indexOf('path: ROUTES.audit,'), routesSource.indexOf('path: ROUTES.auditSettings,'))
-  check('the read route serves the rows', /audit\.list\(limit\)/u.test(auditReadBlock))
-  check('...and reports the sequence the ring is on', /sequence: audit\.sequence/u.test(auditReadBlock))
-  check('...and can filter by session', /listForSession\(sessionId, limit\)/u.test(routesSource))
-  check('the write route stores BEFORE the ring', /store\.setAudit\(verdict\.retention\)\s*\n\s*const retention = audit\.setCapacity/u.test(routesSource))
+  check('the read route prefers the merged JSONL view', /commandLog\.readRows\(\{/u.test(auditReadBlock))
+  check('...and reports the total row count', /total: result\.total/u.test(auditReadBlock))
+  check('...and reports the sequence the ring is on', /sequence: audit\?\.sequence/u.test(auditReadBlock))
+  check('...and can filter by session', /sessionId: sessionId === '' \? undefined : sessionId/u.test(auditReadBlock))
+  check('the write route stores BEFORE the ring', /store\.setAudit\(verdict\.patch\)[\s\S]{0,400}?audit\.setCapacity/u.test(routesSource))
+  check('...and reconfigures the disk writer', /commandLog\?\.configure\?\.\(\{ retention, diskBytes \}\)/u.test(routesSource))
+  check('the status carries the disk usage', /diskBytes:[\s\S]{0,400}?diskUsage:/u.test(routesSource))
   check('a failed read of the audit is reported, not hidden', /could not restore the command log/u.test(indexSource))
   check('the writer is disposed with the plugin', /commandLog\.dispose\(\)/u.test(indexSource))
-  check('the ring change schedules a write', /commandAudit\.onChange = \(\) => \{ commandLog\.schedule\(\) \}/u.test(indexSource))
+  check('the ring change enqueues into the log', /commandAudit\.onChange = \(entry\) => \{[\s\S]{0,200}?commandLog\.enqueue\(entry\)/u.test(indexSource))
+  check('...and a trim change trims immediately', /commandLog\.trimNow\(\)/u.test(indexSource))
 }
 
 console.log('\n[the panel has a tab for it]')
@@ -247,17 +432,18 @@ console.log('\n[the panel has a tab for it]')
   check('the tab list carries the audit', /const PANEL_TABS = \['hosts', 'workspaces', 'audit', 'settings'\]/u.test(panelSource))
   check('the pane renders the rows', /className: 'sshwsp-audit sshwsp-audit-full'/u.test(auditPaneSource))
   check('the panel asks the audit route', /fetchJson\(API\.audit\)/u.test(panelSource))
-check('the tab opens a fifteen-row window, not a fifteen-row log',
-  /const AUDIT_LIST_CAP = 15/u.test(auditPaneSource) &&
-    /auditVisible\.slice\(\)\.reverse\(\)/u.test(auditPaneSource) &&
-    /cap: AUDIT_LIST_CAP,/u.test(auditPaneSource) &&
-    !/AUDIT_ROWS_SHOWN/u.test(auditPaneSource),
-  'every recorded row stays reachable by scrolling; the window is the only thing that got taller')
+  check('the tab opens a fifteen-row window, not a fifteen-row log',
+    /const AUDIT_LIST_CAP = 15/u.test(auditPaneSource) &&
+      /auditVisible\.slice\(\)\.reverse\(\)/u.test(auditPaneSource) &&
+      /cap: AUDIT_LIST_CAP,/u.test(auditPaneSource) &&
+      !/AUDIT_ROWS_SHOWN/u.test(auditPaneSource),
+    'every recorded row stays reachable by scrolling; the window is the only thing that got taller')
   check('the retention is saved through the route', /fetchJson\(API\.auditSettings/u.test(panelSource))
+  check('the disk budget is saved through the route', /JSON\.stringify\(\{ diskBytes \}\)/u.test(panelSource))
+  check('the pane reads the disk props', /auditDiskMb/u.test(auditPaneSource) && /saveAuditDisk/u.test(auditPaneSource))
+  check('the summary uses the merged total, not the ring sequence', /auditTotalValue/u.test(auditPaneSource))
   check('the kernel names both routes', /audit: '\/api\/dsh-ssh-workspace\/audit'/u.test(kernelSource) && /auditSettings: '\/api\/dsh-ssh-workspace\/audit\/settings'/u.test(kernelSource))
-  // The channel column is gone (the table shows a workspace now), so its four
-  // keys went with it. These are the ids the pane actually reads.
-  for (const key of ['audit.tab', 'audit.summary', 'audit.retention', 'audit.empty', 'audit.workspace', 'audit.noWorkspace', 'panel.tabAudit']) {
+  for (const key of ['audit.tab', 'audit.summary', 'audit.retention', 'audit.disk', 'audit.diskHint', 'audit.empty', 'audit.workspace', 'audit.noWorkspace', 'panel.tabAudit']) {
     check(`'${key}' is defined in both dictionaries`,
       (localeSource.match(new RegExp(`'${key.replace(/\./gu, '\\.')}':`, 'gu')) ?? []).length === 2)
   }
