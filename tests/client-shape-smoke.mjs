@@ -593,6 +593,23 @@ check('lib/ ships in the tarball', files.includes('lib/'), JSON.stringify(files)
 check('cordis.patch.yml ships in the tarball', files.includes('cordis.patch.yml'), JSON.stringify(files))
 check('tests are not shipped in the tarball', !files.some(entry => String(entry).startsWith('tests')), JSON.stringify(files))
 
+// Plugin Manager reads meta.title from exported locale JSON without activating
+// the plugin; without it the package name (scope included) is the visible title.
+console.log('\n[publish whitelist: plugin display metadata]')
+check('the locale export is declared', pkg.exports?.['./locale/*.json'] === './locale/*.json', JSON.stringify(pkg.exports))
+check('locale files ship in the tarball', files.includes('locale/*.json'), JSON.stringify(files))
+for (const language of ['zh', 'en']) {
+  const file = path.join(packageRoot, 'locale', `${language}.json`)
+  check(`${language} locale exists`, existsSync(file), file)
+  if (!existsSync(file)) continue
+  const locale = JSON.parse(readFileSync(file, 'utf8'))
+  const title = locale?.meta?.title
+  check(`${language} locale has a title without the npm scope`,
+    typeof title === 'string' && title !== '' && !title.includes('@shiqyka/'), String(title))
+  check(`${language} locale has a description`,
+    typeof locale?.meta?.description === 'string' && locale.meta.description !== '', String(locale?.meta?.description))
+}
+
 // The icon is metadata read without activating the plugin; a missing or malformed one
 // is silently replaced by default artwork, so it is checked here.
 console.log('\n[publish whitelist: the plugin icon]')

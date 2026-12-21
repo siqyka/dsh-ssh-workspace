@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-ssh-workspace",
+    "description": "Mount a directory on an SSH host as a DSH workspace, with remote files, shell, terminal and port forwarding."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-ssh-workspace",
+    "description": "把 SSH 主机上的目录挂载为 DSH 工作区，支持远端文件、Shell、终端与端口转发。"
+  }
+}
