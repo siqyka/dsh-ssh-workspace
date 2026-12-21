@@ -522,5 +522,78 @@ try {
   rmSync(home, { recursive: true, force: true })
 }
 
+// ---------------------------------------------------------------------
+// 13. $DSH_HOME is a hard rail: the learned table is a remote namespace and
+//     the local DSH home (sessions, credentials, plugin state) is never part
+//     of it. A workspace mounted at `ssh://box/root` must not teach `/root`,
+//     and an entry that still covers `$DSH_HOME` must never answer for it.
+// ---------------------------------------------------------------------
+console.log('\n[$DSH_HOME hard rail]')
+{
+  resetCapturePaths()
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = '/srv/dsh-home'
+  try {
+    // A workspace at ssh://box/srv/dsh-home (the home itself).
+    learnCapturePath(ALIAS, '/srv/dsh-home', 0)
+    check('the home itself is never learned', capturePathCount() === 0, String(capturePathCount()))
+
+    // A workspace at ssh://box/srv (an ancestor of the home): the parent rule
+    // would have learned /srv and `/srv/dsh-home` from the cwd itself.
+    learnCapturePath(ALIAS, '/srv', 0)
+    check('an ancestor that covers the home is never learned',
+      capturePathCount() === 0, String(capturePathCount()))
+
+    // The concrete accident: ssh://box/root teaches `/root` through its own cwd
+    // and through the parent rule.
+    process.env.DSH_HOME = '/root/.dsh'
+    learnCapturePath(ALIAS, '/root', 0)
+    check('a workspace at /root never teaches /root', capturePathCount() === 0, String(capturePathCount()))
+    check('...so the default DSH home cannot be bridged',
+      captureTargetOf('/root/.dsh/sessions/x.jsonl', { generationOf: () => 0 }) === undefined)
+
+    // A workspace inside the home must not be learned either.
+    process.env.DSH_HOME = '/srv/dsh-home'
+    learnCapturePath(ALIAS, '/srv/dsh-home/plugins', 0)
+    check('a workspace inside the home is never learned', capturePathCount() === 0, String(capturePathCount()))
+
+    // The lookup rail: force entries into the table as an older build could
+    // have left them, then prove captureTargetOf refuses to answer for the home.
+    globalThis[Symbol.for('dsh-ssh-workspace.capture-paths')].byAlias.set(ALIAS, new Map([
+      ['/srv', { generation: 0, learnedAt: Date.now() }],
+    ]))
+    check('a stale prefix above the home does not answer for the home',
+      captureTargetOf('/srv/dsh-home/sessions/x.jsonl', { generationOf: () => 0 }) === undefined,
+      JSON.stringify(captureTargetOf('/srv/dsh-home/sessions/x.jsonl', { generationOf: () => 0 })))
+    check('...nor for the home itself',
+      captureTargetOf('/srv/dsh-home', { generationOf: () => 0 }) === undefined)
+    check('...while a sibling outside the home still answers',
+      captureTargetOf('/srv/other/a.ts', { generationOf: () => 0 })?.alias === ALIAS,
+      JSON.stringify(captureTargetOf('/srv/other/a.ts', { generationOf: () => 0 })))
+
+    // A home that is not POSIX-absolute (Windows layout) leaves the rule inert
+    // rather than crashing or matching a prefix that cannot be its own.
+    process.env.DSH_HOME = 'C:\\Users\\me\\.dsh'
+    resetCapturePaths()
+    learnCapturePath(ALIAS, ROOT, 0)
+    check('a non-POSIX home does not break ordinary learning',
+      captureTargetOf(FILE, { generationOf: () => 0 })?.alias === ALIAS,
+      JSON.stringify(captureTargetOf(FILE, { generationOf: () => 0 })))
+
+    // A path-normalized spelling of the home is the same home.
+    process.env.DSH_HOME = '/srv/dsh-home/'
+    resetCapturePaths()
+    learnCapturePath(ALIAS, '/srv/dsh-home', 0)
+    check('a trailing slash on DSH_HOME still guards the same tree',
+      capturePathCount() === 0)
+    check('...and a dotted spelling of the home cannot slip past the lookup',
+      captureTargetOf('/srv/dsh-home/./sessions/x.jsonl', { generationOf: () => 0 }) === undefined)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    resetCapturePaths()
+  }
+}
+
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)
 process.exit(failures === 0 ? 0 : 1)
