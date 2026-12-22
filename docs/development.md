@@ -16,7 +16,7 @@
 | HTTP routes | 44 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 93 | recursive listing |
+| modules under `lib/` | 94 | recursive listing |
 | test suites | 103 | `tests/run.mjs` |
 | passing assertions (sampled) | 7912 | measured 2026-12-19 |
 
@@ -54,6 +54,7 @@
 | [lib/engine/engine.js](../lib/engine/engine.js) | 按别名维护连接与 SFTP 通道、连接池、空闲回收、`exec`。文件底部是**命令审计**：有界环、脱敏在写入时发生、不记输出。它**不是沙箱**——远端命令以登录用户权限运行 |
 | [lib/fs/remote-fs.js](../lib/fs/remote-fs.js) | 实现 `ctx.fs` 的远端方法；监视优先 `inotifywait` 推送，无则轮询 |
 | [lib/core/mode-gate.js](../lib/core/mode-gate.js) | 远端写入的统一门禁，六条可写路径共用；判定失败 fail-closed |
+| [lib/core/tool-groups.js](../lib/core/tool-groups.js) | 本地会话 SSH 工具分组表（`entry` 必选 + 四个可选组），以及偏好读写的宽容归一 / 严格校验 / 可见性判定 |
 | [lib/fs/passthrough.js](../lib/fs/passthrough.js) | 本机路径直通：前缀匹配、`@` 引用表、显式 scheme，加它的唯一写入点 |
 | [lib/surface/tools.js](../lib/surface/tools.js) | 11 个 `ssh_workspace_*` 工具，加文件底部的命令确认策略（减速带，不是沙箱） |
 | [lib/client/client.chunks.js](../lib/client/client.chunks.js) | 启动清单：`borrows` / `after` 是数据，`bootLevels()` 把它算成批次 |
@@ -221,7 +222,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `projection-real-smoke` | `DSH_CORE_ROOT` | ※ | 对真实 `SessionProjectionRegistry` 复现缺陷 → 打补丁后通过 → 报告 `broken`（按宿主代次各选读面）。第一节断言**缺陷仍然存在**，红 = 删补丁 |
 | `lifecycle-smoke` | `DSH_CORE_ROOT` | ※ | 真实 Cordis 下 5 种装配顺序的接管 / 路由 / 工具注册 |
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需别名） | ※ | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用 |
-| `agent-scope-smoke` | 无（用生成的替身即可） | 4 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性 |
+| `agent-scope-smoke` | 无（用生成的替身即可） | 4 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性；三代工具注册路径的本地分组过滤、`entry` 必选与实时切换 |
 | `tool-schemas-smoke` | `DSH_CORE_ROOT` | ※ | 工具 schema 过真实 `assertSupportedJsonSchema` |
 | `tool-results-smoke` | 无（用生成的替身即可） | 36 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次 |
 
@@ -231,7 +232,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `remote-fs-smoke` | 无（内存 SFTP） | 82 | 成功路径：原子发布（暂存 → `0644` 独占 → 恢复 mode → posix-rename）、无扩展时的先删再 rename 回退、版本冲突与未观察、写一半断线后目标不动、三种拒绝各自的码与话术、软链逃逸 |
 | `read-window-smoke` | 无 | 22 | 慢链路窗口读，两条快链路上看不见的性质：**短读不是 EOF**（旧实现一次部分 READ 就把正文截成半行）、**窗口真的重叠**（并发 ≤4、每块 ≤256 KiB） |
-| `local-passthrough-smoke` | 无 | 231 | 本机直通全部规则：默认 / 展开 / 关闭、边界与 `..` 归一化、大小写按平台、`@` 引用提取与上限、显式 scheme（≥3 字符、保留名、`file` 专项）、未授权前缀抛 `FS_PERMISSION_DENIED`、远端 miss 回退的三道闸门 |
+| `local-passthrough-smoke` | 无 | 232 | 本机直通全部规则：默认 / 展开 / 关闭、边界与 `..` 归一化、大小写按平台、`@` 引用提取与上限、显式 scheme（≥3 字符、保留名、`file` 专项）、未授权前缀抛 `FS_PERMISSION_DENIED`、远端 miss 回退的三道闸门 |
 | `detach-smoke` | 无 | 94 | 停用清单与脏数据退化、`ctx.fs` 十个方法逐个被拒、重新启用两条路径（**启用不创建**工作区记录）、沙箱模式围栏、三个错误码的可分性 |
 | `probe-smoke` | 无 | 20 | 内建桥三条身份探针**无活连接时不拨号**、根外必须 ENOENT、有连接时取真实属性 |
 | `capture-bridge-smoke` | 无 | 43 | 宿主逐文件变更捕获的裸远端路径桥：未学习时复现 bug、两个登记点教表、256 KiB 上限、连接代次上升后旧前缀作废 |
@@ -282,7 +283,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `diagnostics-smoke` | 无 | 65 | 面向用户的诊断环：条目字段与毫秒时间戳、**容量上限丢最旧留最新**（含「恰好等于容量」的边界）、`list()` 交出副本因而调用方改不动历史、**记录永不抛**（循环引用 / Symbol / 坏容量都不得让被观测的操作失败） |
 | `exec-stream-smoke` | 无 | 26 | 流式命令通道 `engine.execStream`：一个命令一个通道、stdout 是真正的 `Readable`（背压生效）、stderr 只留 16 KiB 尾窗、**非零退出是结果不是异常**、通道没报退出状态时必须 reject（半条流不是一条流） |
-| `locale-register-smoke` | 无 | 33 | 中英词典注册，以及**插值键族**：`hosts.auth.*` / `hosts.source.*` / `toast.*` 没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文 |
+| `locale-register-smoke` | 无 | 56 | 中英词典注册，以及**插值键族**：`hosts.auth.*` / `hosts.source.*` / `localtools.*` / `toast.*` 没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文 |
 
 **存储与审计**
 
@@ -305,7 +306,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 114 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 114 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
-| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 252 | 「点击文件在会话窗查看」的四个半边：偏好规则、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱 |
+| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 267 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱 |
 | `file-editor-smoke` | 无 | 258 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话 |
 | `commit-history-smoke` | 无 | 158 | 同 key 遮蔽官方 tab、渲染官方组件 + 提交条、**官方文案座位取自官方条目自己的命名空间**、折叠状态写 `localStorage` 且只认 `'1'` |
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |

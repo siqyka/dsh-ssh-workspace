@@ -824,12 +824,12 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
 {
   const source = await import('node:fs').then(fs => fs.promises.readFile(path.join(pluginRoot, 'lib/index.js'), 'utf8'))
   check('the announcement says read-only blocks remote commands',
-    /仅可查看.*远端写入与命令执行都被拒绝|远端写入与命令执行都被拒绝/u.test(source),
+    /`read-only` 会话会拒绝所有远端写入与命令执行/u.test(source),
     'lib/index.js announcement no longer states the command gate')
-  check('the announcement no longer claims the policy is ignored',
-    !/本机沙箱策略（sandbox_permissions）不适用于远端命令。'/.test(source) ||
-      /因此\*\*会话处于/u.test(source),
-    'the announcement still reads as "policy not applied"')
+  check('the announcement keeps the remote-user rights and the way out of read-only',
+    /远端命令不受本机文件沙箱约束，以远端登录用户权限运行；`sandbox_permissions` 不适用/u.test(source) &&
+      /要执行命令，请切到 `workspace-write` 或 `danger-full-access`/u.test(source),
+    'the refined announcement lost the permission warning or the read-only escape hatch')
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

@@ -218,6 +218,9 @@ const FAMILIES = {
   'connections.': ['connected', 'broken'],
   'hosts.auth.': ['key', 'password', 'agent'],
   'hosts.source.': ['store', 'sshConfig'],
+  // The local-session SSH tool groups, spelled `localtools.${id}` and
+  // `localtools.${id}Hint` in the settings panel.
+  'localtools.': ['entry', 'entryHint', 'workspace', 'workspaceHint', 'shell', 'shellHint', 'transfer', 'transferHint', 'forward', 'forwardHint'],
   'toast.': ['details', 'copy', 'retry'],
   // The collision dialog's three answers, spelled `transfer.conflict${Word}`
   // in openTransferConflictDialog: Overwrite|Skip|Rename.

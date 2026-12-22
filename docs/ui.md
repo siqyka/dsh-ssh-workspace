@@ -477,6 +477,19 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 上传的改名弹窗里，列表一次最多显示 3 个文件字段，多余的在列表内纵向滚动（字段高度按实际排版测量，短窗口或字体缩放仍保持 3 个）；Enter 在非末项跳到下一个输入框，末项 Enter 等同提交；错误留在弹窗内并把焦点放回出错的字段。
 自定义名探测失败不阻断上传，改名仍随分片传 `onConflict: 'rename'`，晚到的同名由引擎 `freeName` 兜底。
 
+### 本地会话的 SSH 工具分组
+
+设置页新增「本地会话的 SSH 工具」区：标题下先说明只影响非 `ssh://` 的本地会话，`ssh://` 会话始终全量。
+下面五个开关按 `LOCAL_TOOL_GROUPS` 顺序排列、与 `lib/core/tool-groups.js` 的 `LOCAL_TOOL_GROUP_IDS` 保持一致：
+基础入口（`entry`）、工作区管理（`workspace`）、持久 Shell（`shell`）、文件传输（`transfer`）、端口转发（`forward`）。
+每行复用 `.sshwsp-check` + `.sshwsp-switch`，名称下有列出对应工具名的一句话说明（`.sshwsp-toolgroup-name` /
+`.sshwsp-field-hint`）；共享的 `.sshwsp-check` 是 nowrap，所以 `.sshwsp-toolgroup` 显式改回 `white-space: normal`，
+开关与多行说明顶部对齐。基础入口组始终勾选并 `disabled`，旁边带「始终启用」徽章；面板即使收到缺 `entry`
+的旧数据也按必选渲染。任一可选开关切换后调用同一 `saveFileViewPreference({ localToolGroups })` →
+`POST /preferences`，以服务端返回的规范列表更新 `status.preferences`；失败 toast 用 `localtools.saveFail`。
+主机侧 `preferencesOf` 宽容归一（未知组丢弃、去重、保持面板顺序、强制补 `entry`），写入校验则严格拒绝未知组 /
+缺 `entry` / 非数组；`agent-scope-smoke` 覆盖 0.3、0.2.2、≤0.2.1 三代的本地/远程可见性与实时切换。
+
 ## 二十一、文件面板与文档预览
 
 面板与预览经 `ctx.fs` 读取，远端由 SFTP 提供。插件只加**一个**控件：`sidebar.right.tab.files.actions` 的托盘箭头，**只在面板显示 `ssh://` 工作区时渲染**（本地目录沿用宿主头部，底面没有 alias 可携带）。它读槽位给的 `absolutePath`，把 alias 与远端路径写在自身属性上供本面板空白菜单定位；点击弹进度浮层。

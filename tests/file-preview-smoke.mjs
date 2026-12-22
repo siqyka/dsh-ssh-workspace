@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 import { HostConfigStore } from '../lib/hosts/store.js'
 import { DEFAULT_PREFERENCES, EDITOR_FONT_MAX, EDITOR_FONT_MIN, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
+import { DEFAULT_LOCAL_TOOL_GROUPS, LOCAL_TOOL_GROUP_IDS, localToolEnabled, normalizeLocalToolGroups, validateLocalToolGroups } from '../lib/core/tool-groups.js'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
 import { createFakeSftp, fakeSftpEngine } from './support/fake-sftp.mjs'
 
@@ -130,6 +131,40 @@ console.log('[rules]')
     preferencesPatchOf({ transferPolicy: 'refuse' }).ok === false &&
       /transferPolicy must be/.test(preferencesPatchOf({ transferPolicy: 'refuse' }).error),
     JSON.stringify(preferencesPatchOf({ transferPolicy: 'refuse' })))
+
+  check('the local tool groups default to entry only',
+    JSON.stringify(DEFAULT_PREFERENCES.localToolGroups) === '["entry"]' &&
+      JSON.stringify(DEFAULT_LOCAL_TOOL_GROUPS) === '["entry"]',
+    JSON.stringify(DEFAULT_PREFERENCES.localToolGroups))
+  check('the stored local tool groups are repaired on read',
+    JSON.stringify(preferencesOf({}).localToolGroups) === '["entry"]' &&
+      JSON.stringify(preferencesOf({ preferences: { localToolGroups: [] } }).localToolGroups) === '["entry"]' &&
+      JSON.stringify(preferencesOf({ preferences: { localToolGroups: ['forward', 'entry', 'bogus', 'forward'] } }).localToolGroups) === '["entry","forward"]' &&
+      JSON.stringify(preferencesOf({ preferences: { localToolGroups: 'entry' } }).localToolGroups) === '["entry"]',
+    JSON.stringify(preferencesOf({ preferences: { localToolGroups: ['forward', 'entry', 'bogus'] } })))
+  const groupsPatch = preferencesPatchOf({ localToolGroups: ['transfer', 'entry', 'transfer'] })
+  check('a valid local tool groups body saves on its own in canonical order',
+    groupsPatch.ok === true && JSON.stringify(groupsPatch.patch.localToolGroups) === '["entry","transfer"]' &&
+      groupsPatch.patch.fileView === undefined,
+    JSON.stringify(groupsPatch))
+  check('the required entry group cannot be switched off in a write',
+    preferencesPatchOf({ localToolGroups: ['transfer'] }).ok === false &&
+      /must include the required group "entry"/.test(preferencesPatchOf({ localToolGroups: [] }).error),
+    JSON.stringify(preferencesPatchOf({ localToolGroups: ['transfer'] })))
+  check('unknown, non-string and non-array group lists are refused',
+    preferencesPatchOf({ localToolGroups: ['entry', 'bogus'] }).ok === false &&
+      preferencesPatchOf({ localToolGroups: ['entry', 7] }).ok === false &&
+      preferencesPatchOf({ localToolGroups: 'entry' }).ok === false,
+    JSON.stringify(preferencesPatchOf({ localToolGroups: ['entry', 'bogus'] })))
+  check('the tolerant normalizer keeps every known id in panel order',
+    JSON.stringify(normalizeLocalToolGroups(['forward', 'shell', 'entry', 'unknown'])) === '["entry","shell","forward"]' &&
+      JSON.stringify(validateLocalToolGroups(['entry'])) === JSON.stringify({ ok: true, value: ['entry'] }) &&
+      LOCAL_TOOL_GROUP_IDS.join(',') === 'entry,workspace,shell,transfer,forward')
+  check('localToolEnabled keeps entry on and unknown tools hidden',
+    localToolEnabled('ssh_workspace_exec', []) === true &&
+      localToolEnabled('ssh_workspace_shell', ['entry']) === false &&
+      localToolEnabled('ssh_workspace_shell', ['entry', 'shell']) === true &&
+      localToolEnabled('not_a_tool', LOCAL_TOOL_GROUP_IDS) === false)
 }
 
 // ---------------------------------------------------------------------------
@@ -195,6 +230,19 @@ console.log('\n[store]')
   const reopenedAgain = new HostConfigStore(storePath)
   check('the size survives a new store instance',
     reopenedAgain.preferences().editorFontSize === 18)
+
+  const savedGroups = reopenedAgain.setPreferences({ localToolGroups: ['forward', 'entry'] })
+  check('local tool groups are stored canonically and survive a reopen',
+    JSON.stringify(savedGroups.localToolGroups) === '["entry","forward"]' &&
+      JSON.stringify(new HostConfigStore(storePath).preferences().localToolGroups) === '["entry","forward"]',
+    JSON.stringify(new HostConfigStore(storePath).preferences().localToolGroups))
+  check('a partial save keeps the local tool groups',
+    JSON.stringify(reopenedAgain.setPreferences({ showFiles: false }).localToolGroups) === '["entry","forward"]')
+  check('a direct store write cannot drop the required entry group',
+    JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: ['shell'] }).localToolGroups) === '["entry","shell"]' &&
+      JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: [] }).localToolGroups) === '["entry"]' &&
+      JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: ['bogus'] }).localToolGroups) === '["entry"]',
+    JSON.stringify(reopenedAgain.preferences().localToolGroups))
 }
 
 // ---------------------------------------------------------------------------
@@ -421,7 +469,8 @@ console.log('\n[client wiring]')
   check('the save goes through the POST route', panel.includes('API.preferences'),
     'the panel must not write the store through another door')
   check('the save failure is reported, not swallowed',
-    panel.includes("toastError(t('fileview.saveFail')"), 'a refused save would look like a successful one')
+    panel.includes("'localtools.saveFail'") && panel.includes("toastError(t(failKey)") &&
+      panel.includes("'fileview.saveFail'"), 'a refused save would look like a successful one')
   check('both locales define the new strings',
     [...client.matchAll(/'fileview\.group': '([^']*)'/g)].length === 2 &&
     [...client.matchAll(/'preview\.tabClose': '([^']*)'/g)].length === 2 &&
@@ -446,6 +495,34 @@ console.log('\n[client wiring]')
   check('the panel reloads the saved value into the pickers',
     /showFiles: next\?\.showFiles === true/u.test(client),
     'the normalized snapshot drops the new key, so a save never reaches the pickers')
+
+  // ---- local-session SSH tool groups (local only; ssh:// sessions keep all) ----
+  const panelGroups = /const LOCAL_TOOL_GROUPS = Object\.freeze\(\[([^\]]*)\]\)/u.exec(panel)?.[1]
+    ?.split(',').map(item => item.trim().replace(/^'|'$/gu, ''))
+  check('the panel mirrors the host tool-group ids and order',
+    JSON.stringify(panelGroups) === JSON.stringify(LOCAL_TOOL_GROUP_IDS),
+    JSON.stringify(panelGroups))
+  check('the panel renders one switch per group from the stored preference',
+    /LOCAL_TOOL_GROUPS\.map\(\(id\) =>/u.test(panel) &&
+      /Array\.isArray\(status\.preferences\?\.localToolGroups\) \? status\.preferences\.localToolGroups : \['entry'\]/u.test(panel) &&
+      /const required = id === 'entry'/u.test(panel) &&
+      /const on = required \|\| selected\.includes\(id\)/u.test(panel),
+    'a group without a switch or a missing fallback would hide the setting')
+  check('the required entry group is visible but cannot be unchecked',
+    /disabled: fileViewBusy \|\| required/u.test(panel) &&
+      /group === 'entry' \|\| \(group === id \? event\.target\.checked : selected\.includes\(group\)\)/u.test(panel),
+    'unchecking entry must be impossible on the client as well as refused by the host')
+  check('toggling a group saves through the shared preferences route',
+    /saveFileViewPreference\(\{ localToolGroups: next \}\)/u.test(panel) &&
+      /patch\?\.localToolGroups === undefined \? 'fileview\.saveFail' : 'localtools\.saveFail'/u.test(panel),
+    'a toggle that does not POST leaves the setting unchanged on reload')
+  check('both locales define every local tool-group label, hint and badge',
+    [...client.matchAll(/'localtools\.group': '/gu)].length === 2 &&
+      LOCAL_TOOL_GROUP_IDS.every(id =>
+        [...client.matchAll(new RegExp(`'localtools\\.${id}': '`, 'gu'))].length === 2 &&
+        [...client.matchAll(new RegExp(`'localtools\\.${id}Hint': '`, 'gu'))].length === 2) &&
+      [...client.matchAll(/'localtools\.always': '/gu)].length === 2,
+    'a missing locale key renders as a raw namespace path')
 
   // ---- the bundle / kernel contract ----
   // `loadBootChunks()` destructures the kernel into the bundle's locals. A name

@@ -2,6 +2,11 @@
 
 本文件记录 dsh-ssh-workspace 0.4.0 及之后的版本变更；更早的版本见 [docs/CHANGELOG_OLD.md](./docs/CHANGELOG_OLD.md)。
 
+## 未发布
+
+- **本地会话可按组加载 SSH 工具**：新增设置「本地会话的 SSH 工具」，把 11 个 `ssh_workspace_*` 工具分成五组——基础入口（`hosts` / `mount` / `exec` / `status`，**始终启用且不可取消**）、工作区管理（`unmount` / `enable`）、持久 Shell（`shell`）、文件传输（`transfer`）、端口转发（`forward` / `unforward` / `reverse_forward`）。本地（非 `ssh://`）会话默认只加载基础入口组，可在面板逐组勾选其余组并按需保存到 `preferences.localToolGroups`；`ssh://` 会话无视此设置、始终全量。DSH ≥ 0.3 与 0.2.2 在每次查询/每步实时过滤（面板改动即时生效），≤ 0.2.1 仅在本地 agent 创建时屏蔽未启用组（旧版本地 agent 不随设置变化）。写入严格拒绝未知组、缺 `entry` 或非数组，读取对损坏/缺省值宽容归一并强制保留 `entry`。
+- **两段能力说明改为精炼版**：`SSH_WORKSPACE_GUIDANCE` 与 `LOCAL_PASSTHROUGH_GUIDANCE` 合并冗余措辞，仅保留路径语法、关键能力限制与直通边界；继续覆盖 `read-only` 拒执行、远端命令不受本机沙箱约束、`FS_OUTSIDE_WORKSPACE` / `FS_PERMISSION_DENIED` / `FS_SANDBOX_DENIED`、`EXECUTOR_UNAVAILABLE` 与 `ssh_workspace_transfer` 边界；`ssh_workspace_exec` 工具说明补充只读拒绝与远端完整权限提示。
+
 ## [0.4.6] - 2026-12-19
 
 ### 新增

@@ -530,7 +530,7 @@ console.log('\n[7] source wiring and single implementation')
     index.includes('passthrough.addHostReference(') &&
       !index.includes('hostReferences.push('))
   check('the guidance states that passthrough stops at ctx.fs',
-    /LOCAL_PASSTHROUGH_GUIDANCE[\s\S]*只覆盖经过 ctx\.fs/u.test(index) &&
+    /LOCAL_PASSTHROUGH_GUIDANCE[\s\S]*仅覆盖经 .ctx\.fs./u.test(index) &&
       /LOCAL_PASSTHROUGH_GUIDANCE[\s\S]*EXECUTOR_UNAVAILABLE/u.test(index) &&
       /LOCAL_PASSTHROUGH_GUIDANCE[\s\S]*ssh_workspace_transfer/u.test(index))
   // The listener only ever sees user messages, but the extractor is where the
