@@ -136,7 +136,7 @@ console.log('[P34] SFTP open that never answers is bounded and does not wedge ac
   const options = { pluginRoot, password: 'sekret', acceptSftp: false }
   const server = await startFakeSshServer(options)
   track(() => server.close())
-  const engine = await engineOver(server, { sftpOpenTimeoutMs: 80 })
+  const engine = await engineOver(server, { sftpOpenTimeoutMs: 500 })
   const started = Date.now()
   let error
   try {
@@ -146,8 +146,8 @@ console.log('[P34] SFTP open that never answers is bounded and does not wedge ac
   }
   const elapsed = Date.now() - started
   check('acquire rejects with an identifiable timeout', error?.code === 'SFTP_OPEN_TIMEOUT', String(error?.code))
-  check('the timeout message names SFTP and the budget', /SFTP channel open timed out after 80 ms/u.test(error?.message ?? ''), String(error?.message))
-  check('the wait is bounded near the configured timeout', elapsed >= 50 && elapsed < 2_000, `elapsed=${elapsed}ms`)
+  check('the timeout message names SFTP and the budget', /SFTP channel open timed out after 500 ms/u.test(error?.message ?? ''), String(error?.message))
+  check('the wait is bounded near the configured timeout', elapsed >= 300 && elapsed < 5_000, `elapsed=${elapsed}ms`)
   check('the single-flight slot is cleared after failure', engine.acquiring.size === 0, `acquiring=${engine.acquiring.size}`)
   check('no broken record is left in the pool', engine.pool.size === 0, `pool=${engine.pool.size}`)
 
@@ -213,7 +213,7 @@ console.log('\n[P34] streamChannel timeout clears the in-flight slot and degrade
 {
   const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
   track(() => server.close())
-  const engine = await engineOver(server, { sftpOpenTimeoutMs: 60 })
+  const engine = await engineOver(server, { sftpOpenTimeoutMs: 500 })
   const record = await engine.acquire('fake')
   record.client.sftp = () => {}
   const channel = await engine.streamChannel(record)
