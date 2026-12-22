@@ -518,6 +518,8 @@ console.log('\n[client wiring]')
     'a toggle that does not POST leaves the setting unchanged on reload')
   check('both locales define every local tool-group label, hint and badge',
     [...client.matchAll(/'localtools\.group': '/gu)].length === 2 &&
+      [...client.matchAll(/'localtools\.group': '本地会话的 SSH 工具'/gu)].length === 2 &&
+      [...client.matchAll(/'localtools\.shell': '持久终端'/gu)].length === 2 &&
       LOCAL_TOOL_GROUP_IDS.every(id =>
         [...client.matchAll(new RegExp(`'localtools\\.${id}': '`, 'gu'))].length === 2 &&
         [...client.matchAll(new RegExp(`'localtools\\.${id}Hint': '`, 'gu'))].length === 2) &&
