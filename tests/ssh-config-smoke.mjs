@@ -153,12 +153,37 @@ console.log('[1] a `Match` line starts a section of its own')
 }
 
 {
-  // Lines before the first Host form a `top` section that selects no host.
-  // OpenSSH would apply them globally; this plugin never has, and changing that
-  // is F-10 rather than a silent side effect of the section split.
+  // Lines before the first Host form a `top` section that OpenSSH applies
+  // globally. It now selects every alias; a wildcard `Host *` still cannot
+  // rewrite identity (the exact-block subset is reported by the audit).
   const sections = sectionsOf('User deploy\nHost web\n  HostName web.example\n')
   check('leading lines form a top section', sections[0].kind === 'top' && sections[0].entries.length === 1, JSON.stringify(sections[0]))
-  check('the top section selects nobody', selects(sections[0], 'web') === false)
+  check('the top section selects every host', selects(sections[0], 'web') === true)
+
+  const { store } = storeWith([
+    'User deploy',
+    'IdentityFile ~/.ssh/global-key',
+    'ProxyJump bastion',
+    '',
+    'Host web',
+    '  HostName web.example',
+    '',
+    'Host *',
+    '  User wildcard-user',
+    '  IdentityFile ~/.ssh/wildcard-key',
+    '',
+  ].join('\n'))
+  const resolved = store.resolve('web')
+  check('top-level User applies to a host', resolved.user === 'deploy', JSON.stringify(resolved.user))
+  check('top-level IdentityFile applies to a host',
+    resolved.auth?.kind === 'key' && String(resolved.auth.keyPath).endsWith(path.join('.ssh', 'global-key')),
+    JSON.stringify(resolved.auth))
+  check('top-level ProxyJump applies to a host',
+    resolved.jump?.kind === 'chain' && resolved.jump.hops?.[0]?.host === 'bastion',
+    JSON.stringify(resolved.jump))
+  check('a wildcard Host * still cannot override top-level identity',
+    resolved.user === 'deploy' && String(resolved.auth?.keyPath).endsWith(path.join('.ssh', 'global-key')),
+    JSON.stringify({ user: resolved.user, auth: resolved.auth }))
 }
 
 // ---------------------------------------------------------------------------
@@ -328,6 +353,18 @@ console.log('[3] O-18: a wildcard identity keyword is reported, not silently dro
     '',
   ].join('\n'), 'web')
   check('an exact block reports nothing', entries.length === 0, JSON.stringify(entries))
+}
+
+{
+  // Top-level global keywords are adopted, so supported ones stay silent.
+  const entries = auditConfigText([
+    'User deploy',
+    'IdentityFile ~/.ssh/id_ed25519',
+    'Host web',
+    '  HostName web.example',
+    '',
+  ].join('\n'), 'web')
+  check('a supported top-level keyword is adopted, not reported', entries.length === 0, JSON.stringify(entries))
 }
 
 {

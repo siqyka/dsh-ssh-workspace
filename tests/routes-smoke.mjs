@@ -20,6 +20,7 @@ import { createHost } from './support/plugin-host.mjs'
 import { fakeUploadEngine } from './support/fake-upload-sftp.mjs'
 import { clientSource } from './support/client-source.mjs'
 import { resolveRemoteTarget } from '../lib/routes/remote-target.js'
+import { resolveAllowLan } from '../lib/routes/kit.js'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -1797,6 +1798,56 @@ async function postChunk (route, body, chunks = []) {
   }
 }
 
+// --- allowLan default: derived from the webserver bind address --------------
+// The plugin used to pass `config.allowLan === true`, so a deployment already
+// bound to a LAN interface answered 403 to every panel request unless the
+// operator remembered the switch. `resolveAllowLan` is the pure decision:
+// explicit true/false wins; otherwise the bind address decides. The plugin
+// must actually consult it (a source check: the wiring lives in an inject
+// callback this suite never runs).
+{
+  const cases = [
+    ['explicit true wins over a loopback bind', { configAllowLan: true, bindHost: '127.0.0.1' }, true],
+    ['explicit true wins over an unreadable bind', { configAllowLan: true }, true],
+    ['explicit false wins over a wildcard bind', { configAllowLan: false, bindHost: '0.0.0.0' }, false],
+    ['explicit false wins over an interface bind', { configAllowLan: false, bindHost: '192.168.1.5' }, false],
+    ['a non-boolean config value is unset', { configAllowLan: 'true', bindHost: '0.0.0.0' }, true],
+    ['a non-boolean config value does not enable a loopback bind', { configAllowLan: 1, bindHost: '127.0.0.1' }, false],
+    ['unset follows 0.0.0.0', { bindHost: '0.0.0.0' }, true],
+    ['unset follows ::', { bindHost: '::' }, true],
+    ['whitespace and IPv6 brackets are normalized', { bindHost: '  [::]  ' }, true],
+    ['unset follows a concrete IPv4 interface', { bindHost: '192.168.1.5' }, true],
+    ['unset follows a private IPv4 interface', { bindHost: '10.0.0.3' }, true],
+    ['unset follows a bracketed IPv6 interface with a zone', { bindHost: '[fe80::1%eth0]' }, true],
+    ['unset follows a bare IPv6 interface with a zone', { bindHost: 'fe80::1%eth0' }, true],
+    ['127.0.0.1 is loopback', { bindHost: '127.0.0.1' }, false],
+    ['127.1.2.3 is loopback (127/8)', { bindHost: '127.1.2.3' }, false],
+    ['::1 is loopback', { bindHost: '::1' }, false],
+    ['::ffff:127.0.0.1 is loopback', { bindHost: '::ffff:127.0.0.1' }, false],
+    ['::ffff:127.4.5.6 is loopback', { bindHost: '::ffff:127.4.5.6' }, false],
+    ['localhost is loopback', { bindHost: 'localhost' }, false],
+    ['localhost normalization is case-insensitive', { bindHost: '  LOCALHOST  ' }, false],
+    ['an empty bind host stays loopback', { bindHost: '' }, false],
+    ['a missing bind host stays loopback', {}, false],
+    ['a non-string bind host stays loopback', { bindHost: 4074 }, false],
+    ['a hostname is not an interface literal', { bindHost: 'panel.lan' }, false],
+    ['an invalid bind host stays loopback', { bindHost: '999.1.1.1' }, false],
+  ]
+  for (const [label, input, expected] of cases) {
+    check(`resolveAllowLan: ${label}`, resolveAllowLan(input) === expected, String(resolveAllowLan(input)))
+  }
+  const indexSource = readFileSync(path.join(pluginRoot, 'lib', 'index.js'), 'utf8')
+  check('lib/index.js derives allowLan through resolveAllowLan',
+    /allowLan: resolveAllowLan\(\{ configAllowLan: config\.allowLan, bindHost: readWebServerBindHost\(webServer\) \}\)/u.test(indexSource),
+    'the route deps no longer derive the switch from the bind host')
+  check('...and reads webServer.host through the safe helper',
+    /const host = webServer\?\.host/u.test(indexSource),
+    'the bind host must be read from the public getter, guarded for string values')
+  check('...and no longer hard-codes config.allowLan === true',
+    !/allowLan: config\.allowLan === true/u.test(indexSource),
+    '`allowLan: config.allowLan === true` is the line that forced LAN deployments off')
+}
+
 // --- allowLan: the LAN-deployment fence ------------------------------------
 // allowLan admits this machine's own LAN addresses besides loopback, but the remote
 // address must still be loopback or private (public is refused) and the Host header
@@ -2265,7 +2316,7 @@ async function postChunk (route, body, chunks = []) {
 // that makes truncation visible, and refusal of a nonsense limit.
 {
   const makeListingEngine = (entries) => {
-    const calls = { limits: [] }
+    const calls = { limits: [], execs: [] }
     return {
       calls,
       async withSftp (_alias, work) {
@@ -2285,7 +2336,10 @@ async function postChunk (route, body, chunks = []) {
           realpath (_target, callback) { callback(null, '/home/dev') },
         })
       },
-      async exec () { return { exitCode: 0, stdout: '', stderr: '' } },
+      async exec (_alias, command, options) {
+        calls.execs.push({ command, options })
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
     }
   }
   const big = []
@@ -2315,6 +2369,7 @@ async function postChunk (route, body, chunks = []) {
     check('the response carries the true total', body.total === 701, String(body.total))
     check('the response echoes the limit it applied', body.limit === 500, String(body.limit))
     check('a capped listing still answers 200', state.status === 200, String(state.status))
+    check('a browse response leaves writability unjudged', body.writable === null, String(body.writable))
   }
 
   {
@@ -2371,13 +2426,16 @@ async function postChunk (route, body, chunks = []) {
     const { state } = await lsRequest('&path=%2Fhome%2Fdev%2Fbig&dirs=abc')
     check('a non-numeric dirs is refused', state.status === 400, String(state.status))
   }
+  check('browse listings never run a write probe',
+    listingEngine.calls.execs.every(call => !call.command.startsWith('test -w ')),
+    JSON.stringify(listingEngine.calls.execs.map(call => call.command.slice(0, 20))))
 
   // The pickers list via ONE exec, not SFTP readdir (which stats every entry and can
   // time out on 25k entries). The fast path is used only when the answer shape matches;
   // anything else falls back to the SFTP route.
   {
-    const runListing = async (query, outcome, sftpEntries) => {
-      const calls = { sftp: 0, exec: [] }
+    const runListing = async (query, outcome, sftpEntries, probe) => {
+      const calls = { sftp: 0, exec: [], probes: [] }
       const listingEngine = {
         async withSftp (_alias, work) {
           calls.sftp += 1
@@ -2398,7 +2456,10 @@ async function postChunk (route, body, chunks = []) {
         },
         async exec (_alias, command, options) {
           // The fallback's own test -w probe is a different command.
-          if (command.startsWith('test -w ')) return { exitCode: 0, stdout: '', stderr: '' }
+          if (command.startsWith('test -w ')) {
+            calls.probes.push({ command, options })
+            return probe ?? { exitCode: 0, stdout: '', stderr: '' }
+          }
           calls.exec.push({ command, options })
           return outcome
         },
@@ -2435,9 +2496,51 @@ async function postChunk (route, body, chunks = []) {
         body.entries.length === 2 && body.entries.every(entry => entry.type === 'directory') &&
           body.entries.map(entry => entry.name).join() === 'alpha,beta',
         JSON.stringify(body.entries))
-      check('...with the totals and writability the remote reported',
-        body.path === '/home/dev/project' && body.total === 2 && body.truncated === false && body.writable === true,
+      check('...with the totals the remote reported and writability left unjudged',
+        body.path === '/home/dev/project' && body.total === 2 && body.truncated === false && body.writable === null,
         JSON.stringify({ path: body.path, total: body.total, truncated: body.truncated, writable: body.writable }))
+      check('...without paying for a write probe on the browse path',
+        calls.probes.length === 0 && calls.exec.length === 1,
+        `exec=${calls.exec.length} probes=${calls.probes.length}`)
+    }
+
+    {
+      const { body, calls } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&dirs=1&limit=2&withWritable=1',
+        { exitCode: 0, stdout: 'alpha\nbeta\n', stderr: meta(2, 1, '/home/dev/project') },
+      )
+      check('withWritable=1 makes the fast path report its writability marker',
+        body.writable === true && calls.exec.length === 1 && calls.probes.length === 0,
+        JSON.stringify({ writable: body.writable, exec: calls.exec.length, probes: calls.probes.length }))
+    }
+
+    {
+      const { body, calls } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&dirs=1&withWritable=YES',
+        { exitCode: 0, stdout: 'alpha\n', stderr: meta(1, 0, '/home/dev/project') },
+      )
+      check('...the flag is case-insensitive and a 0 marker reports unwritable',
+        body.writable === false && calls.exec.length === 1,
+        JSON.stringify({ writable: body.writable, exec: calls.exec.length }))
+    }
+
+    {
+      const { body, calls } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&dirs=1&withWritable=abc',
+        { exitCode: 0, stdout: 'alpha\n', stderr: meta(1, 1, '/home/dev/project') },
+      )
+      check('an unrecognised withWritable spelling keeps the fast path unjudged',
+        body.writable === null && calls.exec.length === 1 && calls.probes.length === 0,
+        JSON.stringify({ writable: body.writable, probes: calls.probes.length }))
+    }
+
+    {
+      const { body } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&dirs=1&withWritable=false',
+        { exitCode: 0, stdout: 'alpha\n', stderr: meta(1, 1, '/home/dev/project') },
+      )
+      check('an explicit false-y withWritable spelling is off too',
+        body.writable === null, String(body.writable))
     }
 
     {
@@ -2448,6 +2551,17 @@ async function postChunk (route, body, chunks = []) {
       check('the cap is applied remotely and truncation is announced',
         body.entries.length === 2 && body.total === 3508 && body.truncated === true,
         JSON.stringify({ entries: body.entries.length, total: body.total, truncated: body.truncated }))
+    }
+
+    {
+      const { body, calls } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&limit=2&withWritable=abc',
+        { exitCode: 127, stdout: '', stderr: 'sh: awk: not found\n' },
+        [{ name: 'only-sftp', type: 'directory' }],
+      )
+      check('a misspelled withWritable keeps the SFTP fallback off too',
+        body.writable === null && calls.probes.length === 0,
+        JSON.stringify({ writable: body.writable, probes: calls.probes.length }))
     }
 
     {
@@ -2499,6 +2613,48 @@ async function postChunk (route, body, chunks = []) {
       check('a failed fast path falls back to the SFTP listing',
         calls.sftp === 1 && body.entries.length === 1 && body.entries[0].name === 'from-sftp',
         JSON.stringify(body.entries))
+      check('...and the browse fallback runs no write probe and answers null',
+        body.writable === null && calls.probes.length === 0 && calls.exec.length === 1,
+        JSON.stringify({ writable: body.writable, probes: calls.probes.length, exec: calls.exec.length }))
+    }
+
+    {
+      const { body, calls } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&limit=2&withWritable=1',
+        { exitCode: 127, stdout: '', stderr: 'sh: awk: not found\n' },
+        [{ name: 'only-sftp', type: 'directory' }],
+        { exitCode: 0, stdout: '', stderr: '' },
+      )
+      check('withWritable=1 probes the SFTP fallback with the existing test -w command',
+        body.writable === true && calls.sftp === 1 && calls.probes.length === 1 &&
+          calls.probes[0].command === "test -w '/home/dev/project'",
+        JSON.stringify({ writable: body.writable, probes: calls.probes }))
+      check('...keeping the probe\'s timeout, replay and audit origin',
+        calls.probes[0]?.options?.timeoutMs === 10000 && calls.probes[0]?.options?.replay === 'safe' &&
+          calls.probes[0]?.options?.origin === 'route',
+        JSON.stringify(calls.probes[0]?.options))
+    }
+
+    {
+      const { body, calls } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&limit=2&withWritable=on',
+        { exitCode: 127, stdout: '', stderr: 'sh: awk: not found\n' },
+        [{ name: 'only-sftp', type: 'directory' }],
+        { exitCode: 1, stdout: '', stderr: '' },
+      )
+      check('a non-zero test -w reports the directory unwritable',
+        body.writable === false && calls.probes.length === 1, String(body.writable))
+    }
+
+    {
+      const { body } = await runListing(
+        '&path=%2Fhome%2Fdev%2Fproject&limit=2&withWritable=true',
+        { exitCode: 127, stdout: '', stderr: 'sh: awk: not found\n' },
+        [{ name: 'only-sftp', type: 'directory' }],
+        { exitCode: null, stdout: '', stderr: '' },
+      )
+      check('a probe that could not run fails open as writable', body.writable === true,
+        String(body.writable))
     }
 
     {

@@ -115,10 +115,62 @@ function quietEngine () {
   return new SshWorkspaceEngine({})
 }
 
+// --- keepaliveCountMax is a tuning option, like keepaliveIntervalMs ---------
+{
+  const tuned = new SshWorkspaceEngine({ keepaliveCountMax: 7 })
+  const config = await tuned.connectConfig({
+    alias: 'keepalive', host: 'h', port: 22, user: 'u',
+    auth: { kind: 'password', password: 'p' },
+  })
+  check('keepaliveCountMax can be overridden', config.keepaliveCountMax === 7, String(config.keepaliveCountMax))
+  const defaults = await quietEngine().connectConfig({
+    alias: 'keepalive-default', host: 'h', port: 22, user: 'u',
+    auth: { kind: 'password', password: 'p' },
+  })
+  check('keepaliveCountMax defaults to 3', defaults.keepaliveCountMax === 3, String(defaults.keepaliveCountMax))
+  tuned.dispose()
+}
+
+// --- key files are read asynchronously and cached by stat identity ----------
+{
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-transport-keycache-'))
+  const keyFile = path.join(dir, 'key.pem')
+  const secondKey = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  }).privateKey
+  try {
+    writeFileSync(keyFile, TEST_KEY, { mode: 0o600 })
+    const engine = quietEngine()
+    const first = await engine.connectConfig({
+      alias: 'cache-key', host: 'h', port: 22, user: 'u',
+      auth: { kind: 'key', keyPath: keyFile },
+    })
+    check('key auth loads the private key asynchronously', first.privateKey === TEST_KEY)
+    check('the parsed key is cached by path', engine.keyCache.has(keyFile))
+    const second = await engine.connectConfig({
+      alias: 'cache-key', host: 'h', port: 22, user: 'u',
+      auth: { kind: 'key', keyPath: keyFile },
+    })
+    check('a cache hit returns the same key', second.privateKey === TEST_KEY)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    writeFileSync(keyFile, secondKey, { mode: 0o600 })
+    const refreshed = await engine.connectConfig({
+      alias: 'cache-key', host: 'h', port: 22, user: 'u',
+      auth: { kind: 'key', keyPath: keyFile },
+    })
+    check('a changed key file invalidates the cache', refreshed.privateKey === secondKey)
+    engine.dispose()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 // --- #6: opt-in means OFF by default --------------------------------------
 {
   const engine = quietEngine()
-  const config = engine.connectConfig({ alias: 'plain', host: 'h', port: 22, user: 'u', auth: { kind: 'password', password: 'p' } })
+  const config = await engine.connectConfig({ alias: 'plain', host: 'h', port: 22, user: 'u', auth: { kind: 'password', password: 'p' } })
   check('agentForward is absent unless the host opts in', config.agentForward === undefined, String(config.agentForward))
   check('compress is absent unless the host opts in', config.compress === undefined, String(config.compress))
   engine.dispose()
@@ -133,7 +185,7 @@ function quietEngine () {
   delete process.env.SSH_AUTH_SOCK
   try {
     const engine = quietEngine()
-    const config = engine.connectConfig({
+    const config = await engine.connectConfig({
       alias: 'checked', host: 'h', port: 22, user: 'u',
       auth: { kind: 'password', password: 'p' },
       agentForward: true,
@@ -149,7 +201,7 @@ function quietEngine () {
 
     // The key-auth variant of the same report — the config that used to throw.
     const keyEngine = quietEngine()
-    const keyConfig = keyEngine.connectConfig({
+    const keyConfig = await keyEngine.connectConfig({
       alias: 'checked-key', host: 'h', port: 22, user: 'u',
       auth: { kind: 'key', keyPath: TEST_KEY_PATH },
       agentForward: true,
@@ -181,7 +233,7 @@ function quietEngine () {
   process.env.SSH_AUTH_SOCK = fakeSock
   try {
     const engine = quietEngine()
-    const config = engine.connectConfig({
+    const config = await engine.connectConfig({
       alias: 'forwarded', host: 'h', port: 22, user: 'u',
       auth: { kind: 'key', keyPath: TEST_KEY_PATH },
       agentForward: true,
@@ -191,7 +243,7 @@ function quietEngine () {
     check('the connection still validates under real ssh2', connectRejection(config) === undefined)
 
     // Agent auth keeps its own path and its clear failure when none exists.
-    const agentConfig = engine.connectConfig({
+    const agentConfig = await engine.connectConfig({
       alias: 'agent-auth', host: 'h', port: 22, user: 'u',
       auth: { kind: 'agent', agentPath: fakeSock },
       agentForward: true,
@@ -203,12 +255,12 @@ function quietEngine () {
     // a Windows host.
     if (process.platform === 'win32') {
       check('agent auth on Windows falls back to the platform agent',
-        quietEngine().connectConfig({ alias: 'noagent', host: 'h', port: 22, user: 'u', auth: { kind: 'agent' } }).agent === 'pageant',
+        (await quietEngine().connectConfig({ alias: 'noagent', host: 'h', port: 22, user: 'u', auth: { kind: 'agent' } })).agent === 'pageant',
         'pageant fallback missing')
     } else {
       let refusal = 'no throw'
       try {
-        quietEngine().connectConfig({ alias: 'noagent', host: 'h', port: 22, user: 'u', auth: { kind: 'agent' } })
+        await quietEngine().connectConfig({ alias: 'noagent', host: 'h', port: 22, user: 'u', auth: { kind: 'agent' } })
       } catch (error) { refusal = error.message }
       check('agent auth with no ssh-agent keeps the clear error',
         refusal.includes('uses agent auth but no ssh-agent is available'), refusal)
@@ -223,7 +275,7 @@ function quietEngine () {
 {
   // A falsy-but-not-false value must not enable the flag.
   const engine = quietEngine()
-  const config = engine.connectConfig({
+  const config = await engine.connectConfig({
     alias: 'sloppy', host: 'h', port: 22, user: 'u',
     auth: { kind: 'password', password: 'p' },
     agentForward: 'yes',
@@ -306,7 +358,7 @@ function quietEngine () {
     // off the connect config by design (the record carries it — see the
     // channel section above).
     const engine = quietEngine()
-    const resolvedStored = engine.connectConfig({
+    const resolvedStored = await engine.connectConfig({
       ...stored,
       auth: { kind: 'password', password: 'p' },
     })

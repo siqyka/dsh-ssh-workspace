@@ -90,6 +90,95 @@ check(
   JSON.stringify({ dependencies: manifest.dependencies, peers })
 )
 
+// ------------------------------------------------------- version gate rules
+console.log('\n[peer range against verified DSH versions]')
+
+/**
+ * Minimal semver comparator for the ranges this manifest actually uses
+ * (`*` and `>=x.y.z[-pre]`). Kept here so the suite stays dependency-free and
+ * still pins the difference between npm's default rule and the Host loader's
+ * `includePrerelease: true` rule.
+ */
+function parseVersion (value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/u.exec(value)
+  if (match === null) return null
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+  }
+}
+
+function compareVersion (left, right) {
+  for (const key of ['major', 'minor', 'patch']) {
+    if (left[key] !== right[key]) return left[key] < right[key] ? -1 : 1
+  }
+  if (left.prerelease.length === 0 && right.prerelease.length === 0) return 0
+  if (left.prerelease.length === 0) return 1
+  if (right.prerelease.length === 0) return -1
+  const length = Math.max(left.prerelease.length, right.prerelease.length)
+  for (let index = 0; index < length; index += 1) {
+    const a = left.prerelease[index]
+    const b = right.prerelease[index]
+    if (a === undefined) return -1
+    if (b === undefined) return 1
+    if (a === b) continue
+    const aNumeric = /^\d+$/u.test(a)
+    const bNumeric = /^\d+$/u.test(b)
+    if (aNumeric && bNumeric) return Number(a) < Number(b) ? -1 : 1
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1
+    return a < b ? -1 : 1
+  }
+  return 0
+}
+
+function satisfiesRange (versionText, range, includePrerelease) {
+  const version = parseVersion(versionText)
+  if (version === null) return false
+  if (range === '*') return includePrerelease || version.prerelease.length === 0
+  const match = /^>=\s*(.+)$/u.exec(range.trim())
+  if (match === null) return false
+  const minimum = parseVersion(match[1])
+  if (minimum === null) return false
+  if (compareVersion(version, minimum) < 0) return false
+  if (version.prerelease.length === 0) return true
+  if (includePrerelease) return true
+  // npm's default rule: a prerelease version matches only when a comparator
+  // with a prerelease names the same major.minor.patch tuple.
+  return minimum.prerelease.length > 0
+    && version.major === minimum.major
+    && version.minor === minimum.minor
+    && version.patch === minimum.patch
+}
+
+const verifiedDshVersions = ['0.2.0-rc.1', '0.2.1-alpha.3', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0']
+const dshPeers = Object.entries(manifest.peerDependencies ?? {})
+  .filter(([name]) => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-'))
+
+check(
+  'every verified DSH version satisfies the Host loader rule (includePrerelease: true)',
+  verifiedDshVersions.every(version => dshPeers.every(([, range]) => satisfiesRange(version, range, true))),
+  JSON.stringify(dshPeers)
+)
+check(
+  'the manifest keeps no engines.dsh override that could narrow the peer gate',
+  manifest.engines?.dsh === undefined,
+  JSON.stringify(manifest.engines)
+)
+check(
+  'the current declared range separates prereleases under npm default from the Host rule',
+  satisfiesRange('0.3.0-rc.4', dshPeers.find(([name]) => name === '@deepseek-ai/dsh')?.[1] ?? '', true) === true
+    && satisfiesRange('0.3.0-rc.4', dshPeers.find(([name]) => name === '@deepseek-ai/dsh')?.[1] ?? '', false) === false,
+  'expected >=0.2.0-rc.1 to accept 0.3.0-rc.4 with includePrerelease but not without it'
+)
+check(
+  'stable DSH versions satisfy the declared range under both semver rules',
+  satisfiesRange('0.3.0', dshPeers.find(([name]) => name === '@deepseek-ai/dsh')?.[1] ?? '', true) === true
+    && satisfiesRange('0.3.0', dshPeers.find(([name]) => name === '@deepseek-ai/dsh')?.[1] ?? '', false) === true,
+  'stable 0.3.0 should be accepted by both rules'
+)
+
 // ------------------------------------------------------- real resolution
 console.log('\n[real resolution]')
 

@@ -77,7 +77,7 @@ const debounceMatch = /const PATH_PREVIEW_DEBOUNCE_MS = (\d+)/u.exec(source)
 if (debounceMatch === null) throw new Error('client.js no longer defines PATH_PREVIEW_DEBOUNCE_MS')
 const DEBOUNCE = Number(debounceMatch[1])
 
-const HELPERS = ['draftDirectoryTarget', 'directoryPath', 'directoryDraft', 'narrowDirectoryEntries', 'childDirectoryPath']
+const HELPERS = ['draftDirectoryTarget', 'directoryPath', 'directoryDraft', 'narrowDirectoryEntries', 'childDirectoryPath', 'listingWritable']
 const HOOK = liftFunction('usePathDraftPreview')
 
 /**

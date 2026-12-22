@@ -247,10 +247,11 @@ const ITEMS = [
   // placed after the await would make the stop button inert for exactly the
   // copy it was meant to cancel.
   check('a host-side copy polls for cancellation instead of checking afterwards',
-    /setInterval\(\(\) => \{[^}]*?ctx\.isCancelled\(\)[^}]*?stop\(\)/u.test(source),
+    /pollUntil\(\(\) => \{[\s\S]{0,400}?ctx\.isCancelled\(\)[\s\S]{0,300}?return true/u.test(source) &&
+      /pollUntil\(\(\) => ctx\.isCancelled\(\) \|\| ctx\.isPaused\(\), stop, 150\)/u.test(source),
     'cancelling a host-side copy does nothing until it finishes')
   check('...and the poll is cleared on both outcomes',
-    /finally \{\s*\n\s*if \(poll !== null\) clearInterval\(poll\)/u.test(source),
+    /finally \{\s*\n\s*stopPolling\(\)/u.test(source),
     'the cancellation poll leaks after the request settles')
   check('...and the request is aborted, so the HOST stops walking the tree',
     /controller\?\.abort\(\)/u.test(source) && /signal: controller\.signal/u.test(source),

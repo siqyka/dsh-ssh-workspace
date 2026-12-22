@@ -111,6 +111,7 @@ export function fingerprintOf (publicKeyLine) {
  * @param {string} [options.user] - accepted username (default `tester`).
  * @param {string} [options.password] - when set, password auth is accepted.
  * @param {boolean} [options.allowPublicKey] - accept any public key (default true).
+ * @param {boolean} [options.acceptSftp] - answer `sftp` subsystem requests; false leaves them pending so a test can exercise the open timeout (default true).
  * @param {(channel: object) => void} [options.onExec] - called per exec request with `{command, stream}`.
  * @param {(sftp: object) => void} [options.onSftp] - called once per SFTP channel.
  * @returns {Promise<object>} the running server handle.
@@ -287,6 +288,7 @@ export async function startFakeSshServer (options = {}) {
             if (options.onExec === undefined) stream.end()
           })
           session.on('sftp', (acceptSftp) => {
+            if (options.acceptSftp === false) return
             const sftp = acceptSftp()
             state.sftpChannels += 1
             options.onSftp?.(sftp)

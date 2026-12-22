@@ -1347,6 +1347,36 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
       (source.match(/'browser\.picked': '[^']*'|'remote\.picked': '[^']*'/gu) ?? []).length === 4,
     'the visible path and the acted-on path can disagree without a word about it')
 
+  // Writability is a second, guarded pass: the browse request never waits for a
+  // probe, an unjudged directory still blocks creation, and a failed probe says
+  // why next to a retry instead of leaving a dead button.
+  check('the remote workspace dialog asks for writability in a second request',
+    liveIn('RemoteWorkspaceDialog', /const requestUrl = `\$\{API\.ls\}/u) &&
+      liveIn('RemoteWorkspaceDialog', /await fetchJson\(requestUrl\)/u) &&
+      liveIn('RemoteWorkspaceDialog', /withWritable=1/u) &&
+      liveIn('RemoteWorkspaceDialog', /if \(verdict === null\) probeWritable\(/u),
+    'the verdict is not fetched after the listing, or the browse request includes the probe')
+  check('...with the loadSeq guard discarding answers for a directory already left',
+    liveIn('RemoteWorkspaceDialog', /const probeWritable = React\.useCallback\(\(url, seq\) => \{/u) &&
+      (bodyOf('RemoteWorkspaceDialog').match(/seq !== loadSeq\.current/gu) ?? []).length >= 2,
+    'a stale verdict can overwrite the directory now on screen')
+  check('...and creation waits for an explicit true, not "not false"',
+    liveIn('RemoteWorkspaceDialog', /const \[writable, setWritable\] = React\.useState\(null\)/u) &&
+      liveIn('RemoteWorkspaceDialog', /writable !== true/u) &&
+      !liveIn('RemoteWorkspaceDialog', /!writable/u),
+    'an unjudged directory can create a workspace, or the tri-state regressed to a boolean')
+  check('...and a failed probe names its reason and offers a retry',
+    liveIn('RemoteWorkspaceDialog', /setWritableError\(/u) &&
+      liveIn('RemoteWorkspaceDialog', /recheckWritability/u) &&
+      /t\('remote\.writableChecking'\)/u.test(bodyOf('RemoteWorkspaceDialog')) &&
+      /t\('remote\.writableUnknown', \{ msg: writableError \}\)/u.test(bodyOf('RemoteWorkspaceDialog')) &&
+      /t\('remote\.retry'\)/u.test(bodyOf('RemoteWorkspaceDialog')),
+    'the checking state or the failed-verdict explanation is missing')
+  for (const key of ['remote.writableChecking', 'remote.writableUnknown', 'remote.retry']) {
+    const definitions = source.split(`'${key}':`).length - 1
+    check(`${key} is defined in both locales`, definitions === 2, `found ${definitions} definition(s)`)
+  }
+
   // ONE scrollport per dialog, and it is the LIST: nested max-heights clipped rows
   // unreachably, while scrolling the body slid the form and path bar away. The body is
   // a non-scrolling flex column; the list takes the remaining height.
