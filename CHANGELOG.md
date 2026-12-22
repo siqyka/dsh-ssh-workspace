@@ -2,7 +2,7 @@
 
 本文件记录 dsh-ssh-workspace 0.4.0 及之后的版本变更；更早的版本见 [docs/CHANGELOG_OLD.md](./docs/CHANGELOG_OLD.md)。
 
-## [未发布]
+## [0.4.7] - 2026-12-22
 
 ### 新增
 
