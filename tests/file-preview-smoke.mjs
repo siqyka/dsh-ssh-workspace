@@ -519,6 +519,10 @@ console.log('\n[client wiring]')
     !/sshwsp-toolgroup-\$\{id\}-hint/u.test(panel) &&
       !/sshwsp-toolgroup \.sshwsp-field-hint/u.test(client),
     'the old hint line would still compete with the one-row switches')
+  check('the section-level local-tool hint lives behind the title ? mark',
+    /className: 'sshwsp-section-head'[\s\S]{0,500}?jsx\(TipMark, \{ label: t\('localtools\.group'\), text: t\('localtools\.hint'\) \}\)/u.test(panel) &&
+      !/className: 'sshwsp-field-hint', children: t\('localtools\.hint'\)/u.test(panel),
+    'the long section explanation should be available from the title ? instead of taking its own line')
   check('the required entry group is visible but cannot be unchecked',
     /disabled: fileViewBusy \|\| required/u.test(panel) &&
       /group === 'entry' \|\| \(group === id \? event\.target\.checked : selected\.includes\(group\)\)/u.test(panel),
