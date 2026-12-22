@@ -54,7 +54,7 @@
 | [lib/engine/engine.js](../lib/engine/engine.js) | 按别名维护连接与 SFTP 通道、连接池、空闲回收、`exec`。文件底部是**命令审计**：有界环、脱敏在写入时发生、不记输出。它**不是沙箱**——远端命令以登录用户权限运行 |
 | [lib/fs/remote-fs.js](../lib/fs/remote-fs.js) | 实现 `ctx.fs` 的远端方法；监视优先 `inotifywait` 推送，无则轮询 |
 | [lib/core/mode-gate.js](../lib/core/mode-gate.js) | 远端写入的统一门禁，六条可写路径共用；判定失败 fail-closed |
-| [lib/core/tool-groups.js](../lib/core/tool-groups.js) | 本地会话 SSH 工具分组表（`entry` 必选 + 四个可选组），以及偏好读写的宽容归一 / 严格校验 / 可见性判定 |
+| [lib/core/tool-groups.js](../lib/core/tool-groups.js) | 本地会话 SSH 工具分组表（五组均可由用户独立开关，默认仅 `entry`，允许全关），以及偏好读写的宽容归一 / 严格校验 / 可见性判定 |
 | [lib/fs/passthrough.js](../lib/fs/passthrough.js) | 本机路径直通：前缀匹配、`@` 引用表、显式 scheme，加它的唯一写入点 |
 | [lib/surface/tools.js](../lib/surface/tools.js) | 11 个 `ssh_workspace_*` 工具，加文件底部的命令确认策略（减速带，不是沙箱） |
 | [lib/client/client.chunks.js](../lib/client/client.chunks.js) | 启动清单：`borrows` / `after` 是数据，`bootLevels()` 把它算成批次 |
@@ -222,7 +222,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `projection-real-smoke` | `DSH_CORE_ROOT` | ※ | 对真实 `SessionProjectionRegistry` 复现缺陷 → 打补丁后通过 → 报告 `broken`（按宿主代次各选读面）。第一节断言**缺陷仍然存在**，红 = 删补丁 |
 | `lifecycle-smoke` | `DSH_CORE_ROOT` | ※ | 真实 Cordis 下 5 种装配顺序的接管 / 路由 / 工具注册 |
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需别名） | ※ | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用 |
-| `agent-scope-smoke` | 无（用生成的替身即可） | 4 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性；三代工具注册路径的本地分组过滤、`entry` 必选与实时切换 |
+| `agent-scope-smoke` | 无（用生成的替身即可） | 4 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性；三代工具注册路径的本地分组过滤、独立关闭 `entry`、全关与实时切换 |
 | `tool-schemas-smoke` | `DSH_CORE_ROOT` | ※ | 工具 schema 过真实 `assertSupportedJsonSchema` |
 | `tool-results-smoke` | 无（用生成的替身即可） | 36 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次 |
 

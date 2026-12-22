@@ -138,7 +138,7 @@ console.log('[rules]')
     JSON.stringify(DEFAULT_PREFERENCES.localToolGroups))
   check('the stored local tool groups are repaired on read',
     JSON.stringify(preferencesOf({}).localToolGroups) === '["entry"]' &&
-      JSON.stringify(preferencesOf({ preferences: { localToolGroups: [] } }).localToolGroups) === '["entry"]' &&
+      JSON.stringify(preferencesOf({ preferences: { localToolGroups: [] } }).localToolGroups) === '[]' &&
       JSON.stringify(preferencesOf({ preferences: { localToolGroups: ['forward', 'entry', 'bogus', 'forward'] } }).localToolGroups) === '["entry","forward"]' &&
       JSON.stringify(preferencesOf({ preferences: { localToolGroups: 'entry' } }).localToolGroups) === '["entry"]',
     JSON.stringify(preferencesOf({ preferences: { localToolGroups: ['forward', 'entry', 'bogus'] } })))
@@ -147,9 +147,11 @@ console.log('[rules]')
     groupsPatch.ok === true && JSON.stringify(groupsPatch.patch.localToolGroups) === '["entry","transfer"]' &&
       groupsPatch.patch.fileView === undefined,
     JSON.stringify(groupsPatch))
-  check('the required entry group cannot be switched off in a write',
-    preferencesPatchOf({ localToolGroups: ['transfer'] }).ok === false &&
-      /must include the required group "entry"/.test(preferencesPatchOf({ localToolGroups: [] }).error),
+  check('every group including entry can be switched off in a write',
+    preferencesPatchOf({ localToolGroups: ['transfer'] }).ok === true &&
+      JSON.stringify(preferencesPatchOf({ localToolGroups: ['transfer'] }).patch.localToolGroups) === '["transfer"]' &&
+      preferencesPatchOf({ localToolGroups: [] }).ok === true &&
+      JSON.stringify(preferencesPatchOf({ localToolGroups: [] }).patch.localToolGroups) === '[]',
     JSON.stringify(preferencesPatchOf({ localToolGroups: ['transfer'] })))
   check('unknown, non-string and non-array group lists are refused',
     preferencesPatchOf({ localToolGroups: ['entry', 'bogus'] }).ok === false &&
@@ -159,11 +161,16 @@ console.log('[rules]')
   check('the tolerant normalizer keeps every known id in panel order',
     JSON.stringify(normalizeLocalToolGroups(['forward', 'shell', 'entry', 'unknown'])) === '["entry","shell","forward"]' &&
       JSON.stringify(validateLocalToolGroups(['entry'])) === JSON.stringify({ ok: true, value: ['entry'] }) &&
+      JSON.stringify(validateLocalToolGroups(['shell'])) === JSON.stringify({ ok: true, value: ['shell'] }) &&
+      JSON.stringify(validateLocalToolGroups([])) === JSON.stringify({ ok: true, value: [] }) &&
+      JSON.stringify(normalizeLocalToolGroups([])) === '[]' &&
       LOCAL_TOOL_GROUP_IDS.join(',') === 'entry,workspace,shell,transfer,forward')
-  check('localToolEnabled keeps entry on and unknown tools hidden',
-    localToolEnabled('ssh_workspace_exec', []) === true &&
+  check('localToolEnabled follows the user list exactly and hides unknown tools',
+    localToolEnabled('ssh_workspace_exec', []) === false &&
+      localToolEnabled('ssh_workspace_exec', ['entry']) === true &&
       localToolEnabled('ssh_workspace_shell', ['entry']) === false &&
       localToolEnabled('ssh_workspace_shell', ['entry', 'shell']) === true &&
+      localToolEnabled('ssh_workspace_shell', ['shell']) === true &&
       localToolEnabled('not_a_tool', LOCAL_TOOL_GROUP_IDS) === false)
 }
 
@@ -238,10 +245,10 @@ console.log('\n[store]')
     JSON.stringify(new HostConfigStore(storePath).preferences().localToolGroups))
   check('a partial save keeps the local tool groups',
     JSON.stringify(reopenedAgain.setPreferences({ showFiles: false }).localToolGroups) === '["entry","forward"]')
-  check('a direct store write cannot drop the required entry group',
-    JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: ['shell'] }).localToolGroups) === '["entry","shell"]' &&
-      JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: [] }).localToolGroups) === '["entry"]' &&
-      JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: ['bogus'] }).localToolGroups) === '["entry"]',
+  check('a direct store write keeps a groups-only or empty selection as chosen',
+    JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: ['shell'] }).localToolGroups) === '["shell"]' &&
+      JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: [] }).localToolGroups) === '[]' &&
+      JSON.stringify(reopenedAgain.setPreferences({ localToolGroups: ['bogus'] }).localToolGroups) === '[]',
     JSON.stringify(reopenedAgain.preferences().localToolGroups))
 }
 
@@ -505,8 +512,7 @@ console.log('\n[client wiring]')
   check('the panel renders one switch per group from the stored preference',
     /LOCAL_TOOL_GROUPS\.map\(\(id\) =>/u.test(panel) &&
       /Array\.isArray\(status\.preferences\?\.localToolGroups\) \? status\.preferences\.localToolGroups : \['entry'\]/u.test(panel) &&
-      /const required = id === 'entry'/u.test(panel) &&
-      /const on = required \|\| selected\.includes\(id\)/u.test(panel),
+      /const on = selected\.includes\(id\)/u.test(panel),
     'a group without a switch or a missing fallback would hide the setting')
   check('the local tool-group switches sit in one row with hints behind a ? mark',
     /className: 'sshwsp-toolgroups'/u.test(panel) &&
@@ -523,10 +529,13 @@ console.log('\n[client wiring]')
     /className: 'sshwsp-section-head'[\s\S]{0,500}?jsx\(TipMark, \{ label: t\('localtools\.group'\), text: t\('localtools\.hint'\) \}\)/u.test(panel) &&
       !/className: 'sshwsp-field-hint', children: t\('localtools\.hint'\)/u.test(panel),
     'the long section explanation should be available from the title ? instead of taking its own line')
-  check('the required entry group is visible but cannot be unchecked',
-    /disabled: fileViewBusy \|\| required/u.test(panel) &&
-      /group === 'entry' \|\| \(group === id \? event\.target\.checked : selected\.includes\(group\)\)/u.test(panel),
-    'unchecking entry must be impossible on the client as well as refused by the host')
+  check('every group including entry has an enabled switch and no badge',
+    /disabled: fileViewBusy/u.test(panel) &&
+      /const next = LOCAL_TOOL_GROUPS\.filter\(group => group === id \? event\.target\.checked : selected\.includes\(group\)\)/u.test(panel) &&
+      !/const required = id === 'entry'/u.test(panel) &&
+      !/disabled: fileViewBusy \|\|/u.test(panel) &&
+      !panel.includes('localtools.always'),
+    'entry would still be pinned on by the panel')
   check('toggling a group saves through the shared preferences route',
     /saveFileViewPreference\(\{ localToolGroups: next \}\)/u.test(panel) &&
       /patch\?\.localToolGroups === undefined \? 'fileview\.saveFail' : 'localtools\.saveFail'/u.test(panel),
@@ -540,7 +549,7 @@ console.log('\n[client wiring]')
       LOCAL_TOOL_GROUP_IDS.every(id =>
         [...client.matchAll(new RegExp(`'localtools\\.${id}': '`, 'gu'))].length === 2 &&
         [...client.matchAll(new RegExp(`'localtools\\.${id}Hint': '`, 'gu'))].length === 2) &&
-      [...client.matchAll(/'localtools\.always': '/gu)].length === 2,
+      [...client.matchAll(/'localtools\.always': '/gu)].length === 0,
     'a missing locale key renders as a raw namespace path')
 
   // ---- the bundle / kernel contract ----

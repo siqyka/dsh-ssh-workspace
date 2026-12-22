@@ -84,9 +84,15 @@ function run (version, announceToAgent = true) {
       assert.ok(registry.get('ssh_workspace_shell', local))
       assert.equal(registry.get('ssh_workspace_transfer', local), undefined)
       assert.equal(registry.getAll(remote).length, 11)
-      // Turning every optional group off still leaves the required entry group.
+      // Turning every group off leaves a local session with no SSH tools.
       setGroups([])
-      assert.deepEqual(namesOf(registry.getAll(local)), entryNames)
+      assert.deepEqual(namesOf(registry.getAll(local)), [])
+      assert.equal(registry.get('ssh_workspace_exec', local), undefined)
+      assert.equal(registry.getAll(remote).length, 11)
+      // Selecting only a non-entry group works too.
+      setGroups(['shell'])
+      assert.deepEqual(namesOf(registry.getAll(local)), ['ssh_workspace_shell'])
+      assert.equal(registry.get('ssh_workspace_exec', local), undefined)
       setGroups([...LOCAL_TOOL_GROUP_IDS])
       assert.equal(registry.getAll(local).length, 11)
       setGroups(['entry'])
@@ -108,7 +114,9 @@ function run (version, announceToAgent = true) {
         assert.equal(condition.when({ agent: remote }), true)
       }
       setGroups([])
-      for (const condition of conditions) assert.equal(condition.when({ agent: local }), localToolEnabled(condition.name, ['entry']))
+      for (const condition of conditions) assert.equal(condition.when({ agent: local }), false)
+      setGroups(['shell'])
+      for (const condition of conditions) assert.equal(condition.when({ agent: local }), localToolEnabled(condition.name, ['shell']))
       setGroups(['entry'])
     } else {
       const allNames = [...host.tools.keys()]
@@ -136,6 +144,12 @@ function run (version, announceToAgent = true) {
       const enabledCtx = { get: () => ({ restrict: ({ deny }) => enabledDenied.push(...deny) }) }
       ctx.emit('agent/created', { agent: { ...local, ctx: enabledCtx } })
       assert.deepEqual(enabledDenied, [])
+      // With every group disabled a new local agent must hide all SSH tools.
+      setGroups([])
+      const noneDenied = []
+      const noneCtx = { get: () => ({ restrict: ({ deny }) => noneDenied.push(...deny) }) }
+      ctx.emit('agent/created', { agent: { ...local, ctx: noneCtx } })
+      assert.deepEqual(noneDenied, [...host.tools.keys()])
       setGroups(['entry'])
     }
   } finally {
