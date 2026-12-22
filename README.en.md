@@ -176,12 +176,15 @@ become inaccessible since the host no longer exists.
 | `localPassthrough` | `['$DSH_HOME/attachments', '$DSH_HOME/plugins']` | **Host absolute prefixes** that keep their local meaning inside an `ssh://` session; `false` / `[]` disables it. Matching is lexical only, and the whole `$DSH_HOME` root is refused |
 | `localPassthroughScheme` | `local` | Scheme name for explicitly naming a host path (`local:/abs/path`). At least **3 characters**; lowercase letters, digits and `+ - .`; `ssh` / `file` / `sftp` / `dsh-app` and the common URL schemes are reserved (the list is published by `/status`); **only one prefix at a time**, saving another replaces it; the name is case-insensitive while the path follows the platform. **First default only** — once saved in the panel, the store wins |
 | `localPassthroughFallback` | `false` | Whether an `@`-named POSIX absolute path falls back to the host copy after the remote reports it absent. Also a first default only |
-| `allowLan` | `false` | LAN deployment: the browser HTTP routes accept private-network source addresses (IPv4 RFC1918, IPv6 ULA/link-local) |
+| `allowLan` | auto | LAN deployment: an explicit `true` / `false` wins; when unset it follows the webserver bind address — enabled for a concrete non-loopback interface address or the wildcards `0.0.0.0` / `::`, loopback-only for a loopback bind (or an unreadable bind address). When enabled, the browser HTTP routes accept private-network source addresses (IPv4 RFC1918, IPv6 ULA/link-local) |
 | `allowedHosts` | `[]` | Extra `Host` values to admit (with `allowLan`), e.g. when the panel is reached by a LAN hostname |
 | `engine.idleTimeoutMs` | `1800000` | Recycle a connection after it stays idle this long (ms) |
 | `engine.connectTimeoutMs` | `15000` | Per-connect SSH handshake budget (ms) |
 | `engine.keepaliveIntervalMs` | `15000` | Keepalive heartbeat interval (ms) |
+| `engine.keepaliveCountMax` | `3` | Number of unanswered keepalives before the connection is dropped; invalid values fall back to the default |
 | `engine.sweepIntervalMs` | `60000` | How often idle connections are swept (ms) |
+| `engine.sftpOpenTimeoutMs` | `15000` | Budget for opening an SFTP channel (main and streaming); invalid values or `0` fall back to the default and cannot disable the timeout |
+| `engine.sftpOperationTimeoutMs` | `30000` | Budget for one SFTP request (stat / read / write / listing); invalid values or `0` fall back to the default and cannot disable the timeout; transfer deadlines still apply and the first one wins |
 | `engine.reconnect` | see below | Background reconnect after a drop; `false` restores the old "retry once inside the operation" behaviour |
 | `engine.reconnect.baseDelayMs` | `1000` | Wait before the first retry (ms); doubles per attempt |
 | `engine.reconnect.maxDelayMs` | `60000` | Ceiling for a single wait (ms) |
@@ -194,11 +197,15 @@ become inaccessible since the host no longer exists.
 
 ### LAN deployments (`allowLan`)
 
-By default only the **loopback interface** may call the browser routes
-(`127.0.0.1` / `::1` / `localhost`). When the webserver binds `0.0.0.0` and the
-browser sits on another LAN machine, requests are refused with
+`allowLan` has three states: an explicit `true` / `false` always wins; when
+unset it follows the webserver bind address — a **concrete non-loopback
+interface address** or the wildcards `0.0.0.0` / `::` enables it, while a
+loopback bind (or an unreadable bind address) keeps the loopback-only fence.
+A deployment already listening on a LAN interface therefore needs no extra
+switch; with a loopback bind, requests are still refused with
 `forbidden: loopback-only` — that is the anti-DNS-rebinding fence, not a
-malfunction. With `allowLan: true`:
+malfunction. An explicit `allowLan: false` forces the fence off even on a
+non-loopback bind. Once enabled:
 
 - the source address may be any **private-network** address (IPv4 `10/8`,
   `172.16/12`, `192.168/16`; IPv6 ULA `fc00::/7` and link-local `fe80::/10`);
@@ -332,7 +339,7 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The upstream-patch retirement pattern**: the reusable method — seven-piece set, three comparisons, the state set, signal channels, anti-patterns, and this repository status |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | Troubleshooting: criteria and handling for the 12 symptom classes |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **Manual acceptance checklist**: all 15 groups kept, compressed to `# / action / verdict / manual` columns |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog**: task book 21 awaiting work, and trigger-gated Future items (FF/22 phase 3) |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog**: task book 21 awaiting work, trigger-gated Future items (FF/22 phase 3), and candidate features (not scheduled) from the 2026-12-21 comparison |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | Contributing: environment, the three test tiers, code conventions, before you ship |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |

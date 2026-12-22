@@ -204,7 +204,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 | `reset` | 建立途中被重置 | 先重试一次，再查网络路径 |
 | `protocol` | 端口通了但不是可用的 SSH | `ssh -v` 看握手停在哪 |
 | `auth` | 凭据被拒 | 核对用户名、密码 / 密钥 / agent |
-| `hostkey` | 主机密钥与记录不一致 | 核对指纹后「忘记主机密钥」再连 |
+| `hostkey` | 主机密钥与记录不一致 | 面板的目录列举 / 挂载、主机表单测试 / 保存与主机卡片测试会显示新旧指纹对比卡；核对指纹并确认后「忘记并重试」会清掉该别名记录并重放原操作，也可在卡片上点「忘记主机密钥」后再连 |
 | `unknown` | 未匹配 | 看原始报错与诊断历史 |
 
 ### 断线之后没有反应？
@@ -225,7 +225,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 | --- | --- | --- |
 | 不确定哪一环 | — | 面板「测试连接」实测一次，成功 / 失败以 toast 明示 |
 | unknown SSH host | 别名不在 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json`（旧版 `$DSH_HOME/dsh-ssh.json` 仍可读并自动迁移），也无具体 `Host` 块；`Include` 跟随、`Match` 求值，通配符 `Host` 块不贡献身份字段 | 补主机条目或写具体 `Host` |
-| 认证失败 | `key` 列「就绪」/「密钥缺失」（`check-key`）只做 `existsSync(keyPath)`，通过只说明路径存在 | 核对 `600`、私钥不带口令、`ssh -i <keyPath> user@host` 对照；密码认证看存储密码；agent 认证看 `SSH_AUTH_SOCK`（或 `agentPath`）。`cannot read the stored secret for host …`＝`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key` 缺失或被更换 || 主机密钥不匹配 | `the server presented a different host key than the one recorded on first connect` + `recorded` / `presented` 指纹 | 可能重装或轮换，也可能中间人——先与管理员核对，可信后「忘记主机密钥」再重连 |
+| 认证失败 | `key` 列「就绪」/「密钥缺失」（`check-key`）只做 `existsSync(keyPath)`，通过只说明路径存在 | 核对 `600`、私钥不带口令、`ssh -i <keyPath> user@host` 对照；密码认证看存储密码；agent 认证看 `SSH_AUTH_SOCK`（或 `agentPath`）。`cannot read the stored secret for host …`＝`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key` 缺失或被更换 || 主机密钥不匹配 | `the server presented a different host key than the one recorded on first connect` + `recorded` / `presented` 指纹，或响应体 `code: 'hostKeyMismatch'` + `mismatch` | 可能重装或轮换，也可能中间人——先与管理员核对；可信后在恢复卡上确认「忘记并重试」（只清该别名密钥记录并重放原操作），未确认不会忘记记录 |
 | `ProxyJump` 链建不起来 | 报错点名哪一跳哪条链（`ProxyJump hop "bastion" (via bastion → target): …`） | 别名没解析、某跳凭据 / 主机密钥不匹配、跳板机拒 `direct-tcpip`（`AllowTcpForwarding`）、链里自引用或重复跳 |
 | 端口 / 网络 | 本地 `ssh -p <port> user@host` 能通 | 查凭据与来源（store 覆盖 `~/.ssh/config`） |
 | 面板接口 403 | 只服务本机（回环地址且 `Host` 头为 `localhost` / `127.0.0.1` / `[::1]`） | 反代或自定义域名访问被拒属预期——防 DNS rebinding |

@@ -161,12 +161,15 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | `localPassthrough` | `['$DSH_HOME/attachments', '$DSH_HOME/plugins']` | 在 `ssh://` 会话中保留本机语义的**本机绝对前缀**；`false` / `[]` 关闭。只做词法前缀匹配，不接受整目录 `$DSH_HOME` |
 | `localPassthroughScheme` | `local` | 显式点名本机路径的 scheme 名（`local:/abs/path`）。**≥ 3 个字符**，小写字母、数字与 `+ - .`；`ssh` / `file` / `sftp` / `dsh-app` 与常见 URL scheme 是保留名（清单由 `/status` 下发）；**一次只能配一个**，换名字即整体替换；前缀名不区分大小写、路径按平台。**只是首次默认**，面板里存过之后以存储为准 |
 | `localPassthroughFallback` | `false` | `@` 点名的 POSIX 绝对路径先按远端解析，远端**确实不存在**时是否回退读本机同名文件（只读）；同样只是首次默认，面板里保存过之后以 `dsh-ssh.json` 为准 |
-| `allowLan` | `false` | 局域网部署：浏览器的 HTTP 路由接受私网来源地址（IPv4 RFC1918、IPv6 ULA/链路本地） |
+| `allowLan` | 自动 | 局域网部署：显式 `true` / `false` 优先；未配置时跟随 webserver 绑定地址——绑定具体非回环接口地址或通配 `0.0.0.0` / `::` 即启用，绑定回环（或读不到绑定地址）保持仅回环。启用后浏览器的 HTTP 路由接受私网来源地址（IPv4 RFC1918、IPv6 ULA/链路本地） |
 | `allowedHosts` | `[]` | 额外放行的 `Host` 值（配合 `allowLan`，如面板经局域网主机名访问时） |
 | `engine.idleTimeoutMs` | `1800000` | 连接空闲超过该时长后回收（毫秒） |
 | `engine.connectTimeoutMs` | `15000` | 单次 SSH 连接握手超时（毫秒） |
 | `engine.keepaliveIntervalMs` | `15000` | keepalive 心跳间隔（毫秒） |
+| `engine.keepaliveCountMax` | `3` | 连续多少次 keepalive 无响应后断开连接；非法值回落默认 |
 | `engine.sweepIntervalMs` | `60000` | 空闲连接的扫描周期（毫秒） |
+| `engine.sftpOpenTimeoutMs` | `15000` | 打开 SFTP 通道（主通道与流式第二通道）的超时（毫秒）；非法值或 `0` 回落默认，不可禁用 |
+| `engine.sftpOperationTimeoutMs` | `30000` | 单次 SFTP 请求（stat / 读 / 写 / 列目录等）的超时（毫秒）；非法值或 `0` 回落默认，不可禁用；与传输自身的截止时间叠加，先到者生效 |
 | `engine.reconnect` | 见下 | 断线后的后台重连策略；传 `false` 退回「只在操作时重连一次」 |
 | `engine.reconnect.baseDelayMs` | `1000` | 首次重试的等待（毫秒），之后按 2 的幂增长 |
 | `engine.reconnect.maxDelayMs` | `60000` | 单次等待的上限（毫秒） |
@@ -179,9 +182,12 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ### 局域网部署（`allowLan`）
 
-默认只接受**本机回环**访问（`127.0.0.1` / `::1` / `localhost`）。webserver 绑定
-`0.0.0.0`、浏览器从局域网另一台机器访问时，请求会被 `forbidden: loopback-only`
-拒绝——这是防 DNS-rebinding 的围栏，不是故障。设 `allowLan: true` 后：
+`allowLan` 是**三态**：显式 `true` / `false` 永远优先；未配置时跟随 webserver
+的绑定地址——绑定**具体非回环接口地址**或通配 `0.0.0.0` / `::` 时启用，绑定回环
+地址（或读不到绑定地址）时保持仅回环。因此已经绑定到局域网接口的部署不需要额外
+开关；webserver 只绑回环时，请求仍被 `forbidden: loopback-only` 拒绝——这是防
+DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑定非回环地址时也
+强制关闭。启用后：
 
 - 来源地址放宽到**私网地址**（IPv4 `10/8`、`172.16/12`、`192.168/16`；IPv6 ULA
   `fc00::/7` 与链路本地 `fe80::/10`），公网地址仍被拒绝；
@@ -309,7 +315,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——七件套、三种对照、状态集、信号通道、反模式与本仓库现状 |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | 排查与常见问题：12 类症状各自的判据与处置 |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **手动验收清单**：15 组条目全保留（前置环境 / 主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11 / 会话窗查看文件），表格为 `# / 操作 / 判定 / 手测` 四列 |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做清单**：已排期待实施的任务书 21，触发条件未到的 Future 项（FF/22 阶段 3） |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做清单**：已排期待实施的任务书 21，触发条件未到的 Future 项（FF/22 阶段 3），以及 2026-12-21 对照得到的候选功能（未立项） |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | 参与开发：环境、三种测试、代码约定、改完之后 |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | 安全策略：凭据如何存储、主机密钥校验、已知边界、漏洞报告 |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | 更新日志：各版本的新增、修复与变更 |

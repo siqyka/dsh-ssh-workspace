@@ -98,10 +98,11 @@
 
 | 读什么 | 从哪个块读 |
 | --- | --- |
-| 身份：`HostName` `Port` `User` `IdentityFile` `Password` `IdentityAgent` `ForwardAgent` `Compression` | **只从精确的 `Host <别名>` 块** |
+| 身份：`HostName` `Port` `User` `IdentityFile` `Password` `IdentityAgent` `ForwardAgent` `Compression` | 从**顶部全局段**（首个 `Host` / `Match` 之前）或**精确的 `Host <别名>` 块** |
 | 传输：`ProxyJump` `ProxyCommand` | 从**所有匹配的块**，含通配符 |
 
-两套范围是刻意的：通配符块改写某个主机的身份会让「从 `Host *` 连成别人的账号」静默发生，所以身份只认字面块；
+顶部全局段按 OpenSSH 语义对所有主机生效；通配符 `Host *` 块仍不改写某个主机的身份，
+否则「从 `Host *` 连成别人的账号」会静默发生，所以身份只认顶部全局段与字面块；
 但跳板机正常就写在 `Host *` 里，只认字面块会把「经堡垒机」降级成「直连」——同一种静默降级，只是往外一层。
 
 - `Include` **被跟随**：被包含文件的内容在指令位置**原样拼接**，而不是追加到末尾——追加会把 first-wins 的胜负反过来。
@@ -177,6 +178,14 @@
 
 面板每张卡片都有「忘记主机密钥」（就地确认，次级操作）：清掉该别名的记录并丢弃既有连接，下次连接重新 TOFU。
 它只清密钥记录，不动主机条目。
+
+**不匹配后的就地恢复**：连接池、跳板机某一跳与编辑器草稿测试的拒绝都携带同一个结构化错误——
+`code: 'hostKeyMismatch'` 与 `mismatch: { alias, recorded: { keyType, fingerprint, recordedAt? }, presented: { keyType, fingerprint } }`，
+不含密钥材料，原错误消息、`fatal`、`kind` 不变。`GET /ls`、`POST /test`（表单与已存主机分支）和
+`POST /mount` 只在收到这个标记时把 `code` 与 `mismatch` 并入原有错误体（状态码与其它字段不变）。
+面板在目录列举 / 挂载、主机表单测试 / 保存、主机卡片测试失败处显示 `HostKeyMismatchCard`：并排给出
+已记录指纹（带记录时间）与本次出示指纹，初始只提供「忘记此主机密钥并重试」；点开后显示中间人警告与
+确认 / 取消，只有确认才调用 `POST /hosts/forget-key` 并重放刚才失败的操作，忘记失败的原因留在卡片上。
 
 **「测试」按钮不参与信任建立**：探测用临时连接，校验但**不写**记录。所以密码认证的主机在尚未固定指纹时
 会被拒绝测试并说明「先连一次把密钥记下来，再测」——不会把已保存的密码发到一台还没被信任的主机上。
@@ -270,6 +279,11 @@ DSH 下次启动在稍后的 tick 上**串行**连回这些主机，单个失败
 服务端若用 `AllowAgentForwarding no` 拒绝，命令通道会退回一次不带转发的方式重试，而不是让命令失败。
 
 `compress` 是真正的连接级选项（以 CPU 换带宽），慢链路下明显更快。
+
+连接建立后，SFTP 主通道与流式第二通道的打开默认 15 秒超时，单次 SFTP 请求默认 30 秒超时，
+可用 `engine.sftpOpenTimeoutMs` / `engine.sftpOperationTimeoutMs` 调大；非法值或 `0` 回落默认，
+不可禁用。SFTP 通道 `error` / `end` / `close` 或同步 `Not connected` 会摘掉池化连接并按既有
+规则重连；写操作与已产生输出的命令不重放，只返回 `outcome: 'unknown'`。
 
 ## 相关
 

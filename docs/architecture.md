@@ -280,8 +280,11 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 每别名一条 ssh2 长连接 + 一个常开 SFTP 通道（一次工具调用会发很多小操作）；命令在同一条连接
 上另开 exec 通道；大文件流式读取按需开**第二条** SFTP 通道，让统计、列表与监视不排队。默认：
 连接 15 s / keepalive 15 s / 空闲 30 分钟回收（有请求在飞不回收）/ 重连 1 s 起指数退避、60 s
-封顶，均可在配置 `engine` 段覆盖。握手做 TOFU 主机密钥校验，指纹不一致直接拒绝；ssh2 失败
-映射为稳定 `FsError` 错误码，消费方只按码分支。
+封顶，均可在配置 `engine` 段覆盖。SFTP 通道打开默认 15 s、单次 SFTP 请求默认 30 s 超时
+（非法值或 `0` 回落默认，不可禁用；与传输截止时间叠加按先到者）；超时、通道 `error` /
+`end` / `close` 与同步 `Not connected` 都会把记录标为 broken 并摘池，由既有的重连与
+`replay: 'safe'` / `outcome: 'unknown'` 分支接管。握手做 TOFU 主机密钥校验，指纹不一致直接
+拒绝；ssh2 失败映射为稳定 `FsError` 错误码，消费方只按码分支。
 
 ### 后台重连（lib/engine/reconnect.js）
 
@@ -370,9 +373,12 @@ exec 带 `audit: false`：界面读取和 `readdir` 同性质，记进去只会�
 - **右键菜单是"模型 + 一个渲染器"**：曾经有第二个渲染器（交给宿主的 `ctx.contextMenus`），
   结果同一手势在本地与远部长成两张脸，那条路已删。模型不发请求，打开永不等网络；只读策略
   后到，命中就把写动作就地 `disabled`。
-- **接口安全**：路由只服务**回环请求**，且要求 `Host` 头精确为本机监听端口——仅凭回环地址
-  挡不住 DNS rebinding。POST 额外要求 `content-type: application/json`，把整类跨站表单写
-  请求挡在门外。
+- **接口安全**：路由默认只服务**回环请求**，且要求 `Host` 头精确为本机监听端口——仅凭回环地址
+  挡不住 DNS rebinding。`allowLan` 显式开启，或未配置时跟随 webserver 绑定地址（绑定具体
+  非回环接口地址或通配 `0.0.0.0` / `::` 即启用，见 `lib/routes/kit.js` 的
+  `resolveAllowLan`）后，来源放宽到私网段，`Host` 仍须匹配本机真实网卡地址或
+  `allowedHosts`，公网来源与不匹配的 `Host` 都被拒。POST 额外要求
+  `content-type: application/json`，把整类跨站表单写请求挡在门外。
 - **桌面里的上传是分片那条**：`dsh-app://` 承载不了 Blob 请求体，原始字节的 `upload` 在网络
   层就失败；JSON 分片的 `upload-chunk` 才是可用路径，客户端按 `location.protocol` 二选一。
 - **行操作有身份**：`createOperationController` 持有局部 id 与 AbortSignal，`await` 之后必须

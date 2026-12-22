@@ -22,7 +22,7 @@
 
 用户逐字：「按rams来，但是设置的功能区看起来不够区分，还有浏览目录、下载面板等的界面没有做」。
 
-交付正式版 `F:\GitHub\dsh-ssh-workspace\ui\远程工作区面板-美化版.html`，仍是 Rams 配色（token 与 dir-1-rams 逐字相同），单文件含 6 个界面：
+交付正式版 `F:\GitHub\dsh-ssh-workspace\docs\design\远程工作区面板-美化版.html`，仍是 Rams 配色（token 与 dir-1-rams 逐字相同），单文件含 6 个界面：
 
 1. **主面板**：主机 / 工作区 / 设置 三个 tab（APG tablist）。
 2. **设置页功能区区分**：不再是一长条，改成 4 个各自带 `01`–`04` 编号标题栏的 `settings-block`（灰衬底标题 + 白正文）：01 端口转发 / 02 持久远端会话 / 03 文件引用设置 / 04 诊断报告。截图 `preview-panel-set.png`（已逐屏看过，四个区块一眼能分开）。
@@ -184,7 +184,7 @@
 
 ## 界面审查（用户：对各个界面进行审查，看布局是否合理）
 
-用 audit + critique 双镜审查 9 个界面 × 3 视口（desktop 1280 / tablet 768 / mobile 390，实际截图在 `ui/design-demos/review/`），另强制 `.dw=380px` 测真实 `<420px` 容器回落（`narrow-*.png`）。审查为只读，未改代码，等用户批准后再改。
+用 audit + critique 双镜审查 9 个界面 × 3 视口（desktop 1280 / tablet 768 / mobile 390，实际截图在 `docs/design/design-demos/review/`），另强制 `.dw=380px` 测真实 `<420px` 容器回落（`narrow-*.png`）。审查为只读，未改代码，等用户批准后再改。
 
 **截图方法学重要发现**：headless Chrome 强制最小视口 500px（诊断注入实测 `win=500, dw=500, cq420=false`），所以 `--window-size=390` 的"mobile"截图实际是 500px 宽、`<420px` 容器查询未触发。真正的窄栏结论来自强制 `#dw{width:380px}` 的 `narrow-*.png`。
 

@@ -8,11 +8,12 @@
 >
 > **01–03 已完成**（2026-11-28），三份任务书已于 2026-11-29 删除（与 FF 02–10 同一约定）；实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)。
 > **04–07 已实施并验证**（2026-12-05 逐条提交，2026-12-07 补齐测试并发布 0.4.2）：访问边界、传输完整性、存储/生命周期、客户端可靠性四组已确认问题。四份任务书随完成一并删除，与 01–03 同一约定：提交号、有意偏差、反向验证与未验证范围全部收在 [implemented-notes.md](./implemented-notes.md#fx0407-审查修复2026-12-052026-12-06-验证)，本页只留问题、证据与落点。
+> **09 已实施**（2026-12-22）：承接 P34–P36、P38（SFTP / 连接生命周期、请求体中断处理与 peer 兼容测试；P37 按用户要求不实施）；任务书已按约定删除。
 > **P32–P33 已修复**（2026-12-13，随 0.3.0-rc.1 升级全功能排查，发现即修、无独立任务书）：校验错线与门控假红两组，随后的代码审查又补了 upload rename 镜像、skip 契约与含引号路径的替身修正；取证与取舍见 [implemented-notes.md](./implemented-notes.md#fx08-升级审查修复p32p332026-12-13)，优化 / 重构 / Future 沉淀见 [FF 实施记录](../FF/implemented-notes.md)。
 
 ## 审查报告
 
-- [review-v0.4.6.md](./review-v0.4.6.md)：v0.4.6 全量代码审查（2026-12-22），评级 A-，未发现 Critical；含 10 条问题清单（1 High / 4 Medium / 5 Low）及立即修复、短期优化、中期重构、Future Roadmap、测试建议与待补充信息。
+- [review-v0.4.6.md](./review-v0.4.6.md)：v0.4.6 全量代码审查（2026-12-22），评级 A-，未发现 Critical；含 10 条问题清单（1 High / 4 Medium / 5 Low）及立即修复、短期优化、中期重构、Future Roadmap、测试建议与待补充信息；处理状态已逐项标注。
 
 ## 问题总表
 
@@ -51,6 +52,16 @@
 | P31 | Markdown 递归解析无深度限制且阻塞主线程 | `lib/client/client.markdown.js` 的 blockquote 解析与 `useMemo` 调用 | 已实施（FX/07） | `lib/client/client.markdown.js` 的 `MAX_MARKDOWN_CHARS` / `MAX_BLOCK_DEPTH`；`client.markdown-worker.js` |
 | P32 | `verify: true` 的下载方向校验错线：两侧一律取调用方传入的 `remotePath: target`，而下载方向那正是**本机**目标名，远端 `sha256sum` 对它报「文件不存在」，每次校验下载都回 unverified；工具卡又不呈现 `verified`，调用方看到的只是字节数 | 真机排查的失败命令记录（`sha256sum 'F:\…\probe-downloaded.txt'`）；`lib/transfer/transfer.js` 的 verify 连线 | 已完成（2026-12-13，FX/08） | `lib/transfer/transfer.js` 按方向取「实际写入的两侧」（rename 校验 `.1` 新路径；skip 不搬动、不校验、结论里明说）、`lib/surface/tools.js` 的 render 呈现 `(sha256 verified)` / `(unverified: 原因)` / `— skipped: 原因`；`tests/transfer-smoke.mjs` 下载 / 上传 rename / skip 三组断言；见 [implemented-notes.md](./implemented-notes.md#fx08-升级审查修复p32p332026-12-13) |
 | P33 | 四个门控套件钉死 0.2.x 内部形状，宿主升 0.3.0 后假红——红不再代表坏，门控失效 | `tests/lifecycle-smoke.mjs` 的路由清单少 6 条、`tests/local-changes-remote-smoke.mjs` 仍导入已改名的 `StreamTail`、`tests/client-chunk-smoke.mjs` 的 staticModules 仍是 0.2.x 注册形态、`tests/projection-real-smoke.mjs` 的 effect 双返回纯 Promise（cordis `safeCollect` 只收函数） | 已完成（2026-12-13，FX/08） | 四个套件各自对齐 0.3.0-rc.1 形状（路由清单、`ByteWindow` 导出、registration 数组 + `isolation` + `loadBundleImpl` + `initialUrl`、「函数 + thenable」两性 effect 双）；按代次找形状的先例在 `lib/core/host-shapes.js`，收敛成版本表是 FF/23 的 F3 |
+| P34 | SFTP 打开无超时、通道无生命周期监听、`ctx.fs` 的 SFTP 原语无每操作超时 | `lib/engine/engine.js` 的 `#connect` 与流通道两处 `client.sftp` await 没有超时，保存的 `record.sftp` 没有 error/end/close 监听（ssh2 致命协议错误会 `sftp.emit('error')`，无监听有进程级 unhandled error 风险）；死 SFTP 通道不会置 `record.broken`，`withSftp` 不会重开；`lib/fs/remote-fs.js` 的 promisified 原语无超时 | 已实施（FX/09，2026-12-22） | `lib/engine/engine.js` 的 `sftpOpenTimeoutMs` / `sftpOperationTimeoutMs`、`openSftpChannel` 与 `#attachSftpLifecycle`；`lib/fs/sftp-timeout.js`、`remote-fs.js` / `read-window.js` 的统一超时包装；`tests/connection-lifecycle-smoke.mjs` |
+| P35 | 同步 `Not connected` 不标连接失效，死连接被继续复用 | `lib/engine/engine.js` 把同步 throw 转成失败 outcome，但不置 `record.broken`，`replay: 'safe'` 不重放；`openChannel` 同步 throw 直接 reject 无重连 | 已实施（FX/09，2026-12-22） | `isTransportLossError` 窄匹配三类消息；`runRemoteCommand` / `exec` / `openChannel` 标 broken 并清池，只读 safe 重放一次、写标 `unknown`，`openChannel` 仅重开通道一次；`tests/connection-lifecycle-smoke.mjs` |
+| P36 | `readJsonBody` 缺 `aborted` / `close` 处理，请求中途断开可能永不 settle | `lib/routes/kit.js:375` 的 `readJsonBody` 只有 `data` / `end` / `error` 监听，没有 `aborted` / `close` | 已实施（FX/09，2026-12-22） | `lib/routes/kit.js` 的 `readJsonBody` 增加 `aborted` / `close` 一次性 settle，保留 413 与坏 JSON 语义；`tests/connection-lifecycle-smoke.mjs` |
+| P37 | CI 只跑 ubuntu + stub peers，真实 peer 套件在 CI 始终 SKIP | `.github/workflows/ci.yml` 仅 ubuntu + Node 20 + 自建 stub peers；`tests/run.mjs` 未设 `DSH_CORE_ROOT` 时用 stub，boot / lifecycle / acceptance 等真实树套件无法在 CI 执行；无 Windows / macOS 腿 | 不实施（2026-12-22 用户决定去掉 P37） | 不新增真实宿主 CI workflow；保留现有快速 CI |
+| P38 | DSH peer 版本范围无兼容测试，npm semver 与宿主 loader 规则可能不一致 | `package.json` 的 `@deepseek-ai/dsh` 为 `>=0.2.0-rc.1`、其余 DSH peer 为 `*`；无 `engines.dsh` 与兼容单测；npm 默认 semver 与 loader 的 `includePrerelease` 规则对预发布版本可能给出不同结论 | 已实施（FX/09，2026-12-22） | `tests/peers-smoke.mjs` 对已验证版本按 `includePrerelease` true / false 两种规则求值并钉住差异；peer 范围保持不变 |
+| P39 | 列目录在浏览路径上做可写探测：完整列举每次多一次 `test -w` exec；可写性只有布尔，未判定与不可写混在一起 | `lib/routes/entries.js` 的 `/ls` 在 SFTP 路径列举后每次都执行 `engine.exec('test -w …')`；`lib/client/client.add-workspace.js` 用布尔 `writable` 且初始为 `true` | 已修复（2026-12-21，未发布） | `lib/routes/entries.js` 默认 `writable: null`、`withWritable=1` 才探测；`lib/client/client.add-workspace.js` 三态 + 二次请求 + 失败重试，创建门禁为 `writable === true`；`tests/routes-smoke.mjs`、`tests/client-shape-smoke.mjs` |
+| P40 | 主机密钥不匹配只能看整段文字，需要手动去面板忘密钥，无法就地恢复 | `lib/engine/engine.js` 的 `hostKeyMismatchError` 原先只有 message / `fatal` / `kind`；`/ls`、`/test`、`/mount` 错误体未带结构化字段 | 已修复（2026-12-21，未发布） | 引擎追加 `code: 'hostKeyMismatch'` 与双指纹 `mismatch`；`lib/routes/kit.js` 的 `hostKeyMismatchFields` 透传四条链路；`lib/client/client.kernel.js` 的 `HostKeyMismatchCard` / `mismatchOf` / `forgetHostKeyFor`，确认后 forget 并重放；`tests/hostkey-recovery-smoke.mjs` |
+| P41 | `allowLan` 未配置时，绑定非回环地址后面板从本机其他接口访问一律 403 | `lib/index.js` 曾写死 `allowLan: config.allowLan === true`；当前宿主 webserver 拒绝通配地址、只接受具体接口地址 | 已修复（2026-12-21，未发布） | `lib/routes/kit.js` 的 `resolveAllowLan`：显式 true / false 优先，未配置时绑定具体非回环地址或通配即启用，回环 / 主机名 / 未知回落 false；`lib/index.js` 读取 webServer 绑定地址并传入；`tests/routes-smoke.mjs` |
+
+P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不实施；P39–P41 是同日修复、随未发布批次落地的三项（取舍与验证见 [implemented-notes.md](./implemented-notes.md)）。
 
 ## 为什么这样分组
 

@@ -126,3 +126,28 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 验证：`transfer` 187 项 / 0 失败（下载 7 项、上传 rename 镜像 4 项、skip 契约 3 项是本批新增）、`tool-schemas` 183 项 / 0 失败、四个门控套件各自全绿；`npm run check` 全量同日重跑通过。有意偏差与反向验证记在 [FF/implemented-notes.md](../FF/implemented-notes.md#ff23-03x-升级审查立即修复2026-12-13)。
 
 **仍未验证**：真机下载 `verify` 端到端往返（替身证明不了「远端真有 sha256sum 且路径真对」，见 FF/23 的 S1）；本批改动要重启宿主进程后才在运行中的 GUI 生效；upload rename + verify 的真机侧同未跑。
+
+---
+
+## P39–P41（2026-12-21，未发布）
+
+三项均由 2026-12-21 的对照调研发现并修复，没有独立任务书；问题与证据见 [README.md](./README.md) 总表 P39–P41 行。
+
+- **P39 列目录可写探测移出浏览路径**。`GET /ls` 默认返回 `writable: null`，SFTP 回退路径不再跑额外的 `test -w`；`dirs=1` 快路径仍是同一条 `ls`+awk 命令（不增加往返），默认不暴露其中的 `w` 结果，仅在 `withWritable=1`（只认 `1 / true / yes / on`）时返回。新建远程工作区对话框改为三态 `null / true / false`：先渲染条目，再用带 `loadSeq` 守卫的第二次请求补判定；未判定期间禁用创建并显示「正在确认写入权限…」，判定失败显示原因与「重试」。其它 `/ls` 调用方（目录浏览、删除计数）不读 `writable`，行为不变。
+- **P40 主机密钥不匹配就地恢复**。`lib/engine/engine.js` 的 `hostKeyMismatchError` 保留原消息、`fatal` 与 `kind`，追加 `code: 'hostKeyMismatch'` 与 `mismatch: { alias, recorded, presented }`（只有指纹与元数据，不含密钥材料）；`lib/routes/kit.js` 的 `hostKeyMismatchFields` 让 `/ls`、`/test`（表单与已存主机）与 `/mount` 透传这两个字段。浏览器 `fetchJson` 把非 2xx 错误体里的结构挂到 Error；`lib/client/client.kernel.js` 新增 `mismatchOf`、`forgetHostKeyFor`、`HostKeyMismatchCard`（初始只给入口按钮，确认后才调 `onConfirm`，未确认不忘记也不信任新密钥）；RemoteWorkspaceDialog 的列举 / 创建、DirectoryBrowser 的列举 / 挂载、HostEditor 的测试 / 保存、HostCard 的测试失败四处接入：确认后先 forget 再重放原操作，forget 失败在卡片上显示原因。未新增 `/probe` 路由（已有 `probeDescriptor` 与表单测试）。
+- **P41 `allowLan` 默认跟随绑定地址**。`lib/routes/kit.js` 新增 `resolveAllowLan`：显式 true / false 优先；未配置时跟随 webserver 绑定地址——具体非回环 IPv4/IPv6 或通配 `0.0.0.0` / `::` 启用，回环（`localhost`、`127/8`、`::1`、`::ffff:127.x`）、主机名、非法值、读不到值回落 false。`lib/index.js` 安全读取 `webServer.host`（兼容 `webServer.config?.host`）并传入 `makeRoutes`；`makeRoutes` 与 `allowedHosts` 的围栏实现未动，显式 `allowLan: false` 仍强制关闭。
+
+验证：`npm run check` 全绿（lint 257 模块；104 套件 94 passed / 3 partial / 7 skipped / 0 failed；pack dry-run 通过）；新增 `tests/hostkey-recovery-smoke.mjs`（69 项），`routes-smoke`（387 项）、`client-shape-smoke`（456 项）等同步更新；`reverse-verify` 相关变异脚本未受影响。未验证：真实浏览器点击与真实 SSH 主机手测（本环境无 live 主机）；`client-chunk-smoke` 因缺 `@deepseek-ai/dsh-client-modules` 仍 SKIP；`docs/development.md` 的 passing assertions 未重采样。
+
+---
+
+## FX/09 连接生命周期与兼容性加固（P34–P36、P38，2026-12-22）
+
+任务书已按约定删除（完成）。
+
+- **P34 超时与通道生命周期**：引擎新增 `sftpOpenTimeoutMs`（默认 15000）与 `sftpOperationTimeoutMs`（默认 30000），非法值或 `0` 回落默认、不可禁用；主 / 流 SFTP 通道打开统一走带超时 Promise（`SFTP_OPEN_TIMEOUT`），`streamChannel` 超时清理 `streamOpening` 并降级；主通道挂 `error` / `end` / `close` 监听并做身份判断，`closeRecord` 先清通道再 end 防重入；`lib/fs/sftp-timeout.js` 统一包装 SFTP 原语与 `read-window` 的每次 read，fs-shim / 路由 / 传输里的直连 SFTP 调用同步补齐。
+- **P35 传输断开**：`isTransportLossError` 窄匹配 `not connected` / `channel open failure` / `session termination`；`runRemoteCommand` 的同步 catch、打开错误与流错误带 `transportLost`；`exec` 沿用 lost 循环与 `replay: 'safe'` 规则，写命令标 `outcome: 'unknown'`；`openChannel` 仅对通道创建阶段的传输失败重开一次并正确回收 `inFlight` / `holds` / `operation.end()`。
+- **P36 请求体中断**：`readJsonBody` 增加 `aborted` / `close` 一次性 settle，保留 413（`BODY_TOO_LARGE`）与坏 JSON → `null`。
+- **P38 兼容测试**：`peers-smoke` 对已验证版本按 `includePrerelease` true / false 求值并钉住当前 peer 范围不修改。
+
+验证：新增 `tests/connection-lifecycle-smoke.mjs`（46 项，`DSH_CORE_ROOT` 下含 SFTP 原语段）与 `scripts/reverse-verify-connection-lifecycle.mjs`（8 个变异全部变红）；`npm run check` 全绿（105 套件 95 passed / 3 partial / 7 skipped / 0 failed）。未验证：0.3.0-rc.3 宿主树上的实际执行（仅确认 npm 上包版本存在）。P37（真实宿主 CI workflow）按用户要求不实施。

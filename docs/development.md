@@ -16,8 +16,8 @@
 | HTTP routes | 44 | `lib/routes/` |
 | model-facing tools | 11 | `lib/surface/tools.js` |
 | upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 94 | recursive listing |
-| test suites | 103 | `tests/run.mjs` |
+| modules under `lib/` | 95 | recursive listing |
+| test suites | 105 | `tests/run.mjs` |
 | passing assertions (sampled) | 7912 | measured 2026-12-19 |
 
 <!-- doc-numbers:end -->
@@ -200,7 +200,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
 | `protocol-smoke` | 无 | 36 | `ssh://` 语法、规范化、前缀判定、basename / dirname、`file:` URI；停用根是否被仍在服务的根覆盖（父覆盖子 / 子覆盖父 / 跨主机不豁免） |
-| `peers-smoke` | 无 | 15 | peer 声明本身：必须是 `peerDependencies` 且标 `optional`（否则 npm 7+ 装成私有宿主副本）、`ssh2` 留在 `dependencies`；失败文案按角色分流——缺宿主 peer 与缺本包依赖是两种不同的修复 |
+| `peers-smoke` | 无 | 19 | peer 声明本身：必须是 `peerDependencies` 且标 `optional`（否则 npm 7+ 装成私有宿主副本）、`ssh2` 留在 `dependencies`；失败文案按角色分流——缺宿主 peer 与缺本包依赖是两种不同的修复；已验证 DSH 版本同时按 `includePrerelease` true / false 求值，钉住宿主 loader 规则与 npm 默认规则的差异 |
 | `peer-mode-smoke` | 无 | 24 | 四态检测器本身，所有 peer 套件的信任根：stub 必须整棵带标记、真包与替身并存报 `mixed`、解析到但加载抛错必须报 `broken` 并保留原因 |
 
 **仓库自检**
@@ -272,7 +272,9 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `fake-transport-smoke` | 真实 `ssh2` | 57 | **触发，而不是分支**。前三个套件只证明「代码知道连接死了之后做什么」，没有一个证明「连接会被报告为死了」。这个对着真实 TCP 的假服务器跑引擎：硬断 → 后台循环自行启动 → 自动连回；`forget` 与空闲回收**不**触发；换密钥 → 阶梯终止于 `gave-up`；**命令通道的参数袋**——ssh2 只在第二个参数是函数时才替换成 `{}`，传别的会让每条命令都 reject 而能力探测吞掉后报全 unknown |
 | `connect-errors-smoke` | 真实 `ssh2` | 35 | 连接失败分类与富化：各 errno / 消息形态映射、未知兜底、主机密钥优先、超时带等待秒数、原始错误留 `cause`；真实引擎拨关闭的回环端口，诊断环留一条 `connect-failed` |
 | `replay-smoke` | 无 | 34 | 写类 SFTP 操作失败后**不重放**（第一次可能已在服务器落地，重放就是执行两次），改标 `outcome: 'unknown'` 并保留原始报错；远端命令走显式 `replay: 'safe'` 才重试 |
+| `connection-lifecycle-smoke` | 真实 `ssh2`（假服务器）；`DSH_CORE_ROOT` 时含 SFTP 原语段 | 46 | SFTP 打开永不回调时在超时内拒绝且 `acquiring` 清空、可重连；通道 `error` / `close` 标 broken、清池并记诊断，死通道读重连写 unknown；单次 SFTP 请求超时带统一错误；同步 `Not connected` 只读 `replay: 'safe'` 重放一次、写标 `unknown`、`openChannel` 仅重开通道一次；`readJsonBody` 的 `aborted` / `close` 一次性收尾且保留 413 / 坏 JSON 语义 |
 | `host-intent-smoke` | 无 | 41 | 主机密钥固定与意图可见性：首次连接记指纹、不一致拒绝、写不进 `knownHosts` 仍成功但记 `degraded`；`autoConnect` 去重去空、同值不写 |
+| `hostkey-recovery-smoke` | 无（真实 ssh2 可用时 +引擎段，`DSH_CORE_ROOT` 时 +路由段） | 69 | 主机密钥不匹配的结构化拒绝与就地恢复：真实引擎（连接池 / 跳板机 / 草稿探测）拒绝携带 `code` + 双指纹且不含密钥材料，原有消息与 `fatal` / `kind` 不变；`/ls`、`/test` 两分支、`/mount` 的状态码与既有字段不变，只对标记拒绝透传；`fetchJson` 只对标记拒绝挂 `code` / `mismatch`；`HostKeyMismatchCard` 初始不触发 `onConfirm`、点「忘记并重试」只展开确认、确认才调用，换 `mismatch` 复位；四个界面确认后的 forget→重放接线 |
 | `host-listing-smoke` | 无 | 61 | 把「真的空」与「读不出来」分开：空配置不带提示、被跳过的块带原因列在 `skipped`、存储读失败带 `storeError`——两种完全不同的问题不能都长成「没有主机」 |
 | `host-disable-smoke` | 无 | 58 | 硬停用的编排：`enabled` 是 opt-out（缺省为开），关时写 `false`、开时**删掉该键**（保持字节与旧版本一致）；顺序是「持久化 → 关闸 → 中断 → shell → 转发 → 反向 → 监视 → 终端 → 丢弃池化连接」；开开关只持久化 + 开闸，**绝不拨号** |
 | `ssh-config-smoke` | 无 | 163 | 读 `~/.ssh/config` 的四问共用一个解析器：`Match` 结束上一个 section、identity 只从精确块读；不支持的 keyword 被**报告**而不是丢弃，ignored / refused / unknown 三种判定不得合并；`Include` 的顺序、glob、环与深度上限 |

@@ -54,6 +54,11 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 **什么都不写**（不建记录、不 pin 主机密钥）。保存与测试共用 `buildPayload()` 与 `validate()`。结果在表单
 底部（`role="status"`，绿色「可连通（N ms）」/ 红色带服务端原话），**任一字段改动后立即消失**。
 
+测试或保存收到主机密钥拒绝时，在原提示下方显示 `HostKeyMismatchCard`（已记录 / 本次出示指纹并排，
+初始只有「忘记此主机密钥并重试」；点开才出现中间人警告与确认 / 取消）。确认后先 `POST /hosts/forget-key`
+再重跑测试或保存；忘记失败的原因留在卡片上。主机卡片的测试失败同样显示该卡片并保留原有错误 toast，
+确认后忘记该别名并重跑 `testAction`。
+
 ## 三、添加工作区双入口
 
 插件占两个 directoryFlow 槽：`sidebar.workspaces.directoryFlow` 与 `conversation.hero.workspace.directoryFlow`，
@@ -81,6 +86,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 | 底部「挂载此目录」 | 按选中行（无选中按当前路径）创建 + `capabilityNotes`（`rg` / `git` / `inotifywait`）；`browser.picked` 写「将挂载：<path>」，按钮 `title` 同 |
 | 首帧 | 路径 `null`，首次 `GET /ls`（不带 `path`）返回登录目录后回填 |
 | 三态 | 加载中 / 空目录 / 无法加载互相独立 |
+| 主机密钥不匹配 | 列举失败与挂载失败各自显示一张 `HostKeyMismatchCard`；确认后先忘记该别名密钥再重跑对应列举或挂载 |
 
 外壳无边框，工具栏、行、「将挂载」共用 20px 内边距，标题栏用 `.sshwsp-dlg-head`。「单击选中，双击进入」是工具栏与列表之间的提示带（`.sshwsp-browser-hint`，换行不裁断）；`browser.fileHintNote` 只在「展示文件」开着时追加，是独立文案键。
 
@@ -144,10 +150,23 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 `.sshwsp-select-adorn` 绝对定位）——面板里每处「远端」都戴这个 mark，而地球在这个字段上说的是「互联网」，
 不是「哪台已保存的主机」。
 
-流程：拉主机列表默认选第一台 → 逐级浏览（`GET /ls?alias&path&limit&dirs=1`）→ **可写探测**（`/ls` 回报
-`writable`，不可写时红色警告并禁止创建，写入能力是 Agent 工作的前提）→ `POST /mount` 携
+流程：拉主机列表默认选第一台 → 逐级浏览（`GET /ls?alias&path&limit&dirs=1`，默认 `writable: null`）→
+**可写探测**（条目先渲染，随后客户端带 `withWritable=1` 发第二次请求补判定）→ `POST /mount` 携
 `{alias, remotePath, title, register: true}`。**先注册、后接纳**：挂载路由在宿主接纳该路径之前就按所填名称
 登记工作区，宿主随后解析到既有记录，避免以派生标题重复建条目。
+
+**可写探测不在浏览路径上**：`GET /ls` 默认不判定可写性，响应 `writable: null`（表示本次未判定，
+不等义于不可写），`dirs=1` 快路径也不增加往返。只有带 `withWritable=1`（大小写与首尾空白不敏感，
+`true` / `yes` / `on` 同样认，其它拼写按关闭处理、不报错）时才判定：`dirs=1` 快路径复用同一次命令的
+结果，SFTP 回退路径执行 `test -w` 探测并沿用失败按可写处理的语义。界面三态：`true` 无提示、`false`
+显示 `remote.notWritable` 红色警告并禁用创建、`null` 显示一行「正在确认写入权限…」且同样禁用创建。
+第二次请求失败时显示原因与「重试」按钮；每次列举最多一次额外请求，没有轮询、定时器或缓存。
+旧服务端若在列举里直接返回布尔值，则不需要第二次请求，行为不变。
+
+**主机密钥不匹配**：列举（含可写判定请求）或创建收到 `code: 'hostKeyMismatch'` 时，在对话框内显示
+`HostKeyMismatchCard`（沿用该弹窗的列表与底部布局，不替换原有错误文案）；确认「忘记并重试」后先调用
+`POST /hosts/forget-key`，再重跑刚才失败的列举目标（预览保持预览语义）或创建请求；忘记失败在卡片上显示原因。
+未确认时不会调用忘记接口，也不会自动信任新密钥。
 
 ## 八、停用主机的确认框（`HostPowerDialog`）
 

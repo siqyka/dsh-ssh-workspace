@@ -2,14 +2,37 @@
 
 本文件记录 dsh-ssh-workspace 0.4.0 及之后的版本变更；更早的版本见 [docs/CHANGELOG_OLD.md](./docs/CHANGELOG_OLD.md)。
 
-## 未发布
+## [未发布]
 
-- **逐文件变更捕获不再误读本机 `$DSH_HOME`（行为变更）**：为裸远端路径填表的 `capture-paths` 新增 `$DSH_HOME` 硬保护——等于、位于或覆盖本机 `$DSH_HOME` 的远端前缀永不学习（含父目录规则），`captureTargetOf()` 对落在 `$DSH_HOME` 内的路径一律不作答，残留旧前缀也不会把宿主存储读成远端文件。保护按宿主规则解析 home：默认 `~/.dsh`，`~` / `~/` 展开、相对值按当前工作目录解析，`DSH_HOME=/` 保护整片 POSIX 空间，符号链接形式的 home 同时保护其真实路径拼写。代价：远端工作区路径若等于、位于或覆盖本机 `$DSH_HOME`（如本机 home 为 `/root/.dsh` 而远端工作区是 `/root`），该工作区的裸路径捕获关闭，变更面板可能拿不到前后文本；`ssh://` 拼写路径不受影响。
-- **精简 11 个 SSH 工具注入模型的描述**：压缩 `name` / `description` / `parameters` 中的冗余措辞（保留关键权限边界、沙箱语义、恢复与校验规则及触发词），11 个工具定义占用的上下文从约 13.9k 字符降到约 9.1k 字符（约减三分之一）。
-- **「本地会话的 SSH 工具」设置改成一排开关 + `?` 注释**：五个分组开关横向排布（窄面板自动换行），每组说明收进标签后的 `?` 提示标记（悬停或键盘聚焦显示），整段总说明收进区域标题后的 `?`，不再单独占行。提示里的工具名省略 `ssh_workspace_` 前缀（如 `unmount / enable`、`shell`、`transfer`、`forward / reverse_forward`）；基础入口提示列出 `hosts / mount / exec / status`，并提醒 `exec` 在 `read-only` 拒绝执行、`workspace-write` 下以远端登录用户权限运行且不受本地沙箱约束。原有保存逻辑与默认值不变。
-- **中文界面下新增的本地 SSH 工具分组显示英文**：译文选择改为按宿主当前语言 id 直接查插件自带 `zh` / `en` 词典（中文与 `zh-*` 用中文、其余回退英文），不再依赖可能因热重载滞留旧词条的 bound 席位；主面板订阅 `ctx.locale.subscribe`，切换语言后已挂载的设置标签也会立即重绘。`localtools.*` 恢复中英双语（中文不再夹带 `Shell` / `SFTP` / `cd` 字样）。
-- **本地会话可按组加载 SSH 工具**：新增设置「本地会话的 SSH 工具」，把 11 个 `ssh_workspace_*` 工具分成五组——基础入口（`hosts` / `mount` / `exec` / `status`）、工作区管理（`unmount` / `enable`）、持久终端（`shell`）、文件传输（`transfer`）、端口转发（`forward` / `unforward` / `reverse_forward`）。本地（非 `ssh://`）会话默认五组全部关闭、不加载任何 SSH 工具；五组开关全部交给用户独立选择（包括基础入口），保存到 `preferences.localToolGroups`；`ssh://` 会话无视此设置、始终全量。DSH ≥ 0.3 与 0.2.2 在每次查询/每步实时过滤（面板改动即时生效），≤ 0.2.1 仅在本地 agent 创建时屏蔽未启用组（旧版本地 agent 不随设置变化）。写入严格拒绝未知组或非数组但接受任意子集 / 空数组，读取对非数组回退默认值、丢弃未知组并保留空选择。
-- **两段能力说明改为精炼版**：`SSH_WORKSPACE_GUIDANCE` 与 `LOCAL_PASSTHROUGH_GUIDANCE` 合并冗余措辞，仅保留路径语法、关键能力限制与直通边界；继续覆盖 `read-only` 拒执行、远端命令不受本机沙箱约束、`FS_OUTSIDE_WORKSPACE` / `FS_PERMISSION_DENIED` / `FS_SANDBOX_DENIED`、`EXECUTOR_UNAVAILABLE` 与 `ssh_workspace_transfer` 边界；`ssh_workspace_exec` 工具说明补充只读拒绝与远端完整权限提示。
+### 新增
+
+- **本地会话的 SSH 工具按组开关**：11 个 `ssh_workspace_*` 工具分五组（基础入口 / 工作区管理 / 持久终端 / 文件传输 / 端口转发），本地会话默认五组全部关闭，五组可独立开启，保存到 `preferences.localToolGroups`；`ssh://` 会话始终全量，DSH ≥ 0.2.2 每次查询 / 每步实时生效，≤ 0.2.1 仅在创建本地 agent 时求值。设置区为一排开关，说明收进 `?` 提示。
+- **SSH 引擎配置新增 `keepaliveCountMax`**：默认 3，可写入主机配置 `engine` 段覆盖；非数值、零或负值回落默认 3。
+
+### 变更
+
+- **`~/.ssh/config` 顶部全局段对全部主机生效**：`Host` 别名未命中精确块时继承顶部 `User` / `IdentityFile` / `ProxyJump` 等设置；身份仍只来自顶部段或精确 `Host` 块，`Host *` 不贡献身份；审计不再误报顶部受支持关键字。
+- **逐文件变更捕获不再误读本机 `$DSH_HOME`**：等于、位于或覆盖本机 `$DSH_HOME` 的远端前缀永不学习（含父目录与真实路径拼写），`captureTargetOf()` 对 `$DSH_HOME` 内路径不作答；代价是该类工作区的裸路径捕获关闭，`ssh://` 拼写不受影响。
+- **`allowLan` 未配置时跟随 webserver 绑定地址**：绑定非回环接口或通配地址即启用，回环 / 主机名 / 非法 / 读不到时保持仅回环；显式 `true` / `false` 仍优先，围栏不变。
+- **列目录不再默认探测可写性**：`GET /ls` 默认返回 `writable: null`，仅在带 `withWritable=1`（或 `true` / `yes` / `on`）时判定；新建远程工作区对话框先渲染条目再补判定，未判定期间禁用创建并显示「正在确认写入权限…」。
+- **精简注入模型的工具描述与两段能力说明**：11 个 SSH 工具定义约 13.9k → 9.1k 字符，保留权限边界、沙箱语义与触发词；`SSH_WORKSPACE_GUIDANCE` 与 `LOCAL_PASSTHROUGH_GUIDANCE` 合并冗余措辞，保留路径语法与错误码边界。
+
+### 修复
+
+- **私钥读取不再阻塞事件循环**：`connectConfig` 改为异步 `stat` + `readFile`，按路径、mtime、大小与 ctime 缓存，文件变更自动失效；私钥不存在时保留原错误文案，其它文件系统错误不再误报为不存在。
+- **输出截断时补齐解码器尾部**：追加截断标记前先 `end()` 流式解码器，避免多字节字符尾部残片丢失。
+- **浏览器轮询统一使用可停止的定时器**：`client.kernel.js` 新增 `pollUntil()`，上传分块进度与下载 / 取消轮询共用，完成或取消后清理 `setInterval`。
+- **连接与通道失败不再永久挂起或复用死连接**：SFTP 打开默认 15 s 超时（`engine.sftpOpenTimeoutMs`），单次请求默认 30 s（`engine.sftpOperationTimeoutMs`），非法值或 0 回落默认且不可禁用；通道错误 / 关闭会把连接移出连接池，只读安全命令与 SFTP 读重放一次，写操作与已产生输出的命令返回 `outcome: 'unknown'`；`readJsonBody` 请求体中途断开立即收尾。
+- **主机密钥不匹配可就地恢复**：拒绝时携带 `code: 'hostKeyMismatch'` 与两侧指纹（不含密钥材料），浏览器在目录列举 / 挂载、主机测试 / 保存、主机卡片测试失败处显示指纹对比卡；只有明确确认「忘记并重试」才清除该别名记录并重放原操作，取消或未确认不忘记也不信任新密钥。
+
+### 测试
+
+- **新增 `connection-lifecycle-smoke` 与 `hostkey-recovery-smoke`**：覆盖 SFTP 打开 / 请求超时、通道错误与关闭、断线重放与写 `unknown`、请求体中途断开、主机密钥指纹对比与确认流程；`transport-smoke`、`ssh-config-smoke`、`routes-smoke`、`client-shape-smoke` 同步补齐本轮覆盖，`peers-smoke` 按 `includePrerelease` true / false 求值已验证版本。
+
+### 文档
+
+- **设计稿移出源码根**：`ui/` 下的改造计划、美化版 HTML 与 polish 记录移至 `docs/design/`，索引同步。
+- **审查报告与任务清单同步**：`docs/FX/review-v0.4.6.md` 逐项标注处理状态；`docs/FX/implemented-notes.md` 记录已实施取舍与验证；`docs/FF/24-open-items.md` 新增候选功能一节；`docs/FX/README.md` 与 `docs/README.md` 索引同步；`docs/hosts.md`、`docs/features.md`、`docs/ui.md` 与两份 README 同步 `keepaliveCountMax`、顶部全局段与界面变更。
 
 ## [0.4.6] - 2026-12-19
 
@@ -187,7 +210,7 @@
 
 ### 变更
 
-- **面板与对话框按 `ui/` 原型重排**：主机卡三段定位、工作区行「标题 + 路径」、审计改成带列的表格（按 `/status` 的 `sessionIds` 推工作区）、对话框统一到 620 px 家族与关闭图标，浏览 / 新建 / 停用 / 传输队列对齐同一套发丝线与内边距，长说明收进 `?` 气泡。
+- **面板与对话框按 `docs/design/` 原型重排**：主机卡三段定位、工作区行「标题 + 路径」、审计改成带列的表格（按 `/status` 的 `sessionIds` 推工作区）、对话框统一到 620 px 家族与关闭图标，浏览 / 新建 / 停用 / 传输队列对齐同一套发丝线与内边距，长说明收进 `?` 气泡。
 - **命令审计不再打码**：环里存用户真正敲下的那行（截断 400 字符），脱敏挪到导出诊断与支持包两条离开本机的出口。
 - **设置页去掉第二份命令清单**：审计 tab 是唯一一份完整记录。
 - **编辑器缩进**：Python 改为 4 个空格，其余文件仍是 2 个。
