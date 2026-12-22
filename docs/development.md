@@ -235,7 +235,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `local-passthrough-smoke` | 无 | 232 | 本机直通全部规则：默认 / 展开 / 关闭、边界与 `..` 归一化、大小写按平台、`@` 引用提取与上限、显式 scheme（≥3 字符、保留名、`file` 专项）、未授权前缀抛 `FS_PERMISSION_DENIED`、远端 miss 回退的三道闸门 |
 | `detach-smoke` | 无 | 94 | 停用清单与脏数据退化、`ctx.fs` 十个方法逐个被拒、重新启用两条路径（**启用不创建**工作区记录）、沙箱模式围栏、三个错误码的可分性 |
 | `probe-smoke` | 无 | 20 | 内建桥三条身份探针**无活连接时不拨号**、根外必须 ENOENT、有连接时取真实属性 |
-| `capture-bridge-smoke` | 无 | 59 | 宿主逐文件变更捕获的裸远端路径桥：未学习时复现 bug、两个登记点教表、256 KiB 上限、连接代次上升后旧前缀作废；`$DSH_HOME` 硬保护：等于/包含/位于它的前缀不学习，`captureTargetOf()` 永不对 `$DSH_HOME` 内路径作答 |
+| `capture-bridge-smoke` | 无 | 69 | 宿主逐文件变更捕获的裸远端路径桥：未学习时复现 bug、两个登记点教表、256 KiB 上限、连接代次上升后旧前缀作废；`$DSH_HOME` 硬保护：等于/包含/位于它的前缀不学习，`captureTargetOf()` 永不对 `$DSH_HOME` 内路径作答；按宿主规则展开 `~` / 相对值，符号链接 home 同时保护真实拼写，`DSH_HOME=/` 保护整片 POSIX 空间（Windows 上非 POSIX home 保持惰性） |
 | `watch-smoke` | `DSH_CORE_ROOT` | 84 | 监视三条独立性质：降级后仍可关闭且不泄漏句柄；同一 host+path 只有一个底层 watcher、按消费者各扇出一次；断链必须重启、真实拒绝不得重启。每组都数活句柄 |
 
 **传输**

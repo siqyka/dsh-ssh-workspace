@@ -9,8 +9,8 @@
  * Run: node tests/capture-bridge-smoke.mjs
  */
 
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -588,6 +588,98 @@ console.log('\n[$DSH_HOME hard rail]')
       capturePathCount() === 0)
     check('...and a dotted spelling of the home cannot slip past the lookup',
       captureTargetOf('/srv/dsh-home/./sessions/x.jsonl', { generationOf: () => 0 }) === undefined)
+
+    // The Host resolves a configured home with `resolve(expandHomePath(x))`, so
+    // `~/.dsh2` and a relative value must guard where the Host actually lands.
+    // Only a POSIX host can land on a POSIX spelling; on Windows the same
+    // spellings resolve to a drive path and the rule stays deliberately inert.
+    if (process.platform !== 'win32') {
+      const userHome = homedir()
+
+      process.env.DSH_HOME = '~/.dsh2'
+      resetCapturePaths()
+      learnCapturePath(ALIAS, `${userHome}/.dsh2/plugins`, 0)
+      check('a tilde in DSH_HOME guards the expanded home',
+        capturePathCount() === 0, String(capturePathCount()))
+      learnCapturePath(ALIAS, `${userHome}/other`, 0)
+      check('...without blocking an unrelated workspace under the same user home',
+        captureTargetOf(`${userHome}/other/a.ts`, { generationOf: () => 0 })?.alias === ALIAS)
+      check('...while the ancestor of the home is still never learned',
+        capturePathCount() === 1, String(capturePathCount()))
+
+      process.env.DSH_HOME = '~'
+      resetCapturePaths()
+      learnCapturePath(ALIAS, userHome, 0)
+      check("DSH_HOME='~' guards the user home itself",
+        capturePathCount() === 0, String(capturePathCount()))
+
+      process.env.DSH_HOME = 'relative/dsh-home'
+      resetCapturePaths()
+      learnCapturePath(ALIAS, path.resolve('relative/dsh-home'), 0)
+      check('a relative DSH_HOME guards the cwd-resolved home',
+        capturePathCount() === 0, String(capturePathCount()))
+
+      delete process.env.DSH_HOME
+      resetCapturePaths()
+      learnCapturePath(ALIAS, userHome, 0)
+      check('with DSH_HOME unset the default ~/.dsh guards the user home',
+        capturePathCount() === 0, String(capturePathCount()))
+
+      // A symlinked home is reached by its physical spelling too.
+      const scratch = mkdtempSync(path.join(tmpdir(), 'capture-home-'))
+      try {
+        const physicalHome = path.join(scratch, 'real-home')
+        const linkHome = path.join(scratch, 'link-home')
+        mkdirSync(physicalHome)
+        symlinkSync(physicalHome, linkHome, 'dir')
+        const physical = realpathSync(physicalHome)
+        process.env.DSH_HOME = linkHome
+        resetCapturePaths()
+        learnCapturePath(ALIAS, physical, 0)
+        check('a symlinked DSH_HOME also guards its physical spelling',
+          capturePathCount() === 0, String(capturePathCount()))
+        globalThis[Symbol.for('dsh-ssh-workspace.capture-paths')].byAlias.set(ALIAS, new Map([
+          [physical, { generation: 0, learnedAt: Date.now() }],
+        ]))
+        check('...and captureTargetOf refuses a stale prefix at the physical spelling',
+          captureTargetOf(`${physical}/sessions/x.jsonl`, { generationOf: () => 0 }) === undefined)
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    } else {
+      // The Windows equivalents of the POSIX checks above: the same spellings
+      // resolve to a drive path, which the POSIX-only bare table can never
+      // shadow, so ordinary learning and lookup keep working.
+      for (const spelling of ['~/.dsh2', 'relative/dsh-home', '~']) {
+        process.env.DSH_HOME = spelling
+        resetCapturePaths()
+        learnCapturePath(ALIAS, ROOT, 0)
+        check(`DSH_HOME=${JSON.stringify(spelling)} resolves to a Windows path and leaves the guard inert`,
+          capturePathCount() === 2, String(capturePathCount()))
+        check(`...so ordinary capture lookup still answers for ${JSON.stringify(spelling)}`,
+          captureTargetOf(FILE, { generationOf: () => 0 })?.alias === ALIAS)
+      }
+      delete process.env.DSH_HOME
+      resetCapturePaths()
+      learnCapturePath(ALIAS, ROOT, 0)
+      check('with DSH_HOME unset the default Windows home leaves the guard inert',
+        capturePathCount() === 2, String(capturePathCount()))
+      check('...so ordinary capture lookup still answers',
+        captureTargetOf(FILE, { generationOf: () => 0 })?.alias === ALIAS)
+    }
+
+    // A home of `/` is the whole POSIX tree: every candidate lies inside it,
+    // so nothing can be learned and no stale prefix may answer.
+    process.env.DSH_HOME = '/'
+    resetCapturePaths()
+    learnCapturePath(ALIAS, ROOT, 0)
+    check("DSH_HOME='/' protects the whole POSIX tree from learning",
+      capturePathCount() === 0, String(capturePathCount()))
+    globalThis[Symbol.for('dsh-ssh-workspace.capture-paths')].byAlias.set(ALIAS, new Map([
+      [ROOT, { generation: 0, learnedAt: Date.now() }],
+    ]))
+    check("...and captureTargetOf refuses a stale prefix inside it",
+      captureTargetOf(FILE, { generationOf: () => 0 }) === undefined)
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
