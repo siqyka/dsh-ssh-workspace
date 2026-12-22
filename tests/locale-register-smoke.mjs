@@ -114,6 +114,22 @@ check('the real zh translator renders Chinese local tool-group labels',
 check('the real en translator renders English local tool-group labels',
   makeModuleTranslate(en)('localtools.group') === 'SSH tools in local sessions' &&
     makeModuleTranslate(en)('localtools.shell') === 'Persistent shell')
+check('local tool-group hints drop the ssh_workspace_ prefix and entry names its tools plus exec limits',
+  ['workspaceHint', 'shellHint', 'transferHint', 'forwardHint'].every(key =>
+    !zh[`localtools.${key}`].includes('ssh_workspace_') &&
+    !en[`localtools.${key}`].includes('ssh_workspace_') &&
+    /[a-z]/u.test(zh[`localtools.${key}`]) &&
+    /[a-z]/u.test(en[`localtools.${key}`])) &&
+    zh['localtools.entryHint'].includes('hosts / mount / exec / status') &&
+    zh['localtools.entryHint'].includes('exec') &&
+    zh['localtools.entryHint'].includes('read-only') &&
+    zh['localtools.entryHint'].includes('workspace-write') &&
+    zh['localtools.entryHint'].includes('不受本地沙箱约束') &&
+    en['localtools.entryHint'].includes('hosts / mount / exec / status') &&
+    en['localtools.entryHint'].includes('read-only') &&
+    en['localtools.entryHint'].includes('workspace-write') &&
+    en['localtools.entryHint'].includes('outside the local sandbox'),
+  JSON.stringify({ zh: zh['localtools.entryHint'], en: en['localtools.entryHint'] }))
 check('translate reads the active host locale and selects the local dictionary',
   /ctx\.locale\?\.getLocale\?\.\(\) \?\? ctx\.locale\?\.getSnapshot\?\.\(\)/u.test(source) &&
     /const table = dictionaryForLocale\(active, zh, en\)/u.test(source) &&

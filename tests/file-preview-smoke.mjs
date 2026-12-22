@@ -132,15 +132,15 @@ console.log('[rules]')
       /transferPolicy must be/.test(preferencesPatchOf({ transferPolicy: 'refuse' }).error),
     JSON.stringify(preferencesPatchOf({ transferPolicy: 'refuse' })))
 
-  check('the local tool groups default to entry only',
-    JSON.stringify(DEFAULT_PREFERENCES.localToolGroups) === '["entry"]' &&
-      JSON.stringify(DEFAULT_LOCAL_TOOL_GROUPS) === '["entry"]',
+  check('the local tool groups default to all off',
+    JSON.stringify(DEFAULT_PREFERENCES.localToolGroups) === '[]' &&
+      JSON.stringify(DEFAULT_LOCAL_TOOL_GROUPS) === '[]',
     JSON.stringify(DEFAULT_PREFERENCES.localToolGroups))
   check('the stored local tool groups are repaired on read',
-    JSON.stringify(preferencesOf({}).localToolGroups) === '["entry"]' &&
+    JSON.stringify(preferencesOf({}).localToolGroups) === '[]' &&
       JSON.stringify(preferencesOf({ preferences: { localToolGroups: [] } }).localToolGroups) === '[]' &&
       JSON.stringify(preferencesOf({ preferences: { localToolGroups: ['forward', 'entry', 'bogus', 'forward'] } }).localToolGroups) === '["entry","forward"]' &&
-      JSON.stringify(preferencesOf({ preferences: { localToolGroups: 'entry' } }).localToolGroups) === '["entry"]',
+      JSON.stringify(preferencesOf({ preferences: { localToolGroups: 'entry' } }).localToolGroups) === '[]',
     JSON.stringify(preferencesOf({ preferences: { localToolGroups: ['forward', 'entry', 'bogus'] } })))
   const groupsPatch = preferencesPatchOf({ localToolGroups: ['transfer', 'entry', 'transfer'] })
   check('a valid local tool groups body saves on its own in canonical order',
@@ -511,7 +511,7 @@ console.log('\n[client wiring]')
     JSON.stringify(panelGroups))
   check('the panel renders one switch per group from the stored preference',
     /LOCAL_TOOL_GROUPS\.map\(\(id\) =>/u.test(panel) &&
-      /Array\.isArray\(status\.preferences\?\.localToolGroups\) \? status\.preferences\.localToolGroups : \['entry'\]/u.test(panel) &&
+      /Array\.isArray\(status\.preferences\?\.localToolGroups\) \? status\.preferences\.localToolGroups : \[\]/u.test(panel) &&
       /const on = selected\.includes\(id\)/u.test(panel),
     'a group without a switch or a missing fallback would hide the setting')
   check('the local tool-group switches sit in one row with hints behind a ? mark',

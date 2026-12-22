@@ -76,7 +76,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 本地会话按组加载 | 非 `ssh://` 会话只获得启用分组内的 `ssh_workspace_*` 工具，默认仅「基础入口」组：`hosts` / `mount` / `exec` / `status`。五个分组——基础入口、工作区管理（`unmount` / `enable`）、持久终端（`shell`）、文件传输（`transfer`）、端口转发（`forward` / `unforward` / `reverse_forward`）——都在面板「设置 → 本地会话的 SSH 工具」逐组独立开关，包括基础入口也可取消；全部取消后本地会话不加载任何 SSH 工具。保存写入 `preferences.localToolGroups`（允许空数组），`/status` 回传规范化结果 |
+| 本地会话按组加载 | 非 `ssh://` 会话只获得启用分组内的 `ssh_workspace_*` 工具，五组默认全部关闭，新本地会话不加载任何 SSH 工具。五个分组——基础入口（`hosts` / `mount` / `exec` / `status`）、工作区管理（`unmount` / `enable`）、持久终端（`shell`）、文件传输（`transfer`）、端口转发（`forward` / `unforward` / `reverse_forward`）——都在面板「设置 → 本地会话的 SSH 工具」逐组独立开关，包括基础入口默认关闭且可自由开关。保存写入 `preferences.localToolGroups`（允许空数组），`/status` 回传规范化结果 |
 | `ssh://` 会话始终全量 | `ssh://` 工作目录的会话无视该设置，始终获得全部 11 个工具；本地会话切换 `cwd` 到 `ssh://` 后下一次查询立即恢复全量，切回本地后按当前启用分组过滤 |
 | 版本差异 | DSH ≥ 0.3 经 `tools.include` 的 `getAll` / `get` 逐次过滤（未作用域视图仍列出全部工具）；0.2.2 经 `register` 的 `when` 每步求值；≤ 0.2.1 只在本地 agent 创建时 `restrict({ deny })` 未启用分组，之后切换分组不影响已存在的旧版本地 agent |
 | 精炼能力说明 | `announceToAgent: true` 时注入的 `SSH_WORKSPACE_GUIDANCE` 与 `LOCAL_PASSTHROUGH_GUIDANCE` 只保留路径语法、关键限制与直通边界；保留 `read-only` 拒执行、远端命令不受本机沙箱约束、`FS_OUTSIDE_WORKSPACE` / `FS_PERMISSION_DENIED` / `FS_SANDBOX_DENIED`、`EXECUTOR_UNAVAILABLE`、`ssh_workspace_transfer` 等关键提示；`ssh_workspace_exec` 工具说明也注明只读会话拒绝执行、`workspace-write` 下仍以远端登录用户权限运行 |

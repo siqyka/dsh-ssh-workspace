@@ -2,7 +2,7 @@
 
 工作目录为 `ssh://` 的会话自动获得以下全部十一个 `ssh_workspace_*` 工具：补主机发现、挂载 / 卸载、状态，与**不依赖挂载的远端执行**。`ssh://` 会话下 pwsh / bash、glob / grep、git 已在远端。
 
-本地（非 `ssh://`）会话按能力分组加载：默认只提供**基础入口组** `hosts` / `mount` / `exec` / `status`，其余分组 `workspace`（`unmount` / `enable`）、`shell`（`shell`）、`transfer`（`transfer`）、`forward`（`forward` / `unforward` / `reverse_forward`）以及入口组本身都可在面板「设置 → 本地会话的 SSH 工具」逐组开关；全部取消后本地会话不加载任何 SSH 工具。`ssh://` 会话忽略此设置并始终获得全量工具。
+本地（非 `ssh://`）会话按能力分组加载：**五组默认全部关闭，新本地会话不加载任何 SSH 工具**。分组为入口组 `hosts` / `mount` / `exec` / `status`、`workspace`（`unmount` / `enable`）、`shell`（`shell`）、`transfer`（`transfer`）、`forward`（`forward` / `unforward` / `reverse_forward`），都在面板「设置 → 本地会话的 SSH 工具」逐组开关，包括入口组本身也可自由开关。`ssh://` 会话忽略此设置并始终获得全量工具。
 
 | 工具 | 用途 | `read-only` |
 | --- | --- | --- |

@@ -217,7 +217,7 @@ See [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY
 
 ## Agent tools
 
-Sessions with an `ssh://` working directory automatically receive all of these tools and the capability guidance. Local sessions load only the **core access** group by default (`ssh_workspace_hosts` / `ssh_workspace_mount` / `ssh_workspace_exec` / `ssh_workspace_status`). All five groups, including core access, can be toggled independently under "Remote Workspaces → Settings → SSH tools in local sessions"; unchecking everything leaves a local session with no SSH tools. `ssh://` sessions ignore this setting.
+Sessions with an `ssh://` working directory automatically receive all of these tools and the capability guidance. Local sessions start with **all five groups off** and load no SSH tools by default; enable core access (`ssh_workspace_hosts` / `ssh_workspace_mount` / `ssh_workspace_exec` / `ssh_workspace_status`), workspace management, persistent shell, file transfer and port forwarding per group under "Remote Workspaces → Settings → SSH tools in local sessions". `ssh://` sessions ignore this setting.
 
 | Tool | Purpose |
 | --- | --- |

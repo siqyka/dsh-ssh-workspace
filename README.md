@@ -196,7 +196,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 
 ## Agent 工具
 
-会话工作目录为 `ssh://` 路径时，Agent 自动获得以下全部工具与能力说明。本地会话默认只加载**基础入口组**（`ssh_workspace_hosts` / `ssh_workspace_mount` / `ssh_workspace_exec` / `ssh_workspace_status`），可在「远程工作区」面板的「设置 → 本地会话的 SSH 工具」中逐组开关五个分组（包括基础入口）；全部取消后本地会话不加载任何 SSH 工具，`ssh://` 会话不受此设置影响。
+会话工作目录为 `ssh://` 路径时，Agent 自动获得以下全部工具与能力说明。本地会话默认不加载任何 SSH 工具：五个分组（基础入口 `ssh_workspace_hosts` / `ssh_workspace_mount` / `ssh_workspace_exec` / `ssh_workspace_status`，以及工作区管理、持久终端、文件传输、端口转发）默认全部关闭，可在「远程工作区」面板的「设置 → 本地会话的 SSH 工具」中逐组开关（包括基础入口）；`ssh://` 会话不受此设置影响。
 
 | 工具 | 用途 |
 | --- | --- |
