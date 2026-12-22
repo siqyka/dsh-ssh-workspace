@@ -217,7 +217,7 @@ See [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY
 
 ## Agent tools
 
-Sessions with an `ssh://` working directory automatically receive all of these tools and the capability guidance. Local sessions load only the **基础入口** group by default (`ssh_workspace_hosts` / `ssh_workspace_mount` / `ssh_workspace_exec` / `ssh_workspace_status`); enable 工作区管理, 持久终端, 文件传输 and 端口转发 per group under "远程工作区 → 设置 → 本地会话的 SSH 工具". 基础入口 is always on, and `ssh://` sessions ignore this setting.
+Sessions with an `ssh://` working directory automatically receive all of these tools and the capability guidance. Local sessions load only the **core access** group by default (`ssh_workspace_hosts` / `ssh_workspace_mount` / `ssh_workspace_exec` / `ssh_workspace_status`); enable workspace management, persistent shell, file transfer and port forwarding per group under "Remote Workspaces → Settings → SSH tools in local sessions". The core access group is always on, and `ssh://` sessions ignore this setting.
 
 | Tool | Purpose |
 | --- | --- |

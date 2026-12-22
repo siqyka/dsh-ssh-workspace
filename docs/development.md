@@ -283,7 +283,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `diagnostics-smoke` | 无 | 65 | 面向用户的诊断环：条目字段与毫秒时间戳、**容量上限丢最旧留最新**（含「恰好等于容量」的边界）、`list()` 交出副本因而调用方改不动历史、**记录永不抛**（循环引用 / Symbol / 坏容量都不得让被观测的操作失败） |
 | `exec-stream-smoke` | 无 | 26 | 流式命令通道 `engine.execStream`：一个命令一个通道、stdout 是真正的 `Readable`（背压生效）、stderr 只留 16 KiB 尾窗、**非零退出是结果不是异常**、通道没报退出状态时必须 reject（半条流不是一条流） |
-| `locale-register-smoke` | 无 | 56 | 中英词典注册，以及**插值键族**：`hosts.auth.*` / `hosts.source.*` / `localtools.*` / `toast.*` 没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文 |
+| `locale-register-smoke` | 无 | 63 | 中英词典注册、按宿主当前语言选表与主面板语言订阅，以及**插值键族**：`hosts.auth.*` / `hosts.source.*` / `localtools.*` / `toast.*` 没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文 |
 
 **存储与审计**
 

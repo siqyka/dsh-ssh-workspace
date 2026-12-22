@@ -23,6 +23,7 @@
  */
 
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { clientSource } from './support/client-source.mjs'
 
@@ -64,6 +65,13 @@ function dictionaryLiteral (name) {
 const zh = eval(`(${dictionaryLiteral('zh')})`) // eslint-disable-line no-eval
 const en = eval(`(${dictionaryLiteral('en')})`) // eslint-disable-line no-eval
 
+// Load the real locale chunk to drive the actual table selector and translations.
+const localeSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.locale.js'), 'utf8')
+let localeModule
+const localeWindow = { __ModuleLoader__: { load (definition) { localeModule = definition.factory(() => ({})) } } }
+new Function('window', localeSource)(localeWindow) // eslint-disable-line no-new-func
+const { dictionaryForLocale, makeTranslate: makeModuleTranslate } = localeModule
+
 // ---------------------------------------------------------------------------
 console.log('[dictionary parity]')
 
@@ -89,6 +97,32 @@ for (const key of ['forwards.autoStart', 'forwards.autoStartHint']) {
   check(`${key} exists in zh`, Object.hasOwn(zh, key) && zh[key] !== key)
   check(`${key} exists in en`, Object.hasOwn(en, key) && en[key] !== key)
 }
+
+// The local SSH tool-group settings must be bilingual, and the dictionary
+// selector must follow the host's active locale instead of a stale bound seat.
+check('zh UI selects the Chinese table',
+  dictionaryForLocale('zh', zh, en) === zh &&
+    dictionaryForLocale('zh', zh, en)['localtools.group'] === '本地会话的 SSH 工具')
+check('zh regional variants select the Chinese table',
+  dictionaryForLocale('zh-CN', zh, en) === zh && dictionaryForLocale('ZH-Hans', zh, en) === zh)
+check('en and other locales select the English table',
+  dictionaryForLocale('en', zh, en) === en && dictionaryForLocale('en-US', zh, en) === en &&
+    dictionaryForLocale('ja', zh, en) === en)
+check('the real zh translator renders Chinese local tool-group labels',
+  makeModuleTranslate(zh)('localtools.group') === '本地会话的 SSH 工具' &&
+    makeModuleTranslate(zh)('localtools.shell') === '持久终端')
+check('the real en translator renders English local tool-group labels',
+  makeModuleTranslate(en)('localtools.group') === 'SSH tools in local sessions' &&
+    makeModuleTranslate(en)('localtools.shell') === 'Persistent shell')
+check('translate reads the active host locale and selects the local dictionary',
+  /ctx\.locale\?\.getLocale\?\.\(\) \?\? ctx\.locale\?\.getSnapshot\?\.\(\)/u.test(source) &&
+    /const table = dictionaryForLocale\(active, zh, en\)/u.test(source) &&
+    !/ctx\.locale\?\.bind\?\.\(NS\)/u.test(source),
+  'a stale host-bound seat could keep serving English in a Chinese UI')
+check('the panel subscribes to locale changes so mounted text repaints',
+  /const \[, refreshLocale\] = React\.useState\(0\)/u.test(source) &&
+    /locale\.subscribe\(\(\) => \{ refreshLocale\(value => value \+ 1\) \}\)/u.test(source),
+  'a mounted Chinese panel would stay English after the host language switches')
 
 // ---------------------------------------------------------------------------
 console.log('\n[registration lifecycle]')

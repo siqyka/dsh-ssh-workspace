@@ -487,7 +487,7 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 开关与多行说明顶部对齐。基础入口组始终勾选并 `disabled`，旁边带「始终启用」徽章；面板即使收到缺 `entry`
 的旧数据也按必选渲染。任一可选开关切换后调用同一 `saveFileViewPreference({ localToolGroups })` →
 `POST /preferences`，以服务端返回的规范列表更新 `status.preferences`；失败 toast 用 `localtools.saveFail`。
-这批 `localtools.*` 文案在中英两套词典里都使用中文，DSH 切到英文界面时设置面板仍显示中文。
+这批 `localtools.*` 文案跟随宿主语言：中文界面显示中文、英文界面显示英文。`translate` 每次按 `ctx.locale.getLocale().active` 选本地 `zh` / `en` 词典（`zh`、`zh-*` 用中文，其余按宿主链回退英文），不依赖可能滞留旧词条的 bound 词典席位；`RemoteWorkspacePanel` 订阅 `ctx.locale.subscribe`，切换语言后重新渲染，避免已挂载的面板停留在旧语言。
 主机侧 `preferencesOf` 宽容归一（未知组丢弃、去重、保持面板顺序、强制补 `entry`），写入校验则严格拒绝未知组 /
 缺 `entry` / 非数组；`agent-scope-smoke` 覆盖 0.3、0.2.2、≤0.2.1 三代的本地/远程可见性与实时切换。
 

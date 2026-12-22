@@ -205,12 +205,14 @@ check('the dialog still receives the alias under the cursor',
   dialog?.props?.alias === 'host-alias',
   'the clicked alias no longer reaches the dialog')
 
-// ---- and the defect that started this: nothing else in the panel asks for ctx
+// ---- and the defect that started this: only the dialog and the locale
+// subscription may ask for ctx (the subscription is torn down on unmount).
 
 const panelBody = panelSource.slice(panelSource.indexOf('function RemoteWorkspacePanel ('))
 const ctxUses = [...panelBody.matchAll(/\bctx\b/gu)].length
-check('ctx is referenced exactly twice in the panel body (signature + dialog)',
-  ctxUses === 2,
+check('ctx is referenced exactly four times in the panel body (signature + locale subscription + dialog)',
+  ctxUses === 4 &&
+    /React\.useEffect\(\(\) => \{[\s\S]{0,260}?locale\.subscribe\([\s\S]{0,120}?\}, \[ctx\]\)/u.test(panelBody),
   `found ${ctxUses} references — a new one needs its own thread, and a stale one outlives its source`)
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===\n`)
