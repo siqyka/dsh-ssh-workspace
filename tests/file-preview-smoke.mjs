@@ -508,6 +508,17 @@ console.log('\n[client wiring]')
       /const required = id === 'entry'/u.test(panel) &&
       /const on = required \|\| selected\.includes\(id\)/u.test(panel),
     'a group without a switch or a missing fallback would hide the setting')
+  check('the local tool-group switches sit in one row with hints behind a ? mark',
+    /className: 'sshwsp-toolgroups'/u.test(panel) &&
+      /jsx\(TipMark, \{ label: t\(`localtools\.\$\{id\}`\), text: t\(`localtools\.\$\{id\}Hint`\) \}\)/u.test(panel) &&
+      !/localToolsOpen|sshwsp-fold/u.test(panel) &&
+      /\.sshwsp-toolgroups \{[^}]*flex-direction: row;[^}]*flex-wrap: wrap;/u.test(client) &&
+      /\.sshwsp-toolgroup:last-child \.sshwsp-tip \{[^}]*left: auto; right: -6px;/u.test(client),
+    'five full-width rows with inline hints waste the pane, or a missing ? hides a group explanation')
+  check('the local tool-group row no longer renders inline hint lines',
+    !/sshwsp-toolgroup-\$\{id\}-hint/u.test(panel) &&
+      !/sshwsp-toolgroup \.sshwsp-field-hint/u.test(client),
+    'the old hint line would still compete with the one-row switches')
   check('the required entry group is visible but cannot be unchecked',
     /disabled: fileViewBusy \|\| required/u.test(panel) &&
       /group === 'entry' \|\| \(group === id \? event\.target\.checked : selected\.includes\(group\)\)/u.test(panel),
