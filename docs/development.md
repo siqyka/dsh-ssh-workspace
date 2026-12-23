@@ -16,7 +16,7 @@
 | HTTP routes | 44 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 137 | recursive listing |
+| modules under `src/` | 119 | recursive listing |
 | test suites | 105 | `tests/run.mjs` |
 | passing assertions (sampled) | 7678 | measured 2026-12-23 |
 
@@ -67,7 +67,7 @@
 
 `src/client/` 是浏览器半边源码，`lib/client/` 下生成 20 个 `client.*.js`，分成四类：
 
-- **17 个 loader chunk 的源码**在 `src/client/<part>/`（入口的 18 个 section 在 `src/client/entry/`）：
+- **17 个 loader chunk 的源码**在 `src/client/<part>/`（入口模块在 `src/client/entry/`）：
   7 个启动期（kernel、icons、locale、styles、queue、selection、marks）、2 个显式声明为懒加载
   （forwards、panel-audit）、8 个由 `require.async` 就地取回（panel、dialogs、editor、fileview、
   markdown、history、transfer-queue、add-workspace）。构建产物是 `lib/client/client.*.js`。
@@ -75,8 +75,9 @@
 - `src/client/markdown-worker.js` → `lib/client/client.markdown-worker.js`：交给 `new Worker(...)`，不走 loader，也不声明借用。
 - `src/editor-engine/engine.js` → `lib/client/client.editor-engine.js`：编辑器引擎的构建产物（见下）。
 
-客户端 part 的顺序由 `index.js` 里的 `@source-order` 清单声明（当前 `kernel` 拆为
-`index.js` / `selectors.js` / `os-drop.js`）；`scripts/client-map.mjs` 双向校验清单与目录。
+客户端 part 的顺序由 `index.js` 里的 `@source-order` 清单声明（`kernel` 拆为
+`index.js` / `selectors.js` / `os-drop.js`；`entry` 的启动/对话框/面板模块聚合在 `boot.js`；`styles` 由
+`foundation.css.js` / `dialogs.css.js` / `editors.css.js` 三组组成）；`scripts/client-map.mjs` 双向校验清单与目录。
 `lib/` 是纯生成目录：`npm run build` 清空后重建，`npm run check:lib` 逐字节比对并检查多余产物。
 `npm run build:client` / `build:editor` 仍保留为只构建单边的兼容别名。
 
