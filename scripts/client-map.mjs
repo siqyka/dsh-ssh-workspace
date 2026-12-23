@@ -25,7 +25,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { checkClientDeps } from './client-deps.mjs'
-import { readPartSource } from './client-src.mjs'
+import { checkSourceOrders, readPartSource } from './client-src.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -177,6 +177,15 @@ export function compareClientMap () {
 
 if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const checkDeps = process.argv.includes('--check-deps')
+  const orders = checkSourceOrders(root)
+  if (orders.ok) {
+    if (orders.parts.length > 0) {
+      console.log(`source-order: ${orders.parts.length} explicit manifest(s) are complete`)
+    }
+  } else {
+    for (const problem of orders.problems) console.error(`source-order: ${problem.file}: ${problem.message}`)
+    process.exitCode = 1
+  }
   const verdict = compareClientMap()
   if (verdict.ok) {
     const described = verdict.parts.filter(part => part.entries.length > 0)

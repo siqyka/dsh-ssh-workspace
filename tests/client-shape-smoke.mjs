@@ -18,6 +18,7 @@ import { makeToastDom } from './support/toast-dom.mjs'
 import { routeSource } from './support/route-source.mjs'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
 import { compareClientMap } from '../scripts/client-map.mjs'
+import { checkSourceOrders } from '../scripts/client-src.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.resolve(here, '..')
@@ -1640,6 +1641,18 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
     check(`${part.name}: no banner describes an empty section`, part.emptySections.length === 0,
       JSON.stringify(part.emptySections))
   }
+}
+
+// ---------------------------------------------------------------------------
+// Explicit source order is data, and every manifest must be complete
+// ---------------------------------------------------------------------------
+{
+  const verdict = checkSourceOrders(packageRoot)
+  check('source-order: every explicit manifest is complete', verdict.ok,
+    JSON.stringify(verdict.problems))
+  check('source-order: the kernel part declares its order explicitly',
+    verdict.parts.some(part => part.dir === 'kernel'),
+    JSON.stringify(verdict.parts.map(part => part.dir)))
 }
 
 if (failures.length > 0) {

@@ -127,9 +127,18 @@ export function clientKernelBlock (pluginRoot) {
     if (importLine === null) return ''
     bodyStart = importLine.index + importLine[0].length + 1
   }
-  const exportsAt = source.lastIndexOf('// The surface.')
-  const bodyEnd = exportsAt < 0 ? source.length : source.lastIndexOf('\n    // ---------------------------------------------------------------------------', exportsAt)
-  return source.slice(bodyStart, bodyEnd < 0 ? source.length : bodyEnd).replace(/\s+$/u, '')
+  const body = source.slice(bodyStart)
+  const surfaceAt = body.lastIndexOf('// The surface.')
+  if (surfaceAt < 0) return stripModuleStatements(body).replace(/\s+$/u, '')
+  // The surface lives in the first module, while later modules of the part
+  // follow it in the concatenated source. Drop only the export block and keep
+  // the declarations that come after it; otherwise a lifted body loses every
+  // helper that moved into a sibling module.
+  const exportAt = body.indexOf('export {', surfaceAt)
+  const closeAt = exportAt < 0 ? -1 : body.indexOf('\n    }', exportAt)
+  const before = body.slice(0, surfaceAt)
+  const after = closeAt < 0 ? '' : body.slice(closeAt + '\n    }'.length)
+  return stripModuleStatements(`${before}\n${after}`).replace(/\s+$/u, '')
 }
 
 /**
@@ -161,7 +170,9 @@ function stripModuleStatements (text) {
   return text
     .replace(/^ {4}import \{[\s\S]*?\n {4}\} from '[^']+'\n/gmu, '')
     .replace(/^ {4}import [^\n]*\n/gmu, '')
+    .replace(/^ {4}export \{[^\n]*\}(?: from '[^']+')?\n/gmu, '')
     .replace(/^ {4}export \{[\s\S]*?\n {4}\}(?: from '[^']+')?\n/gmu, '')
+    .replace(/^ {4}export /gmu, '    ')
 }
 
 function declarationsOf (source) {

@@ -31,8 +31,8 @@ export function outputNameForDir(dir) {
   return dir === ENTRY_DIR ? 'client.js' : `client.${dir}.js`
 }
 
-/** List the `.js` module files of a source directory, entry file first. */
-export function listModuleFiles(root, dir) {
+/** Every `.js` module file in a source directory, in the fallback order. */
+function discoverModuleFiles(root, dir) {
   const base = path.join(root, CLIENT_SRC_DIR, dir)
   if (!existsSync(base)) return []
   const files = []
@@ -52,7 +52,73 @@ export function listModuleFiles(root, dir) {
     if (rb === 'index.js') return 1
     return ra < rb ? -1 : ra > rb ? 1 : 0
   })
-  return files
+  return files.map(relative)
+}
+
+/**
+ * The explicit `@source-order` manifest of a part, when it has one.
+ *
+ * The manifest lives in the part's `index.js` doc block. Parsing it here keeps
+ * every reader (build, map, dependency check, tests) on one ordering rule.
+ */
+export function sourceOrderOf(root, dir) {
+  const index = path.join(root, CLIENT_SRC_DIR, dir, 'index.js')
+  if (!existsSync(index)) return null
+  const source = readFileSync(index, 'utf8').replace(/\r\n/gu, '\n')
+  const block = /\/\*\*[\s\S]*?@source-order\b[\s\S]*?\*\//u.exec(source)
+  if (block === null) return null
+  const lines = block[0].split('\n')
+  const marker = lines.findIndex(line => line.includes('@source-order'))
+  const entries = []
+  for (const line of lines.slice(marker + 1)) {
+    if (line.includes('*/')) break
+    const cleaned = line.replace(/^\s*\*\s?/u, '').trim()
+    if (cleaned !== '') entries.push(cleaned)
+  }
+  return entries
+}
+
+/** List the `.js` module files of a source directory, manifest order first. */
+export function listModuleFiles(root, dir) {
+  const base = path.join(root, CLIENT_SRC_DIR, dir)
+  const files = discoverModuleFiles(root, dir)
+  if (files.length === 0) return []
+  const order = sourceOrderOf(root, dir)
+  const names = order ?? files
+  return names.map(relative => path.join(base, relative))
+}
+
+/**
+ * Validate every explicit source-order manifest.
+ *
+ * A manifest is only useful if it is complete and truthful: every entry must
+ * exist, every module must be listed, `index.js` must be first and no entry may
+ * repeat. Without this check a missing file would silently shorten the bundle.
+ */
+export function checkSourceOrders(root) {
+  const base = path.join(root, CLIENT_SRC_DIR)
+  if (!existsSync(base)) return { ok: true, parts: [], problems: [] }
+  const problems = []
+  const parts = []
+  for (const entry of readdirSync(base, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const dir = entry.name
+    const order = sourceOrderOf(root, dir)
+    if (order === null) continue
+    const actual = discoverModuleFiles(root, dir)
+    const label = `${CLIENT_SRC_DIR}/${dir}/index.js`
+    if (order.length === 0) problems.push({ file: label, message: '@source-order lists no modules' })
+    if (order[0] !== 'index.js') problems.push({ file: label, message: 'index.js must be the first entry' })
+    if (new Set(order).size !== order.length) problems.push({ file: label, message: 'duplicate entries' })
+    for (const name of order) {
+      if (!actual.includes(name)) problems.push({ file: label, message: `missing module: ${name}` })
+    }
+    for (const name of actual) {
+      if (!order.includes(name)) problems.push({ file: label, message: `unlisted module: ${name}` })
+    }
+    parts.push({ dir, order, actual })
+  }
+  return { ok: problems.length === 0, parts, problems }
 }
 
 /** Every migrated part directory under `src/client/` that has module files. */
