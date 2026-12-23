@@ -1,3 +1,26 @@
+/**
+ * @source-order
+ * index.js
+ * stateless.js
+ * locale.js
+ * styles.js
+ * icons.js
+ * dialogs.js
+ * panel.js
+ * add-workspace.js
+ * panel-icon.js
+ * panel-page.js
+ * marks.js
+ * composer-bridge.js
+ * queue.js
+ * selection.js
+ * file-panel-actions.js
+ * tree-selection.js
+ * history.js
+ * preview.js
+ * apply.js
+ * bindings.js
+ */
 // =========================================================================
 // Map of this file
 // =========================================================================
@@ -93,7 +116,7 @@ export {
 export {
   useDialogA11y,
   useMenuKeyboard,
-} from './04-icons.js'
+} from './icons.js'
 
 export {
   DialogSlot,
@@ -102,15 +125,15 @@ export {
   HostPowerDialog,
   ReportDialog,
   usePathDraftPreview,
-} from './05-dialogs.js'
+} from './dialogs.js'
 
 export {
   flowMenuPosition,
-} from './07-add-workspace.js'
+} from './add-workspace.js'
 
 export {
   notifyUser,
-} from './11-composer-bridge.js'
+} from './composer-bridge.js'
 
 export {
   cancelTransferQueueItem,
@@ -121,7 +144,7 @@ export {
   transferVerificationNote,
   useTransferActionsSlot,
   useTransferQueue,
-} from './12-queue.js'
+} from './queue.js'
 
 export {
   applyPreferences,
@@ -129,9 +152,9 @@ export {
   noteServerCompatibility,
   pickerShowsFiles,
   viewerOf,
-} from './17-preview.js'
+} from './preview.js'
 
 export {
   apply,
   inject,
-} from './18-apply.js'
+} from './apply.js'

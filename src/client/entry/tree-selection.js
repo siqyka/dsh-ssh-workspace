@@ -1,27 +1,27 @@
 import {
   notifyUser,
-} from './11-composer-bridge.js'
+} from './composer-bridge.js'
 import {
   enqueueDownloadsInto,
-} from './12-queue.js'
+} from './queue.js'
 import {
   downloadTreeRow,
   openRowActionDialog,
   resolveDownloadConflicts,
-} from './13-selection.js'
+} from './selection.js'
 import {
   closeTaskMenu,
   installTreeDragBridge,
   installTreeMenuBridge,
-} from './14-file-panel-actions.js'
+} from './file-panel-actions.js'
 import {
   filePreviewDecision,
   fileView,
   savedViewPreferences,
-} from './17-preview.js'
+} from './preview.js'
 import {
   translate,
-} from './18-apply.js'
+} from './apply.js'
 import {
   SELECTION_EMPTY,
   TREE_BODY_SELECTOR,

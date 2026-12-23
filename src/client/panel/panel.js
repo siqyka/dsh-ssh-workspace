@@ -41,10 +41,10 @@ import {
   panelTabIdOf,
   selfCheckSummary,
   workspaceAliasOf,
-} from './01-helpers.js'
+} from './helpers.js'
 import {
   HostCard,
-} from './03-host-card.js'
+} from './host-card.js'
 
 export {
   RemoteWorkspacePanel,

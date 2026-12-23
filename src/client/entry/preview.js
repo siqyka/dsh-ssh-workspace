@@ -1,12 +1,12 @@
 import {
   renderMenuDom,
-} from './14-file-panel-actions.js'
+} from './file-panel-actions.js'
 import {
   ConversationFileEditor,
-} from './16-history.js'
+} from './history.js'
 import {
   translate,
-} from './18-apply.js'
+} from './apply.js'
 import {
   API,
   aliasOfSession,

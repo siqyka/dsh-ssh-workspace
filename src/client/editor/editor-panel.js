@@ -31,19 +31,19 @@ import {
   takePreload,
   useSelfCorrectingOffset,
   writeWrap,
-} from './01-core.js'
+} from './core.js'
 import {
   HighlightLayer,
   highlightEnabled,
   languageOfPath,
-} from './02-highlight.js'
+} from './highlight.js'
 import {
   openTabs,
   panelOwners,
-} from './03-tab-store.js'
+} from './tab-store.js'
 import {
   baseNameOf,
-} from './05-pager.js'
+} from './pager.js'
 
 export {
   FileEditorPanel,

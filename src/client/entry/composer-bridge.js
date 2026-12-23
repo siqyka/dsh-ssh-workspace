@@ -1,6 +1,6 @@
 import {
   translate,
-} from './18-apply.js'
+} from './apply.js'
 import {
   TOAST_DISMISS_MS,
   entryNameOf,

@@ -2,10 +2,10 @@ import * as React from 'react'
 import { jsx } from 'react/jsx-runtime'
 import {
   EDITOR_LINE_HEIGHT,
-} from './01-core.js'
+} from './core.js'
 import {
   baseNameOf,
-} from './05-pager.js'
+} from './pager.js'
 
 export {
   HIGHLIGHT_MAX_CHARS,

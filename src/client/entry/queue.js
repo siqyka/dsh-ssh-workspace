@@ -1,13 +1,13 @@
 import * as React from 'react'
 import {
   transferNotice,
-} from './11-composer-bridge.js'
+} from './composer-bridge.js'
 import {
   describeNetworkError,
-} from './13-selection.js'
+} from './selection.js'
 import {
   translate,
-} from './18-apply.js'
+} from './apply.js'
 import {
   API,
   TRANSFER_QUEUE_UPLOAD_LIMIT,

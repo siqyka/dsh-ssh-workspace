@@ -1,45 +1,45 @@
 import {
   chunksModule,
   kernelModule,
-} from './01-stateless.js'
+} from './stateless.js'
 import {
   localeModule,
-} from './02-locale.js'
+} from './locale.js'
 import {
   stylesModule,
-} from './03-styles.js'
+} from './styles.js'
 import {
   iconsModule,
-} from './04-icons.js'
+} from './icons.js'
 import {
   FlowSlot,
   trackTriggerRects,
-} from './07-add-workspace.js'
+} from './add-workspace.js'
 import {
   RemoteWorkspaceIcon,
-} from './08-panel-icon.js'
+} from './panel-icon.js'
 import {
   RemoteWorkspacePage,
-} from './09-panel-page.js'
+} from './panel-page.js'
 import {
   marksModule,
-} from './10-marks.js'
+} from './marks.js'
 import {
   queueModule,
   selectionModule,
   setTransferActionsSlotState,
   transferActionsSlotState,
-} from './12-queue.js'
+} from './queue.js'
 import {
   FilePanelTransferActions,
-} from './14-file-panel-actions.js'
+} from './file-panel-actions.js'
 import {
   installComposerBridges,
-} from './15-tree-selection.js'
+} from './tree-selection.js'
 import {
   FileEditActionSlot,
   ForgeTabWithHistory,
-} from './16-history.js'
+} from './history.js'
 import {
   applyPreferences,
   fileView,
@@ -47,7 +47,7 @@ import {
   noteServerCompatibility,
   saveEditorFontSize,
   savedViewPreferences,
-} from './17-preview.js'
+} from './preview.js'
 import {
   API,
   FLOW_PRIORITY,

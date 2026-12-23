@@ -7,11 +7,11 @@ import * as React from 'react'
 import { jsx } from 'react/jsx-runtime'
 import {
   FileEditorPanel,
-} from './04-editor-panel.js'
+} from './editor-panel.js'
 import {
   EditIcon,
   FilePagerPanel,
-} from './05-pager.js'
+} from './pager.js'
 
 export {
   EDITOR_FONT_MAX,

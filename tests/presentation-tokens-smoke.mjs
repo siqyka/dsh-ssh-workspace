@@ -31,10 +31,11 @@
 
 import path from 'node:path'
 import vm from 'node:vm'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { clientChunkNames, clientPartSource } from './support/client-source.mjs'
 import { minifyCss } from '../scripts/client-css.mjs'
+import { sourceOrderOf } from '../scripts/client-src.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -65,7 +66,7 @@ if (!stylesPart.includes(openMarker)) throw new Error(`${stylesFile} no longer a
 // modules. Import them as the client build does and join their default exports;
 // each template is evaluated, so a stray backtick is loud here as well.
 const stylesDir = path.join(pluginRoot, 'src', 'client', 'styles')
-const cssFiles = readdirSync(stylesDir).filter(file => /^\d+.*\.css\.js$/u.test(file)).sort()
+const cssFiles = (sourceOrderOf(pluginRoot, 'styles') ?? []).filter(file => file.endsWith('.css.js'))
 let css = ''
 let cssMin = ''
 let bareBackticks = 0

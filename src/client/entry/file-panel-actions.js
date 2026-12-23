@@ -3,11 +3,11 @@ import { jsx, jsxs, Fragment } from 'react/jsx-runtime'
 import {
   addPathsToTask,
   notifyUser,
-} from './11-composer-bridge.js'
+} from './composer-bridge.js'
 import {
   TransferQueuePanel,
   useTransferQueue,
-} from './12-queue.js'
+} from './queue.js'
 import {
   copyRowPath,
   queueTreeUploads,
@@ -17,14 +17,14 @@ import {
   requestRowRename,
   transferPolicyOf,
   uploadTreeRow,
-} from './13-selection.js'
+} from './selection.js'
 import {
   downloadRows,
   reduceTree,
-} from './15-tree-selection.js'
+} from './tree-selection.js'
 import {
   translate,
-} from './18-apply.js'
+} from './apply.js'
 import {
   COMPOSER_CARD_SELECTOR,
   DRAG_MIME,

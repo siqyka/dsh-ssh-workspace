@@ -1,14 +1,29 @@
-import TOKENS_CSS from './01-tokens.css.js'
-import LAYOUT_CSS from './02-layout.css.js'
-import SURFACE_CSS from './03-surface.css.js'
-import DIALOGS_CSS from './04-dialogs.css.js'
-import POPOVER_CSS from './05-explanations.css.js'
-import NARROW_PANEL_CSS from './06-narrow-panel.css.js'
-import FILE_EDITOR_CSS from './07-file-editor.css.js'
-import FILE_VIEW_CSS from './08-file-view.css.js'
-import INLINE_EDITOR_CSS from './09-inline-editor.css.js'
-import DOCUMENT_CSS from './10-document.css.js'
-import SHORT_WINDOW_CSS from './11-short-windows.css.js'
+/**
+ * @source-order
+ * index.js
+ * tokens.css.js
+ * layout.css.js
+ * surface.css.js
+ * dialogs.css.js
+ * explanations.css.js
+ * narrow-panel.css.js
+ * file-editor.css.js
+ * file-view.css.js
+ * inline-editor.css.js
+ * document.css.js
+ * short-windows.css.js
+ */
+import TOKENS_CSS from './tokens.css.js'
+import LAYOUT_CSS from './layout.css.js'
+import SURFACE_CSS from './surface.css.js'
+import DIALOGS_CSS from './dialogs.css.js'
+import POPOVER_CSS from './explanations.css.js'
+import NARROW_PANEL_CSS from './narrow-panel.css.js'
+import FILE_EDITOR_CSS from './file-editor.css.js'
+import FILE_VIEW_CSS from './file-view.css.js'
+import INLINE_EDITOR_CSS from './inline-editor.css.js'
+import DOCUMENT_CSS from './document.css.js'
+import SHORT_WINDOW_CSS from './short-windows.css.js'
 
 
 /** @chunk client.styles.js */

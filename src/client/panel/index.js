@@ -1,3 +1,10 @@
+/**
+ * @source-order
+ * index.js
+ * helpers.js
+ * panel.js
+ * host-card.js
+ */
 import {
   API,
   fetchJson,
@@ -25,7 +32,7 @@ import {
 } from '@shiqyka/dsh-ssh-workspace'
 import {
   RemoteWorkspacePanel,
-} from './02-panel.js'
+} from './panel.js'
 
 /** @chunk client.panel.js */
 const CHUNK = Object.freeze({

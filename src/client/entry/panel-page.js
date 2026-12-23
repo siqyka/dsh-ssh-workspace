@@ -1,10 +1,10 @@
 import { jsx } from 'react/jsx-runtime'
 import {
   PanelSlot,
-} from './06-panel.js'
+} from './panel.js'
 import {
   translate,
-} from './18-apply.js'
+} from './apply.js'
 
 export {
   RemoteWorkspacePage,

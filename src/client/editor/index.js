@@ -1,3 +1,12 @@
+/**
+ * @source-order
+ * index.js
+ * core.js
+ * highlight.js
+ * tab-store.js
+ * editor-panel.js
+ * pager.js
+ */
 import {
   API,
   ChevronIcon,
@@ -29,7 +38,7 @@ import {
   revealScrollTop,
   stepMatchIndex,
   useSelfCorrectingOffset,
-} from './01-core.js'
+} from './core.js'
 import {
   HIGHLIGHT_MAX_CHARS,
   HIGHLIGHT_OVERSCAN,
@@ -43,19 +52,19 @@ import {
   tokenSpans,
   tokensAt,
   visibleLineRange,
-} from './02-highlight.js'
+} from './highlight.js'
 import {
   createTabStore,
-} from './03-tab-store.js'
+} from './tab-store.js'
 import {
   FileEditorPanel,
-} from './04-editor-panel.js'
+} from './editor-panel.js'
 import {
   EditIcon,
   FilePagerPanel,
   PAGE_BYTES,
   pageOf,
-} from './05-pager.js'
+} from './pager.js'
 
 /** @chunk client.editor.js */
 const CHUNK = Object.freeze({

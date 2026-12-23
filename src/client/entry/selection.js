@@ -1,20 +1,20 @@
 import {
   notifyUser,
-} from './11-composer-bridge.js'
+} from './composer-bridge.js'
 import {
   enqueueDownloadJob,
   enqueueUploads,
   oversizeTransferText,
-} from './12-queue.js'
+} from './queue.js'
 import {
   setTreeSelection,
-} from './15-tree-selection.js'
+} from './tree-selection.js'
 import {
   savedViewPreferences,
-} from './17-preview.js'
+} from './preview.js'
 import {
   translate,
-} from './18-apply.js'
+} from './apply.js'
 import {
   API,
   DELETE_COUNT_LIMIT,

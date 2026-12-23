@@ -10,7 +10,7 @@ import {
   fontSizeOf,
   lineHeightFor,
   useSelfCorrectingOffset,
-} from './01-core.js'
+} from './core.js'
 
 export {
   EditIcon,
