@@ -58,7 +58,7 @@ const CHUNK = Object.freeze({
 
 // Everything these three dialogs lean on outside themselves comes from the
 // main bundle, which is reachable by package id (proven in
-// tests/client-chunk-smoke.mjs): the HTTP table, three icons, the dialog
+// tests/client/client-chunk-smoke.mjs): the HTTP table, three icons, the dialog
 // contract, and the directory picker's pure helpers. They are destructured
 // ONCE here rather than threaded through props — a dialog that needed twelve
 // props to render a button would be a worse component, and every call site

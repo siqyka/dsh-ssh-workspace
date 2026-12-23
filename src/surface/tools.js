@@ -31,7 +31,7 @@ const hostDefineTool = requirePeer('@deepseek-ai/dsh-tools').defineTool
  *
  * The Host rejects undeclared keys (`additionalProperties: false`) and
  * declared `undefined` values, so projecting bounds drift to dropped fields.
- * Drops are recorded and drained by `tests/tool-results-smoke.mjs`; a silent
+ * Drops are recorded and drained by `tests/surface/tool-results-smoke.mjs`; a silent
  * drop would hide producer/schema drift the way the `skippedFiles` regression did.
  */
 export function defineTool (definition) {

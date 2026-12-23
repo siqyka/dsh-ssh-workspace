@@ -11,7 +11,7 @@
  * exactly the failure nobody notices: the patch installs, nothing changes, and
  * every remote feature quietly stops working.
  *
- * So each patch declares its dependency here, and `tests/upstream-contract-smoke.mjs`
+ * So each patch declares its dependency here, and `tests/core/upstream-contract-smoke.mjs`
  * asserts the declaration against the module source. The declaration is checked,
  * not trusted: a patch that stops touching a symbol it still lists, or starts
  * touching one it never declared, is a red build.

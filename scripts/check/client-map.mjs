@@ -12,7 +12,7 @@
  * walk visits them in order".
  *
  * It lives in `scripts/` rather than in a suite because two callers need the
- * same rule — `npm run check` on every run, and `tests/client-shape-smoke.mjs`
+ * same rule — `npm run check` on every run, and `tests/client/client-shape-smoke.mjs`
  * which reports it as an assertion — and because a chunk split moves sections
  * between files, at which point "the map describes the bundle" has to be
  * answerable about more than one file.

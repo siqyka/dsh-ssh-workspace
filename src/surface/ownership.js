@@ -11,7 +11,7 @@
  * mounted lets the lexical identity in `fs-shim.js` prevail.
  *
  * Pure logic with explicit dependencies (a registry fake, a session-list fake
- * and a diagnostics fake are enough — see `tests/workspace-ownership-smoke.mjs`);
+ * and a diagnostics fake are enough — see `tests/surface/workspace-ownership-smoke.mjs`);
  * the caller owns the once-per-activation guard. Failures are reported, never
  * thrown: this is compensation, not a critical path.
  *

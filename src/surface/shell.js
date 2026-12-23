@@ -478,7 +478,7 @@ export class ShellManager {
 // ---------------------------------------------------------------------------
 //
 // This is a capability with its own seam id (`PATCH-shell-discovery`), not a
-// `patch-*.js`: `tests/upstream-contract-smoke.mjs` requires every `patch-*.js`
+// `patch-*.js`: `tests/core/upstream-contract-smoke.mjs` requires every `patch-*.js`
 // to declare a retirement contract, which this does not have.
 
 /** Completion marker: a sweep that does not end with this reported nothing usable. */

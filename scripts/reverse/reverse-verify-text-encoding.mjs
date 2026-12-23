@@ -2,8 +2,8 @@
  * Reverse verification for the text-encoding rules.
  *
  * Each mutation must turn one of the two encoding suites red:
- * `tests/text-encoding-smoke.mjs` (the rules themselves) or
- * `tests/text-routes-smoke.mjs` (the routes that apply them). This is an audit
+ * `tests/routes/text-encoding-smoke.mjs` (the rules themselves) or
+ * `tests/routes/text-routes-smoke.mjs` (the routes that apply them). This is an audit
  * action, not a CI step: it rewrites the source in place and restores it.
  *
  * Both suites are run for every mutation and EITHER going red counts, because
@@ -19,7 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const SUITES = ['tests/text-encoding-smoke.mjs', 'tests/text-routes-smoke.mjs']
+const SUITES = ['tests/routes/text-encoding-smoke.mjs', 'tests/routes/text-routes-smoke.mjs']
 const ENCODING = path.join('lib', 'routes', 'text-encoding.js')
 const TEXT = path.join('lib', 'routes', 'text.js')
 const CORE = path.join(root, 'tests/.peer-stubs')

@@ -1,7 +1,7 @@
 /**
  * Reverse verification for the draft-discard guard.
  *
- * Each mutation must turn `tests/file-editor-smoke.mjs` red. This is an audit
+ * Each mutation must turn `tests/client/file-editor-smoke.mjs` red. This is an audit
  * action, not a CI step: it rewrites the source in place and restores it.
  *
  * Run: node scripts/reverse/reverse-verify-editor-unload.mjs
@@ -13,7 +13,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const SUITE = 'tests/file-editor-smoke.mjs'
+const SUITE = 'tests/client/file-editor-smoke.mjs'
 const EDITOR = path.join('lib', 'client', 'client.editor.js')
 
 const MUTATIONS = [

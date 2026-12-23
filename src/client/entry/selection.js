@@ -119,7 +119,7 @@ async function downloadTreeRow (absPath, isDir = false) {
 }
 
 // ---- the ask policy's decisions (probe, dialog, and the queue intake)
-// tests/transfer-conflict-smoke.mjs lifts this DOM-free region with its
+// tests/transfer/transfer-conflict-smoke.mjs lifts this DOM-free region with its
 // probes and dialog injected.
 /**
  * Stored policy: `ask` probes and prompts, `overwrite` copies silently.

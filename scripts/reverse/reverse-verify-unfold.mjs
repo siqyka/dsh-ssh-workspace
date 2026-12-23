@@ -2,8 +2,8 @@
  * Reverse verification for the remote-spelling fold (`unfoldRemoteSpelling`).
  *
  * Both copies of the rule must matter: removing the fold from the Node
- * implementation has to turn `tests/protocol-smoke.mjs` red, and removing it
- * from the browser kernel mirror has to turn `tests/remote-mark-smoke.mjs` red
+ * implementation has to turn `tests/core/protocol-smoke.mjs` red, and removing it
+ * from the browser kernel mirror has to turn `tests/client/remote-mark-smoke.mjs` red
  * (the mirror is evaluated from the shipped chunk and compared with the Node
  * version over one vector table). This is an audit action, not a CI step: it
  * rewrites the source in place, restores it in `finally`, and then proves the
@@ -26,14 +26,14 @@ const MUTATIONS = [
   {
     name: 'the Node fold is removed (a doubled spelling stays doubled)',
     file: PROTOCOL,
-    suite: 'tests/protocol-smoke.mjs',
+    suite: 'tests/core/protocol-smoke.mjs',
     find: '  return REMOTE_RE.test(tail) ? tail : path',
     replace: '  return path',
   },
   {
     name: 'the browser kernel mirror is removed (the page stops folding)',
     file: KERNEL,
-    suite: 'tests/remote-mark-smoke.mjs',
+    suite: 'tests/client/remote-mark-smoke.mjs',
     find: '      return /^ssh:\\/\\/[^/]+\\//u.test(tail) ? tail : absPath',
     replace: '      return absPath',
   },

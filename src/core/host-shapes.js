@@ -48,7 +48,7 @@
  *   versions. A newer Host must be a superset; if it is not, the seam has to
  *   change, and that is a real finding rather than a table edit.
  * - **It is shared.** `tests/peer-stubs.mjs` generates its stand-in method
- *   signatures FROM this table, and `tests/host-shapes-smoke.mjs` drives every
+ *   signatures FROM this table, and `tests/core/host-shapes-smoke.mjs` drives every
  *   entry in all three states. A shape added here is exercised by both without
  *   another edit — the stub cannot drift from the Host claim it stands for.
  *

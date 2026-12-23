@@ -19,10 +19,11 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { suiteFile } from '../../tests/support/suite-files.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SHEET = path.join(root, 'lib', 'client', 'client.styles.js')
-const SUITE = path.join(root, 'tests', 'presentation-tokens-smoke.mjs')
+const SUITE = suiteFile('presentation-tokens')
 
 /** Each mutation names one edit and the failure it should cause. */
 const MUTATIONS = [

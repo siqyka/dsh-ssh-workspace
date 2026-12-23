@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { suiteFile } from '../../tests/support/suite-files.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../..')
@@ -39,7 +40,7 @@ function backupOf (file) {
 
 /** Run one suite; return `{ passed, failed, red }`. */
 function runSuite (name) {
-  const result = spawnSync(process.execPath, [path.join(root, 'tests', `${name}-smoke.mjs`)], {
+  const result = spawnSync(process.execPath, [suiteFile(name)], {
     cwd: root,
     encoding: 'utf8',
   })

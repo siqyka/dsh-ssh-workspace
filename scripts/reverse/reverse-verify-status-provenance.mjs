@@ -17,35 +17,35 @@ const MUTATIONS = [
     file: 'lib/surface/status.js',
     find: '  return provenance(PROVENANCE.cached, cached.at)',
     replace: '  return provenance(PROVENANCE.live, cached.at)',
-    suites: ['tests/status-provenance-smoke.mjs'],
+    suites: ['tests/routes/status-provenance-smoke.mjs'],
   },
   {
     name: 'a failed refresh is reported as merely cached',
     file: 'lib/surface/status.js',
     find: '    capabilities: options.probeFailed === true && typeof probeAt === \'number\'\n      ? staleProvenance(probeAt)',
     replace: '    capabilities: options.probeFailed === true && typeof probeAt === \'number\'\n      ? probeProvenance({ at: probeAt })',
-    suites: ['tests/status-provenance-smoke.mjs'],
+    suites: ['tests/routes/status-provenance-smoke.mjs'],
   },
   {
     name: 'clock skew renders as a negative age',
     file: 'lib/surface/status.js',
     find: '  return Math.max(0, current - at)',
     replace: '  return current - at',
-    suites: ['tests/status-provenance-smoke.mjs'],
+    suites: ['tests/routes/status-provenance-smoke.mjs'],
   },
   {
     name: 'an unknown kind is accepted silently',
     file: 'lib/surface/status.js',
     find: "  if (kind !== PROVENANCE.live && kind !== PROVENANCE.cached && kind !== PROVENANCE.stale) {\n    throw new Error(`unknown provenance kind ${JSON.stringify(kind)}`)\n  }",
     replace: '',
-    suites: ['tests/status-provenance-smoke.mjs'],
+    suites: ['tests/routes/status-provenance-smoke.mjs'],
   },
   {
     name: 'a never-probed host is called stale',
     file: 'lib/surface/status.js',
     find: '    return provenance(PROVENANCE.live)\n  }\n  return provenance(PROVENANCE.cached, cached.at)',
     replace: '    return provenance(PROVENANCE.stale)\n  }\n  return provenance(PROVENANCE.cached, cached.at)',
-    suites: ['tests/status-provenance-smoke.mjs'],
+    suites: ['tests/routes/status-provenance-smoke.mjs'],
   },
   {
     name: 'the panel stops rendering the freshness line',
@@ -54,14 +54,14 @@ const MUTATIONS = [
     file: 'lib/client/client.panel.js',
     find: '        provenanceText(t, status.provenance?.capabilities) !== undefined && jsx(\'div\', {',
     replace: '        false && jsx(\'div\', {',
-    suites: ['tests/client-shape-smoke.mjs'],
+    suites: ['tests/client/client-shape-smoke.mjs'],
   },
   {
     name: 'the status route stops shipping provenance',
     file: 'lib/routes/workspaces.js',
     find: '          provenance: statusProvenance({',
     replace: '          provenanceDisabled: statusProvenance({',
-    suites: ['tests/routes-smoke.mjs'],
+    suites: ['tests/routes/routes-smoke.mjs'],
   },
 ]
 
@@ -100,6 +100,6 @@ for (const mutation of MUTATIONS) {
   }
 }
 
-const restored = run(['tests/status-provenance-smoke.mjs', 'tests/client-shape-smoke.mjs', 'tests/routes-smoke.mjs'])
+const restored = run(['tests/routes/status-provenance-smoke.mjs', 'tests/client/client-shape-smoke.mjs', 'tests/routes/routes-smoke.mjs'])
 console.log(`\nrestored: ${restored === 0 ? 'suites green again' : `STILL ${restored} RED`}`)
 if (restored !== 0 || !allGood) process.exit(1)

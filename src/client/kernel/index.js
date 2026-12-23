@@ -1842,7 +1842,7 @@ const PANEL_ORDER = 45
 
 // ---------------------------------------------------------------------------
 // The surface. The bundle destructures exactly these names in `loadBootChunks()`,
-// and `tests/client-chunk-smoke.mjs` asserts both lists agree; a missing name
+// and `tests/client/client-chunk-smoke.mjs` asserts both lists agree; a missing name
 // is `undefined` at first click, not a load error.
 
 export {

@@ -418,7 +418,7 @@ const PLATFORM_GLOBALS = new Set([
  * Globals a TEST file may call without binding.
  *
  * The tests are ordinary Node modules, but three of them reach for the Web API
- * on purpose: `tests/archive-smoke.mjs` builds a real `Response` to feed the
+ * on purpose: `tests/transfer/archive-smoke.mjs` builds a real `Response` to feed the
  * archive reader, and two suites evaluate a fixture with `eval` to prove what a
  * browser document does. Those are the platform surface inside a test, not a
  * missing import, and a test file is never shipped. Kept as its own set so the

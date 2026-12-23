@@ -22,8 +22,8 @@
  *
  * HOW TO REMOVE (see docs/upstream-workarounds.md): on the DSH release carrying
  * that fix, delete (1) the `ctx.inject(['sessionProjections'], …)` block in
- * lib/index.js, (2) this file, (3) tests/projection-relax-smoke.mjs and
- * tests/projection-real-smoke.mjs, (4) docs/upstream-workarounds.md + index rows.
+ * lib/index.js, (2) this file, (3) tests/routes/projection-relax-smoke.mjs and
+ * tests/routes/projection-real-smoke.mjs, (4) docs/upstream-workarounds.md + index rows.
  *
  * No need to notice the release yourself: {@link installProjectionRelaxation}
  * probes the schema with an `ssh://` value; if it already accepts one, it
@@ -39,7 +39,7 @@
  * lands in an unread ring buffer, see diagnostics.js). It is the `probe`/`detail`
  * pair, recorded by lib/index.js into the engine's bounded diagnostics log and
  * served by `ssh_workspace_status` (`upstream` event / `upstreamWorkarounds`).
- * A second signal: `tests/projection-real-smoke.mjs` asserts the defect
+ * A second signal: `tests/routes/projection-real-smoke.mjs` asserts the defect
  * REPRODUCES, so it goes RED on the fixing release — that means "delete this",
  * not "regression".
  *

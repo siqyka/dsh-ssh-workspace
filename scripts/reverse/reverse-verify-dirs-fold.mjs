@@ -1,7 +1,7 @@
 /**
  * Reverse verification for the folded directory listing.
  *
- * Each mutation must turn `tests/routes-smoke.mjs` red. This is an audit action,
+ * Each mutation must turn `tests/routes/routes-smoke.mjs` red. This is an audit action,
  * not a CI step: it rewrites the source in place and restores it.
  *
  * Run: node scripts/reverse/reverse-verify-dirs-fold.mjs
@@ -13,7 +13,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const SUITE = 'tests/routes-smoke.mjs'
+const SUITE = 'tests/routes/routes-smoke.mjs'
 const ENTRIES = path.join('lib', 'routes', 'entries.js')
 
 const MUTATIONS = [

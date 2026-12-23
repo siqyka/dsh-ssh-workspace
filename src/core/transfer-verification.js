@@ -9,7 +9,7 @@
  *
  * The browser half cannot import this module (it is a plain bundle with no
  * ESM), so `lib/client/client.js` mirrors the classification in
- * `transferVerificationNote`; `tests/transfer-copy-smoke.mjs` pins the two
+ * `transferVerificationNote`; `tests/transfer/transfer-copy-smoke.mjs` pins the two
  * readings to the same categories. It lives in its own core file rather than
  * `lib/core/shared.js` because shared.js only hosts single-expression leaves
  * that three or more modules already call, and this rule is a two-branch

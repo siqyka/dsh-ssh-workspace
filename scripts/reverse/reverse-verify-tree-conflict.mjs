@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { suiteFile } from '../../tests/support/suite-files.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const stubs = path.join(root, 'tests', '.peer-stubs', 'node_modules')
@@ -111,7 +112,7 @@ for (const mutation of MUTATIONS) {
   writeFileSync(file, original.replace(mutation.find, mutation.replace), 'utf8')
   let result
   try {
-    result = spawnSync(process.execPath, [path.join(root, 'tests', 'transfer-smoke.mjs')], {
+    result = spawnSync(process.execPath, [suiteFile('transfer')], {
       cwd: root,
       env: { ...process.env, DSH_CORE_ROOT: stubs, DSH_PEER_ROOT: stubs },
       encoding: 'utf8',

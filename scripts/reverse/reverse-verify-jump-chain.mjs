@@ -20,56 +20,56 @@ const MUTATIONS = [
     file: 'lib/hosts/hosts.js',
     find: "  if (trimmed.length === 1 && trimmed[0].toLowerCase() === 'none') return { kind: 'direct' }",
     replace: '',
-    suites: ['tests/jump-tunnels-smoke.mjs'],
+    suites: ['tests/hosts/jump-tunnels-smoke.mjs'],
   },
   {
     name: 'a malformed hop silently becomes "direct"',
     file: 'lib/hosts/hosts.js',
     find: '      if (!/^\\d+$/u.test(portText)) {\n        throw new Error',
     replace: '      if (false) {\n        throw new Error',
-    suites: ['tests/jump-tunnels-smoke.mjs'],
+    suites: ['tests/hosts/jump-tunnels-smoke.mjs'],
   },
   {
     name: 'the self-reference check is removed',
     file: 'lib/hosts/hosts.js',
     find: "    if (hop.host.toLowerCase() === target) {",
     replace: '    if (false) {',
-    suites: ['tests/jump-tunnels-smoke.mjs'],
+    suites: ['tests/hosts/jump-tunnels-smoke.mjs'],
   },
   {
     name: 'duplicate hops are allowed',
     file: 'lib/hosts/hosts.js',
     find: '    if (seen.has(key)) {',
     replace: '    if (false) {',
-    suites: ['tests/jump-tunnels-smoke.mjs'],
+    suites: ['tests/hosts/jump-tunnels-smoke.mjs'],
   },
   {
     name: 'the hop limit is dropped',
     file: 'lib/hosts/hosts.js',
     find: '  if (trimmed.length > MAX_JUMPS) {',
     replace: '  if (false) {',
-    suites: ['tests/jump-tunnels-smoke.mjs'],
+    suites: ['tests/hosts/jump-tunnels-smoke.mjs'],
   },
   {
     name: 'IPv6 brackets are left in the address',
     file: 'lib/hosts/hosts.js',
     find: '    host = bracket[1]',
     replace: '    host = rest',
-    suites: ['tests/jump-tunnels-smoke.mjs'],
+    suites: ['tests/hosts/jump-tunnels-smoke.mjs'],
   },
   {
     name: 'the resolver ignores the parsed chain (silent direct connection)',
     file: 'lib/hosts/hosts.js',
     find: '  const jump = parseJumpChain(entry.proxyJump)',
     replace: "  const jump = { kind: 'direct' }",
-    suites: ['tests/host-listing-smoke.mjs'],
+    suites: ['tests/hosts/host-listing-smoke.mjs'],
   },
   {
     name: 'a wildcard block no longer contributes its jump host',
     file: 'lib/hosts/hosts.js',
     find: '    if (!selects(section, alias)) continue\n    for (const { keyword, value } of section.entries) {\n      if (keyword !== \'proxyjump\' && keyword !== \'proxycommand\') continue',
     replace: '    if (!isExact(section, alias)) continue\n    for (const { keyword, value } of section.entries) {\n      if (keyword !== \'proxyjump\' && keyword !== \'proxycommand\') continue',
-    suites: ['tests/host-listing-smoke.mjs', 'tests/ssh-config-smoke.mjs'],
+    suites: ['tests/hosts/host-listing-smoke.mjs', 'tests/hosts/ssh-config-smoke.mjs'],
   },
 ]
 
@@ -103,6 +103,6 @@ for (const mutation of MUTATIONS) {
   }
 }
 
-const restored = run(['tests/jump-tunnels-smoke.mjs', 'tests/host-listing-smoke.mjs', 'tests/ssh-config-smoke.mjs'])
+const restored = run(['tests/hosts/jump-tunnels-smoke.mjs', 'tests/hosts/host-listing-smoke.mjs', 'tests/hosts/ssh-config-smoke.mjs'])
 console.log(`\nrestored: ${restored === 0 ? 'suites green again' : `STILL ${restored} RED`}`)
 if (restored !== 0 || !allGood) process.exit(1)

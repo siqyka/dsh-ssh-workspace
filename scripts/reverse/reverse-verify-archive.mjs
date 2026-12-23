@@ -4,7 +4,7 @@
  *
  * Run: node scripts/reverse/reverse-verify-archive.mjs
  *
- * Each mutation must turn at least one assertion in `tests/archive-smoke.mjs`
+ * Each mutation must turn at least one assertion in `tests/transfer/archive-smoke.mjs`
  * RED. A mutation that leaves the suite green proves the assertion was never
  * exercising the behaviour.
  *
@@ -32,6 +32,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { suiteFile } from '../../tests/support/suite-files.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const stubs = path.join(root, 'tests', '.peer-stubs', 'node_modules')
@@ -219,7 +220,7 @@ for (const mutation of MUTATIONS) {
   let result
   try {
     writeFileSync(file, original.replace(mutation.find, mutation.replace), 'utf8')
-    result = spawnSync(process.execPath, [path.join(root, 'tests', `${mutation.suite}-smoke.mjs`)], {
+    result = spawnSync(process.execPath, [suiteFile(mutation.suite)], {
       cwd: root,
       env: { ...process.env, DSH_CORE_ROOT: coreRoot, DSH_PEER_ROOT: coreRoot },
       encoding: 'utf8',

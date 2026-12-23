@@ -73,7 +73,7 @@ const zh = {
   // `hosts.source.store` as literal text on screen. The suffix sets must match what
   // lib/hosts/hosts.js can produce: auth kinds key/password/agent, and sources
   // store/ssh-config (the panel spells the second one `sshConfig`).
-  // tests/locale-register-smoke.mjs pins both halves: the families declared here,
+  // tests/client/locale-register-smoke.mjs pins both halves: the families declared here,
   // and the fact that neither can be dropped without a red assertion.
   'hosts.auth.key': '密钥',
   'hosts.auth.password': '密码',

@@ -29,6 +29,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { suiteFile } from '../../tests/support/suite-files.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -253,7 +254,7 @@ for (const testCase of CASES) {
     }
     if (missing) continue
     try {
-      output = execFileSync(process.execPath, [path.join(root, 'tests', testCase.suite)], { encoding: 'utf8' })
+      output = execFileSync(process.execPath, [suiteFile(testCase.suite.replace(/-smoke\.mjs$/u, ''))], { encoding: 'utf8' })
     } catch (error) {
       output = `${error.stdout ?? ''}${error.stderr ?? ''}`
     }

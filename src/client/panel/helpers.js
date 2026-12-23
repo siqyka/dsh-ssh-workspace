@@ -24,7 +24,7 @@ export {
 
 // Loaded after boot: the sidebar row and file-tree bridges are all boot
 // needs. Everything below is reached through the main bundle by package id
-// (pinned by `tests/client-chunk-smoke.mjs`).
+// (pinned by `tests/client/client-chunk-smoke.mjs`).
 
 // =========================================================================
 // Main panel
@@ -46,7 +46,7 @@ const LazyAuditPane = React.lazy(async () => {
 /**
  * Where the panel's three exits and its one ask point live.
  * Hard-coded because the browser bundle cannot read package.json, and
- * pinned by `tests/client-shape-smoke.mjs` against the package's
+ * pinned by `tests/client/client-shape-smoke.mjs` against the package's
  * `repository` field. `tree/main`/`blob/main` are explicit: guessing the
  * default branch would 404 on a renamed branch.
  */

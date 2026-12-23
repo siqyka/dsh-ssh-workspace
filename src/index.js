@@ -771,7 +771,7 @@ export function apply (ctx, config = {}) {
   // │ Retirement is automatic: `installProjectionRelaxation` probes the schema
   // │ and, once it accepts an ssh:// value, patches nothing and reports
   // │ `probe: 'fixed'` in ssh_workspace_status → upstreamWorkarounds (or an
-  // │ `upstream` event). tests/projection-real-smoke.mjs goes RED on that
+  // │ `upstream` event). tests/routes/projection-real-smoke.mjs goes RED on that
   // │ release. Manual check: restart with
   // │ DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1 and open a stored
   // │ ssh:// session — if it loads, the workaround is obsolete.

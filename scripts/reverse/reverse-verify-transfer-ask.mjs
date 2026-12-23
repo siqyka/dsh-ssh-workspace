@@ -31,63 +31,63 @@ const MUTATIONS = [
     file: 'lib/hosts/preferences.js',
     find: "export const DEFAULT_TRANSFER_POLICY = 'ask'",
     replace: "export const DEFAULT_TRANSFER_POLICY = 'overwrite'",
-    suites: ['tests/file-preview-smoke.mjs'],
+    suites: ['tests/client/file-preview-smoke.mjs'],
   },
   {
     name: 'the probe route skips the mounted-roots fence',
     file: 'lib/routes/transfers.js',
     find: '          router.assertEnabled(alias, dir)',
     replace: '          // fence dropped',
-    suites: ['tests/routes-smoke.mjs'],
+    suites: ['tests/routes/routes-smoke.mjs'],
   },
   {
     name: 'a probe name with a separator is answered, not refused',
     file: 'lib/routes/transfers.js',
     find: "      if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\\\\')) {",
     replace: "      if (name === '') {",
-    suites: ['tests/routes-smoke.mjs'],
+    suites: ['tests/routes/routes-smoke.mjs'],
   },
   {
     name: 'the upload decision never asks',
     file: 'lib/client/client.js',
     find: 'if (transferPolicyOf() !== \'ask\') return {}',
     replace: 'if (true) return {}',
-    suites: ['tests/transfer-conflict-smoke.mjs'],
+    suites: ['tests/transfer/transfer-conflict-smoke.mjs'],
   },
   {
     name: 'rename on a handle reuses the colliding name',
     file: 'lib/client/client.js',
     find: "out.push({ ...item, suggestedName: await firstFreeHandleName(folder.handle, item.suggestedName) })",
     replace: 'out.push(item)',
-    suites: ['tests/transfer-conflict-smoke.mjs'],
+    suites: ['tests/transfer/transfer-conflict-smoke.mjs'],
   },
   {
     name: 'the chunked upload drops the dialog\'s answer',
     file: 'lib/client/client.kernel.js',
     find: "        ...(typeof hooks?.onConflict === 'string' && hooks.onConflict !== '' ? { onConflict: hooks.onConflict } : {}),",
     replace: '        // answer dropped',
-    suites: ['tests/client-shape-smoke.mjs'],
+    suites: ['tests/client/client-shape-smoke.mjs'],
   },
   {
     name: 'a single-file download loses its overwrite default',
     file: 'lib/client/client.js',
     find: "? onConflict : 'overwrite' }),",
     replace: '? onConflict : null }),',
-    suites: ['tests/client-shape-smoke.mjs'],
+    suites: ['tests/client/client-shape-smoke.mjs'],
   },
   {
     name: 'the settings panel stops offering the ask state',
     file: 'lib/client/client.panel.js',
     find: "children: ['overwrite', 'ask'].map((mode) => {",
     replace: "children: ['overwrite'].map((mode) => {",
-    suites: ['tests/client-shape-smoke.mjs'],
+    suites: ['tests/client/client-shape-smoke.mjs'],
   },
   {
     name: 'the dialog loses its skip answer',
     file: 'lib/client/client.locale.js',
     find: "      'transfer.conflictSkip': '跳过',",
     replace: '',
-    suites: ['tests/locale-register-smoke.mjs'],
+    suites: ['tests/client/locale-register-smoke.mjs'],
   },
 ]
 
@@ -129,11 +129,11 @@ for (const mutation of MUTATIONS) {
 }
 
 const restored = run([
-  'tests/file-preview-smoke.mjs',
-  'tests/routes-smoke.mjs',
-  'tests/transfer-conflict-smoke.mjs',
-  'tests/client-shape-smoke.mjs',
-  'tests/locale-register-smoke.mjs',
+  'tests/client/file-preview-smoke.mjs',
+  'tests/routes/routes-smoke.mjs',
+  'tests/transfer/transfer-conflict-smoke.mjs',
+  'tests/client/client-shape-smoke.mjs',
+  'tests/client/locale-register-smoke.mjs',
 ])
 console.log(`\nrestored: ${restored.failed === 0 ? 'suites green again' : `STILL ${restored.failed} RED`}`)
 if (restored.failed !== 0 || !allGood) process.exit(1)

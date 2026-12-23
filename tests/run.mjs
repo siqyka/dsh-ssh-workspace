@@ -1,8 +1,8 @@
 /**
  * Smoke-test runner for dsh-ssh-workspace.
  *
- * Runs every `*-smoke.mjs` suite in this directory in a fixed order, each as
- * its own child process so one crash cannot take the others down. Suites that
+ * Runs every `*-smoke.mjs` suite in this tree in a fixed order, each as its
+ * own child process so one crash cannot take the others down. Suites that
  * need a live SSH host or the assembled DSH tree skip themselves when their
  * environment variables are unset.
  *
@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url'
 
 import { installPeerStubs } from './peer-stubs.mjs'
 import { classifySuite } from './support/run-state.mjs'
+import { suiteFile } from './support/suite-files.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -179,10 +180,10 @@ if (!childEnv.DSH_CORE_ROOT && childEnv.DSH_NO_PEER_STUBS !== '1') {
  */
 const outcomes = []
 for (const name of names) {
-  const file = path.join(here, `${name}-smoke.mjs`)
+  const file = suiteFile(name)
   console.log(`\n──────────────────────────  ${name}-smoke  ──────────────────────────`)
-  if (!existsSync(file)) {
-    console.log(`  FAIL  suite file is missing: ${file}`)
+  if (file === null || !existsSync(file)) {
+    console.log(`  FAIL  suite file is missing: ${file ?? `${name}-smoke.mjs`}`)
     outcomes.push({ name, state: 'fail', detail: 'suite file is missing' })
     continue
   }

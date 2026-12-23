@@ -27,7 +27,7 @@
  *     compared rather than trusted.
  *
  * Used by `scripts/check/client-map.mjs --check-deps` (part of `npm run check`) and
- * by `tests/client-deps-smoke.mjs`, so the same rule is reported both ways.
+ * by `tests/client/client-deps-smoke.mjs`, so the same rule is reported both ways.
  *
  * @module scripts/check/client-deps
  */

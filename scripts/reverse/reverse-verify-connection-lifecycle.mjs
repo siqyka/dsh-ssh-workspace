@@ -2,7 +2,7 @@
  * Reverse verification for the connection-lifecycle fixes (P34–P36).
  *
  * Each mutation removes one guard and must turn at least one assertion in
- * `tests/connection-lifecycle-smoke.mjs` RED. A mutation that leaves the suite
+ * `tests/engine/connection-lifecycle-smoke.mjs` RED. A mutation that leaves the suite
  * GREEN means the guard was not actually exercised.
  *
  * Run: node scripts/reverse/reverse-verify-connection-lifecycle.mjs
@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { suiteFile } from '../../tests/support/suite-files.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const stubs = path.join(root, 'tests', '.peer-stubs', 'node_modules')
@@ -81,7 +82,7 @@ for (const mutation of MUTATIONS) {
   let result
   try {
     writeFileSync(file, original.replace(mutation.find, mutation.replace), 'utf8')
-    result = spawnSync(process.execPath, [path.join(root, 'tests', 'connection-lifecycle-smoke.mjs')], {
+    result = spawnSync(process.execPath, [suiteFile('connection-lifecycle')], {
       cwd: root,
       env: { ...process.env, DSH_CORE_ROOT: coreRoot, DSH_PEER_ROOT: coreRoot },
       encoding: 'utf8',
