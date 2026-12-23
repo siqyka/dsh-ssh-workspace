@@ -9,7 +9,7 @@
 不需要手动同步、不需要挂载驱动、不需要装任何第三方文件系统。
 
 [![version](https://img.shields.io/github/package-json/v/siqyka/dsh-ssh-workspace)](https://github.com/siqyka/dsh-ssh-workspace)
-[![license](https://img.shields.io/github/license/siqyka/dsh-ssh-workspace)](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE)
 ![node](https://img.shields.io/badge/node-%3E%3D%2020-brightgreen)
 ![dsh](https://img.shields.io/badge/DSH-%3E%3D%200.2.0--rc.1-blue)
 ![ssh2](https://img.shields.io/badge/ssh2-%5E1.17.0-lightgrey)
@@ -340,7 +340,9 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
 
 <div align="center">
 
-**[MIT](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE) © 2026 siqyka**
+**[MITNC-1.0](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE) © 2026 siqyka**
+
+<sub>MIT + NO CLAUDE：除 Anthropic, PBC 及其关联方外，按 MIT 条款自由使用；属于 source-available，非 OSI 开源许可。</sub>
 
 <sub>用 SSH 的距离，换来本地的手感。</sub>
 

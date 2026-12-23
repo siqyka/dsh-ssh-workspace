@@ -10,7 +10,7 @@ Go straight over SFTP to read and write remote files —
 no manual sync, no mount driver, no third-party filesystem.
 
 [![version](https://img.shields.io/github/package-json/v/siqyka/dsh-ssh-workspace)](https://github.com/siqyka/dsh-ssh-workspace)
-[![license](https://img.shields.io/github/license/siqyka/dsh-ssh-workspace)](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE)
 ![node](https://img.shields.io/badge/node-%3E%3D%2020-brightgreen)
 ![dsh](https://img.shields.io/badge/DSH-%3E%3D%200.2.0--rc.1-blue)
 ![ssh2](https://img.shields.io/badge/ssh2-%5E1.17.0-lightgrey)
@@ -364,7 +364,9 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 
 <div align="center">
 
-**[MIT](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE) © 2026 siqyka**
+**[MITNC-1.0](https://github.com/siqyka/dsh-ssh-workspace/blob/main/LICENSE) © 2026 siqyka**
+
+<sub>MIT + NO CLAUDE: MIT-style terms for everyone except Anthropic, PBC and its affiliates; source-available, not OSI open source.</sub>
 
 <sub>SSH distance, local feel.</sub>
 
