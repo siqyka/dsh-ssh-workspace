@@ -454,7 +454,7 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 插入与「`@` 补全里选中候选」走同一条管线：取 composer 的 `captureInsertion()` 跨度，经会话作用域的 `slash/input-insert-reference` 事件交给编辑器——chip 节点、序列化与失效判定因此与补全完全一致；会话不声称该事件时降级为纯文本。拼写规则同补全：树根即会话 cwd 时用**工作区相对路径**（`/` 分隔），否则保留绝对拼写；含空格按引号语法；带控制字符或双引号的路径拒绝插入。
 
-实现要点（`src/client/entry/11-composer-bridge.js` 的 "Composer file bridge" 段）：行的 `draggable` 标记并入 DOM 装饰的同一趟 pass（`MutationObserver` 触发、rAF 合并）；拖拽只写自定义 MIME、**不写 `text/plain`**（否则会触发输入框文本粘贴，也与宿主的「拖入文件」浮层冲突）；载荷是**版本化 JSON**（`{v:1, items:[{path,isDir}], root}`）；`drop` 先用当前事件重算落点（不缓存 dragover 的值）；坐标映射与视觉光标各只有一处实现；`openMenuAt` 收定位、首项聚焦、Esc / Tab、外点、滚动 / resize / 失焦。
+实现要点（`src/client/entry/composer-bridge.js` 的 "Composer file bridge" 段）：行的 `draggable` 标记并入 DOM 装饰的同一趟 pass（`MutationObserver` 触发、rAF 合并）；拖拽只写自定义 MIME、**不写 `text/plain`**（否则会触发输入框文本粘贴，也与宿主的「拖入文件」浮层冲突）；载荷是**版本化 JSON**（`{v:1, items:[{path,isDir}], root}`）；`drop` 先用当前事件重算落点（不缓存 dragover 的值）；坐标映射与视觉光标各只有一处实现；`openMenuAt` 收定位、首项聚焦、Esc / Tab、外点、滚动 / resize / 失焦。
 
 ## 二十、从系统拖入文件（上传）
 
