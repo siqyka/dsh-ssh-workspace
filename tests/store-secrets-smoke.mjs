@@ -6,8 +6,8 @@
  */
 
 import path from 'node:path'
-import { HostStore } from '../lib/hosts/hosts.js'
-import { HostConfigStore, SecretCodec, isEncrypted, keyPath } from '../lib/hosts/store.js'
+import { HostStore } from '../src/hosts/hosts.js'
+import { HostConfigStore, SecretCodec, isEncrypted, keyPath } from '../src/hosts/store.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -101,7 +101,7 @@ console.log('\n=== store lock smoke ===\n')
     const waitStart = Date.now()
     const child = spawn(process.execPath, [
       '-e',
-      `import(${JSON.stringify(new URL('../lib/hosts/store.js', import.meta.url).href)}).then(m => {
+      `import(${JSON.stringify(new URL('../src/hosts/store.js', import.meta.url).href)}).then(m => {
          const s = new m.HostConfigStore(${JSON.stringify(file)});
          s.save([...s.load(), ${JSON.stringify(entry('waited'))}]);
        })`,
@@ -139,7 +139,7 @@ console.log('\n=== store lock smoke ===\n')
     const aliases = Array.from({ length: 6 }, (_, i) => `host${i}`)
     // mutateHosts reads and writes inside one locked section, which is what
     // makes concurrent add-a-host safe across processes.
-    const script = `import(${JSON.stringify(new URL('../lib/hosts/store.js', import.meta.url).href)}).then(m => {
+    const script = `import(${JSON.stringify(new URL('../src/hosts/store.js', import.meta.url).href)}).then(m => {
       const s = new m.HostConfigStore(${JSON.stringify(file)});
       for (let i = 0; i < 12; i += 1) {
         const alias = process.argv[1] + '-' + i;
@@ -391,7 +391,7 @@ try {
   // `lib/index.js` as text (importing the entry point would drag the peer
   // tree in) and pins that the old path spelling is gone.
   const testsDir = path.dirname(fileURLToPath(import.meta.url))
-  const indexSource = readFileSync(path.join(testsDir, '..', 'lib', 'index.js'), 'utf8')
+  const indexSource = readFileSync(path.join(testsDir, '..', 'src', 'index.js'), 'utf8')
   const guidance = indexSource.slice(
     indexSource.indexOf('export const SSH_WORKSPACE_GUIDANCE'),
     indexSource.indexOf('export const LOCAL_PASSTHROUGH_GUIDANCE'),
@@ -425,8 +425,8 @@ await (async () => {
  */
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
-const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'hosts.js')).href)
+const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'hosts.js')).href)
 
 let passed = 0
 let failures = 0
@@ -579,7 +579,7 @@ console.log('\n[7] two processes creating the key at once still agree')
   // loser path (1 - 0.66^8 ≈ 96%) while keeping each round itself honest.
   const ROUNDS = 8
   const secrets = ['s0', 's1', 's2', 's3']
-  const storeUrl = new URL('../lib/hosts/store.js', import.meta.url).href
+  const storeUrl = new URL('../src/hosts/store.js', import.meta.url).href
   const { spawn } = await import('node:child_process')
 
   const cleanExits = []
@@ -684,7 +684,7 @@ console.log('\n[8] a half-written key file is read after its write lands')
   // one thing a user cannot diagnose from the message.
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-key-partial-'))
   const keyFile = path.join(dir, 'secret.key')
-  const storeUrl = new URL('../lib/hosts/store.js', import.meta.url).href
+  const storeUrl = new URL('../src/hosts/store.js', import.meta.url).href
   const keyText = `${Buffer.alloc(32, 9).toString('base64')}\n`
   try {
     // A: the write lands while the reader is waiting.

@@ -13,10 +13,10 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 44 | `lib/routes/` |
-| model-facing tools | 11 | `lib/surface/tools.js` |
-| upstream patch modules | 7 | `lib/patch/patch-*.js` |
-| modules under `lib/` | 95 | recursive listing |
+| HTTP routes | 44 | `src/routes/` |
+| model-facing tools | 11 | `src/surface/tools.js` |
+| upstream patch modules | 7 | `src/patch/patch-*.js` |
+| modules under `src/` | 133 | recursive listing |
 | test suites | 105 | `tests/run.mjs` |
 | passing assertions (sampled) | 7912 | measured 2026-12-19 |
 

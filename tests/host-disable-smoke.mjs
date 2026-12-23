@@ -21,8 +21,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { HostConfigStore } from '../lib/hosts/store.js'
-import { HostDisabler } from '../lib/hosts/disable.js'
+import { HostConfigStore } from '../src/hosts/store.js'
+import { HostDisabler } from '../src/hosts/disable.js'
 import { clientPartSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -204,9 +204,9 @@ function harness (patch = {}) {
 // ---------------------------------------------------------------------------
 console.log('[route]')
 {
-  const routes = readSource('lib/routes/routes.js')
-  const hosts = readSource('lib/routes/hosts.js')
-  const engine = readSource('lib/engine/engine.js')
+  const routes = readSource('src/routes/routes.js')
+  const hosts = readSource('src/routes/hosts.js')
+  const engine = readSource('src/engine/engine.js')
 
   check('the toggle route exists in the route table', /hostToggle:\s*'\/api\/dsh-ssh-workspace\/hosts\/toggle'/u.test(routes))
   check('every host row carries its live resource counts',

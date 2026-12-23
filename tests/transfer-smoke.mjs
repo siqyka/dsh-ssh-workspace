@@ -27,12 +27,12 @@ if (!coreRoot) {
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { transferFile, uploadTree, downloadTree, trackWriteFailure, endWriteStream } = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/transfer.js')).href)
+const { transferFile, uploadTree, downloadTree, trackWriteFailure, endWriteStream } = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/transfer.js')).href)
 
 import { createFakeSftp, fakeSftpEngine } from './support/fake-sftp.mjs'
 import { sha256Engine } from './support/fake-transfer-engine.mjs'
 import { createHost } from './support/plugin-host.mjs'
-import { sidesOfTransfer } from '../lib/transfer/transfer-rules.js'
+import { sidesOfTransfer } from '../src/transfer/transfer-rules.js'
 
 let passed = 0
 let failures = 0
@@ -198,7 +198,7 @@ try {
     check('a clean stream ends without an error', cleanError === undefined, cleanError?.message)
 
     // The tracker must attach at creation, or an error between reads is still swallowed.
-    const source = readFileSync(path.join(pluginRoot, 'lib/transfer/transfer.js'), 'utf8')
+    const source = readFileSync(path.join(pluginRoot, 'src/transfer/transfer.js'), 'utf8')
     check('download tracks the write failure from the moment the stream exists',
       /const writeFailure = trackWriteFailure\(out\)[\s\S]{0,400}handle = await deadline\.step\(\(\) => sftpOpenHandle/.test(source))
     check('...and no longer installs a listener that drops the error',
@@ -244,7 +244,7 @@ try {
   // ssh_workspace_transfer bypasses ctx.fs and thus the router's mode gate; it
   // must resolve policy from the session itself, or read-only could upload.
   {
-    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
     const modeOf = { current: undefined }
     /** A policy service whose mode the test drives. */
     const policyCtx = createHost({
@@ -331,7 +331,7 @@ try {
   // A download writes this machine via node:fs, outside ctx.fs and all router fences;
   // ungated, read-only could write anywhere locally. These pin mode, temp and workspace.
   {
-    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
+    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'tools.js')).href)
     const makeDownload = () => {
       const { sftp, files } = fakeSftp({ dirs: ['/srv', '/srv/app'] })
       files.set('/srv/app/log.txt', new Uint8Array(Buffer.from('remote-log')))
@@ -470,7 +470,7 @@ try {
 
   // --- the upload tool passes the served roots down -------------------------
   {
-    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
     const source = path.join(scratch, 'tree', 'a.txt')
     const served = fakeSftp({ dirs: ['/srv', '/srv/app', '/etc'] })
     const engine = { ...fakeSftpEngine(served.sftp), assertNotDisabled () {} }
@@ -491,7 +491,7 @@ try {
 
   // --- an upload answers to a mode the gate cannot read ---------------------
   {
-    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
     const source = path.join(scratch, 'tree', 'a.txt')
     const served = fakeSftp({ dirs: ['/srv', '/srv/app'] })
     const ctx = createHost({
@@ -594,7 +594,7 @@ try {
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const info = await stat(source)
     const { sourceIdentity, resumableStagingName, resumeSidecarName } = await import(
-      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+      pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     const identity = sourceIdentity({ size: info.size, mtimeMs: info.mtimeMs })
 
     const { sftp, files, state } = fakeSftp({ dirs: ['/srv'] })
@@ -636,7 +636,7 @@ try {
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const info = await stat(source)
     const { sourceIdentity, resumableStagingName, resumeSidecarName } = await import(
-      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+      pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     // The sidecar describes an OLDER version of the source.
     const staleIdentity = `${info.size}:${Math.trunc(info.mtimeMs) - 60_000}`
 
@@ -673,7 +673,7 @@ try {
   // mix of two versions; the digest makes content authoritative.
   {
     const { hashLocalFile, resumableStagingName, resumeSidecarName, sourceIdentity } = await import(
-      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+      pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     const source = path.join(scratch, 'same-second.bin')
     const fixedTime = new Date(1_700_000_000_000)
     const firstContent = Buffer.alloc(600 * 1024, 0x41)
@@ -739,7 +739,7 @@ try {
   // --- a download resumes from a digest-backed sidecar --------------------
   {
     const { resumableStagingName, resumeSidecarName, resumeRecord, sourceIdentity } = await import(
-      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+      pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     const remotePath = '/srv/resume-down.bin'
     const remoteBytes = Buffer.from('ABCDEFGH')
     const fullDigest = sha256Of(remoteBytes)
@@ -833,7 +833,7 @@ try {
       thrown = error
     }
     check('the transfer failed', thrown !== undefined)
-    const { resumableStagingName } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+    const { resumableStagingName } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     check('BUT the partial was kept for the next attempt',
       files.has(resumableStagingName('/srv/keep.bin')), JSON.stringify([...files.keys()]))
   }
@@ -866,7 +866,7 @@ try {
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const info = await stat(source)
     const { sourceIdentity, resumableStagingName } = await import(
-      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+      pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     const identity = sourceIdentity({ size: info.size, mtimeMs: info.mtimeMs })
 
     const staging = resumableStagingName('/srv/linked.bin')
@@ -907,7 +907,7 @@ try {
     const source = path.join(scratch, 'sidecar.bin')
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const { resumableStagingName, resumeSidecarName } = await import(
-      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+      pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     const staging = resumableStagingName('/srv/sidecar.bin')
     const sidecar = resumeSidecarName('/srv/sidecar.bin')
     const host = fakeSftp({
@@ -941,7 +941,7 @@ try {
     await writeFile(source, Buffer.from('ABCDEFGH'))
     const info = await stat(source)
     const { sourceIdentity, resumableStagingName, resumeSidecarName } = await import(
-      pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+      pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
     const staging = resumableStagingName('/srv/regular.bin')
     const { sftp, files } = fakeSftp({ dirs: ['/srv'] })
     files.set(staging, Buffer.from('ABCD'))
@@ -1436,7 +1436,7 @@ try {
 // The old pid + Date.now() let two same-millisecond transfers to one destination
 // share a staging file, interleave bytes, and delete the winner on cleanup.
 {
-  const { stagingNameOf } = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/transfer.js')).href)
+  const { stagingNameOf } = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/transfer.js')).href)
   const names = new Set()
   for (let index = 0; index < 200; index += 1) names.add(stagingNameOf('/srv/app/artifact.bin', 'up'))
   check('200 staging names for one target are all distinct', names.size === 200, `${names.size} distinct`)
@@ -1640,8 +1640,8 @@ try {
 // The client sends sha256 with the final chunk and the sidecar stores it;
 // otherwise a same-size same-second source published a mixture of versions.
 {
-  const { writeUploadChunk } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'transfer-bytes.js')).href)
-  const { resumeRecord, resumeSidecarName } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+  const { writeUploadChunk } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'transfer-bytes.js')).href)
+  const { resumeRecord, resumeSidecarName } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
   const remotePath = '/srv/chunk-digest.bin'
   const uploadId = 'f2-digest'
   const staging = `${remotePath}.dsh-up-${uploadId}`
@@ -1707,11 +1707,11 @@ try {
 // both browser routes did not. These pin the constant's value and that every door
 // reads the same one instead of duplicating 1024 ** 3.
 {
-  const { DEFAULT_MAX_BYTES, oversizeMessage } = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/transfer.js')).href)
+  const { DEFAULT_MAX_BYTES, oversizeMessage } = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/transfer.js')).href)
   // Byte-moving helpers live in routes/transfer-bytes.js, routes in routes/transfers.js;
   // these read the module that moves bytes and check it imports and applies the limit.
-  const routesSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'transfer-bytes.js'), 'utf8')
-  const transferSource = readFileSync(path.join(pluginRoot, 'lib/transfer/transfer.js'), 'utf8')
+  const routesSource = readFileSync(path.join(pluginRoot, 'src', 'routes', 'transfer-bytes.js'), 'utf8')
+  const transferSource = readFileSync(path.join(pluginRoot, 'src/transfer/transfer.js'), 'utf8')
 
   check('the shared limit is 1 GiB', DEFAULT_MAX_BYTES === 1024 * 1024 * 1024, String(DEFAULT_MAX_BYTES))
   check('the byte-moving code imports the limit instead of hard-coding it',
@@ -1729,7 +1729,7 @@ try {
   check('the browser upload route also pre-checks the declared length',
     /declared > DEFAULT_MAX_BYTES/u.test(routesSource), 'no declared-length check')
   // The download's size check is in the ROUTE before writeHead; after that, only content remains.
-  const downloadSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'transfers.js'), 'utf8')
+  const downloadSource = readFileSync(path.join(pluginRoot, 'src', 'routes', 'transfers.js'), 'utf8')
   check('the browser download route bounds the file size',
     /size > DEFAULT_MAX_BYTES/u.test(downloadSource), 'no size check')
   // A 200 with an error body is indistinguishable from content once headers are out.
@@ -1743,7 +1743,7 @@ try {
   }
   // BOTH status mappers need the case; counting occurrences is what lets the assertion
   // fail if one drifts. Both live in routes/kit.js so they cannot diverge; the count is 2.
-  const kitSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'kit.js'), 'utf8')
+  const kitSource = readFileSync(path.join(pluginRoot, 'src', 'routes', 'kit.js'), 'utf8')
   const tooLarge413 = (kitSource.match(/case 'FS_TOO_LARGE': return 413/gu) ?? []).length
   check('an oversize transfer maps to 413 in BOTH status mappers', tooLarge413 === 2, `${tooLarge413} mapping(s)`)
   check('no status mapper answers an oversize transfer with 500',
@@ -1755,7 +1755,7 @@ try {
 // These tests use tens of milliseconds, not the production 30s / 10min.
 console.log('\n[transfer deadlines]')
 {
-  const { DEFAULT_STALL_TIMEOUT_MS, DEFAULT_TRANSFER_TIMEOUT_MS } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'deadline.js')).href)
+  const { DEFAULT_STALL_TIMEOUT_MS, DEFAULT_TRANSFER_TIMEOUT_MS } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'deadline.js')).href)
   check('the stall window defaults to 30s', DEFAULT_STALL_TIMEOUT_MS === 30_000, String(DEFAULT_STALL_TIMEOUT_MS))
   check('the per-file ceiling defaults to 10min', DEFAULT_TRANSFER_TIMEOUT_MS === 600_000, String(DEFAULT_TRANSFER_TIMEOUT_MS))
 

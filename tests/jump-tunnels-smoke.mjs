@@ -28,7 +28,7 @@ await (async () => {
  */
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const { parseHop, parseJumpChain, checkJumpChain, describeChain, MAX_JUMPS } =
-  await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/hosts.js')).href)
+  await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/hosts.js')).href)
 
 let passed = 0
 let failures = 0
@@ -275,9 +275,9 @@ if (!realSsh2) {
 }
 
 const { startFakeSshServer } = await import(pathToFileURL(path.join(supportDir, 'fake-ssh-server.mjs')).href)
-const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'hosts.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
+const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'hosts.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
 
 const cleanups = []
 const track = (fn) => { cleanups.push(fn) }

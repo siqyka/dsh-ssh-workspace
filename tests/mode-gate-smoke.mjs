@@ -52,10 +52,10 @@ if (!coreRoot) {
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
-const gate = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/mode-gate.js')).href)
-const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
-const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-shell.js')).href)
+const gate = await import(pathToFileURL(path.join(pluginRoot, 'src/core/mode-gate.js')).href)
+const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
+const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-shell.js')).href)
 
 const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMessage } = gate
 
@@ -359,7 +359,7 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
 // router with a real per-call policy and count what reaches the connection layer,
 // so "refused" and "never sent" are proven together.
 {
-  const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
+  const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 
   const makeRouter = () => {
     const engine = new SshWorkspaceEngine({})
@@ -706,7 +706,7 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
 // So the gate sits in the router, the one point both paths converge on, and
 // resolves the session from `spec.env.DSH_SESSION_ID` (both callers stamp it).
 {
-  const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-terminal.js')).href)
+  const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-terminal.js')).href)
 
   const modeOf = { current: 'read-only' }
   const session = { id: 's1', header: { cwd: 'ssh://alpha/home/dev/proj' } }
@@ -822,10 +822,10 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
 // once the gate exists, and exactly the kind of stale sentence that turns a
 // policy denial into a bug report.
 {
-  const source = await import('node:fs').then(fs => fs.promises.readFile(path.join(pluginRoot, 'lib/index.js'), 'utf8'))
+  const source = await import('node:fs').then(fs => fs.promises.readFile(path.join(pluginRoot, 'src/index.js'), 'utf8'))
   check('the announcement says read-only blocks remote commands',
     /`read-only` 会话会拒绝所有远端写入与命令执行/u.test(source),
-    'lib/index.js announcement no longer states the command gate')
+    'src/index.js announcement no longer states the command gate')
   check('the announcement keeps the remote-user rights and the way out of read-only',
     /远端命令不受本机文件沙箱约束，以远端登录用户权限运行；`sandbox_permissions` 不适用/u.test(source) &&
       /要执行命令，请切到 `workspace-write` 或 `danger-full-access`/u.test(source),

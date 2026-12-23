@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Import-graph cycle report for `lib/`.
+ * Import-graph cycle report for `src/`.
  *
  * Used while merging modules: each merge either keeps the cycle count the same
  * or removes one, and a merge that ADDS a cycle is the failure mode this file
  * exists to catch before the tests are run.
  *
- * The count is not a lint rule — `lib/routes/routes.js` legitimately sits in
+ * The count is not a lint rule — `src/routes/routes.js` legitimately sits in
  * five cycles with its own submodules, because `ROUTES` lives in the composition
  * point and each handler module reads it. What this script protects is the
  * opposite: a merge that looks unrelated but quietly couples two hubs.
@@ -22,7 +22,7 @@ import { modulePaths } from '../tests/support/lib-modules.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-const files = modulePaths(path.join(root, 'lib')).map(relative => `lib/${relative}`)
+const files = modulePaths(path.join(root, 'src')).map(relative => `src/${relative}`)
 const known = new Set(files)
 
 /**

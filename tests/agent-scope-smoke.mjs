@@ -4,11 +4,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHost } from './support/plugin-host.mjs'
-import { HostConfigStore } from '../lib/hosts/store.js'
-import { LOCAL_TOOL_GROUP_IDS, TOOL_GROUPS, groupOfTool, localToolEnabled } from '../lib/core/tool-groups.js'
+import { HostConfigStore } from '../src/hosts/store.js'
+import { LOCAL_TOOL_GROUP_IDS, TOOL_GROUPS, groupOfTool, localToolEnabled } from '../src/core/tool-groups.js'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'ssh-agent-scope-'))
-const { apply, SSH_WORKSPACE_GUIDANCE, LOCAL_PASSTHROUGH_GUIDANCE } = await import('../lib/index.js')
+const { apply, SSH_WORKSPACE_GUIDANCE, LOCAL_PASSTHROUGH_GUIDANCE } = await import('../src/index.js')
 const local = { session: { header: { cwd: '/project' } } }
 const remote = { session: { header: { cwd: 'ssh://box/project' } } }
 const malformed = { session: { header: { cwd: 'ssh://' } } }

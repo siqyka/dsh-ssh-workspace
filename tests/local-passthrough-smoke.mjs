@@ -39,14 +39,14 @@ const {
   buildPassthrough, DEFAULT_LOCAL_SCHEME, DEFAULT_PASSTHROUGH, hostReferencePathsInText,
   isPosixHostPath, isWindowsHostPath, looksLocalAbsolute, MIN_SCHEME_LENGTH, normalizeLocalSpelling,
   normalizeScheme, parseLocalScheme, SCHEMES_IN_USE, schemeRefusal, schemeRules,
-} = await import(pathToFileURL(nodePath.join(pluginRoot, 'lib/fs/passthrough.js')).href)
-const { HostConfigStore, passthroughOf } = await import(pathToFileURL(nodePath.join(pluginRoot, 'lib/hosts/store.js')).href)
-const { PassthroughSettings } = await import(pathToFileURL(nodePath.join(pluginRoot, 'lib/fs/passthrough.js')).href)
-const { RemoteFileSystem } = await import(pathToFileURL(nodePath.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
+} = await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/passthrough.js')).href)
+const { HostConfigStore, passthroughOf } = await import(pathToFileURL(nodePath.join(pluginRoot, 'src/hosts/store.js')).href)
+const { PassthroughSettings } = await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/passthrough.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 const { installBuiltinBridge, uninstallBuiltinBridge } =
-  await import(pathToFileURL(nodePath.join(pluginRoot, 'lib/fs/fs-shim.js')).href)
+  await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/fs-shim.js')).href)
 const { installRemoteFileSystem, uninstallRemoteFileSystem } =
-  await import(pathToFileURL(nodePath.join(pluginRoot, 'lib/patch/patch-fs.js')).href)
+  await import(pathToFileURL(nodePath.join(pluginRoot, 'src/patch/patch-fs.js')).href)
 
 const ALIAS = 'passthroughhost'
 const REMOTE_ROOT = '/home/dev/proj'
@@ -458,10 +458,10 @@ console.log('\n[6] @ host references named by the user')
 
 console.log('\n[7] source wiring and single implementation')
 {
-  const index = readFileSync(nodePath.join(pluginRoot, 'lib/index.js'), 'utf8')
-  const shim = readFileSync(nodePath.join(pluginRoot, 'lib/fs/fs-shim.js'), 'utf8')
-  const remote = readFileSync(nodePath.join(pluginRoot, 'lib/fs/remote-fs.js'), 'utf8')
-  const pass = readFileSync(nodePath.join(pluginRoot, 'lib/fs/passthrough.js'), 'utf8')
+  const index = readFileSync(nodePath.join(pluginRoot, 'src/index.js'), 'utf8')
+  const shim = readFileSync(nodePath.join(pluginRoot, 'src/fs/fs-shim.js'), 'utf8')
+  const remote = readFileSync(nodePath.join(pluginRoot, 'src/fs/remote-fs.js'), 'utf8')
+  const pass = readFileSync(nodePath.join(pluginRoot, 'src/fs/passthrough.js'), 'utf8')
 
   const installs = index.match(/installRemoteFileSystem\([^)]*passthrough[^)]*\)/gu) ?? []
   check('all three installRemoteFileSystem call sites carry passthrough',
@@ -499,9 +499,9 @@ console.log('\n[7] source wiring and single implementation')
   check('the router stores a matcher on construction',
     remote.includes('this.passthrough = options.passthrough'))
 
-  const definitions = modulePaths(nodePath.join(pluginRoot, 'lib'))
+  const definitions = modulePaths(nodePath.join(pluginRoot, 'src'))
     .filter(name => /export function buildPassthrough|function expandPrefix/gu.test(
-      readFileSync(nodePath.join(pluginRoot, 'lib', ...name.split('/')), 'utf8'),
+      readFileSync(nodePath.join(pluginRoot, 'src', ...name.split('/')), 'utf8'),
     ))
   // Compared by basename: the question is "is this defined once", not "which
   // folder does it live in" — a folder move must not read as a duplicate.

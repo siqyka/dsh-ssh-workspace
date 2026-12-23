@@ -22,7 +22,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/hosts.js')).href)
+const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/hosts.js')).href)
 
 let passed = 0
 let failures = 0
@@ -335,7 +335,7 @@ console.log('\n[8] a negated pattern exempts a host from a wildcard block')
 
 console.log('\n[9] the tool renderer keeps the three cases apart')
 {
-  const { renderHostsForTest } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+  const { renderHostsForTest } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
     .catch(() => ({ renderHostsForTest: undefined }))
   if (renderHostsForTest === undefined) {
     // The renderer is not exported; assert the same three shapes through the
@@ -349,7 +349,7 @@ console.log('\n[9] the tool renderer keeps the three cases apart')
   // `skipped`/`storeError`; the renderer threw them away, so an unreadable
   // store looked exactly like "no hosts configured" — an actionable-but-wrong
   // suggestion. Drive the real tool object rather than the private renderer.
-  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
   const tools = workspaceTools({ get: () => undefined }, {
     store: {
       listing: () => ({ rows: [], storeError: 'EACCES: permission denied', skipped: [] }),

@@ -26,8 +26,8 @@ async function flushUntilDone (log) {
 }
 
 async function main () {
-  const { CommandAudit } = await load('lib/engine/engine.js')
-  const { CommandLog, commandLogPath } = await load('lib/engine/command-log.js')
+  const { CommandAudit } = await load('src/engine/engine.js')
+  const { CommandLog, commandLogPath } = await load('src/engine/command-log.js')
   const audit = new CommandAudit(retention)
   const log = new CommandLog({
     file: commandLogPath(directory),

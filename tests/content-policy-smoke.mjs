@@ -32,7 +32,7 @@ const {
   isActiveContentType,
   mediaTypeOfPath,
   parseByteRange,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/routes/byte-range.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/routes/byte-range.js')).href)
 
 // ---------------------------------------------------------------------------
 console.log('[1] the media type decided by the extension')

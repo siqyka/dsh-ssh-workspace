@@ -35,7 +35,7 @@ await (async () => {
  *
  */
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
 
 let passed = 0
 let failures = 0
@@ -202,8 +202,8 @@ await (async () => {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
 
-const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
+const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
 
 let passed = 0
 const failures = []
@@ -305,7 +305,7 @@ console.log('\n=== connection intent smoke ===\n')
 
 // ---------------------------------------------------------------- wiring on source
 {
-  const indexSource = readFileSync(path.join(pluginRoot, 'lib', 'index.js'), 'utf8')
+  const indexSource = readFileSync(path.join(pluginRoot, 'src', 'index.js'), 'utf8')
   check('index registers the host intent as a wanted-check (redial after a drop)',
     /engine\.addWantedCheck\(hasHostIntent\)/.test(indexSource))
   check('index registers the host intent as a keep-alive check (sweep exemption)',
@@ -315,7 +315,7 @@ console.log('\n=== connection intent smoke ===\n')
   check('boot restore is deferred to a later tick',
     /const restoreAutoConnect[\s\S]*?setTimeout\(\(\) => \{/.test(indexSource))
 
-  const statusSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'workspaces.js'), 'utf8')
+  const statusSource = readFileSync(path.join(pluginRoot, 'src', 'routes', 'workspaces.js'), 'utf8')
   check('/status ships autoConnect, connecting and failures',
     /\bautoConnect,/.test(statusSource) && /\bconnecting,/.test(statusSource) && /\bfailures,/.test(statusSource))
 
@@ -334,7 +334,7 @@ console.log('\n=== connection intent smoke ===\n')
   check('the box is gated on its own write, not on the socket',
     /disabled: intentBusy/.test(boxSource) && !/disabled: busy/.test(boxSource), boxSource.slice(0, 200))
 
-  const hostsSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'hosts.js'), 'utf8')
+  const hostsSource = readFileSync(path.join(pluginRoot, 'src', 'routes', 'hosts.js'), 'utf8')
   const intentAt = hostsSource.indexOf('path: ROUTES.hostIntent')
   const intentSource = intentAt < 0 ? '' : hostsSource.slice(intentAt, intentAt + 1600)
   check('the intent route only writes the flag',

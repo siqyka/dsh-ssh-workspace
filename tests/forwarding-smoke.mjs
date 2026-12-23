@@ -46,7 +46,7 @@ await (async () => {
  * Run: node tests/forward-smoke.mjs
  */
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { ForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
+const { ForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'src/forward/forward.js')).href)
 
 let passed = 0
 let failures = 0
@@ -327,7 +327,7 @@ console.log('\n=== reverse forward smoke ===\n')
 
 // `isExposedBind` is pure, so it runs even without ssh2. The rest needs a real
 // transport, because the subject is server-side listening state.
-const { isExposedBind } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'forward', 'forward.js')).href)
+const { isExposedBind } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'forward', 'forward.js')).href)
 
 console.log('[1] which bind addresses expose the tunnel beyond the host')
 {
@@ -357,10 +357,10 @@ if (!realSsh2) {
 }
 
 const { startFakeSshServer } = await import(pathToFileURL(path.join(supportDir, 'fake-ssh-server.mjs')).href)
-const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'hosts.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
-const { ReverseForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'forward', 'forward.js')).href)
+const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'hosts.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
+const { ReverseForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'forward', 'forward.js')).href)
 
 const cleanups = []
 const track = (fn) => { cleanups.push(fn) }
@@ -675,9 +675,9 @@ await (async () => {
  * Run: node tests/forward-persist-smoke.mjs
  */
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { ForwardManager, probeLocalPort, joinForwards } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
-const { HostConfigStore, forwardsOf } = await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/store.js')).href)
-const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
+const { ForwardManager, probeLocalPort, joinForwards } = await import(pathToFileURL(path.join(pluginRoot, 'src/forward/forward.js')).href)
+const { HostConfigStore, forwardsOf } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
+const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'src/forward/forward.js')).href)
 
 let passed = 0
 let failures = 0

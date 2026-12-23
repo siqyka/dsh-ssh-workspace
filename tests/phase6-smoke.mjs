@@ -37,9 +37,9 @@ const requireFromCore = createRequire(path.join(coreRoot, 'noop.cjs'))
 requireFromCore('@deepseek-ai/dsh-fs')
 requireFromCore('@deepseek-ai/dsh-tools')
 
-const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-shell.js')).href)
-const { RemoteFileSystem, sftpPublishRename } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
-const { ByteWindow } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/byte-window.js')).href)
+const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-shell.js')).href)
+const { RemoteFileSystem, sftpPublishRename } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
+const { ByteWindow } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/byte-window.js')).href)
 
 let passed = 0
 let failures = 0

@@ -30,9 +30,9 @@ const {
   legacyCommandLogPath,
   segmentPath,
   parseCommandLogLines,
-} = await load('lib/engine/command-log.js')
-const { CommandAudit } = await load('lib/engine/engine.js')
-const { AUDIT_SEGMENTS } = await load('lib/engine/audit-limits.js')
+} = await load('src/engine/command-log.js')
+const { CommandAudit } = await load('src/engine/engine.js')
+const { AUDIT_SEGMENTS } = await load('src/engine/audit-limits.js')
 const file = commandLogPath(directory)
 
 function runChild (prefix) {

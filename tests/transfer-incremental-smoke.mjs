@@ -38,7 +38,7 @@ const {
   incrementalUpload,
   parseFindListing,
   transferTree,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/packed.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/packed.js')).href)
 
 const { createPackedHost } = await import('./support/packed-host.mjs')
 

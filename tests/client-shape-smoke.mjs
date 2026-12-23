@@ -842,7 +842,7 @@ console.log('\n[a11y: the menu contract]')
     /path: ROUTES\.selfCheck/u.test(routeSource(packageRoot)),
     'the route behind the button was removed along with the button')
   check('the status tool still reports self-check rows',
-    /selfCheck: probedAliases\(engine\)/u.test(readFileSync(path.join(packageRoot, 'lib', 'surface', 'tools.js'), 'utf8')),
+    /selfCheck: probedAliases\(engine\)/u.test(readFileSync(path.join(packageRoot, 'src', 'surface', 'tools.js'), 'utf8')),
     'an agent can no longer ask what a host is missing')
 }
 
@@ -1700,8 +1700,8 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
     'a Blob/File body is still posted somewhere')
   check('...while the raw streaming route stays declared server-side',
     // The route moved into lib/routes/transfers.js; the raw endpoint remains behind the raw guard.
-    readFileSync(path.join(packageRoot, 'lib', 'routes', 'transfers.js'), 'utf8').includes('path: ROUTES.upload') &&
-      readFileSync(path.join(packageRoot, 'lib', 'routes', 'transfers.js'), 'utf8').includes("guardRaw(req, res, 'POST')"),
+    readFileSync(path.join(packageRoot, 'src', 'routes', 'transfers.js'), 'utf8').includes('path: ROUTES.upload') &&
+      readFileSync(path.join(packageRoot, 'src', 'routes', 'transfers.js'), 'utf8').includes("guardRaw(req, res, 'POST')"),
     'the streaming route was removed, not merely left unused by the browser')
   for (const key of ['transfer.networkFailFast', 'transfer.retried']) {
     const count = client.split(`'${key}'`).length - 1
@@ -1777,7 +1777,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
 // ---------------------------------------------------------------------------
 {
   const client = clientSource(packageRoot)
-  const transfer = readFileSync(path.join(packageRoot, 'lib', 'transfer', 'transfer.js'), 'utf8')
+  const transfer = readFileSync(path.join(packageRoot, 'src', 'transfer', 'transfer.js'), 'utf8')
 
   check('there is exactly one queue store',
     (client.match(/let transferQueueState = /gu) ?? []).length === 1,
@@ -1882,7 +1882,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
 // ---------------------------------------------------------------------------
 {
   const client = clientSource(packageRoot)
-  const routes = readFileSync(path.join(packageRoot, 'lib', 'routes', 'routes.js'), 'utf8')
+  const routes = readFileSync(path.join(packageRoot, 'src', 'routes', 'routes.js'), 'utf8')
 
   check('the browser knows the probe route the server registers',
     /transferProbe: '\/api\/dsh-ssh-workspace\/transfer-probe'/u.test(client) &&

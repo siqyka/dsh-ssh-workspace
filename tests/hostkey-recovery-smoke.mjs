@@ -293,9 +293,9 @@ try {
   const { loadSsh2, startFakeSshServer, freshHostKey } = await import(pathToFileURL(path.join(here, 'support', 'fake-ssh-server.mjs')).href)
   loadSsh2(pluginRoot)
   engineRan = true
-  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-  const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'hosts.js')).href)
-  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+  const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'hosts.js')).href)
+  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
 
   const cleanups = []
   const track = (fn) => cleanups.push(fn)
@@ -404,7 +404,7 @@ console.log('\n[4] route bodies: structured fields only on a marked refusal')
 if (!coreRoot) {
   console.log('  SKIP  DSH_CORE_ROOT is not set (needs the assembled peer tree for makeRoutes)')
 } else {
-  const { hostKeyMismatchFields } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'kit.js')).href)
+  const { hostKeyMismatchFields } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'kit.js')).href)
   check('the shared helper returns nothing for an unmarked failure',
     JSON.stringify(hostKeyMismatchFields(new Error('plain'))) === '{}')
   check('...or for the code without a payload',
@@ -413,7 +413,7 @@ if (!coreRoot) {
   check('...and carries code + mismatch for a marked refusal',
     hostKeyMismatchFields(marked).code === 'hostKeyMismatch' && hostKeyMismatchFields(marked).mismatch === marked.mismatch)
 
-  const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'routes.js')).href)
+  const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'routes.js')).href)
   function fakeRes () {
     const state = { status: undefined, headers: undefined, body: '', headersSent: false }
     const res = {

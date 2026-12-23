@@ -90,10 +90,10 @@ if (!coreRoot) {
   console.log('  SKIP  DSH_CORE_ROOT is not set (route behaviour needs @deepseek-ai/dsh-fs)')
 } else {
   process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
-  const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'routes.js')).href)
-  const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'fs', 'remote-fs.js')).href)
-  const { EDIT_MAX_BYTES } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'text.js')).href)
-  const { PAGE_BYTES } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'text-encoding.js')).href)
+  const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'routes.js')).href)
+  const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'fs', 'remote-fs.js')).href)
+  const { EDIT_MAX_BYTES } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'text.js')).href)
+  const { PAGE_BYTES } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'text-encoding.js')).href)
 
   function fakeRes () {
     const state = { status: undefined, body: '', headers: {} }

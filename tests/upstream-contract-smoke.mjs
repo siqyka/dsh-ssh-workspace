@@ -29,7 +29,7 @@ import { modulePaths } from './support/lib-modules.mjs'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const { CONTRACTS, contractFor, missingFiles } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib', 'core', 'upstream-contract.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src', 'core', 'upstream-contract.js')).href
 )
 
 let passed = 0
@@ -48,7 +48,7 @@ function check (label, ok, detail) {
 // over nothing at all, and only the stale-contract check would go red —
 // pointing at the contract table rather than at the listing that stopped
 // looking.
-const libDir = path.join(pluginRoot, 'lib')
+const libDir = path.join(pluginRoot, 'src')
 const libFiles = modulePaths(libDir)
 const patchFiles = libFiles.filter(file => path.posix.basename(file).startsWith('patch-'))
 

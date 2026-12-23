@@ -44,9 +44,9 @@ const {
   INSTALLED,
   installRemotePtc,
   uninstallRemotePtc,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'patch', 'patch-ptc.js')).href)
-const { substituteWorkspaceRoot } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'patch', 'patch-sandbox.js')).href)
-const { isRemotePath } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'core', 'protocol.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src', 'patch', 'patch-ptc.js')).href)
+const { substituteWorkspaceRoot } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'patch', 'patch-sandbox.js')).href)
+const { isRemotePath } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'core', 'protocol.js')).href)
 
 let passed = 0
 let failures = 0

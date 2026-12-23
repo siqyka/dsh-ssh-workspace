@@ -40,10 +40,10 @@ await (async () => {
  *
  */
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { maskText, maskAlias, maskPath, maskLine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/diagnostics.js')).href)
-const { Diagnostics } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/diagnostics.js')).href)
-const { buildSupportBundle } = await import(pathToFileURL(path.join(pluginRoot, 'lib/report/report.js')).href)
-const { redactCommand } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+const { maskText, maskAlias, maskPath, maskLine } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/diagnostics.js')).href)
+const { Diagnostics } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/diagnostics.js')).href)
+const { buildSupportBundle } = await import(pathToFileURL(path.join(pluginRoot, 'src/report/report.js')).href)
+const { redactCommand } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
 
 let passed = 0
 let failures = 0
@@ -206,9 +206,9 @@ const {
   maskPath,
   maskRemotePath,
   BUNDLE_VERSION,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/report/report.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
-const { Diagnostics } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/diagnostics.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/report/report.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
+const { Diagnostics } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/diagnostics.js')).href)
 
 let passed = 0
 let failures = 0

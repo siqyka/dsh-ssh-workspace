@@ -60,7 +60,7 @@ if (!coreRoot) {
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
-const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 
 let passed = 0
 let failures = 0
@@ -289,7 +289,7 @@ if (!coreRoot) {
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
-const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'fs', 'remote-fs.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'fs', 'remote-fs.js')).href)
 
 let passed = 0
 let failures = 0
@@ -505,9 +505,9 @@ console.log('\n[3] a real socket drop does not grow or double the watcher')
         },
       })
       track(() => server.close())
-      const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-      const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'hosts.js')).href)
-      const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
+      const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+      const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'hosts.js')).href)
+      const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
 
       const dir = mkdtempSync(path.join(tmpdir(), 'dsh-watch-sharing-'))
       track(() => rmSync(dir, { recursive: true, force: true }))
@@ -604,7 +604,7 @@ console.log('\n[4] the registry has a concurrency cap and it is a refusal, not a
   // here: a suite that hard-codes 64 would keep passing after the bound moved,
   // and the point of this section is the BOUND, not the number.
   const source = await import('node:fs').then(({ readFileSync }) =>
-    readFileSync(path.join(pluginRoot, 'lib', 'fs', 'remote-watch.js'), 'utf8'))
+    readFileSync(path.join(pluginRoot, 'src', 'fs', 'remote-watch.js'), 'utf8'))
   const limit = Number(/const WATCH_MAX_ENTRIES = (\d+)/u.exec(source)?.[1])
   check('the cap is declared as a constant', Number.isInteger(limit) && limit > 0, String(limit))
 
@@ -707,8 +707,8 @@ if (!coreRoot) {
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
-const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
-const { watchFailureVerdict, watchRecoveryDelay } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/reconnect.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
+const { watchFailureVerdict, watchRecoveryDelay } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/reconnect.js')).href)
 
 let passed = 0
 let failures = 0

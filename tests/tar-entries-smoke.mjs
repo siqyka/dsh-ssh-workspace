@@ -46,9 +46,9 @@ const {
   assertMemberPath,
   parseTarHeader,
   tarEntries,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/tar-entries.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/tar-entries.js')).href)
 const { tarHeader, tarStream } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib/transfer/archive.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src/transfer/archive.js')).href
 )
 
 /** Run `source` through the reader and return `{members, error}`. */

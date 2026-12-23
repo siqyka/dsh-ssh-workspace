@@ -39,7 +39,7 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
-import { SHAPE_KEYS, probeShape } from '../../lib/core/host-shapes.js'
+import { SHAPE_KEYS, probeShape } from '../../src/core/host-shapes.js'
 
 /** The host packages every generated stub root stands in for. */
 export const HOST_PEERS = Object.freeze([

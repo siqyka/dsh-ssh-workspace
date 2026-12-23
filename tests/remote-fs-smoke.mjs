@@ -40,7 +40,7 @@ if (!coreRoot) {
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
-const { RemoteFileSystem, compareEntries } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
+const { RemoteFileSystem, compareEntries } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 
 /** The alias every target below lives on. */
 const ALIAS = 'box'
@@ -159,7 +159,7 @@ const inside = (relative) => `ssh://${ALIAS}/srv/app/${relative}`
   // would drift the moment either was tuned, and the drift would only show as
   // a truncated listing that keeps a different set of rows.
   const { readFileSync } = await import('node:fs')
-  const entriesSource = readFileSync(path.join(pluginRoot, 'lib/routes/entries.js'), 'utf8')
+  const entriesSource = readFileSync(path.join(pluginRoot, 'src/routes/entries.js'), 'utf8')
   check('the truncation cut-off imports that same comparator',
     entriesSource.includes('compareEntries') && !/function compareForTruncation \(a, b\)/u.test(entriesSource))
 

@@ -14,9 +14,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { HostConfigStore } from '../lib/hosts/store.js'
-import { DEFAULT_PREFERENCES, EDITOR_FONT_MAX, EDITOR_FONT_MIN, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
-import { DEFAULT_LOCAL_TOOL_GROUPS, LOCAL_TOOL_GROUP_IDS, localToolEnabled, normalizeLocalToolGroups, validateLocalToolGroups } from '../lib/core/tool-groups.js'
+import { HostConfigStore } from '../src/hosts/store.js'
+import { DEFAULT_PREFERENCES, EDITOR_FONT_MAX, EDITOR_FONT_MIN, preferencesOf, preferencesPatchOf } from '../src/hosts/preferences.js'
+import { DEFAULT_LOCAL_TOOL_GROUPS, LOCAL_TOOL_GROUP_IDS, localToolEnabled, normalizeLocalToolGroups, validateLocalToolGroups } from '../src/core/tool-groups.js'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
 import { exportedNames } from './support/free-names.mjs'
 import { createFakeSftp, fakeSftpEngine } from './support/fake-sftp.mjs'
@@ -258,12 +258,12 @@ console.log('\n[store]')
 // ---------------------------------------------------------------------------
 console.log('\n[route]')
 {
-  const routesSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'routes.js'), 'utf8')
+  const routesSource = readFileSync(path.join(pluginRoot, 'src', 'routes', 'routes.js'), 'utf8')
   check('ROUTES.preferences names the API path',
     routesSource.includes("preferences: '/api/dsh-ssh-workspace/preferences'"),
     'the client API table and the server table must agree on the path')
 
-  const source = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'workspaces.js'), 'utf8')
+  const source = readFileSync(path.join(pluginRoot, 'src', 'routes', 'workspaces.js'), 'utf8')
   check('the preferences route is registered', /path: ROUTES\.preferences/u.test(source))
   check('the POST validates with the shared rules', /preferencesPatchOf\(body\)/u.test(source),
     'a second validation table would drift from the store\'s normalization')
@@ -733,7 +733,7 @@ const load = (rel) => import(new URL('../' + rel, import.meta.url).href)
 const ROOT = pluginRoot
 console.log('\n[byte route]')
 {
-  const range = await load('lib/routes/byte-range.js')
+  const range = await load('src/routes/byte-range.js')
   check('a png is served as an image, not octet-stream',
     range.mediaTypeOfPath('a/b/c.png') === 'image/png' && range.mediaTypeOfPath('x.mp4') === 'video/mp4' &&
       range.mediaTypeOfPath('x.pdf') === 'application/pdf')
@@ -755,7 +755,7 @@ console.log('\n[byte route]')
 // ---------------------------------------------------------------------------
 console.log('\n[html view]')
 {
-  const rewrite = await load('lib/routes/html-rewrite.js')
+  const rewrite = await load('src/routes/html-rewrite.js')
   const byteUrl = (target) => 'byte:' + target
   const html = '<link href="./style.css"><img src="../img/a.png"><a href="#top">t</a>' +
     '<script src="/app.js"></script><div style="background: url(bg.png)"></div>' +
@@ -767,7 +767,7 @@ console.log('\n[html view]')
   check('an inline url() is resolved', out.includes('url(byte:/site/docs/bg.png)'))
   check('a fragment is left alone', out.includes('href="#top"'))
   check('an absolute URL is left alone', out.includes('href="https://example.com/x"'))
-  const route = readFileSync(path.join(ROOT, 'lib/routes/view.js'), 'utf8')
+  const route = readFileSync(path.join(ROOT, 'src/routes/view.js'), 'utf8')
   check('the route refuses documents past its window', /HTML_TOO_LARGE/u.test(route))
   check('the route serves html with an explicit type', /text\/html; charset=utf-8/u.test(route))
 
@@ -776,9 +776,9 @@ console.log('\n[html view]')
     console.log('  SKIP  DSH_CORE_ROOT is not set (the /html response check needs the assembled peer tree)')
   } else {
     process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
-    const { viewRoutes } = await load('lib/routes/view.js')
-    const { ROUTES } = await load('lib/routes/routes.js')
-    const { SANDBOX_CSP } = await load('lib/routes/byte-range.js')
+    const { viewRoutes } = await load('src/routes/view.js')
+    const { ROUTES } = await load('src/routes/routes.js')
+    const { SANDBOX_CSP } = await load('src/routes/byte-range.js')
     const seeded = createFakeSftp({
       files: {
         '/srv/page.html': '<!doctype html><link rel="stylesheet" href="./style.css"><script>window.x = 1</script><p>ok</p>',
@@ -934,7 +934,7 @@ console.log('\n[media]')
 // [sniff] whose bytes decide, not whose name
 console.log('\n[sniff]')
 {
-  const { sniffTextBytes, bomlessUtf16, SNIFF_BYTES } = await load('lib/routes/text-sniff.js')
+  const { sniffTextBytes, bomlessUtf16, SNIFF_BYTES } = await load('src/routes/text-sniff.js')
   check('a plain UTF-8 file is text', sniffTextBytes(Buffer.from('hello\n')).kind === 'text')
   check('a NUL after the encoding checks is binary',
     sniffTextBytes(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00])).kind === 'binary')
@@ -947,7 +947,7 @@ console.log('\n[sniff]')
     sniffTextBytes(Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0xca, 0xc0, 0xbd, 0xe7])).kind === 'text')
   check('the window is the documented 4 KiB', SNIFF_BYTES === 4096)
 
-  const routes = readFileSync(new URL('../lib/routes/text.js', import.meta.url), 'utf8')
+  const routes = readFileSync(new URL('../src/routes/text.js', import.meta.url), 'utf8')
   check('the read route answers the sniff', routes.includes("trimmedParam(url, 'sniff') === '1'") &&
     routes.includes('sniffTextBytes(head)'), 'the client asks by path, so the route has to answer')
 
@@ -966,8 +966,8 @@ console.log('\n[sniff]')
 // [compatibility] a stale server is named, not guessed at
 console.log('\n[compatibility]')
 {
-  const routes = readFileSync(new URL('../lib/routes/routes.js', import.meta.url), 'utf8')
-  const workspaces = readFileSync(new URL('../lib/routes/workspaces.js', import.meta.url), 'utf8')
+  const routes = readFileSync(new URL('../src/routes/routes.js', import.meta.url), 'utf8')
+  const workspaces = readFileSync(new URL('../src/routes/workspaces.js', import.meta.url), 'utf8')
   const panel = clientPartSource(pluginRoot, 'client.panel.js')
   const bundleSource = clientPartSource(pluginRoot, 'client.js')
   check('the server publishes what it can do',
@@ -986,9 +986,9 @@ console.log('\n[compatibility]')
 // [local bytes] a local preview is served from disk under the session fence
 console.log('\n[local bytes]')
 {
-  const localBytes = readFileSync(new URL('../lib/routes/local-bytes.js', import.meta.url), 'utf8')
-  const transfers = readFileSync(new URL('../lib/routes/transfers.js', import.meta.url), 'utf8')
-  const view = readFileSync(new URL('../lib/routes/view.js', import.meta.url), 'utf8')
+  const localBytes = readFileSync(new URL('../src/routes/local-bytes.js', import.meta.url), 'utf8')
+  const transfers = readFileSync(new URL('../src/routes/transfers.js', import.meta.url), 'utf8')
+  const view = readFileSync(new URL('../src/routes/view.js', import.meta.url), 'utf8')
   check('a local read is fenced by the session root',
     localBytes.includes('localRootOf(owner)') && localBytes.includes('isWithinLocalRoot(root, local)'),
     'the root must come from the session, never from the request')
@@ -1006,7 +1006,7 @@ console.log('\n[local bytes]')
 // [target] a workspace-spelled path is normalised before SFTP sees it
 console.log('\n[target]')
 {
-  const { resolveRemoteTarget } = await load('lib/routes/remote-target.js')
+  const { resolveRemoteTarget } = await load('src/routes/remote-target.js')
   const prefixed = resolveRemoteTarget('', 'ssh://qiyk/home/qiyk/test/dzfp.pdf')
   check('an ssh:// spelling is split into alias and path',
     prefixed?.alias === 'qiyk' && prefixed?.remotePath === '/home/qiyk/test/dzfp.pdf',
@@ -1022,8 +1022,8 @@ console.log('\n[target]')
   check('a bare path with no alias names nothing', resolveRemoteTarget('', '/home/a.png') === undefined)
   check('a broken prefix is a bad request, not a missing file',
     resolveRemoteTarget('qiyk', 'ssh://broken') === undefined)
-  const transfers = readFileSync(new URL('../lib/routes/transfers.js', import.meta.url), 'utf8')
-  const view = readFileSync(new URL('../lib/routes/view.js', import.meta.url), 'utf8')
+  const transfers = readFileSync(new URL('../src/routes/transfers.js', import.meta.url), 'utf8')
+  const view = readFileSync(new URL('../src/routes/view.js', import.meta.url), 'utf8')
   check('both byte routes normalise', transfers.includes('resolveRemoteTarget(') && view.includes('resolveRemoteTarget('),
     'the media viewer and the HTML frame take the same path, so both need the same split')
   check('the raw query string never reaches SFTP',

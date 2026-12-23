@@ -13,7 +13,7 @@ import path from 'node:path'
 
 import { createHost } from './support/plugin-host.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isWithinLocalRoot, mutationNameRefusal, renameTargetPath, rootMutationRefusal, deletionSummary } from '../lib/transfer/transfer-rules.js'
+import { isWithinLocalRoot, mutationNameRefusal, renameTargetPath, rootMutationRefusal, deletionSummary } from '../src/transfer/transfer-rules.js'
 import { routeSource } from './support/route-source.mjs'
 import { clientSource } from './support/client-source.mjs'
 
@@ -147,7 +147,7 @@ if (!coreRoot) {
   console.log('  SKIP  DSH_CORE_ROOT is not set (route behaviour needs @deepseek-ai/dsh-fs)')
 } else {
   process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
-  const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'routes.js')).href)
+  const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'routes.js')).href)
 
   function fakeRes () {
     const state = { status: undefined, body: '', headers: {} }

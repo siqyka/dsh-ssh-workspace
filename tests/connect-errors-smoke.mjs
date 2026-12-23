@@ -29,7 +29,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { CONNECT_ERROR_KINDS, classifyConnectError, enrichConnectError } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'connect-errors.js')).href)
+const { CONNECT_ERROR_KINDS, classifyConnectError, enrichConnectError } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'connect-errors.js')).href)
 
 let passed = 0
 let failures = 0
@@ -130,7 +130,10 @@ console.log('\n[the enrichment reads like the host-key refusal]')
 // ------------------------------------------------------------ wiring
 console.log('\n[the engine wiring]')
 {
-  const source = readFileSync(path.join(pluginRoot, 'lib', 'engine', 'engine.js'), 'utf8')
+  const source = [
+    readFileSync(path.join(pluginRoot, 'src', 'engine', 'engine.js'), 'utf8'),
+    readFileSync(path.join(pluginRoot, 'src', 'engine', 'engine-helpers.js'), 'utf8'),
+  ].join('\n')
   const mismatchAt = source.indexOf('if (hostKey.mismatch !== undefined)')
   const enrichAt = source.indexOf('reject(enrichConnectError(')
   check('the host-key refusal branch exists and precedes the enrichment',
@@ -154,9 +157,9 @@ console.log('\n[a real acquire records the classified failure]')
   if (!realSsh2) {
     console.log('  SKIP  no real ssh2 is resolvable from this checkout (the peer stub cannot dial)')
   } else {
-    const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
-    const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-    const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'hosts.js')).href)
+    const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
+    const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+    const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'hosts.js')).href)
     // A port that was just bound and released: guaranteed closed on loopback,
     // so the dial gets a real ECONNREFUSED instead of a timeout.
     const server = net.createServer()

@@ -45,7 +45,7 @@ const {
   operationJournalDir,
   operationOutcomeFor,
   withOperationJournal,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/operation-journal.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/operation-journal.js')).href)
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'dsh-sshwsp-journal-'))
 const journalDir = (name) => path.join(scratch, name)
@@ -276,7 +276,7 @@ try {
     // The journal exists to describe writes. A journal nothing calls is the
     // failure FF/22 M2.3 was filed about, so the callers are asserted here.
     const { readFileSync } = await import('node:fs')
-    const routeSources = ['lib/routes/entries.js', 'lib/routes/transfers.js', 'lib/routes/transfer-bytes.js']
+    const routeSources = ['src/routes/entries.js', 'src/routes/transfers.js', 'src/routes/transfer-bytes.js']
       .map(rel => readFileSync(path.join(pluginRoot, rel), 'utf8')).join('\n')
     const hits = (routeSources.match(/withOperationJournal\(/gu) ?? []).length
     check('the routes journal their writes', hits >= 3, `${hits} call(s)`)
@@ -284,7 +284,7 @@ try {
     // not inside the engine: the engine is constructed before the state home is
     // known, and the recovery has to happen once per plugin load rather than
     // once per host connection.
-    const indexSource = readFileSync(path.join(pluginRoot, 'lib/index.js'), 'utf8')
+    const indexSource = readFileSync(path.join(pluginRoot, 'src/index.js'), 'utf8')
     check('the plugin composes one journal over the state home',
       /new OperationJournal\(\{ dir: operationJournalDir\(stateHome\)/u.test(indexSource))
     check('...attaches it to the engine the routes read',

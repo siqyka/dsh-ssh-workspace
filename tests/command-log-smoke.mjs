@@ -30,7 +30,7 @@ const {
   AUDIT_CAPACITY,
   AUDIT_MAX_CAPACITY,
   AUDIT_MIN_CAPACITY,
-} = await load('lib/engine/engine.js')
+} = await load('src/engine/engine.js')
 const {
   CommandLog,
   commandLogPath,
@@ -47,7 +47,7 @@ const {
   publicAuditRow,
   MAX_LOG_BYTES,
   LOG_VERSION,
-} = await load('lib/engine/command-log.js')
+} = await load('src/engine/command-log.js')
 const {
   auditRetentionPatchOf,
   auditSettingsPatchOf,
@@ -55,9 +55,9 @@ const {
   AUDIT_DISK_BYTES_MAX,
   AUDIT_DISK_BYTES_MIN,
   AUDIT_SEGMENTS,
-} = await load('lib/engine/audit-limits.js')
-const { TerminalTyping, TYPED_LINE_CHARS } = await load('lib/patch/terminal-typing.js')
-const { HostConfigStore } = await load('lib/hosts/store.js')
+} = await load('src/engine/audit-limits.js')
+const { TerminalTyping, TYPED_LINE_CHARS } = await load('src/patch/terminal-typing.js')
+const { HostConfigStore } = await load('src/hosts/store.js')
 
 function row (overrides = {}) {
   const base = {
@@ -572,23 +572,23 @@ console.log('\n[a typed line becomes one row]')
 
 // ---- the wiring
 
-const terminalSource = fs.readFileSync(path.join(ROOT, 'lib/patch/patch-terminal.js'), 'utf8')
-const engineSource = fs.readFileSync(path.join(ROOT, 'lib/engine/engine.js'), 'utf8')
-const shellSource = fs.readFileSync(path.join(ROOT, 'lib/surface/shell.js'), 'utf8')
-const toolsSource = fs.readFileSync(path.join(ROOT, 'lib/surface/tools.js'), 'utf8')
-const routesSource = fs.readFileSync(path.join(ROOT, 'lib/routes/workspaces.js'), 'utf8')
-const routesTable = fs.readFileSync(path.join(ROOT, 'lib/routes/routes.js'), 'utf8')
-const indexSource = fs.readFileSync(path.join(ROOT, 'lib/index.js'), 'utf8')
+const terminalSource = fs.readFileSync(path.join(ROOT, 'src/patch/patch-terminal.js'), 'utf8')
+const engineSource = fs.readFileSync(path.join(ROOT, 'src/engine/engine.js'), 'utf8')
+const shellSource = fs.readFileSync(path.join(ROOT, 'src/surface/shell.js'), 'utf8')
+const toolsSource = fs.readFileSync(path.join(ROOT, 'src/surface/tools.js'), 'utf8')
+const routesSource = fs.readFileSync(path.join(ROOT, 'src/routes/workspaces.js'), 'utf8')
+const routesTable = fs.readFileSync(path.join(ROOT, 'src/routes/routes.js'), 'utf8')
+const indexSource = fs.readFileSync(path.join(ROOT, 'src/index.js'), 'utf8')
 const panelSource = clientPartSource(ROOT, 'client.panel.js')
 const auditPaneSource = clientPartSource(ROOT, 'client.panel-audit.js')
 const kernelSource = clientPartSource(ROOT, 'client.kernel.js')
 const localeSource = clientPartSource(ROOT, 'client.locale.js')
-const statusSource = fs.readFileSync(path.join(ROOT, 'lib/surface/status.js'), 'utf8')
-const patchShellSource = fs.readFileSync(path.join(ROOT, 'lib/patch/patch-shell.js'), 'utf8')
-const transferSource = fs.readFileSync(path.join(ROOT, 'lib/transfer/packed.js'), 'utf8')
-const transferRulesSource = fs.readFileSync(path.join(ROOT, 'lib/transfer/transfer-rules.js'), 'utf8')
-const fsShimSource = fs.readFileSync(path.join(ROOT, 'lib/fs/fs-shim.js'), 'utf8')
-const entriesSource = fs.readFileSync(path.join(ROOT, 'lib/routes/entries.js'), 'utf8')
+const statusSource = fs.readFileSync(path.join(ROOT, 'src/surface/status.js'), 'utf8')
+const patchShellSource = fs.readFileSync(path.join(ROOT, 'src/patch/patch-shell.js'), 'utf8')
+const transferSource = fs.readFileSync(path.join(ROOT, 'src/transfer/packed.js'), 'utf8')
+const transferRulesSource = fs.readFileSync(path.join(ROOT, 'src/transfer/transfer-rules.js'), 'utf8')
+const fsShimSource = fs.readFileSync(path.join(ROOT, 'src/fs/fs-shim.js'), 'utf8')
+const entriesSource = fs.readFileSync(path.join(ROOT, 'src/routes/entries.js'), 'utf8')
 
 console.log('\n[the audit reaches every channel]')
 {

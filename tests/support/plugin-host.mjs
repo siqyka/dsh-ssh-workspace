@@ -32,7 +32,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { installRemoteFileSystem, uninstallRemoteFileSystem } from '../../lib/patch/patch-fs.js'
+import { installRemoteFileSystem, uninstallRemoteFileSystem } from '../../src/patch/patch-fs.js'
 
 /** Methods a dsh-fs backend is expected to answer. */
 const BACKEND_METHODS = [

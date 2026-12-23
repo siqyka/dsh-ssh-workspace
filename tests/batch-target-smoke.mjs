@@ -319,8 +319,8 @@ const ITEMS = [
 
 // ---- the server side: a folder download is now a folder -------------------
 {
-  const routes = readFileSync(path.join(here, '..', 'lib', 'routes', 'transfers.js'), 'utf8')
-  const kit = readFileSync(path.join(here, '..', 'lib', 'routes', 'kit.js'), 'utf8')
+  const routes = readFileSync(path.join(here, '..', 'src', 'routes', 'transfers.js'), 'utf8')
+  const kit = readFileSync(path.join(here, '..', 'src', 'routes', 'kit.js'), 'utf8')
   check('the transfer route walks a remote tree down when recursive is set',
     /recursive && direction === 'download'/u.test(routes) && /withOperationJournal\(engine,[\s\S]{0,200}?downloadTree\(engine, \{/u.test(routes),
     'a recursive download still falls through to the single-file branch')

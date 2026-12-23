@@ -46,10 +46,10 @@ const {
   packedDownload,
   packedUpload,
   transferTree,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/packed.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/packed.js')).href)
 
 const { createPackedHost, manyMemberArchive } = await import('./support/packed-host.mjs')
-const { tarHeader } = await import(pathToFileURL(path.join(pluginRoot, 'lib/transfer/archive.js')).href)
+const { tarHeader } = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/archive.js')).href)
 
 let passed = 0
 let failures = 0

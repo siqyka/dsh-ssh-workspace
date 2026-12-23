@@ -44,7 +44,7 @@ function check (label, ok, detail) {
 console.log('\n=== transfer copy contract ===')
 
 const { classifyTransferVerification, transferVerificationFields } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib', 'core', 'transfer-verification.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src', 'core', 'transfer-verification.js')).href
 )
 
 /**
@@ -89,9 +89,9 @@ const zhT = locale.makeTranslate(locale.zh)
 const enT = locale.makeTranslate(locale.en)
 
 // ---- the real agent tool ----
-const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
-const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'fs', 'remote-fs.js')).href)
+const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'tools.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'fs', 'remote-fs.js')).href)
 const engine = new SshWorkspaceEngine({})
 const router = new RemoteFileSystem({ engine })
 const forwards = { list: () => [], open: async () => ({}), close: () => false }
@@ -221,7 +221,7 @@ check('flat unverified without a reason omits verification',
 check('an unverified result with no verification report publishes nothing',
   JSON.stringify(transferVerificationFields({})) === '{}')
 
-const routeSource = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'transfers.js'), 'utf8')
+const routeSource = readFileSync(path.join(pluginRoot, 'src', 'routes', 'transfers.js'), 'utf8')
 check('the recursive download JSON branch passes verification through the same normalizer',
   routeSource.includes('...transferVerificationFields(result),'))
 

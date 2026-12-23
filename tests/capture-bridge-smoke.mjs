@@ -42,17 +42,17 @@ if (process.env.DSH_CORE_ROOT) {
 }
 
 const fsPromises = (await import('node:fs/promises')).default
-const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
-const { installBuiltinBridge, uninstallBuiltinBridge } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/fs-shim.js')).href)
-const { installRemoteShell, uninstallRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-shell.js')).href)
-const { installRemoteSubprocess, uninstallRemoteSubprocess } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-subprocess.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
+const { installBuiltinBridge, uninstallBuiltinBridge } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/fs-shim.js')).href)
+const { installRemoteShell, uninstallRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-shell.js')).href)
+const { installRemoteSubprocess, uninstallRemoteSubprocess } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-subprocess.js')).href)
 const {
   capturePathCount,
   captureTargetOf,
   forgetCaptureAlias,
   learnCapturePath,
   resetCapturePaths,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/capture-paths.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/capture-paths.js')).href)
 
 const ALIAS = 'capbox'
 const ROOT = '/home/dev/proj'

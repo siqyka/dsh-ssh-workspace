@@ -41,7 +41,7 @@ const pluginRoot = path.resolve(here, '..')
 const {
   sourceIdentity, resumableStagingName, resumeSidecarName, planResume,
   resumeRecord, parseResumeRecord,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
 
 let passed = 0
 let failures = 0
@@ -379,7 +379,7 @@ await (async () => {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
 const { REMOTE_HASHERS, digestOfHasherOutput, hashLocalFile, compareDigests, findRemoteHasher, hashRemoteFile } =
-  await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+  await import(pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
 
 let passed = 0
 let failures = 0
@@ -575,7 +575,7 @@ await (async () => {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
 const { CONFLICT_POLICIES, DEFAULT_CONFLICT_POLICY, normalizeConflictPolicy, decideConflict, freeName } =
-  await import(pathToFileURL(path.join(pluginRoot, 'lib', 'transfer', 'transfer-rules.js')).href)
+  await import(pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'transfer-rules.js')).href)
 
 let passed = 0
 let failures = 0

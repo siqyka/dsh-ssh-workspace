@@ -35,7 +35,7 @@ await (async () => {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
 const { RULE_SETS, DEFAULT_POLICY, normalizePolicy, matchRule, needsConfirmation, approvalUnavailableMessage } =
-  await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
+  await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'tools.js')).href)
 
 let passed = 0
 let failures = 0
@@ -246,7 +246,7 @@ process.env.DSH_PEER_ROOT = [process.env.DSH_PEER_ROOT, stubRoot].filter(Boolean
 
 let tools
 try {
-  tools = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
+  tools = await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'tools.js')).href)
 } catch (error) {
   tools = undefined
   console.log(`  NOTE  tools.js could not be imported here (${error instanceof Error ? error.message : String(error)})`)
@@ -407,7 +407,7 @@ const pluginRoot = path.resolve(here, '..')
 process.env.DSH_PEER_ROOT = [process.env.DSH_PEER_ROOT, path.join(pluginRoot, 'tests/.peer-stubs')]
   .filter(Boolean).join(path.delimiter)
 
-const { confirmRemoteCommand, normalizePolicy } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
+const { confirmRemoteCommand, normalizePolicy } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'tools.js')).href)
 
 let passed = 0
 let failures = 0
@@ -553,7 +553,7 @@ console.log('\n[8] a malformed regex is skipped, not fatal')
   // `matchRule` compiles each pattern inside a try. The failure mode this pins
   // is the opposite: catching the error and returning "no match" for the WHOLE
   // rule, which would silently disable every other pattern in it.
-  const { matchRule } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
+  const { matchRule } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'tools.js')).href)
   const broken = {
     label: 'broken',
     substrings: ['frobnicate'],

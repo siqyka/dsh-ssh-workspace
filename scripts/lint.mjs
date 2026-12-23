@@ -7,7 +7,7 @@
  * CI, where the `@deepseek-ai/*` tree is deliberately absent.
  *
  * Scope is deliberate:
- *  - `lib/` and `scripts/` are shipped or run by users;
+ *  - `src/` is the hand-written runtime source; `scripts/` is run by users;
  *  - `tests/` is not shipped, but a syntax error there turns a suite into a
  *    crash in CI, and the crash is easy to mistake for a real failure.
  *
@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Directories whose `.js` / `.mjs` files must parse. */
-const DIRECTORIES = ['lib', 'scripts', 'tests']
+const DIRECTORIES = ['src', 'scripts', 'tests']
 
 /**
  * Every module file under the given directories, in a stable order.
@@ -123,7 +123,7 @@ if (broken.length > 0) {
  */
 const FORBIDDEN_IMPORTS = [
   {
-    from: 'lib/routes/',
+    from: 'src/routes/',
     specifier: /(?:^|\/)engine\/engine\.js$/u,
     why: 'importing the engine makes the whole SSH layer (including requirePeer(\'ssh2\')) part of the route module graph; take the helper from its defining module instead',
   },
@@ -573,7 +573,7 @@ const BROWSER_GLOBALS = new Set([
 for (const file of files) {
   const source = readFileSync(path.join(root, file), 'utf8')
   if (isGenerated(source)) continue
-  const browser = file.startsWith('lib/client/')
+  const browser = file.startsWith('src/client/')
   const test = file.startsWith('tests/')
   const code = maskedSource(source)
   const bound = boundNames(code)

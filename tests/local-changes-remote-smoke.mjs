@@ -67,7 +67,7 @@ function check (label, ok, detail) {
 
 let bridge
 try {
-  bridge = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-subprocess.js')).href)
+  bridge = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-subprocess.js')).href)
 } catch (error) {
   console.log('\n=== local-changes-remote smoke ===\n')
   console.log(`  SKIP  the plugin's own dependencies are not resolvable here: ${error instanceof Error ? error.message : String(error)}`)
@@ -862,7 +862,7 @@ console.log('\n[content capture]')
 {
   let RemoteFileSystem
   try {
-    ;({ RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href))
+    ;({ RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href))
   } catch (error) {
     console.log(`  SKIP  remote-fs.js is not resolvable here: ${error instanceof Error ? error.message : String(error)}`)
     RemoteFileSystem = undefined
@@ -871,7 +871,7 @@ console.log('\n[content capture]')
     // The degradation is defined as "nothing learned yet", and the table is
     // process-wide: earlier sections of this suite run remote commands and may
     // have taught it. Start from the state this check is about.
-    const { resetCapturePaths } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/capture-paths.js')).href)
+    const { resetCapturePaths } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/capture-paths.js')).href)
     resetCapturePaths()
     const engineEntries = []
     const engine = {
@@ -974,9 +974,9 @@ async function runLive (hostAlias) {
   let RemoteFileSystem
   let shellQuote
   try {
-    ;({ HostStore } = await import('../lib/hosts/hosts.js'))
-    ;({ SshWorkspaceEngine, shellQuote } = await import('../lib/engine/engine.js'))
-    ;({ RemoteFileSystem } = await import('../lib/fs/remote-fs.js'))
+    ;({ HostStore } = await import('../src/hosts/hosts.js'))
+    ;({ SshWorkspaceEngine, shellQuote } = await import('../src/engine/engine.js'))
+    ;({ RemoteFileSystem } = await import('../src/fs/remote-fs.js'))
   } catch (error) {
     console.log(`  SKIP  the plugin's live peers are not resolvable here: ${error instanceof Error ? error.message : String(error)}`)
     console.log('        set DSH_CORE_ROOT to an assembled node_modules tree')

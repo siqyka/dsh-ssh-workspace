@@ -114,7 +114,7 @@ if (process.env.DSH_CORE_ROOT) {
 }
 
 const { dirsListingCommand, parseDirsListing } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'entries.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'entries.js')).href
 )
 
 /**

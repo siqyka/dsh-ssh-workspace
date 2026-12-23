@@ -53,10 +53,10 @@ if (!realSsh2) {
 if (coreRoot) process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
 const { startFakeSshServer } = await import(pathToFileURL(path.join(supportDir, 'fake-ssh-server.mjs')).href)
-const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'store.js')).href)
-const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'hosts', 'hosts.js')).href)
-const { SshWorkspaceEngine, isTransportLossError } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'engine.js')).href)
-const { readJsonBody, BODY_TOO_LARGE } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'kit.js')).href)
+const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+const { HostStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'hosts.js')).href)
+const { SshWorkspaceEngine, isTransportLossError } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'engine.js')).href)
+const { readJsonBody, BODY_TOO_LARGE } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'kit.js')).href)
 
 const cleanups = []
 const track = (fn) => { cleanups.push(fn) }
@@ -311,7 +311,7 @@ console.log('\n[P35] openChannel does not retry an ordinary refusal')
 // ---------------------------------------------------------------- P34: per-operation timeout
 console.log('\n[P34] one SFTP request times out with a uniform error')
 if (coreRoot) {
-  const { sftpStatOrNull, sftpReadHandle } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'fs', 'remote-fs.js')).href)
+  const { sftpStatOrNull, sftpReadHandle } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'fs', 'remote-fs.js')).href)
   const stuck = { dshSshWorkspaceOperationTimeoutMs: 40, stat () {}, read () {} }
   let statError
   try {

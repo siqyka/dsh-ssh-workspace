@@ -33,7 +33,7 @@ function check (label, ok, detail) {
 console.log('\n=== remote env smoke ===\n')
 
 const { isRemoteEnvName, remoteEnvEntries } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib/core/remote-env.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src/core/remote-env.js')).href
 )
 
 // ---------------------------------------------------------------------------
@@ -107,8 +107,8 @@ console.log('[4] both bridges read this one policy')
 // would drift the moment one of them learned a new prefix, and the drift would
 // be invisible until someone noticed a variable missing (or a secret present).
 import { readFileSync } from 'node:fs'
-const shellSource = readFileSync(path.join(pluginRoot, 'lib/patch/patch-shell.js'), 'utf8')
-const subprocessSource = readFileSync(path.join(pluginRoot, 'lib/patch/patch-subprocess.js'), 'utf8')
+const shellSource = readFileSync(path.join(pluginRoot, 'src/patch/patch-shell.js'), 'utf8')
+const subprocessSource = readFileSync(path.join(pluginRoot, 'src/patch/patch-subprocess.js'), 'utf8')
 check('the shell bridge imports the policy',
   /import \{ remoteEnvEntries \} from '\.\.\/core\/remote-env\.js'/u.test(shellSource))
 check('the subprocess bridge imports the policy',

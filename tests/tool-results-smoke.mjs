@@ -51,13 +51,13 @@ function check (name, condition, detail) {
 
 console.log(`\n=== tool result conformance (${pluginRoot}) ===\n`)
 
-const { workspaceTools, defineTool, drainProjectionDrops } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
-const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
-const { Diagnostics } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/diagnostics.js')).href)
-const { CommandAudit } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
-const { ShellManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/shell.js')).href)
-const { projectValue, validateValue } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/tool-schema.js')).href)
+const { workspaceTools, defineTool, drainProjectionDrops } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
+const { Diagnostics } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/diagnostics.js')).href)
+const { CommandAudit } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
+const { ShellManager } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/shell.js')).href)
+const { projectValue, validateValue } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/tool-schema.js')).href)
 
 // ---------------------------------------------------------------------------
 // A store whose listing() returns rows with EVERY field the real HostStore

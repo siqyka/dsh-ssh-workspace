@@ -41,7 +41,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { skipWithoutRealPeers } from './support/peer-mode.mjs'
 import { makeThenableDisposer } from './support/host-doubles.mjs'
-import { detectHostGeneration } from '../lib/core/host-shapes.js'
+import { detectHostGeneration } from '../src/core/host-shapes.js'
 
 const coreRoot = process.env.DSH_CORE_ROOT
 if (!coreRoot) {
@@ -92,7 +92,7 @@ console.log(`[core: ${coreRoot}]`)
 const { Context, Service } = requireFromCore('@deepseek-ai/cordis')
 const { SessionProjectionRegistry } = await import(pathToFileURL(requireFromCore.resolve('@deepseek-ai/dsh-session-projection')).href)
 const { WorkingDirectoryService } = await import(pathToFileURL(requireFromCore.resolve('@deepseek-ai/dsh-working-directory')).href)
-const { installProjectionRelaxation, uninstallProjectionRelaxation } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-projection.js')).href)
+const { installProjectionRelaxation, uninstallProjectionRelaxation } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-projection.js')).href)
 
 const SSH_CWD = 'ssh://dev/home/dev/test'
 const LOCAL_CWD = path.resolve(pluginRoot)

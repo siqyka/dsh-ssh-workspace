@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
-import { unfoldRemoteSpelling as nodeUnfoldRemoteSpelling } from '../lib/core/protocol.js'
+import { unfoldRemoteSpelling as nodeUnfoldRemoteSpelling } from '../src/core/protocol.js'
 import { clientPartSource, clientRegion } from './support/client-source.mjs'
 import { UNFOLD_VECTORS } from './support/unfold-vectors.mjs'
 

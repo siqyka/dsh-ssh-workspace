@@ -39,12 +39,12 @@ if (!coreRoot) {
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
-const { HostConfigStore, workspacesOf } = await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/store.js')).href)
-const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'lib/fs/remote-fs.js')).href)
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
-const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-shell.js')).href)
-const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-terminal.js')).href)
-const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/protocol.js')).href)
+const { HostConfigStore, workspacesOf } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
+const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
+const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-shell.js')).href)
+const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-terminal.js')).href)
+const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/protocol.js')).href)
 
 // ---------------------------------------------------------------------------
 // The store section
@@ -281,7 +281,7 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
 // durable. Probing through `engine.fs` would hit the fence that refuses reads
 // inside a detached workspace, so both go through the raw connection instead.
 {
-  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
   const engine = new SshWorkspaceEngine({})
   let rawProbes = 0
   let routerProbes = 0
@@ -324,7 +324,7 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
 // The registry here HAS `createCanonical`, so only the rule itself can keep it
 // from running.
 {
-  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
   const engine = new SshWorkspaceEngine({})
   engine.withSftp = async (_alias, fn) => await fn({ stat: (_path, cb) => cb(undefined, { isDirectory: () => true }) })
   const router = new RemoteFileSystem({ engine })
@@ -347,7 +347,7 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
 // directory) must probe, mount and match the registry record by the folded
 // spelling, exactly as the route does.
 {
-  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
   // No real host store: this block only exercises the tool's spelling repair.
   const engine = new SshWorkspaceEngine({
     store: { entryStore: { enableWorkspace () {}, disableWorkspace () {} } },
@@ -388,7 +388,7 @@ const { formatRemotePath, isInsideAnyRemoteWorkspace } = await import(pathToFile
 // the model guessing whether the alias or the path was the typo. Pinned against
 // a fake connection (the boot-smoke copy needs a real host and never ran in CI).
 {
-  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/tools.js')).href)
+  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
   /** The error ssh2 reports for a path that is not there. */
   const missing = () => Object.assign(new Error('No such file'), { code: 2 })
 

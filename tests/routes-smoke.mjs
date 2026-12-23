@@ -19,8 +19,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHost } from './support/plugin-host.mjs'
 import { fakeUploadEngine } from './support/fake-upload-sftp.mjs'
 import { clientSource } from './support/client-source.mjs'
-import { resolveRemoteTarget } from '../lib/routes/remote-target.js'
-import { resolveAllowLan } from '../lib/routes/kit.js'
+import { resolveRemoteTarget } from '../src/routes/remote-target.js'
+import { resolveAllowLan } from '../src/routes/kit.js'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -84,10 +84,10 @@ console.log('\n=== routes smoke ===\n')
 // schedules reconnects. The walk is transitive because the bug was transitive.
 // ---------------------------------------------------------------------------
 {
-  const routeDir = path.join(pluginRoot, 'lib', 'routes')
+  const routeDir = path.join(pluginRoot, 'src', 'routes')
   const entries = readdirSync(routeDir).filter(name => name.endsWith('.js')).map(name => path.join(routeDir, name))
   check('there is a route family to walk', entries.length >= 5, String(entries.length))
-  const result = reaches(entries, path.join(pluginRoot, 'lib', 'engine', 'engine.js'))
+  const result = reaches(entries, path.join(pluginRoot, 'src', 'engine', 'engine.js'))
   check('the route layer does not reach lib/engine/engine.js',
     !result.reachable,
     result.chain === null ? '' : result.chain.map(file => path.relative(pluginRoot, file)).join(' -> '))
@@ -166,7 +166,7 @@ console.log('routes loaded with ssh2 unresolvable:', typeof makeRoutes)
 `, 'utf8')
     const run = spawnSync(process.execPath, [script], {
       encoding: 'utf8',
-      env: { ...process.env, SSHWSP_ROUTES_URL: pathToFileURL(path.join(pluginRoot, 'lib/routes/routes.js')).href },
+      env: { ...process.env, SSHWSP_ROUTES_URL: pathToFileURL(path.join(pluginRoot, 'src/routes/routes.js')).href },
     })
     const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
     const reason = output.split('\n').find(line => /ssh2|ERR_|Error:/u.test(line)) ?? output.trim().split('\n').slice(-2).join(' | ')
@@ -182,7 +182,7 @@ console.log('routes loaded with ssh2 unresolvable:', typeof makeRoutes)
   }
 }
 
-const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'lib/routes/routes.js')).href)
+const { makeRoutes, ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'src/routes/routes.js')).href)
 
 /** A response double that records what the handler wrote. */
 function fakeRes () {
@@ -1103,7 +1103,7 @@ async function postChunk (route, body, chunks = []) {
 // Without this, a manager reachable from the browser but not the agent is half a
 // feature; unregistering the tool would otherwise leave every route assertion green.
 {
-  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'surface', 'tools.js')).href)
+  const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'tools.js')).href)
   const reverseStub = { list: () => [], open: async () => ({ id: 'rfwd-9' }), close: () => true }
   const withReverse = workspaceTools({ get: () => undefined }, engine, {}, forwards, undefined, reverseStub)
   const names = withReverse.map(tool => tool.name)
@@ -1198,11 +1198,11 @@ async function postChunk (route, body, chunks = []) {
 // These are the browser's control surface for stored mappings: a mapping with no
 // fixed local port, or a page toggling a tunnel, would be a real hole.
 {
-  const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
-  const { ForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
+  const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'src/forward/forward.js')).href)
+  const { ForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'src/forward/forward.js')).href)
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
-  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/store.js')).href)
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
 
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-routes-forwards-'))
   try {
@@ -1365,7 +1365,7 @@ async function postChunk (route, body, chunks = []) {
 {
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
-  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/store.js')).href)
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
 
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-routes-detach-'))
   try {
@@ -1605,8 +1605,8 @@ async function postChunk (route, body, chunks = []) {
 {
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
-  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/store.js')).href)
-  const { ForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
+  const { ForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'src/forward/forward.js')).href)
 
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-routes-probe-'))
   try {
@@ -1735,7 +1735,7 @@ async function postChunk (route, body, chunks = []) {
     // With saved mappings present the route must not take the unplanned-drop path,
     // which would leave the row enabled and a red "connection lost" line.
     {
-      const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'lib/forward/forward.js')).href)
+      const { SavedForwardManager } = await import(pathToFileURL(path.join(pluginRoot, 'src/forward/forward.js')).href)
       pool.clear()
       const record = makeRecord()
       pool.set('alpha', record)
@@ -1836,8 +1836,8 @@ async function postChunk (route, body, chunks = []) {
   for (const [label, input, expected] of cases) {
     check(`resolveAllowLan: ${label}`, resolveAllowLan(input) === expected, String(resolveAllowLan(input)))
   }
-  const indexSource = readFileSync(path.join(pluginRoot, 'lib', 'index.js'), 'utf8')
-  check('lib/index.js derives allowLan through resolveAllowLan',
+  const indexSource = readFileSync(path.join(pluginRoot, 'src', 'index.js'), 'utf8')
+  check('src/index.js derives allowLan through resolveAllowLan',
     /allowLan: resolveAllowLan\(\{ configAllowLan: config\.allowLan, bindHost: readWebServerBindHost\(webServer\) \}\)/u.test(indexSource),
     'the route deps no longer derive the switch from the bind host')
   check('...and reads webServer.host through the safe helper',
@@ -2003,7 +2003,7 @@ async function postChunk (route, body, chunks = []) {
 {
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
-  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'lib/hosts/store.js')).href)
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
 
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-routes-contract-'))
   try {

@@ -27,10 +27,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const { diagnose, renderDiagnosis, STATE, DIAGNOSIS_VERSION } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib/report/report.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src/report/report.js')).href
 )
 const { buildSupportBundle, maskAlias } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib/report/report.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src/report/report.js')).href
 )
 
 let passed = 0

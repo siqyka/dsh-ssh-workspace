@@ -49,8 +49,8 @@ const {
   shellArgsFor,
   shellsRouterFor,
   uninstallShellDiscovery,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/surface/shell.js')).href)
-const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-terminal.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/shell.js')).href)
+const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-terminal.js')).href)
 
 let passed = 0
 let failures = 0
@@ -458,7 +458,7 @@ await (async () => {
  * Run: node tests/browser-terminal-smoke.mjs
  */
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-terminal.js')).href)
+const { RemoteTerminalRouter } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-terminal.js')).href)
 
 let passed = 0
 let failures = 0

@@ -31,10 +31,10 @@ import { routeSource } from './support/route-source.mjs'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const { ReconnectScheduler, RECONNECT_DEFAULTS } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib', 'engine', 'reconnect.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src', 'engine', 'reconnect.js')).href
 )
 const { Diagnostics, KINDS } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib', 'core', 'diagnostics.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src', 'core', 'diagnostics.js')).href
 )
 
 let passed = 0
@@ -386,7 +386,8 @@ console.log('\n[engine wiring]')
 
 {
   const { readFileSync } = await import('node:fs')
-  const engineSource = readFileSync(path.join(pluginRoot, 'lib', 'engine', 'engine.js'), 'utf8')
+  const engineSource = readFileSync(path.join(pluginRoot, 'src', 'engine', 'engine.js'), 'utf8')
+  const engineHelpers = readFileSync(path.join(pluginRoot, 'src', 'engine', 'engine-helpers.js'), 'utf8')
   check('the engine arms the loop from the socket close event', /client\.on\('close',[\s\S]{0,600}noteLost/u.test(engineSource))
   check('only a record still in the pool may arm it (deliberate closes are excluded)', /this\.pool\.get\(alias\) !== record\) return/u.test(engineSource))
   check('forget() cancels the background loop', /reconnector\?\.cancel\(alias/u.test(engineSource))
@@ -396,10 +397,10 @@ console.log('\n[engine wiring]')
   // Behavioural requirement, not a comment: the error the verifier raises must
   // carry `fatal`, or the background loop retries a connection the user has not
   // authorised. The regex spans the constructor because the flag is set after it.
-  check('a refused host key is marked fatal', /function hostKeyMismatchError[\s\S]{0,1200}?error\.fatal = true/u.test(engineSource))
+  check('a refused host key is marked fatal', /function hostKeyMismatchError[\s\S]{0,1200}?error\.fatal = true/u.test(engineHelpers))
   check('the loop consults the mounted roots', /this\.fs\?\.listRoots\?\.\(\)/u.test(engineSource) && /parseRemotePath\(root\)\?\.alias === alias/u.test(engineSource))
   check('reconnect policy is configurable, and can be switched off', /options\.reconnect === false/u.test(engineSource))
-  check('a saved tunnel keeps the host wanted after its listener dies', /addWantedCheck\(alias => savedForwards\.hasEnabled\(alias\)\)/u.test(readFileSync(path.join(pluginRoot, 'lib', 'index.js'), 'utf8')))
+  check('a saved tunnel keeps the host wanted after its listener dies', /addWantedCheck\(alias => savedForwards\.hasEnabled\(alias\)\)/u.test(readFileSync(path.join(pluginRoot, 'src', 'index.js'), 'utf8')))
   // The hook moved from "this attempt dialed" to "the scheduler succeeded".
   // A foreground operation can heal the host while a retry timer is armed; the
   // attempt then returns the existing record without dialing, and a hook wired
@@ -412,7 +413,7 @@ console.log('\n[engine wiring]')
   check('a successful background connect no longer fires the hook itself',
     !/async #backgroundConnect[\s\S]{0,600}this\.onReconnected\?\./u.test(engineSource))
   check('a manual retry also restores (it is a recovery too)',
-    /await this\.attempt\(target,[\s\S]{0,200}?onRestored\?\./u.test(readFileSync(path.join(pluginRoot, 'lib', 'engine', 'reconnect.js'), 'utf8')))
+    /await this\.attempt\(target,[\s\S]{0,200}?onRestored\?\./u.test(readFileSync(path.join(pluginRoot, 'src', 'engine', 'reconnect.js'), 'utf8')))
 }
 
 {
@@ -420,9 +421,9 @@ console.log('\n[engine wiring]')
   const routesSource = routeSource(pluginRoot)
   check('status ships the reconnecting rows', /reconnecting,/u.test(routesSource))
   check('a manual reconnect route exists', /hostReconnect/u.test(routesSource))
-  const indexSource = readFileSync(path.join(pluginRoot, 'lib', 'index.js'), 'utf8')
+  const indexSource = readFileSync(path.join(pluginRoot, 'src', 'index.js'), 'utf8')
   check('a reconnect restores the saved tunnels', /onReconnected[\s\S]{0,400}reopenEnabled/u.test(indexSource))
-  const persistSource = readFileSync(path.join(pluginRoot, 'lib', 'forward', 'forward.js'), 'utf8')
+  const persistSource = readFileSync(path.join(pluginRoot, 'src', 'forward', 'forward.js'), 'utf8')
   check('reopenEnabled only opens rows whose intent is still on', /entry\.alias === target && entry\.enabled/u.test(persistSource))
 }
 

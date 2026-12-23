@@ -32,7 +32,7 @@ const COMPOSITION_POINT = 'routes.js'
  * @returns {string} the concatenated source, with CRLF normalized to LF.
  */
 export function routeSource (pluginRoot) {
-  const directory = path.join(pluginRoot, 'lib', 'routes')
+  const directory = path.join(pluginRoot, 'src', 'routes')
   const first = COMPOSITION_POINT
   const files = [path.join(directory, first)]
   let entries
@@ -70,6 +70,6 @@ export function routeSource (pluginRoot) {
  * @returns {string} the module source, with CRLF normalized to LF.
  */
 export function routeModuleSource (pluginRoot, name) {
-  const file = path.join(pluginRoot, 'lib', 'routes', name === '' ? COMPOSITION_POINT : `${name}.js`)
+  const file = path.join(pluginRoot, 'src', 'routes', name === '' ? COMPOSITION_POINT : `${name}.js`)
   return readFileSync(file, 'utf8').replace(/\r\n/gu, '\n')
 }

@@ -40,7 +40,7 @@ await (async () => {
  * Run: node tests/capabilities-smoke.mjs
  */
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
 
 let passed = 0
 let failures = 0
@@ -215,7 +215,7 @@ const {
   environmentFindings,
   selfCheck,
   renderSelfCheck,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/report/capabilities.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/report/capabilities.js')).href)
 
 let passed = 0
 let failures = 0
@@ -293,9 +293,9 @@ check(
 console.log('\n[every promised capability is actually wired]')
 
 {
-  const { readFileSync } = await import('node:fs')
+  const { existsSync, readFileSync } = await import('node:fs')
   const { modulePaths } = await import('./support/lib-modules.mjs')
-  const libDir = path.join(pluginRoot, 'lib')
+  const libDir = path.join(pluginRoot, 'src')
   // Two files cannot be scanned straight, and they are not the same case:
   //
   //  - `capabilities.js` OWNS the vocabulary this section checks. Scanning it
@@ -336,8 +336,7 @@ console.log('\n[every promised capability is actually wired]')
     allModules.filter(name => ARCHIVE_MODULE.test(name)).length === 1,
     allModules.filter(name => ARCHIVE_MODULE.test(name)).join(', ') || 'not found')
   check('the generated editor engine is present under lib/',
-    allModules.filter(name => GENERATED_MODULE.test(name)).length === 1,
-    allModules.filter(name => GENERATED_MODULE.test(name)).join(', ') || 'not found')
+    existsSync(path.join(pluginRoot, 'lib', 'client', 'client.editor-engine.js')))
   const readable = allModules
     .filter(name => !OWNED_MODULE.test(name))
     .map(name => ({ name, text: readFileSync(path.join(libDir, ...name.split('/')), 'utf8') }))
@@ -496,7 +495,7 @@ console.log('\n[the probe asks for every capability the table names]')
   // Pin the probe against the table: a capability added to the table but not
   // asked for would be reported as unknown forever, which reads as "the host
   // might not have it" when the truth is "we never asked".
-  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
   const engine = new SshWorkspaceEngine({})
   const seen = []
   engine.exec = async (_alias, command) => {
@@ -516,7 +515,7 @@ console.log('\n[the probe asks for every capability the table names]')
 
 {
   // tar's verdict is `command -v` AND a family the packed path can drive.
-  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
 
   // Self-contained on purpose: this half of the file is its own async closure.
   const sweep = (version, names = ['tar']) => ({
@@ -556,7 +555,7 @@ console.log('\n[the probe asks for every capability the table names]')
 {
   // The substring bug: presence used to be decided with `includes(name)` over
   // the whole output, so a path containing the name reported the tool present.
-  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
   const engine = new SshWorkspaceEngine({})
   engine.exec = async () => ({
     success: true,
@@ -576,7 +575,7 @@ console.log('\n[the probe asks for every capability the table names]')
 
 {
   // Environment facts must survive the same round trip.
-  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
   const engine = new SshWorkspaceEngine({})
   engine.exec = async () => ({
     success: true,
@@ -599,7 +598,7 @@ console.log('\n[the probe asks for every capability the table names]')
 {
   // A sweep that could not answer must cache NOTHING — neither verdicts nor
   // environment — so the next attempt is a real attempt.
-  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+  const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
   const engine = new SshWorkspaceEngine({})
   let call = 0
   engine.exec = async () => {

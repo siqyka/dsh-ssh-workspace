@@ -31,7 +31,7 @@ function check (label, ok, detail) {
   }
 }
 
-const toolsSource = readFileSync(path.join(pluginRoot, 'lib', 'surface', 'tools.js'), 'utf8')
+const toolsSource = readFileSync(path.join(pluginRoot, 'src', 'surface', 'tools.js'), 'utf8')
 
 console.log('\n[1] the counters read the source')
 {
@@ -284,7 +284,7 @@ console.log('\n[7] a counter refuses to answer 0 for something it could not find
     // are both errors — they are different defects and neither is a number.
     const tools = numbers.findModule('tools.js')
     check('the tools module is found wherever it lives', path.basename(tools) === 'tools.js', tools)
-    check('the module it finds is under lib/', tools.includes(`${path.sep}lib${path.sep}`), tools)
+    check('the module it finds is under src/', tools.includes(`${path.sep}src${path.sep}`), tools)
     let unknown
     try {
       numbers.findModule('does-not-exist.js')
@@ -298,9 +298,9 @@ console.log('\n[7] a counter refuses to answer 0 for something it could not find
     // The real numbers still come out, so the tightening did not turn the gate
     // into a check that can only fail.
     const region = numbers.renderNumbers()
-    const modules = /^\| modules under `lib\/` \| (\d+) \|/mu.exec(region)?.[1]
+    const modules = /^\| modules under `src\/` \| (\d+) \|/mu.exec(region)?.[1]
     check('the module figure is still computed from the source',
-      modules === String(numbers.moduleFiles(path.join(pluginRoot, 'lib')).length),
+      modules === String(numbers.moduleFiles(path.join(pluginRoot, 'src')).length),
       `doc region says ${modules}`)
     // The patch family is a naming convention, not a folder: it is FOUND by
     // walking, so the figure survives the files moving into `lib/patch/` and the
@@ -311,7 +311,7 @@ console.log('\n[7] a counter refuses to answer 0 for something it could not find
     check('the patch count is the list length',
       numbers.countPatches() === patches.length, `${numbers.countPatches()} vs ${patches.length}`)
     check('the patch source column names where they actually are',
-      /^\| upstream patch modules \| \d+ \| `lib\/(?:[\w.-]+\/)?patch-\*\.js` \|$/mu.test(numbers.renderNumbers()),
+      /^\| upstream patch modules \| \d+ \| `src\/(?:[\w.-]+\/)?patch-\*\.js` \|$/mu.test(numbers.renderNumbers()),
       numbers.renderNumbers().split('\n').find(line => line.includes('upstream patch')) ?? '(no row)')
     check('the patch figure is still positive',
       /^\| upstream patch modules \| [1-9]\d* \|/mu.test(region),

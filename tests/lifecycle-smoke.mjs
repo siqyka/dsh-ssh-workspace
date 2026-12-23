@@ -76,7 +76,7 @@ const EXPECTED_ROUTES = 44
 // dropping it from the table, renaming its path or registering it twice is a
 // failure with a readable label rather than an off-by-one in a count.
 const GIT_HISTORY_PATH = '/api/dsh-ssh-workspace/git-history'
-const ROUTES_MODULE = await import(pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'routes.js')).href)
+const ROUTES_MODULE = await import(pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'routes.js')).href)
 
 let failures = 0
 let passes = 0
@@ -138,7 +138,7 @@ function fsPlugin () {
 const rawOf = (ctx, name) => ctx.get(name)?.[Symbol.for('cordis.original')] ?? ctx.get(name)
 
 async function loadPlugin () {
-  return import(pathToFileURL(path.join(pluginRoot, 'lib/index.js')).href)
+  return import(pathToFileURL(path.join(pluginRoot, 'src/index.js')).href)
 }
 
 console.log('\n=== lifecycle smoke ===\n')

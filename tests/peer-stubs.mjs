@@ -20,7 +20,7 @@ import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { HOST_SHAPES } from '../lib/core/host-shapes.js'
+import { HOST_SHAPES } from '../src/core/host-shapes.js'
 
 const require = createRequire(import.meta.url)
 

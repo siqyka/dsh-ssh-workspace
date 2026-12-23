@@ -40,7 +40,7 @@ function check (label, ok, detail) {
   }
 }
 
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
 
 console.log('\n=== exec stream smoke ===\n')
 

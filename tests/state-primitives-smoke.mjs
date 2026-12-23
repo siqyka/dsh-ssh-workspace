@@ -48,10 +48,10 @@ function check (label, ok, detail) {
 console.log('\n=== state primitives smoke ===\n')
 
 const { writeFileAtomic } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib/core/atomic-write.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src/core/atomic-write.js')).href
 )
 const { LOCK_STALE_MS, LOCK_WAIT_MS, LockError, withFileLock } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib/core/file-lock.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src/core/file-lock.js')).href
 )
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'dsh-sshwsp-primitives-'))
@@ -305,8 +305,8 @@ try {
   // would stay green while the store kept its own copy of the logic — which is
   // exactly the state FF/22 found.
   {
-    const storeSource = readFileSync(path.join(pluginRoot, 'lib/hosts/store.js'), 'utf8')
-    const logSource = readFileSync(path.join(pluginRoot, 'lib/engine/command-log.js'), 'utf8')
+    const storeSource = readFileSync(path.join(pluginRoot, 'src/hosts/store.js'), 'utf8')
+    const logSource = readFileSync(path.join(pluginRoot, 'src/engine/command-log.js'), 'utf8')
     check('the host store imports the lock',
       /from '\.\.\/core\/file-lock\.js'/u.test(storeSource))
     check('...and the atomic replace',

@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { routeSource } from './support/route-source.mjs'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const load = file => import(pathToFileURL(path.join(pluginRoot, 'lib', ...file.split('/'))).href)
+const load = file => import(pathToFileURL(path.join(pluginRoot, 'src', ...file.split('/'))).href)
 
 const { canonicalSpelling, emptyOwnershipSnapshot, makeIndexRebuilder, makeWorkspaceRepublisher, ownershipSnapshotCopy, reclaimCandidates, reclaimOwnership, makeSessionHeaderReader, failureReason } = await load('surface/ownership.js')
 const { diagnose, STATE } = await load('report/report.js')
@@ -718,7 +718,7 @@ console.log('\n[the repaired membership is announced, not left for a reload]')
 console.log('\n[the wiring keeps the two phases in order]')
 
 {
-  const index = readFileSync(path.join(pluginRoot, 'lib', 'index.js'), 'utf8')
+  const index = readFileSync(path.join(pluginRoot, 'src', 'index.js'), 'utf8')
   const block = index.slice(index.indexOf("ctx.inject(['fs', 'workspaceRegistry']"), index.indexOf("ctx.inject(['fs', 'webServer']"))
   check('the registry injection owns the compensation', block.includes('reclaimOwnership('))
   check(
@@ -735,8 +735,8 @@ console.log('\n[the wiring keeps the two phases in order]')
   )
   check('a failure cannot reject unhandled', /\.catch\(\(\) => \{\}\)/u.test(block))
 
-  const tools = readFileSync(path.join(pluginRoot, 'lib', 'surface', 'tools.js'), 'utf8')
-  const schemaSource = readFileSync(path.join(pluginRoot, 'lib', 'surface', 'status.js'), 'utf8')
+  const tools = readFileSync(path.join(pluginRoot, 'src', 'surface', 'tools.js'), 'utf8')
+  const schemaSource = readFileSync(path.join(pluginRoot, 'src', 'surface', 'status.js'), 'utf8')
   check('the status tool declares the ownership object', schemaSource.includes('ownership: {') && !tools.includes('workspace-ownership'))
   check('...and emits it only when measured', tools.split('engine.ownership === undefined ? {} : {').length - 1 >= 2)
   check('the bundle input carries the snapshot', tools.includes('ownershipSnapshotCopy(engine.ownership)'))
@@ -821,9 +821,9 @@ console.log('\n[the returned copy cannot drift from the declared schema]')
   // shipped without the two new fields, so the Host rejected the WHOLE status
   // result (`missing required property value.ownership.updatedAt`, then
   // `...stage`) and every status surface, panel included, read it as null.
-  const tools = readFileSync(path.join(pluginRoot, 'lib', 'surface', 'tools.js'), 'utf8').replace(/\r\n/gu, '\n')
+  const tools = readFileSync(path.join(pluginRoot, 'src', 'surface', 'tools.js'), 'utf8').replace(/\r\n/gu, '\n')
   const routes = routeSource(pluginRoot).replace(/\r\n/gu, '\n')
-  const schemaSource = readFileSync(path.join(pluginRoot, 'lib', 'surface', 'status.js'), 'utf8').replace(/\r\n/gu, '\n')
+  const schemaSource = readFileSync(path.join(pluginRoot, 'src', 'surface', 'status.js'), 'utf8').replace(/\r\n/gu, '\n')
 
   const toolSites = tools.split('ownershipSnapshotCopy(engine.ownership)').length - 1
   check('every status surface returns a structural copy', toolSites === 2 && routes.includes('ownershipSnapshotCopy(engine.ownership)'), `${toolSites} tool site(s)`)

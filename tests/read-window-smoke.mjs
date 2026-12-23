@@ -38,7 +38,7 @@ function check (label, ok, detail) {
 console.log('\n=== read window smoke ===\n')
 
 const { READ_CHUNK_BYTES, READ_WINDOW, readHandle } = await import(
-  pathToFileURL(path.join(pluginRoot, 'lib', 'fs', 'read-window.js')).href
+  pathToFileURL(path.join(pluginRoot, 'src', 'fs', 'read-window.js')).href
 )
 
 // A shape-compatible double: ssh2's `sftp.read(handle, buffer, offset, length,
@@ -161,13 +161,13 @@ for (let index = 0; index < source.length; index += 1) source[index] = index % 2
   check('...so one file occupies at most 1 MiB of buffers',
     READ_CHUNK_BYTES * READ_WINDOW === 1024 * 1024)
 
-  const remoteFs = readFileSync(path.join(pluginRoot, 'lib', 'fs', 'remote-fs.js'), 'utf8')
+  const remoteFs = readFileSync(path.join(pluginRoot, 'src', 'fs', 'remote-fs.js'), 'utf8')
   check('remote-fs reads through the window module instead of its own loop',
     remoteFs.includes("from './read-window.js'") && !/function readFilling/u.test(remoteFs))
   check('...and still exports the adapter the fs shim calls',
     remoteFs.includes('async function sftpReadHandle') && remoteFs.includes('sftpReadHandle,'))
 
-  const textRoute = readFileSync(path.join(pluginRoot, 'lib', 'routes', 'text.js'), 'utf8')
+  const textRoute = readFileSync(path.join(pluginRoot, 'src', 'routes', 'text.js'), 'utf8')
   check('the local probe reads a bounded prefix, never a readFile of the target',
     !textRoute.includes('readFile(target)') &&
       textRoute.includes('info.size <= PRELOAD_MAX_BYTES ? info.size : SAMPLE_BYTES'))

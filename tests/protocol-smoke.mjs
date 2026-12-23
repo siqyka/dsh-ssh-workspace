@@ -6,7 +6,7 @@
  * Run: node tests/protocol-smoke.mjs
  */
 
-import { parseRemotePath, isRemotePath, normalizeRemotePath, formatRemotePath, formatRemoteFileUrl, isRemotePathUnder, remoteBasename, remoteDirname, isDetachedTarget, unfoldRemoteSpelling } from '../lib/core/protocol.js'
+import { parseRemotePath, isRemotePath, normalizeRemotePath, formatRemotePath, formatRemoteFileUrl, isRemotePathUnder, remoteBasename, remoteDirname, isDetachedTarget, unfoldRemoteSpelling } from '../src/core/protocol.js'
 import { UNFOLD_VECTORS } from './support/unfold-vectors.mjs'
 
 const passes = []

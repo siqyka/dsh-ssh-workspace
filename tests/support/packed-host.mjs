@@ -19,8 +19,8 @@
 import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 
-import { tarStream } from '../../lib/transfer/archive.js'
-import { tarEntries } from '../../lib/transfer/tar-entries.js'
+import { tarStream } from '../../src/transfer/archive.js'
+import { tarEntries } from '../../src/transfer/tar-entries.js'
 import { createFakeSftp } from './fake-sftp.mjs'
 
 /** The single-quoted argument that follows `flag` in a shell command. */

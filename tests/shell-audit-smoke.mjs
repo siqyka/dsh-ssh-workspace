@@ -25,8 +25,8 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { CommandAudit } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
-const { installRemoteShell, uninstallRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-shell.js')).href)
+const { CommandAudit } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
+const { installRemoteShell, uninstallRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-shell.js')).href)
 
 let passed = 0
 let failures = 0

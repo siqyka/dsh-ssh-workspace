@@ -27,7 +27,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const moduleUrl = pathToFileURL(path.join(pluginRoot, 'lib', 'routes', 'text-encoding.js')).href
+const moduleUrl = pathToFileURL(path.join(pluginRoot, 'src', 'routes', 'text-encoding.js')).href
 
 const {
   PAGE_BYTES,

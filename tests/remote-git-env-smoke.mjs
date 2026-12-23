@@ -25,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHost } from './support/plugin-host.mjs'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { installRemoteSubprocess } = await import(pathToFileURL(path.join(pluginRoot, 'lib/patch/patch-subprocess.js')).href)
+const { installRemoteSubprocess } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-subprocess.js')).href)
 
 let passed = 0
 let failures = 0

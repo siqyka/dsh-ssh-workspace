@@ -135,7 +135,7 @@ await app.plugin(StubTools)
 const ctx = app
 check('ctx.fs is genuinely absent at plugin load time (production order)', ctx.get('fs') === undefined)
 
-const plugin = await import(pathToFileURL(path.join(pluginRoot, 'lib/index.js')).href)
+const plugin = await import(pathToFileURL(path.join(pluginRoot, 'src/index.js')).href)
 check('plugin exports a name', typeof plugin.name === 'string' && plugin.name.length > 0, String(plugin.name))
 check('plugin exports apply()', typeof plugin.apply === 'function')
 check('plugin declares inject', Array.isArray(plugin.inject) && plugin.inject.includes('tools'), JSON.stringify(plugin.inject))

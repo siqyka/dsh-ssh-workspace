@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { removeScratch, resolveScratchDir } from './scratch.mjs'
-import { shellQuote } from '../lib/engine/engine.js'
+import { shellQuote } from '../src/engine/engine.js'
 
 const alias = process.env.DSH_WS_TEST_ALIAS
 const coreRoot = process.env.DSH_CORE_ROOT
@@ -108,7 +108,7 @@ const app = new Context()
 await Promise.all([app.plugin(LocalStub), app.plugin(ToolsStub)])
 const local = app.get('fs')
 
-const plugin = await import(pathToFileURL(path.join(pluginRoot, 'lib/index.js')).href)
+const plugin = await import(pathToFileURL(path.join(pluginRoot, 'src/index.js')).href)
 const fiber = app.plugin(plugin, { enabled: true, announceToAgent: false })
 await fiber
 

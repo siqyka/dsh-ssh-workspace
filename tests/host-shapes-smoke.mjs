@@ -37,8 +37,8 @@ const requireFrom = createRequire(import.meta.url)
 const {
   HOST_GENERATIONS, HOST_SHAPES, SHAPE_KEYS, SHAPE_STATE, declaredParameters, detectHostGeneration, parameterCount,
   probeShape, probeShapes, shapesOf,
-} = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/host-shapes.js')).href)
-const { installSeam } = await import(pathToFileURL(path.join(pluginRoot, 'lib/core/seams.js')).href)
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/core/host-shapes.js')).href)
+const { installSeam } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/seams.js')).href)
 
 let passed = 0
 let failures = 0
@@ -98,7 +98,7 @@ check('every entry carries service / probe / expect / detail / seam', malformed.
 // The table is only useful for seams that actually install. Reading the call
 // sites (rather than keeping a second list here) is what makes a NEW seam
 // without shapes a red build instead of a convention.
-const indexSource = requireFrom('node:fs').readFileSync(path.join(pluginRoot, 'lib/index.js'), 'utf8')
+const indexSource = requireFrom('node:fs').readFileSync(path.join(pluginRoot, 'src/index.js'), 'utf8')
 const installedSeams = new Set([...indexSource.matchAll(/installSeam\(\s*'([^']+)'/gu)].map(match => match[1]))
 check('the installer names the seams it installs', installedSeams.size >= 5, [...installedSeams].join(', '))
 const shapeless = [...installedSeams].filter(id => shapesOf(id).length === 0)

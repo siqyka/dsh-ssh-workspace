@@ -44,7 +44,7 @@ import {
   normalizeGitHistoryLimit,
   parseGitLog,
   readGitHistory,
-} from '../lib/engine/git-history.js'
+} from '../src/engine/git-history.js'
 import { installPeerStubs } from './peer-stubs.mjs'
 import { clientPartSource, clientRegion, clientSource } from './support/client-source.mjs'
 
@@ -350,7 +350,7 @@ process.env.DSH_PEER_ROOT = [process.env.DSH_CORE_ROOT, process.env.DSH_PEER_ROO
 
 let routesModule = null
 try {
-  routesModule = await import(pathToFileURL(path.join(pluginRoot, 'lib/routes/routes.js')).href)
+  routesModule = await import(pathToFileURL(path.join(pluginRoot, 'src/routes/routes.js')).href)
 } catch (error) {
   console.log(`  SKIP  the route checks need the DSH peer tree (${error instanceof Error ? error.message.split('\n')[0] : String(error)})`)
 }
@@ -463,7 +463,7 @@ if (routesModule !== null) {
   {
     // The route must not accept a cwd (or any other path) from the caller: the
     // only accepted query names are session and limit.
-    const source = readFileSync(path.join(pluginRoot, 'lib/routes/entries.js'), 'utf8')
+    const source = readFileSync(path.join(pluginRoot, 'src/routes/entries.js'), 'utf8')
     const start = source.indexOf('path: ROUTES.gitHistory')
     const end = source.indexOf('// ---- the mutation mode', start)
     const block = start < 0 || end < 0 ? '' : source.slice(start, end)
