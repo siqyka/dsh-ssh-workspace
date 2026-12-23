@@ -701,6 +701,51 @@ async function createFileLocalEntry (engine, router, ctx, body) {
   return { path: child, created: true }
 }
 
+/** Whether a remote candidate is the same path as, or inside, a source path. */
+function remotePathWithin (source, candidate) {
+  const base = normalizeRemotePath(source)
+  const path = normalizeRemotePath(candidate)
+  return path === base || path.startsWith(base === '/' ? '/' : `${base}/`)
+}
+
+/** Resolve the destination of a remote rename or move. */
+function remoteRenameDestination (parts, body) {
+  const targetDir = body?.toDir === undefined ? undefined : requireRemoteParts(body.toDir)
+  if (targetDir !== undefined && targetDir.alias !== parts.alias) {
+    throw codedError('cannot move a remote entry to another host', 'FS_INVALID')
+  }
+  const dirPath = targetDir === undefined ? remoteDirname(parts.remotePath) : targetDir.remotePath
+  const destinationPath = normalizeRemotePath(`${dirPath}/${body.newName}`)
+  return {
+    targetDir,
+    destinationPath,
+    destinationParts: {
+      alias: parts.alias,
+      remotePath: destinationPath,
+      displayPath: formatRemotePath(parts.alias, destinationPath),
+    },
+  }
+}
+
+/** A directory may be a destination even when it is itself a mounted root. */
+function assertRemoteDirectoryFence (router, parts) {
+  if (router === undefined || router === null || !(router.roots instanceof Set)) {
+    throw codedError('cannot mutate a remote path: the filesystem router is not mounted', 'FS_PERMISSION_DENIED')
+  }
+  router.assertEnabled?.(parts.alias, parts.remotePath)
+  assertWithinRemoteRoots(writeFenceRoots(router.roots, parts), parts)
+}
+
+/** Verify the destination directory exists and its resolved parent stays fenced. */
+async function assertRemoteMoveDestination (sftp, router, targetDir, destinationParts) {
+  const info = await sftpStatOrNull(sftp, targetDir.remotePath)
+  if (info === null) throw codedError(`remote directory does not exist: ${targetDir.displayPath}`, 'FS_NOT_FOUND')
+  if (typeof info.isDirectory !== 'function' || !info.isDirectory()) {
+    throw codedError(`cannot move into "${targetDir.displayPath}": not a directory`, 'FS_NOT_DIRECTORY')
+  }
+  await assertRemoteParentFenced(sftp, router, destinationParts)
+}
+
 /** Rename one remote entry, refusing an existing destination. */
 async function renameRemoteEntry (engine, router, ctx, body) {
   const parts = requireRemoteParts(body?.path)
@@ -709,13 +754,20 @@ async function renameRemoteEntry (engine, router, ctx, body) {
   if (nameRefusal !== undefined) throw codedError(nameRefusal, 'FS_INVALID')
   assertMutationAllowed(ctx, body, parts.displayPath, 'rename')
   assertRemoteFence(router, parts)
-  const destination = `${remoteDirname(parts.remotePath)}/${newName}`
-  const destinationPath = normalizeRemotePath(destination)
-  if (isMountedRootItself(router.roots, { alias: parts.alias, remotePath: destinationPath })) {
+  const { targetDir, destinationPath, destinationParts } = remoteRenameDestination(parts, body)
+  if (isMountedRootItself(router.roots, destinationParts)) {
     throw codedError('the workspace root itself cannot be renamed or deleted', 'FS_PERMISSION_DENIED')
+  }
+  if (destinationPath !== parts.remotePath && remotePathWithin(parts.remotePath, destinationPath)) {
+    throw codedError(`cannot move "${parts.displayPath}" into itself`, 'FS_INVALID')
+  }
+  if (targetDir !== undefined) {
+    assertMutationAllowed(ctx, body, targetDir.displayPath, 'move into')
+    assertRemoteDirectoryFence(router, targetDir)
   }
   return await engine.withSftp(parts.alias, async (sftp) => {
     await assertRemoteParentFenced(sftp, router, parts)
+    if (targetDir !== undefined) await assertRemoteMoveDestination(sftp, router, targetDir, destinationParts)
     const existing = await sftpLstatOrNull(sftp, parts.remotePath)
     if (existing === null) throw codedError(`remote entry does not exist: ${parts.displayPath}`, 'FS_NOT_FOUND')
     const collision = await sftpLstatOrNull(sftp, destinationPath)
@@ -747,6 +799,29 @@ async function deleteRemoteEntry (engine, router, ctx, body) {
   }, { kind: 'write' })
 }
 
+/** Resolve the destination of a local rename or move inside the session root. */
+function localRenameDestination (target, body, root) {
+  const targetDir = body?.toDir === undefined ? dirname(target) : requireLocalTarget(body.toDir)
+  const destination = renameTargetPath(targetDir, body.newName)
+  if (!isWithinLocalRoot(root, destination)) {
+    throw codedError(`cannot move "${target}" outside the session workspace ${root}`, 'FS_OUTSIDE_WORKSPACE')
+  }
+  return { targetDir, destination }
+}
+
+/** Verify a local destination directory exists, is a directory, and stays inside the root. */
+async function assertLocalMoveDestination (realRoot, targetDir, destination) {
+  let info
+  try { info = await lstat(targetDir) } catch (error) {
+    if (error?.code === 'ENOENT') throw codedError(`cannot move into "${targetDir}": not found`, 'FS_NOT_FOUND')
+    throw error
+  }
+  if (typeof info.isDirectory !== 'function' || !info.isDirectory()) {
+    throw codedError(`cannot move into "${targetDir}": not a directory`, 'FS_NOT_DIRECTORY')
+  }
+  await assertLocalParentInside(realRoot, destination)
+}
+
 /** Rename one local entry inside the session's own workspace root. */
 async function renameLocalEntry (engine, router, ctx, body) {
   void engine
@@ -761,9 +836,14 @@ async function renameLocalEntry (engine, router, ctx, body) {
   }
   const rootRefusal = rootMutationRefusal(root, target)
   if (rootRefusal !== undefined) throw codedError(rootRefusal, 'FS_PERMISSION_DENIED')
-  const destination = renameTargetPath(dirname(target), body.newName)
+  const { targetDir, destination } = localRenameDestination(target, body, root)
+  if (body?.toDir !== undefined) assertMutationAllowed(ctx, body, targetDir, 'move into')
+  if (destination !== target && isWithinLocalRoot(target, destination)) {
+    throw codedError(`cannot move "${target}" into itself`, 'FS_INVALID')
+  }
   const realRoot = await realpath(root)
   await assertLocalParentInside(realRoot, target)
+  if (body?.toDir !== undefined) await assertLocalMoveDestination(realRoot, targetDir, destination)
   const info = await lstat(target)
   if (typeof info.isSymbolicLink !== 'function' || !info.isSymbolicLink()) {
     const realTarget = await realpath(target)

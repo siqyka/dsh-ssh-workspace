@@ -794,6 +794,160 @@ console.log('\n[one search, bounded by the panel]')
   totalFailures += failures.length
 })()
 
+// ---------------------------------------------------------------------------
+// tree-move-smoke.mjs
+// ---------------------------------------------------------------------------
+await (async () => {
+  console.log('\n=== tree move smoke ===\n')
+  const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+  let passed = 0
+  const failures = []
+  const check = (name, condition, detail) => {
+    if (condition) { passed += 1; console.log(`  PASS  ${name}`) } else {
+      failures.push(`${name}${detail === undefined ? '' : ` — ${detail}`}`)
+      console.log(`  FAIL  ${name}${detail === undefined ? '' : ` — ${detail}`}`)
+    }
+  }
+
+  const moveSource = clientRegion(pluginRoot, {
+    start: '    /** The parent directory of a local or remote path, without a trailing separator. */',
+    end: '    /**\n     * What an inline rename edit means, as a pure answer.',
+    exclude: ['fetchJson', 'API', 'notifyUser', 'translate', 'refreshFilesPanel', 'toastError', 'entryNameOf'],
+  })
+  if (moveSource === '') {
+    console.log('  FAIL  the move helpers could be lifted out of the bundle')
+    process.exit(1)
+  }
+  const makeMove = (overrides = {}) => {
+    const calls = { fetches: [], notices: [], refreshes: 0 }
+    const fetchJson = overrides.fetchJson ?? (async (url, init) => {
+      calls.fetches.push({ url, body: JSON.parse(init.body) })
+      return { ok: true }
+    })
+    const notifyUser = overrides.notifyUser ?? ((text, kind) => { calls.notices.push({ text, kind }) })
+    const toastError = (text, detail, code) => `${text}|${code}`
+    const factory = new Function(
+      'fetchJson', 'API', 'notifyUser', 'translate', 'refreshFilesPanel', 'toastError', 'entryNameOf',
+      `${moveSource}
+      return { requestRowMove, parentDirectoryOf, directoryKey, isDescendantPath }`,
+    )
+    const api = factory(
+      fetchJson,
+      { rename: '/api/rename' },
+      notifyUser,
+      (key) => key,
+      () => { calls.refreshes += 1 },
+      toastError,
+      (target) => String(target ?? '').replace(/[\\/]+$/u, '').split(/[\\/]/u).pop(),
+    )
+    return { ...api, calls }
+  }
+
+  {
+    const api = makeMove()
+    await api.requestRowMove({
+      items: [{ path: '/a/b.txt', isDir: false }],
+      toDir: '/a/dir',
+      root: '/a',
+      sessionId: 's1',
+    })
+    check('a dragged file is moved into the directory', api.calls.fetches.length === 1, JSON.stringify(api.calls.fetches))
+    const body = api.calls.fetches[0]?.body
+    check('...with its own name preserved', body?.newName === 'b.txt', JSON.stringify(body))
+    check('...and the destination directory and session carried', body?.toDir === '/a/dir' && body?.root === '/a' && body?.sessionId === 's1', JSON.stringify(body))
+    check('...the panel refreshes and reports the move', api.calls.refreshes === 1 &&
+      api.calls.notices.some(note => note.text === 'rowmenu.moved'), JSON.stringify(api.calls))
+  }
+
+  {
+    const api = makeMove()
+    await api.requestRowMove({ items: [{ path: '/a/dir/b.txt' }], toDir: '/a/dir' })
+    check('a row already in the destination is skipped', api.calls.fetches.length === 0, JSON.stringify(api.calls.fetches))
+    check('...and says it was already there', api.calls.notices.some(note => note.text === 'rowmenu.moveSame'), JSON.stringify(api.calls.notices))
+  }
+
+  {
+    const api = makeMove()
+    await api.requestRowMove({
+      items: [{ path: '/a/dir' }, { path: '/a/dir/child.txt' }],
+      toDir: '/a/other',
+    })
+    check('a selected child of a selected directory is not moved twice',
+      api.calls.fetches.length === 1 && api.calls.fetches[0]?.body?.path === '/a/dir',
+      JSON.stringify(api.calls.fetches))
+  }
+
+  {
+    const api = makeMove({
+      fetchJson: async (url, init) => {
+        api.calls.fetches.push({ url, body: JSON.parse(init.body) })
+        if (api.calls.fetches.length === 2) throw new Error('boom')
+        return { ok: true }
+      },
+    })
+    await api.requestRowMove({ items: [{ path: '/a/one.txt' }, { path: '/a/two.txt' }], toDir: '/a/dir' })
+    check('a partial failure moves what it can and reports the rest',
+      api.calls.fetches.length === 2 && api.calls.refreshes === 1 &&
+        api.calls.notices.some(note => String(note.text).includes('rowmenu.movePartial') && String(note.text).includes('SSHWSP-E-MOVE')),
+      JSON.stringify(api.calls))
+  }
+
+  {
+    const api = makeMove()
+    check('a Windows drive root keeps its separator when comparing parents',
+      api.parentDirectoryOf('F:\\foo\\bar.txt') === 'F:\\foo' &&
+        api.directoryKey('F:\\foo\\') === 'F:\\foo' &&
+        api.directoryKey('F:\\') === 'F:\\',
+      JSON.stringify({ parent: api.parentDirectoryOf('F:\\foo\\bar.txt'), key: api.directoryKey('F:\\') }))
+  }
+
+  const targetSource = clientRegion(pluginRoot, {
+    start: '    /** The directory row under a drag event, or null. */',
+    end: '    /**\n     * Delegated drag listeners: tree rows out, composer card in.',
+    exclude: ['Element', 'TREE_ROW_SELECTOR', 'rowReferenceKind', 'treeRootOf', 'treeContainerOf', 'treeSessionOfContainer'],
+  })
+  if (targetSource === '') {
+    console.log('  FAIL  the directory drop-target helper could be lifted out of the bundle')
+    process.exit(1)
+  }
+  const moveTargetApi = new Function(
+    'Element', 'TREE_ROW_SELECTOR', 'rowReferenceKind', 'treeRootOf', 'treeContainerOf', 'treeSessionOfContainer',
+    `
+    ${targetSource}
+    return { directoryDropTarget, canMoveTreeDrop }
+  `,
+  )(
+    Object,
+    '[data-files-entry][data-files-path]',
+    (row) => row.getAttribute('data-files-entry'),
+    (row) => row.closest('[data-files-state="tree"]')?.getAttribute('data-files-root') ?? null,
+    (row) => row.closest('[data-files-body]'),
+    (container) => container?.closest('[data-sidebar-right-session]')?.getAttribute('data-sidebar-right-session') ?? '',
+  )
+  const { directoryDropTarget, canMoveTreeDrop } = moveTargetApi
+  {
+    const dom = makeTreeDom()
+    const session = dom.make({ tag: 'div', attrs: { 'data-sidebar-right-session': 's1' } })
+    const tree = dom.make({ tag: 'div', attrs: { 'data-files-state': 'tree', 'data-files-root': '/a' } })
+    const body = dom.make({ tag: 'div', attrs: { 'data-files-body': '' } })
+    const dir = dom.make({ tag: 'li', attrs: { 'data-files-entry': 'directory', 'data-files-path': '/a/dir' } })
+    const file = dom.make({ tag: 'li', attrs: { 'data-files-entry': 'file', 'data-files-path': '/a/b.txt' } })
+    body.append(dir, file)
+    tree.append(body)
+    session.append(tree)
+    dom.document.body.append(session)
+    check('a directory row is a drop target', directoryDropTarget(dir)?.path === '/a/dir', String(directoryDropTarget(dir)?.path))
+    check('a file row is not a drop target', directoryDropTarget(file) === null)
+    check('a non-row target is not a drop target', directoryDropTarget(dom.document.body) === null)
+    check('a drop from the same tree and session is allowed', canMoveTreeDrop({ root: '/a', sessionId: 's1' }, dir) === true)
+    check('a drop from another root is refused', canMoveTreeDrop({ root: '/b', sessionId: 's1' }, dir) === false)
+    check('a drop from another session is refused', canMoveTreeDrop({ root: '/a', sessionId: 's2' }, dir) === false)
+  }
+
+  totalPassed += passed
+  totalFailures += failures.length
+})()
+
 console.log(`\n=== ${totalPassed} passed, ${totalFailures} failed ===`)
 if (totalFailures > 0) {
   console.log('\nfailures:')

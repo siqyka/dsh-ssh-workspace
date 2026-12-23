@@ -244,7 +244,7 @@ console.log('\n[fallback reuses the same span]')
   check('a drag resolves the target set through resolveTargets',
     dragStart.includes('resolveTargets(clicked, container === null ? [] : treeSelectedItems(container))'))
   check('...and carries a versioned multi-item payload, not one path',
-    dragStart.includes('const payload = { v: 1, items, root: treeRootOf(row) }') &&
+    /const payload = \{ v: 1, items, root: treeRootOf\(row\), .*sessionId/u.test(dragStart) &&
     dragStart.includes('JSON.stringify(payload)') &&
     !dragStart.includes('transfer.setData(DRAG_MIME, path)'))
   check('drop calls the batch inserter once, with the card and the recomputed point',

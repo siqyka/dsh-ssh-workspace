@@ -126,6 +126,17 @@ console.log('\n=== mutations smoke ===\n')
   check('both halves apply the mode gate before touching a target',
     /assertMutationAllowed\(ctx, body, parts\.displayPath, 'rename'\)/u.test(routes) &&
       /assertMutationAllowed\(ctx, body, parts\.displayPath, 'delete'\)/u.test(routes))
+  check('rename accepts a destination directory for drag moves',
+    routes.includes('body?.toDir') &&
+      routes.includes('function remoteRenameDestination') &&
+      routes.includes('async function assertRemoteMoveDestination') &&
+      client.includes('requestRowMove') &&
+      client.includes('toDir: directory.path'))
+  check('the drag bridge treats directory rows as move targets',
+    client.includes('function directoryDropTarget') &&
+      client.includes("rowReferenceKind(row) !== 'directory'") &&
+      client.includes('setOsDropHighlight({ highlight: directory.row })') &&
+      client.includes("dropEffect = 'move'"))
   check('a remote delete never follows a symlink',
     /typeof info\.isSymbolicLink === 'function' && info\.isSymbolicLink\(\)/u.test(routes) && /removeRemoteTree/u.test(routes))
   // The dialog passes `request.sessionId` through; the host-tree bridge has no
@@ -202,11 +213,14 @@ if (!coreRoot) {
   // ---- remote -----------------------------------------------------------------
   async function remoteCases () {
     const socketPaths = new Map()
-    socketPaths.set('/srv/proj', { type: 'dir', children: ['a.txt', 'dir', 'link', 'detached.txt'] })
+    socketPaths.set('/srv/proj', { type: 'dir', children: ['a.txt', 'dir', 'link', 'detached.txt', 'move.txt', 'other.txt'] })
     socketPaths.set('/srv/proj/a.txt', { type: 'file' })
     socketPaths.set('/srv/proj/dir', { type: 'dir', children: ['sub', 'inner.txt'] })
     socketPaths.set('/srv/proj/dir/sub', { type: 'dir', children: [] })
     socketPaths.set('/srv/proj/dir/inner.txt', { type: 'file' })
+    socketPaths.set('/srv/proj/dir/taken.txt', { type: 'file' })
+    socketPaths.set('/srv/proj/move.txt', { type: 'file' })
+    socketPaths.set('/srv/proj/other.txt', { type: 'file' })
     socketPaths.set('/srv/proj/link', { type: 'link' })
     socketPaths.set('/srv/proj/detached.txt', { type: 'file' })
     const calls = { renames: [], unlinks: [], rmdirs: [], mkdirs: [], opens: [], closes: [] }
@@ -330,6 +344,45 @@ if (!coreRoot) {
 
     const exists = await post(routes, ROUTES.rename, { path: 'ssh://qy/srv/proj/b.txt', newName: 'dir', sessionId: 's-remote' })
     check('an existing target is a 409', exists.status === 409, JSON.stringify(exists))
+
+    const moved = await post(routes, ROUTES.rename, {
+      path: 'ssh://qy/srv/proj/move.txt', newName: 'move.txt', toDir: 'ssh://qy/srv/proj/dir', sessionId: 's-remote',
+    })
+    check('moving a remote file into a directory renames it there',
+      moved.status === 200 &&
+        calls.renames.some(([from, to]) => from === '/srv/proj/move.txt' && to === '/srv/proj/dir/move.txt'),
+      JSON.stringify({ moved, renames: calls.renames }))
+    check('...and reports the destination spelling',
+      JSON.parse(moved.body).renamedTo === 'ssh://qy/srv/proj/dir/move.txt', moved.body)
+    const moveCollision = await post(routes, ROUTES.rename, {
+      path: 'ssh://qy/srv/proj/other.txt', newName: 'taken.txt', toDir: 'ssh://qy/srv/proj/dir', sessionId: 's-remote',
+    })
+    check('moving onto an existing name is a 409', moveCollision.status === 409, JSON.stringify(moveCollision))
+    const moveIntoItself = await post(routes, ROUTES.rename, {
+      path: 'ssh://qy/srv/proj/dir', newName: 'dir', toDir: 'ssh://qy/srv/proj/dir/sub', sessionId: 's-remote',
+    })
+    check('moving a directory into its own descendant is a 400',
+      moveIntoItself.status === 400 && /into itself/u.test(moveIntoItself.body), JSON.stringify(moveIntoItself))
+    const moveOutside = await post(routes, ROUTES.rename, {
+      path: 'ssh://qy/srv/proj/other.txt', newName: 'other.txt', toDir: 'ssh://qy/srv/other', sessionId: 's-remote',
+    })
+    check('moving outside every mounted root is a 403',
+      moveOutside.status === 403 && /outside every mounted/u.test(moveOutside.body), JSON.stringify(moveOutside))
+    const moveMissing = await post(routes, ROUTES.rename, {
+      path: 'ssh://qy/srv/proj/other.txt', newName: 'other.txt', toDir: 'ssh://qy/srv/proj/missing', sessionId: 's-remote',
+    })
+    check('moving into a missing directory is a 404',
+      moveMissing.status === 404 && /does not exist/u.test(moveMissing.body), JSON.stringify(moveMissing))
+    const moveToFile = await post(routes, ROUTES.rename, {
+      path: 'ssh://qy/srv/proj/other.txt', newName: 'other.txt', toDir: 'ssh://qy/srv/proj/dir/taken.txt', sessionId: 's-remote',
+    })
+    check('moving into a file is a 400',
+      moveToFile.status === 400 && /not a directory/u.test(moveToFile.body), JSON.stringify(moveToFile))
+    const moveOtherHost = await post(routes, ROUTES.rename, {
+      path: 'ssh://qy/srv/proj/other.txt', newName: 'other.txt', toDir: 'ssh://other/srv/proj', sessionId: 's-remote',
+    })
+    check('moving to another host is a 400',
+      moveOtherHost.status === 400 && /another host/u.test(moveOtherHost.body), JSON.stringify(moveOtherHost))
 
     const made = await post(routes, ROUTES.mkdir, { path: 'ssh://qy/srv/proj', name: 'created', sessionId: 's-remote' })
     check('creating a folder below the mounted root works',
@@ -520,6 +573,44 @@ if (!coreRoot) {
   writeFileSync(outsideChild, 'outside')
   const localOutside = await post(routes, ROUTES.rename, { path: outsideChild, newName: 'moved.txt', sessionId: 's-local' })
   check('renaming outside the authoritative root is refused', localOutside.status === 403 && /outside the session workspace/u.test(localOutside.body), JSON.stringify(localOutside))
+
+  const moveTarget = path.join(localRoot, 'move-target')
+  mkdirSync(moveTarget)
+  writeFileSync(path.join(localRoot, 'move-me.txt'), 'move')
+  const localMove = await post(routes, ROUTES.rename, {
+    path: path.join(localRoot, 'move-me.txt'), newName: 'move-me.txt', toDir: moveTarget, sessionId: 's-local',
+  })
+  check('moving a local file into a directory works',
+    localMove.status === 200 && lstatSync(path.join(moveTarget, 'move-me.txt')).isFile(), JSON.stringify(localMove))
+  check('...and reports the destination path',
+    JSON.parse(localMove.body).renamedTo === path.join(moveTarget, 'move-me.txt'), localMove.body)
+  writeFileSync(path.join(localRoot, 'move-out.txt'), 'outside target')
+  const localMoveOutside = await post(routes, ROUTES.rename, {
+    path: path.join(localRoot, 'move-out.txt'), newName: 'move-out.txt', toDir: outsideRoot, sessionId: 's-local',
+  })
+  check('moving to a directory outside the root is refused',
+    localMoveOutside.status === 403 && /outside the session workspace/u.test(localMoveOutside.body), JSON.stringify(localMoveOutside))
+  const localMoveMissing = await post(routes, ROUTES.rename, {
+    path: path.join(localRoot, 'move-out.txt'), newName: 'move-out.txt', toDir: path.join(localRoot, 'missing-target'), sessionId: 's-local',
+  })
+  check('moving into a missing local directory is a 404',
+    localMoveMissing.status === 404 && /not found/u.test(localMoveMissing.body), JSON.stringify(localMoveMissing))
+  writeFileSync(path.join(moveTarget, 'taken.txt'), 'taken')
+  const localMoveCollision = await post(routes, ROUTES.rename, {
+    path: path.join(localRoot, 'move-out.txt'), newName: 'taken.txt', toDir: moveTarget, sessionId: 's-local',
+  })
+  check('moving onto an existing local name is a 409', localMoveCollision.status === 409, JSON.stringify(localMoveCollision))
+  const localMoveToFile = await post(routes, ROUTES.rename, {
+    path: path.join(localRoot, 'move-out.txt'), newName: 'move-out.txt', toDir: path.join(moveTarget, 'taken.txt'), sessionId: 's-local',
+  })
+  check('moving into a local file is a 400',
+    localMoveToFile.status === 400 && /not a directory/u.test(localMoveToFile.body), JSON.stringify(localMoveToFile))
+  mkdirSync(path.join(localRoot, 'move-dir', 'child'), { recursive: true })
+  const localMoveIntoItself = await post(routes, ROUTES.rename, {
+    path: path.join(localRoot, 'move-dir'), newName: 'move-dir', toDir: path.join(localRoot, 'move-dir', 'child'), sessionId: 's-local',
+  })
+  check('moving a local directory into its own descendant is a 400',
+    localMoveIntoItself.status === 400 && /into itself/u.test(localMoveIntoItself.body), JSON.stringify(localMoveIntoItself))
 
   // A client that invents a root must not move the boundary: the path is outside
   // BOTH the real root and the invented one, and no session owns the invented

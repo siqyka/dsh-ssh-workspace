@@ -425,6 +425,8 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 **左键拖到输入框**：拖过输入卡（`[data-composer-card]`）时虚线高亮（内联 `outline`）。指针在 `[data-composer-input]` 内时，`dragover` / `drop` 用 `caretRangeFromPoint` 把指针位置映射成草稿的 detect 偏移；第一个 chip 插在落点，后续依次跟在后面。拖动期间画一条 2px 竖向落点光标（单例 `#sshwsp-drop-caret`，只设内联样式）。多选整批按树中顺序插入、重复路径只插一次、末尾只聚焦一次；拖拽结束清掉树行里被手势留下的文本选区。落点映射的退化路径**不会让投放失败**：
 
+**左键拖到目录**：把选中的文件 / 文件夹拖到另一个目录行（`data-files-entry="directory"`）时，目标行出现蓝色轮廓，放下后逐项调用 `POST /rename` 并带 `toDir`，保留原文件名。已在目标目录中的项跳过并提示；目标已存在、越界、只读、移入自身子目录或跨主机均由服务端拒绝，批量中部分失败会汇总提示。拖动仍只写自定义 MIME，不会触发宿主的文件附件接管。
+
 | 条件 | 结果 |
 | --- | --- |
 | 同时可见多张输入卡，或投放卡片不是唯一可见那张 | 不用落点 |
@@ -454,11 +456,11 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 插入与「`@` 补全里选中候选」走同一条管线：取 composer 的 `captureInsertion()` 跨度，经会话作用域的 `slash/input-insert-reference` 事件交给编辑器——chip 节点、序列化与失效判定因此与补全完全一致；会话不声称该事件时降级为纯文本。拼写规则同补全：树根即会话 cwd 时用**工作区相对路径**（`/` 分隔），否则保留绝对拼写；含空格按引号语法；带控制字符或双引号的路径拒绝插入。
 
-实现要点（`src/client/entry/composer-bridge.js` 的 "Composer file bridge" 段）：行的 `draggable` 标记并入 DOM 装饰的同一趟 pass（`MutationObserver` 触发、rAF 合并）；拖拽只写自定义 MIME、**不写 `text/plain`**（否则会触发输入框文本粘贴，也与宿主的「拖入文件」浮层冲突）；载荷是**版本化 JSON**（`{v:1, items:[{path,isDir}], root}`）；`drop` 先用当前事件重算落点（不缓存 dragover 的值）；坐标映射与视觉光标各只有一处实现；`openMenuAt` 收定位、首项聚焦、Esc / Tab、外点、滚动 / resize / 失焦。
+实现要点（`src/client/entry/composer-bridge.js` 的 "Composer file bridge" 段）：行的 `draggable` 标记并入 DOM 装饰的同一趟 pass（`MutationObserver` 触发、rAF 合并）；拖拽只写自定义 MIME、**不写 `text/plain`**（否则会触发输入框文本粘贴，也与宿主的「拖入文件」浮层冲突）；载荷是**版本化 JSON**（`{v:1, items:[{path,isDir}], root, sessionId?}`）；`drop` 先用当前事件重算落点（不缓存 dragover 的值）；坐标映射与视觉光标各只有一处实现；`openMenuAt` 收定位、首项聚焦、Esc / Tab、外点、滚动 / resize / 失焦。
 
 ## 二十、从系统拖入文件（上传）
 
-与「把树行拖进任务」共用同一组 **document capture** 监听（`dragenter` / `dragover` / `drop`），进函数后立刻分流：内部拖拽只带自定义 MIME 与 `#sshwsp-drop-caret` 落点光标，系统文件只带 `Files`；目标解析、插入助手与高亮都不共享。接管范围由 `osDropPlan` 收在 `[data-files-state="tree"]` 之内：树外（输入框、消息区、对话框）与 `root` 缺失时 `preventDefault` / `stopPropagation` 都不调用，宿主附件照常接管。
+与「把树行拖进任务」共用同一组 **document capture** 监听（`dragenter` / `dragover` / `drop`），进函数后立刻分流：内部拖拽只带自定义 MIME，落到目录行时是移动、落到输入卡时是插入任务，系统文件只带 `Files`；目标解析、插入助手与高亮都不共享。接管范围由 `osDropPlan` 收在 `[data-files-state="tree"]` 之内：树外（输入框、消息区、对话框）与 `root` 缺失时 `preventDefault` / `stopPropagation` 都不调用，宿主附件照常接管。
 
 | 判据 | 规则 |
 | --- | --- |
@@ -700,7 +702,7 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 菜单**按宿主自己的行菜单度量**：宽度随内容取（下限 144px、上限 360px）、外边距 4px、**行高最小 34px**、内边距 6px 8px、标题字号 13px / 行高 20px、项圆角 12px、浮层圆角 16px、分隔线 0.5px 左右各缩进 8px、图标 14px 取 `--dsw-alias-menu-icon`、禁用项不透明度 0.4。宽度随内容后，定位不能再按固定 220px 夹右边界，`openMenuAt` 先挂载再量宽高，交给 `placeMenuAt`：下方/右方放不下就先翻到指针上方/左侧，两边都不够则夹回视口内 8px 边距；菜单自身最高为视口减 16px，超出时在菜单内滚动（滚动菜单本身不会触发外点关闭）。单行布局、**去描述行**、**最多 8 项**、**最多三组分隔线**不变；覆盖策略改由 `title` 提示。**图标随动作区分**：`menuGlyphTable()` 把 kernel chunk 的 `MENU_GLYPH_PATHS` 与 icons chunk 的 `TRAY_ARROW_PATHS` 按「后者优先」合并，取不到回落文件图形（`tree-menu-model-smoke` 从模型反推名字集合比对）。「新建工作区」选择菜单是唯一保留两行的（描述正是它存在的理由），宽 250px。
 
-「重命名」「删除」对远端与本地行都出现，走同一组 `POST /rename` / `POST /delete`。**「新建文件 / 新建文件夹」对远端与本地目录行都出现**（文件行没有），走 `POST /create-file` / `POST /mkdir`，请求父目录 + 单个路径段：目标已存在 409，越界 / 只读 / 停用均在写盘前拒绝；成功后重新列目录并选中新行，新文件是 0 字节、不自动打开。路由有本地分支（`path` 拼写决定分支，边界取自会话工作区根，`root` 只用于识别会话，`realpath` 父目录防符号链接逃逸）；`create-file` 远端用 `'wx'` 独占创建，本地用 `open(..., 'wx')`。
+「重命名」「删除」对远端与本地行都出现，走同一组 `POST /rename` / `POST /delete`；**左键拖动行到目录行是移动到该目录**，复用 `POST /rename` 的可选 `toDir` 参数，保留文件名。**「新建文件 / 新建文件夹」对远端与本地目录行都出现**（文件行没有），走 `POST /create-file` / `POST /mkdir`，请求父目录 + 单个路径段：目标已存在 409，越界 / 只读 / 停用均在写盘前拒绝；成功后重新列目录并选中新行，新文件是 0 字节、不自动打开。路由有本地分支（`path` 拼写决定分支，边界取自会话工作区根，`root` 只用于识别会话，`realpath` 父目录防符号链接逃逸）；`create-file` 远端用 `'wx'` 独占创建，本地用 `open(..., 'wx')`。拖动移动的远端目标目录还必须与源同主机、在挂载根内，并解析目标父目录的 `realpath`；本地目标目录必须在会话工作区内且是目录；目标同名 409，移入自身子目录 400。
 
 ### 重命名在行上做
 
@@ -709,7 +711,7 @@ F2 或行菜单把文件名**原位**变成输入框，不弹模态框。输入�
 - 三态由 `inlineRenameDecision(original, typed)` 判定：trim 后为空或等于原名 → `cancel`；`localNameRefusal` 拒绝（含 `/` `\`、`.`、`..`）→ `refuse`；否则 `commit`。
 - Enter 提交；**被拒绝时输入框保持打开**并设 `aria-invalid="true"`；Escape 取消；失焦且有改动时提交。
 - `settled` 标志保证一次编辑只提交一次（Enter 后紧跟 blur 不发两个请求）。失败走 `notifyUser(toastError(…, 'SSHWSP-E-RENAME'))`，**不提供重试**（改名可能已部分完成）。
-- 只改名不换目录；目标已存在直接拒绝；不内联改写宿主树的行——改完仍由刷新重读。
+- 行菜单 / F2 的重命名只改名不换目录；拖动到目录行才移动；目标已存在直接拒绝；不内联改写宿主树的行——改完仍由刷新重读。
 - 分发器 `requestRowRename`：`if (row instanceof Element && document.contains(row))` 才走行内，否则回落模态框。
 
 **删除**：确认浮层写明数量、前几个名称与「不可恢复」，目录注明含子目录；确认后逐项执行，单项失败不隐藏其余结果；汇总「已删除 N 项 / M 项失败」。Delete 键与 F2 触发同一动作。

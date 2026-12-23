@@ -325,7 +325,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
 | `routes-smoke` | 无 | 341 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证 |
-| `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 114 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝 |
+| `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 135 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 114 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
 | `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 267 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱 |
@@ -358,7 +358,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `remote-mark-smoke` | 无 | 12 | 侧栏标记的**借用时序**：曾经 factory 期解构 `REMOTE_MARK_VIEWBOX`，空字符串让 svg 失去 viewBox，侧栏只剩一小截斜线（用户报过两次） |
 | `panel-ctx-smoke` | 无 | 14 | 缺一个绑定是 `ReferenceError` 不是 `undefined`；失败**不可见**（渲染期 ReferenceError 让宿主卸载整个 slot，页面只剩空白） |
 | `selection-smoke` | 无 | 113 | 同一个选择模型的两半：纯 reducer 的完整手势矩阵 + 宿主文件树桥接；`selectReduce` 只有一份实现 |
-| `tree-gestures-smoke` | 无 | 85 | 右键先选中再开菜单、原地重命名的名字规则、anchor 取宿主行本身而非宿主 class；空白手势归属最近的已展开目录 |
+| `tree-gestures-smoke` | 无 | 100 | 右键先选中再开菜单、原地重命名的名字规则、anchor 取宿主行本身而非宿主 class；空白手势归属最近的已展开目录；拖动到目录行的目标解析、同树同会话约束、批量移动与跳过已在目标目录的项 |
 | `tree-menu-model-smoke` | 无 | 51 | 菜单**只在数据层**建模，**只有一个渲染器**——曾经有第二个（交给宿主去画），结果同一手势在本地与远部长成两张脸 |
 | `composer-insert-smoke` | 无 | 115 | 一次拖拽插入的四段历史缺陷：载荷带选中集、DOM 边界到 offset 的换算、一次 drop 只产生一个 chip、两次 focus 的顺序 |
 | `tree-os-drop-smoke` | 无 | 60 | 系统文件拖入远端文件树：目标归属矩阵（折叠 / 展开 / 子项 / 空白 / 树头各取谁）、`dataTransfer.types` 大小写不敏感、文件夹拆分与退化 |

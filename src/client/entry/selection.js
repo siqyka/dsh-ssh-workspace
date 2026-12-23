@@ -45,6 +45,7 @@ export {
   requestRowDelete,
   requestRowNewFile,
   requestRowNewFolder,
+  requestRowMove,
   requestRowRename,
   resolveDownloadConflicts,
   transferPolicyOf,
@@ -884,6 +885,79 @@ function requestRowRename (request) {
     if (openInlineRename(row, request)) return
   }
   requestRowRenameDialog(request)
+}
+
+/** The parent directory of a local or remote path, without a trailing separator. */
+function parentDirectoryOf (path) {
+  const value = path.replace(/[\\/]+$/u, '')
+  const cut = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'))
+  if (cut < 0) return ''
+  if (cut === 0) return value[0]
+  return value.slice(0, cut)
+}
+
+/** Compare directories without a trailing separator; a Windows drive root keeps one. */
+function directoryKey (path) {
+  const value = path.replace(/[\\/]+$/u, '')
+  return /^[A-Za-z]:$/u.test(value) ? `${value}\\` : value
+}
+
+/** Whether one path is a strict descendant of another (lexical, for selection cleanup). */
+function isDescendantPath (parent, child) {
+  const base = parent.replace(/[\\/]+$/u, '')
+  const path = child.replace(/[\\/]+$/u, '')
+  if (base === '') return false
+  return path.length > base.length && (path.startsWith(`${base}/`) || path.startsWith(`${base}\\`))
+}
+
+/** Why a move failed, using the move verb for non-collision failures. */
+function describeMoveFailure (err) {
+  const message = err instanceof Error ? err.message : String(err)
+  if (/already exists|EEXIST/u.test(message)) return translate('rowmenu.targetExists')
+  return `${translate('rowmenu.moveFail')}: ${message}`
+}
+
+/**
+ * Move the selected rows into a destination directory, preserving each name.
+ * The server re-checks the fence, collision and recursive-move rules per row;
+ * rows already in the destination are skipped instead of sent as no-op renames.
+ */
+async function requestRowMove (request) {
+  const items = Array.isArray(request?.items) ? request.items : []
+  const toDir = typeof request?.toDir === 'string' ? request.toDir : ''
+  if (items.length === 0 || toDir === '') return
+  const topLevel = items.filter(item => !items.some(other => other !== item && isDescendantPath(other.path, item.path)))
+  const movable = topLevel.filter(item => item.path !== toDir && directoryKey(parentDirectoryOf(item.path)) !== directoryKey(toDir))
+  if (movable.length === 0) {
+    notifyUser(translate('rowmenu.moveSame'), 'ok')
+    return
+  }
+  let done = 0
+  let firstError = ''
+  for (const item of movable) {
+    try {
+      await fetchJson(API.rename, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: item.path,
+          newName: entryNameOf(item.path),
+          toDir,
+          root: request.root ?? undefined,
+          sessionId: request.sessionId ?? undefined,
+        }),
+      })
+      done += 1
+    } catch (err) {
+      if (firstError === '') firstError = describeMoveFailure(err)
+    }
+  }
+  refreshFilesPanel()
+  if (done === movable.length) {
+    notifyUser(translate('rowmenu.moved', { count: done }), 'ok')
+    return
+  }
+  notifyUser(toastError(translate('rowmenu.movePartial', { done, failed: movable.length - done }), firstError, 'SSHWSP-E-MOVE'))
 }
 
 /**

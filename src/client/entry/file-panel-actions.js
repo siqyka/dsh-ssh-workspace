@@ -12,6 +12,7 @@ import {
   copyRowPath,
   queueTreeUploads,
   requestRowDelete,
+  requestRowMove,
   requestRowNewFile,
   requestRowNewFolder,
   requestRowRename,
@@ -66,6 +67,7 @@ import {
   treeContainerOf,
   treeRootOf,
   treeSelectableRows,
+  treeSessionOfContainer,
   treeSelectedItems,
 } from './bindings.js'
 
@@ -652,6 +654,26 @@ function setDropCard (card) {
   }
 }
 
+/** The directory row under a drag event, or null. */
+function directoryDropTarget (target) {
+  if (!(target instanceof Element)) return null
+  const row = target.closest(TREE_ROW_SELECTOR)
+  if (row === null || rowReferenceKind(row) !== 'directory') return null
+  const path = row.getAttribute('data-files-path')
+  if (path === null || path === '') return null
+  return { row, path }
+}
+
+/** A directory row may receive a move only from the same tree/session. */
+function canMoveTreeDrop (payload, row) {
+  const root = treeRootOf(row)
+  if (payload?.root !== undefined && payload?.root !== null && root !== null && payload.root !== root) return false
+  const container = treeContainerOf(row)
+  const sessionId = container === null ? '' : treeSessionOfContainer(container)
+  if (typeof payload?.sessionId === 'string' && payload.sessionId !== '' && sessionId !== '' && payload.sessionId !== sessionId) return false
+  return true
+}
+
 /**
  * Delegated drag listeners: tree rows out, composer card in. Returns a detach
  * function; `firstClaim` covers superseded instances (HMR, second factory).
@@ -677,12 +699,13 @@ function installTreeDragBridge (ctx) {
       if (index >= 0) reduceTree(container, { type: 'point', index, ctrl: false, shift: false, append: false })
     }
     const items = resolved.targets.map(item => ({ path: item.path, isDir: item.isDir === true }))
-    const payload = { v: 1, items, root: treeRootOf(row) }
+    const sessionId = container === null ? '' : treeSessionOfContainer(container)
+    const payload = { v: 1, items, root: treeRootOf(row), ...(sessionId === '' ? {} : { sessionId }) }
     dragPayload = payload
     const transfer = event.dataTransfer
     if (transfer !== null) {
       transfer.setData(DRAG_MIME, JSON.stringify(payload))
-      transfer.effectAllowed = 'copy'
+      transfer.effectAllowed = 'copyMove'
     }
   }
 
@@ -724,6 +747,17 @@ function installTreeDragBridge (ctx) {
       hideDropCaret()
       return
     }
+    const directory = directoryDropTarget(event.target)
+    if (directory !== null && canMoveTreeDrop(dragPayload, directory.row)) {
+      event.preventDefault()
+      event.stopPropagation()
+      setDropCard(null)
+      setOsDropHighlight({ highlight: directory.row })
+      hideDropCaret()
+      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
+      return
+    }
+    clearOsDropHighlight()
     const target = event.target
     const card = target instanceof Element ? target.closest(COMPOSER_CARD_SELECTOR) : null
     setDropCard(card)
@@ -784,6 +818,18 @@ function installTreeDragBridge (ctx) {
     setDropCard(null)
     hideDropCaret()
     if (payload === null || !Array.isArray(payload.items) || payload.items.length === 0) return
+    const directory = directoryDropTarget(event.target)
+    if (directory !== null && canMoveTreeDrop(payload, directory.row)) {
+      event.preventDefault()
+      event.stopPropagation()
+      clearOsDropHighlight()
+      const container = treeContainerOf(directory.row)
+      const sessionId = typeof payload.sessionId === 'string' && payload.sessionId !== ''
+        ? payload.sessionId
+        : (container === null ? undefined : treeSessionOfContainer(container))
+      void requestRowMove({ items: payload.items, toDir: directory.path, root: payload.root, sessionId })
+      return
+    }
     const target = event.target
     const card = target instanceof Element ? target.closest(COMPOSER_CARD_SELECTOR) : null
     if (card === null) return

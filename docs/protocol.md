@@ -20,7 +20,7 @@
 
 ## 写入围栏
 
-`isRemotePathUnder()` 词法前缀比较（根 `/` 特判）。写入限已挂载根或该主机 `/tmp`，否则 `FS_OUTSIDE_WORKSPACE`；读取不过此围栏，面板 `read-text` 另走 `assertRemoteTextFence`+`assertRemoteReadRealpath`。条目路由 `rename`/`delete`/`mkdir`/`create-file` 与文本路由 `read-text`/`write-text`/`edit-text` 共用围栏，按拼写分派。
+`isRemotePathUnder()` 词法前缀比较（根 `/` 特判）。写入限已挂载根或该主机 `/tmp`，否则 `FS_OUTSIDE_WORKSPACE`；读取不过此围栏，面板 `read-text` 另走 `assertRemoteTextFence`+`assertRemoteReadRealpath`。条目路由 `rename`/`delete`/`mkdir`/`create-file` 与文本路由 `read-text`/`write-text`/`edit-text` 共用围栏，按拼写分派；`rename` 带可选 `toDir` 时按移动处理，源与目标都必须同主机、在各自写入围栏内，目标父目录另做 `realpath` 校验。
 
 | 分支 | 判定 | 边界 | 额外检查 |
 | --- | --- | --- | --- |
