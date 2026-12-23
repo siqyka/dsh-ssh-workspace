@@ -24,8 +24,9 @@
 
 ## 源码结构
 
-纯 loader 插件，无构建：宿主半边是原生 ESM，浏览器半边是手写 bundle 加 chunk，
-都由 DSH 自己的 `window.__ModuleLoader__.load({id, factory})` 约定加载，不经打包器。
+纯 loader 插件：宿主半边是原生 ESM，浏览器半边源码在 `client-src/`，由 esbuild 按 chunk
+生成为 `lib/client/client*.js` 并提交入库，仍由 DSH 自己的 `window.__ModuleLoader__.load({id, factory})`
+约定加载；发到 npm 的只有 `lib/` 产物。
 
 **分层的唯一规则：越靠下越不依赖别人。** `lib/core/` 里的模块不 import `lib/` 内任何东西，
 所以任何层都能安全引用它们；其余文件夹可以引用 `core/` 和自己这一层，不能反向。
@@ -64,12 +65,13 @@
 
 `lib/client/` 下有 20 个 `client.*.js`，分成四类：
 
-- **17 个手写 loader chunk**：7 个启动期（kernel、icons、locale、styles、queue、selection、
-  marks）、2 个显式声明为懒加载（forwards、panel-audit）、8 个由 `require.async` 就地取回
-  （panel、dialogs、editor、fileview、markdown、history、transfer-queue、add-workspace）。
+- **17 个 loader chunk 的源码**在 `client-src/<part>/`（入口的 18 个 section 在 `client-src/entry/`）：
+  7 个启动期（kernel、icons、locale、styles、queue、selection、marks）、2 个显式声明为懒加载
+  （forwards、panel-audit）、8 个由 `require.async` 就地取回（panel、dialogs、editor、fileview、
+  markdown、history、transfer-queue、add-workspace）。构建产物是 `lib/client/client.*.js`。
 - `client.chunks.js`：启动清单本身，页面**第一个**取回它。
 - `client.markdown-worker.js`：交给 `new Worker(...)`，不走 loader，也不声明借用。
-- `client.editor-engine.js`：构建产物，唯一一个不手写的文件。
+- `client.editor-engine.js`：编辑器引擎的构建产物（`editor-engine/`，见下）。
 
 启动顺序是**数据不是注释**。清单里每个 chunk 声明 `borrows`（从 bundle 读了哪些名字）
 与 `after`（必须先发布的 chunk），`bootLevels()` 做 Kahn 分层，`unmetBorrows()` 在每批
@@ -85,12 +87,12 @@
 
 ## 调试
 
-宿主半边与浏览器半边的手写部分都无编译步骤。
+宿主半边是原生 ESM，无编译步骤；改动浏览器端源码后先跑 `npm run build:client` 重建 `lib/client/`。
 
 | 改了什么 | 怎么生效 |
 | --- | --- |
 | `lib/` 下除 client 外的模块、样式、文案 | 装进 profile 后**重启 DSH** |
-| `client.js` | 重装并重启 DSH，再**重载页面** |
+| `client-src/**` | `npm run build:client`，重装并重启 DSH，再**重载页面** |
 | 某个 chunk | 同上，且**还要碰一下 `client.js` 或重启** |
 
 调试源码检出的宿主半边可以用 DSH 自带的 Electron：`ELECTRON_RUN_AS_NODE=1` 跑源码脚本，
@@ -98,7 +100,7 @@
 
 ### 编辑器引擎 chunk
 
-CodeMirror 6 不可能手抄，所以它是**唯一一个构建产物**：
+CodeMirror 6 不可能手抄，所以它独立构建、单独校验：
 
 - 源码 `editor-engine/engine.js`（不随包发布，`files` 只收 `lib/`），产物
   `lib/client/client.editor-engine.js`（744 KiB，**已提交**，随包发布）。
@@ -411,7 +413,7 @@ node scripts/reverse-verify-presentation.mjs
 `npm run check` 的顺序：
 
 ```
-lint → check:editor → check:docs → check:client-map → test → npm pack --dry-run
+lint → check:editor → check:client → check:docs → check:client-map → test → npm pack --dry-run
 ```
 
 先证明源码能解析、产物没漂，再证明文档与客户端地图对得上，最后才是全量测试与打包预演。

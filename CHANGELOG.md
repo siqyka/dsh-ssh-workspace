@@ -6,6 +6,7 @@
 
 ### 变更
 
+- **浏览器端客户端改为 ESM 源码 + esbuild 逐 chunk 构建**：新增 `client-src/`（入口 18 个 section、各 chunk 源码与 panel/editor/styles 领域模块）和 `scripts/build-client.mjs`；产物仍以原文件名提交在 `lib/client/client*.js`，新增 `npm run build:client` / `npm run check:client`，并把 `check:editor`、`check:client`、`check:client-map` 补进 CI。宿主契约、发布内容与行为不变。
 - **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统；`package.json` / `package-lock.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，两份 README 的许可证标识与徽章同步。该许可为 source-available，非 OSI 开源许可。
 
 ## [0.4.7] - 2026-12-22
@@ -33,6 +34,7 @@
 
 ### 测试
 
+- **客户端构建反向验证**：新增 `scripts/reverse-verify-client-build.mjs`，删除主入口一个借用导出会让 `client-map --check-deps` 变红，改坏 chunk 注册壳会让 chunk 加载显式抛错；同步适配源码拆分后的测试切片。
 - **新增 `connection-lifecycle-smoke` 与 `hostkey-recovery-smoke`**：覆盖 SFTP 打开 / 请求超时、通道错误与关闭、断线重放与写 `unknown`、请求体中途断开、主机密钥指纹对比与确认流程；`transport-smoke`、`ssh-config-smoke`、`routes-smoke`、`client-shape-smoke` 同步补齐本轮覆盖，`peers-smoke` 按 `includePrerelease` true / false 求值已验证版本。
 
 ### 文档

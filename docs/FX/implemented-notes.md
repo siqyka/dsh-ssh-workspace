@@ -151,3 +151,22 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 - **P38 兼容测试**：`peers-smoke` 对已验证版本按 `includePrerelease` true / false 求值并钉住当前 peer 范围不修改。
 
 验证：新增 `tests/connection-lifecycle-smoke.mjs`（46 项，`DSH_CORE_ROOT` 下含 SFTP 原语段）与 `scripts/reverse-verify-connection-lifecycle.mjs`（8 个变异全部变红）；`npm run check` 全绿（105 套件 95 passed / 3 partial / 7 skipped / 0 failed）。未验证：0.3.0-rc.3 宿主树上的实际执行（仅确认 npm 上包版本存在）。P37（真实宿主 CI workflow）按用户要求不实施。
+
+---
+
+## FX/10 客户端构建链路正规化（2026-12-23）
+
+按 [10-client-bundle-migration-prompt.md](./10-client-bundle-migration-prompt.md) 五阶段完成；任务书已按约定缩为指针页。落点：`client-src/`（入口 18 个 section + `bindings.js` + `index.js`，各 chunk 源码）、`scripts/build-client.mjs`、`scripts/client-src.mjs`、`lib/client/client*.js` 产物、`package.json` 的 `build:client` / `check:client`、CI 与文档。
+
+- **P0 / P1**：`scripts/build-client.mjs` 用 esbuild 逐 part 产出 IIFE + `factory: (require) => {…}`，保留原文件名和 `window.__ModuleLoader__.load` 形状；`--check` 重构建逐字节比对。18 个 part 全部从 `client-src/<part>/index.js` 生成，产物不 minify、无 sourcemap，提交在 `lib/client/`。`client.chunks.js` 与 `client.markdown-worker.js` 保持手写。
+- **P2**：主入口拆为 `client-src/entry/` 下 18 个 section。177 个 boot 绑定和两个跨模块可变状态（`lastPreviewDecision` / `forgeTabShadowDisposers`）集中到 `bindings.js`（保留原初始值），`installBootBindings(loaded)` 用 setter/原解构语句发布，避免 ESM 对 import 赋值。入口 `index.js` 只重导出 seam + `apply`/`inject`（运行时 73 键）；`loadBootChunks()` 仍用 `Object.assign(module.exports, modules[index])` 发布，主入口 footer 把 ESM 命名空间复制到可写 plain exports 对象，保持 chunk 的 `require(pkg)` 契约。
+- **P3**：`panel/index.js` 拆为 helpers / panel / host-card 3 个模块；`editor/index.js` 拆为 core / highlight / tab-store / editor-panel / pager 5 个模块；`styles/index.js` 的 CSS 拆为 11 个领域模板模块（tokens、layout、surface、dialogs、explanations、narrow-panel、file-editor、file-view、inline-editor、document、short-windows），运行期按原顺序拼接，CSS 文本与原表一致。chunk `CHUNK` 与公共导出留在各 `index.js`；模块内部 `export` 不再被误当成主入口导出。
+- **校验修正**：`scripts/client-deps.mjs` 与 `tests/support/free-names.mjs` 解析主入口导出时只认 `export { … } from './…'` 重导出块；此前会把模块内部 export 误计为主入口导出，使删除主入口导出无法被 `--check-deps` 发现（反向验证先抓到，再修）。`tests/support/client-source.mjs` 的 `clientRegion`/`declarationsOf` 先剥离模块边界 import/export，测试适配只改切片/取源方式，不改行为断言：`panel-ctx-smoke`（模块边界截断）、`file-preview-smoke`（从 `installBootBindings` 取 kernel 解构）、`file-editor-smoke`（pager 到纯 helper 注释止）、`presentation-tokens-smoke`（直接 import 11 个 CSS 模块并校验 runtime 拼接结果）。
+- **P4**：CI 增加 `check:editor && check:client && check:client-map`；`CONTRIBUTING.md`、`docs/development.md`、`docs/FF/README.md`、`docs/FX/README.md`、`docs/FX/review-v0.4.6.md`、`CHANGELOG.md` 更新；`docs/FX/10-client-bundle-migration-prompt.md` 缩为指针页；新增 `scripts/reverse-verify-client-build.mjs`。
+
+验证：
+
+- `npm run check` 全绿：lint、check:editor、check:client、check:docs、check:client-map、`npm test`、`npm pack --dry-run`。`npm test` 结果 105 套件中 95 passed / 3 partial / 7 skipped / 0 failed；`npm pack --dry-run` 106 个文件，`lib/` 产物等价替换、`client-src/` 不进包。
+- 反向验证 `node scripts/reverse-verify-client-build.mjs`：① 从 `client-src/entry/index.js` 删除 `pickerShowsFiles` 重导出 → `scripts/client-map.mjs --check-deps` 非零退出并点名 `pickerShowsFiles`；② 把 `scripts/build-client.mjs` 的 banner 改为 `window.__ModuleLoader__.load(` 重建后，VM 加载 `lib/client/client.icons.js` 抛 `SyntaxError: missing ) after argument list`（不静默注册）；恢复 builder 并重建后 `--check` 与 icons 注册均通过。脚本另用 VM 验证主入口 `apply` 启动 boot chunks 后 API、PANEL_ID、CloseIcon 等 live binding 与旧运行时一致。
+- 额外 VM 冒烟：在 Node VM 中加载 `lib/client/client.js` 并执行 `apply` 后，逐一加载 `panel`/`dialogs`/`editor`/`fileview`/`add-workspace`/`history`/`markdown`/`transfer-queue`/`forwards`/`panel-audit` 等产物，均正常注册并返回导出；主入口 `apply` 后 `API`、`PANEL_ID`、`CloseIcon` 为可用 live binding。
+- 仍未验证：真实 DSH 宿主页面/浏览器点击走查（本机 `client-chunk-smoke` / `boot-smoke` 因缺 `DSH_CORE_ROOT` SKIP）；CI 本次仅本地按步骤执行，未触发远端 GitHub Actions。

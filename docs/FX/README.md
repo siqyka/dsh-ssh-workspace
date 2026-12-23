@@ -9,6 +9,7 @@
 > **01–03 已完成**（2026-11-28），三份任务书已于 2026-11-29 删除（与 FF 02–10 同一约定）；实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)。
 > **04–07 已实施并验证**（2026-12-05 逐条提交，2026-12-07 补齐测试并发布 0.4.2）：访问边界、传输完整性、存储/生命周期、客户端可靠性四组已确认问题。四份任务书随完成一并删除，与 01–03 同一约定：提交号、有意偏差、反向验证与未验证范围全部收在 [implemented-notes.md](./implemented-notes.md#fx0407-审查修复2026-12-052026-12-06-验证)，本页只留问题、证据与落点。
 > **09 已实施**（2026-12-22）：承接 P34–P36、P38（SFTP / 连接生命周期、请求体中断处理与 peer 兼容测试；P37 按用户要求不实施）；任务书已按约定删除。
+> **10 已实施（2026-12-23）**：review-v0.4.6 唯一 High（客户端手写巨型 bundle）已按任务书完成 esbuild 真模块化、入口 18 section 拆分与 panel/editor/styles 领域化；任务书已按约定缩为指针页，取舍与验证见 [implemented-notes.md](./implemented-notes.md)。
 > **P32–P33 已修复**（2026-12-13，随 0.3.0-rc.1 升级全功能排查，发现即修、无独立任务书）：校验错线与门控假红两组，随后的代码审查又补了 upload rename 镜像、skip 契约与含引号路径的替身修正；取证与取舍见 [implemented-notes.md](./implemented-notes.md#fx08-升级审查修复p32p332026-12-13)，优化 / 重构 / Future 沉淀见 [FF 实施记录](../FF/implemented-notes.md)。
 
 ## 审查报告
@@ -60,8 +61,9 @@
 | P39 | 列目录在浏览路径上做可写探测：完整列举每次多一次 `test -w` exec；可写性只有布尔，未判定与不可写混在一起 | `lib/routes/entries.js` 的 `/ls` 在 SFTP 路径列举后每次都执行 `engine.exec('test -w …')`；`lib/client/client.add-workspace.js` 用布尔 `writable` 且初始为 `true` | 已修复（2026-12-21，未发布） | `lib/routes/entries.js` 默认 `writable: null`、`withWritable=1` 才探测；`lib/client/client.add-workspace.js` 三态 + 二次请求 + 失败重试，创建门禁为 `writable === true`；`tests/routes-smoke.mjs`、`tests/client-shape-smoke.mjs` |
 | P40 | 主机密钥不匹配只能看整段文字，需要手动去面板忘密钥，无法就地恢复 | `lib/engine/engine.js` 的 `hostKeyMismatchError` 原先只有 message / `fatal` / `kind`；`/ls`、`/test`、`/mount` 错误体未带结构化字段 | 已修复（2026-12-21，未发布） | 引擎追加 `code: 'hostKeyMismatch'` 与双指纹 `mismatch`；`lib/routes/kit.js` 的 `hostKeyMismatchFields` 透传四条链路；`lib/client/client.kernel.js` 的 `HostKeyMismatchCard` / `mismatchOf` / `forgetHostKeyFor`，确认后 forget 并重放；`tests/hostkey-recovery-smoke.mjs` |
 | P41 | `allowLan` 未配置时，绑定非回环地址后面板从本机其他接口访问一律 403 | `lib/index.js` 曾写死 `allowLan: config.allowLan === true`；当前宿主 webserver 拒绝通配地址、只接受具体接口地址 | 已修复（2026-12-21，未发布） | `lib/routes/kit.js` 的 `resolveAllowLan`：显式 true / false 优先，未配置时绑定具体非回环地址或通配即启用，回环 / 主机名 / 未知回落 false；`lib/index.js` 读取 webServer 绑定地址并传入；`tests/routes-smoke.mjs` |
+| P42 | 客户端是手写巨型 bundle：`client.js` 5116 行 / 225KB（单 factory、18 个 section、约 200 个 `let X = undefined` 发布桩）、`client.editor.js` 120KB、`client.panel.js` 113KB、`client.styles.js` 146KB；chunk 边界与加载序靠脚本校验和注释地图维护而非依赖图，历史上三次 `republishBootNames` 静默 no-op 事故都源于此 | 文件行数与体积；`lib/client/client.js` 的 `republishBootNames()` 及其上方注释；`scripts/client-map.mjs` 头注释 | 已完成（FX/10，2026-12-23） | `client-src/`（entry 18 section、panel/editor/styles 领域模块）、`scripts/build-client.mjs` / `scripts/client-src.mjs`、`lib/client/client*.js` 构建产物、`npm run check:client` 与 CI；见 [implemented-notes.md](./implemented-notes.md) |
 
-P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不实施；P39–P41 是同日修复、随未发布批次落地的三项（取舍与验证见 [implemented-notes.md](./implemented-notes.md)）。
+P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不实施；P39–P41 是同日修复、随未发布批次落地的三项（取舍与验证见 [implemented-notes.md](./implemented-notes.md)）；P42 对应 review-v0.4.6 唯一 High，已按 FX/10 完成（任务书缩为指针页）。
 
 ## 为什么这样分组
 
@@ -86,6 +88,7 @@ FX/06  存储并发与生命周期           （已实施 2026-12-05；前置 FX
 FX/07  客户端状态与资源可靠性       （已实施 2026-12-05；前置 FX/02、FF/15，均已实施）
 FF/22  工程优化与 Future Roadmap    （阶段 0–2 已完成 2026-12-05；M3 保持 Future）
 FX/08  升级审查修复                 （已实施 2026-12-13；无前置）
+FX/10  客户端构建链路正规化           （已完成 2026-12-23；无前置——继承 FX/02 的 chunk 体系与 FF/04 的宿主事实）
 ```
 
 ## 完成后的约定
