@@ -63,19 +63,19 @@ if (!stylesPart.includes(openMarker)) throw new Error(`${stylesFile} no longer a
 // The stylesheet's authoritative source is split by domain into ordinary ES
 // modules. Import them as the client build does and join their default exports;
 // each template is evaluated, so a stray backtick is loud here as well.
-const stylesDir = path.join(pluginRoot, 'client-src', 'styles')
+const stylesDir = path.join(pluginRoot, 'src', 'client', 'styles')
 const cssFiles = readdirSync(stylesDir).filter(file => /^\d+.*\.css\.js$/u.test(file)).sort()
 let css = ''
 let bareBackticks = 0
 for (const file of cssFiles) {
   const moduleUrl = pathToFileURL(path.join(stylesDir, file)).href
   const mod = await import(moduleUrl)
-  if (typeof mod.default !== 'string') throw new Error(`client-src/styles/${file} must default-export its CSS text`)
+  if (typeof mod.default !== 'string') throw new Error(`src/client/styles/${file} must default-export its CSS text`)
   css += mod.default
   const raw = readFileSync(path.join(stylesDir, file), 'utf8')
   const open = raw.indexOf('`')
   const close = raw.lastIndexOf('`')
-  if (open < 0 || close <= open) throw new Error(`client-src/styles/${file} has no template literal`)
+  if (open < 0 || close <= open) throw new Error(`src/client/styles/${file} has no template literal`)
   bareBackticks += [...raw.slice(open + 1, close).matchAll(/(?<!\\)(?:\\\\)*\u0060/gu)].length
 }
 

@@ -40,7 +40,7 @@ let allGood = true
 
 // 1. Removing a main export that lazy chunks borrow must fail client-deps.
 {
-  const file = path.join(root, 'client-src/entry/index.js')
+  const file = path.join(root, 'src/client/entry/index.js')
   const original = readFileSync(file, 'utf8')
   const find = '  pickerShowsFiles,\n'
   if (!original.includes(find)) {

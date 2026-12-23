@@ -3,19 +3,19 @@
  *
  * Chrome (the extension host) loads `lib/client/client.js` and the sibling
  * `client.*.js` chunks, so those output paths stay fixed. Their authoritative
- * source lives under `client-src/<part>/`; a chunk that has not been migrated
+ * source lives under `src/client/<part>/`; a chunk that has not been migrated
  * yet still has `lib/client/client.<part>.js` as its one source of truth.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
-export const CLIENT_SRC_DIR = 'client-src'
+export const CLIENT_SRC_DIR = 'src/client'
 export const ENTRY_DIR = 'entry'
 export const CLIENT_OUTPUT_DIR = 'lib/client'
 
 const PART_OUTPUT_RE = /^client\.([\w.-]+)\.js$/u
 
-/** Directory name in `client-src/` that produces a given output file name. */
+/** Directory name in `src/client/` that produces a given output file name. */
 export function dirForOutputName(outputName) {
   if (outputName === 'client.js') return ENTRY_DIR
   const match = PART_OUTPUT_RE.exec(outputName)
@@ -51,7 +51,7 @@ export function listModuleFiles(root, dir) {
   return files
 }
 
-/** Every migrated part directory under `client-src/` that has module files. */
+/** Every migrated part directory under `src/client/` that has module files. */
 export function migratedParts(root) {
   const base = path.join(root, CLIENT_SRC_DIR)
   const parts = []

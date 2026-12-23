@@ -235,7 +235,7 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
       editor.includes('const indent = indentFor(target)'),
     'indentation is syntax in Python; two spaces writes a file its own formatter would rewrite')
   check('the engine is told the indent unit', (() => {
-    const engine = readFileSync(path.join(pluginRoot, 'editor-engine', 'engine.js'), 'utf8')
+    const engine = readFileSync(path.join(pluginRoot, 'src', 'editor-engine', 'engine.js'), 'utf8')
     return /function createEditorEngine \(\{[^}]*indent/u.test(engine) &&
       engine.includes('indentUnit.of(unit)') &&
       engine.includes('EditorState.tabSize.of(unit.length)')
