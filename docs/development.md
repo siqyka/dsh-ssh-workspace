@@ -358,7 +358,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `remote-mark-smoke` | 无 | 12 | 侧栏标记的**借用时序**：曾经 factory 期解构 `REMOTE_MARK_VIEWBOX`，空字符串让 svg 失去 viewBox，侧栏只剩一小截斜线（用户报过两次） |
 | `panel-ctx-smoke` | 无 | 14 | 缺一个绑定是 `ReferenceError` 不是 `undefined`；失败**不可见**（渲染期 ReferenceError 让宿主卸载整个 slot，页面只剩空白） |
 | `selection-smoke` | 无 | 113 | 同一个选择模型的两半：纯 reducer 的完整手势矩阵 + 宿主文件树桥接；`selectReduce` 只有一份实现 |
-| `tree-gestures-smoke` | 无 | 100 | 右键先选中再开菜单、原地重命名的名字规则、anchor 取宿主行本身而非宿主 class；空白手势归属最近的已展开目录；拖动到目录行的目标解析、同树同会话约束、批量移动与跳过已在目标目录的项 |
+| `tree-gestures-smoke` | 无 | 101 | 右键先选中再开菜单、原地重命名的名字规则、anchor 取宿主行本身而非宿主 class；空白手势归属最近的已展开目录；拖动到目录行的目标解析、仅高亮文件夹按钮、同树同会话约束、批量移动与跳过已在目标目录的项 |
 | `tree-menu-model-smoke` | 无 | 51 | 菜单**只在数据层**建模，**只有一个渲染器**——曾经有第二个（交给宿主去画），结果同一手势在本地与远部长成两张脸 |
 | `composer-insert-smoke` | 无 | 115 | 一次拖拽插入的四段历史缺陷：载荷带选中集、DOM 边界到 offset 的换算、一次 drop 只产生一个 chip、两次 focus 的顺序 |
 | `tree-os-drop-smoke` | 无 | 60 | 系统文件拖入远端文件树：目标归属矩阵（折叠 / 展开 / 子项 / 空白 / 树头各取谁）、`dataTransfer.types` 大小写不敏感、文件夹拆分与退化 |

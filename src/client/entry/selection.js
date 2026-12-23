@@ -928,10 +928,7 @@ async function requestRowMove (request) {
   if (items.length === 0 || toDir === '') return
   const topLevel = items.filter(item => !items.some(other => other !== item && isDescendantPath(other.path, item.path)))
   const movable = topLevel.filter(item => item.path !== toDir && directoryKey(parentDirectoryOf(item.path)) !== directoryKey(toDir))
-  if (movable.length === 0) {
-    notifyUser(translate('rowmenu.moveSame'), 'ok')
-    return
-  }
+  if (movable.length === 0) return
   let done = 0
   let firstError = ''
   for (const item of movable) {

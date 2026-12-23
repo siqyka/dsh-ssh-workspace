@@ -661,7 +661,7 @@ function directoryDropTarget (target) {
   if (row === null || rowReferenceKind(row) !== 'directory') return null
   const path = row.getAttribute('data-files-path')
   if (path === null || path === '') return null
-  return { row, path }
+  return { row, path, highlight: row.querySelector('button') ?? row }
 }
 
 /** A directory row may receive a move only from the same tree/session. */
@@ -752,7 +752,7 @@ function installTreeDragBridge (ctx) {
       event.preventDefault()
       event.stopPropagation()
       setDropCard(null)
-      setOsDropHighlight({ highlight: directory.row })
+      setOsDropHighlight({ highlight: directory.highlight })
       hideDropCaret()
       if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
       return

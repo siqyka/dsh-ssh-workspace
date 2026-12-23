@@ -863,7 +863,7 @@ await (async () => {
     const api = makeMove()
     await api.requestRowMove({ items: [{ path: '/a/dir/b.txt' }], toDir: '/a/dir' })
     check('a row already in the destination is skipped', api.calls.fetches.length === 0, JSON.stringify(api.calls.fetches))
-    check('...and says it was already there', api.calls.notices.some(note => note.text === 'rowmenu.moveSame'), JSON.stringify(api.calls.notices))
+    check('...and stays silent', api.calls.notices.length === 0, JSON.stringify(api.calls.notices))
   }
 
   {
@@ -931,12 +931,15 @@ await (async () => {
     const tree = dom.make({ tag: 'div', attrs: { 'data-files-state': 'tree', 'data-files-root': '/a' } })
     const body = dom.make({ tag: 'div', attrs: { 'data-files-body': '' } })
     const dir = dom.make({ tag: 'li', attrs: { 'data-files-entry': 'directory', 'data-files-path': '/a/dir' } })
+    const dirButton = dom.make({ tag: 'button' })
+    dir.append(dirButton)
     const file = dom.make({ tag: 'li', attrs: { 'data-files-entry': 'file', 'data-files-path': '/a/b.txt' } })
     body.append(dir, file)
     tree.append(body)
     session.append(tree)
     dom.document.body.append(session)
     check('a directory row is a drop target', directoryDropTarget(dir)?.path === '/a/dir', String(directoryDropTarget(dir)?.path))
+    check('...and highlights only its button', directoryDropTarget(dir)?.highlight === dirButton)
     check('a file row is not a drop target', directoryDropTarget(file) === null)
     check('a non-row target is not a drop target', directoryDropTarget(dom.document.body) === null)
     check('a drop from the same tree and session is allowed', canMoveTreeDrop({ root: '/a', sessionId: 's1' }, dir) === true)

@@ -133,9 +133,10 @@ console.log('\n=== mutations smoke ===\n')
       client.includes('requestRowMove') &&
       client.includes('toDir: directory.path'))
   check('the drag bridge treats directory rows as move targets',
-    client.includes('function directoryDropTarget') &&
+      client.includes('function directoryDropTarget') &&
       client.includes("rowReferenceKind(row) !== 'directory'") &&
-      client.includes('setOsDropHighlight({ highlight: directory.row })') &&
+      client.includes("highlight: row.querySelector('button') ?? row") &&
+      client.includes('setOsDropHighlight({ highlight: directory.highlight })') &&
       client.includes("dropEffect = 'move'"))
   check('a remote delete never follows a symlink',
     /typeof info\.isSymbolicLink === 'function' && info\.isSymbolicLink\(\)/u.test(routes) && /removeRemoteTree/u.test(routes))
