@@ -8,13 +8,20 @@
 >
 > **01–03 已完成**（2026-11-28），三份任务书已于 2026-11-29 删除（与 FF 02–10 同一约定）；实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)。
 > **04–07 已实施并验证**（2026-12-05 逐条提交，2026-12-07 补齐测试并发布 0.4.2）：访问边界、传输完整性、存储/生命周期、客户端可靠性四组已确认问题。四份任务书随完成一并删除，与 01–03 同一约定：提交号、有意偏差、反向验证与未验证范围全部收在 [implemented-notes.md](./implemented-notes.md#fx0407-审查修复2026-12-052026-12-06-验证)，本页只留问题、证据与落点。
-> **09 已实施**（2026-12-22）：承接 P34–P36、P38（SFTP / 连接生命周期、请求体中断处理与 peer 兼容测试；P37 按用户要求不实施）；任务书已按约定删除。
-> **10 已实施（2026-12-23）**：review-v0.4.6 唯一 High（客户端手写巨型 bundle）已按任务书完成 esbuild 真模块化、入口 18 section 拆分与 panel/editor/styles 领域化；任务书已按约定缩为指针页，取舍与验证见 [implemented-notes.md](./implemented-notes.md)。
 > **P32–P33 已修复**（2026-12-13，随 0.3.0-rc.1 升级全功能排查，发现即修、无独立任务书）：校验错线与门控假红两组，随后的代码审查又补了 upload rename 镜像、skip 契约与含引号路径的替身修正；取证与取舍见 [implemented-notes.md](./implemented-notes.md#fx08-升级审查修复p32p332026-12-13)，优化 / 重构 / Future 沉淀见 [FF 实施记录](../FF/implemented-notes.md)。
+> **09 已实施**（2026-12-22）：承接 P34–P36、P38（SFTP / 连接生命周期、请求体中断处理与 peer 兼容测试；P37 按用户要求不实施）；任务书已按约定删除。
+> **10 已实施**（2026-12-23）：review-v0.4.6 唯一 High（客户端手写巨型 bundle）已按任务书完成 esbuild 真模块化、入口 18 section 拆分与 panel/editor/styles 领域化；任务书已删除，取舍与验证见 [implemented-notes.md](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)。
+> **11 已作废并并入 FX/12**（2026-12-23）：手写源码行数上限放宽到 2000 行，原 ≤800 / 1000 与十文件拆分地图作废；仅剩的两个超标文件并入 FX/12，任务书已删除。
+> **12 已立项（2026-12-23，待实施）**：P44——全量手写源码迁入 `src/`、统一构建产出 `lib/`；行数上限 2000，语义化文件名 + `@source-order` 显式顺序；**当前唯一活跃任务书**，见 [12-src-migration-prompt.md](./12-src-migration-prompt.md)。
 
-## 审查报告
+## 文档索引
 
-- [review-v0.4.6.md](./review-v0.4.6.md)：v0.4.6 全量代码审查（2026-12-22），评级 A-，未发现 Critical；含 10 条问题清单（1 High / 4 Medium / 5 Low）及立即修复、短期优化、中期重构、Future Roadmap、测试建议与待补充信息；处理状态已逐项标注。
+| 文件 | 内容 | 状态 |
+| --- | --- | --- |
+| [README.md](./README.md) | 本页：问题总表 P1–P44、分组理由、依赖关系 | 完成 |
+| [implemented-notes.md](./implemented-notes.md) | 已完成任务书的实现记录（01–10、P32–P33、P39–P41）：取舍、反向验证、未验证清单 | 完成 |
+| [review-v0.4.6.md](./review-v0.4.6.md) | v0.4.6 全量代码审查（评级 A-，10 条问题 + 重构建议 + 测试建议 + 待补信息），处理状态已逐项标注 | 完成 |
+| [12-src-migration-prompt.md](./12-src-migration-prompt.md) | FX/12 任务书：全量源码入 `src/`、统一构建产出 `lib/`、2000 行上限、`@source-order` | 待实施 |
 
 ## 问题总表
 
@@ -62,8 +69,10 @@
 | P40 | 主机密钥不匹配只能看整段文字，需要手动去面板忘密钥，无法就地恢复 | `lib/engine/engine.js` 的 `hostKeyMismatchError` 原先只有 message / `fatal` / `kind`；`/ls`、`/test`、`/mount` 错误体未带结构化字段 | 已修复（2026-12-21，未发布） | 引擎追加 `code: 'hostKeyMismatch'` 与双指纹 `mismatch`；`lib/routes/kit.js` 的 `hostKeyMismatchFields` 透传四条链路；`lib/client/client.kernel.js` 的 `HostKeyMismatchCard` / `mismatchOf` / `forgetHostKeyFor`，确认后 forget 并重放；`tests/hostkey-recovery-smoke.mjs` |
 | P41 | `allowLan` 未配置时，绑定非回环地址后面板从本机其他接口访问一律 403 | `lib/index.js` 曾写死 `allowLan: config.allowLan === true`；当前宿主 webserver 拒绝通配地址、只接受具体接口地址 | 已修复（2026-12-21，未发布） | `lib/routes/kit.js` 的 `resolveAllowLan`：显式 true / false 优先，未配置时绑定具体非回环地址或通配即启用，回环 / 主机名 / 未知回落 false；`lib/index.js` 读取 webServer 绑定地址并传入；`tests/routes-smoke.mjs` |
 | P42 | 客户端是手写巨型 bundle：`client.js` 5116 行 / 225KB（单 factory、18 个 section、约 200 个 `let X = undefined` 发布桩）、`client.editor.js` 120KB、`client.panel.js` 113KB、`client.styles.js` 146KB；chunk 边界与加载序靠脚本校验和注释地图维护而非依赖图，历史上三次 `republishBootNames` 静默 no-op 事故都源于此 | 文件行数与体积；`lib/client/client.js` 的 `republishBootNames()` 及其上方注释；`scripts/client-map.mjs` 头注释 | 已完成（FX/10，2026-12-23） | `client-src/`（entry 18 section、panel/editor/styles 领域模块）、`scripts/build-client.mjs` / `scripts/client-src.mjs`、`lib/client/client*.js` 构建产物、`npm run check:client` 与 CI；见 [implemented-notes.md](./implemented-notes.md) |
+| P43 | 按 800 行目标实测，FX/10 迁移后十个 `client-src/` 文件超标（kernel/index.js 2590、panel/02-panel 1851、fileview 1603、locale 1443、entry/13-selection 1277、editor/04-editor-panel 1084 等），可读性目标未达 | 2026-12-23 行数实测 | 已并入 FX/12（行数上限放宽到 2000，原方案作废） | [12-src-migration-prompt.md](./12-src-migration-prompt.md) 的「行数上限」一节 |
+| P44 | 手写源码分散在 `lib/`、`client-src/`、`editor-engine/` 三处，`lib/` 中手写与生成产物混放，测试 / lint / 文档共 256 行脚本 + 94 个测试文件 + 20 个 md 直接引用 `lib/` | FX/10 后的目录布局与引用统计（2026-12-23） | 已立项（FX/12，待实施） | [12-src-migration-prompt.md](./12-src-migration-prompt.md)：全量源码入 `src/`、统一构建产出 `lib/`、2000 行上限、`@source-order` 显式顺序 |
 
-P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不实施；P39–P41 是同日修复、随未发布批次落地的三项（取舍与验证见 [implemented-notes.md](./implemented-notes.md)）；P42 对应 review-v0.4.6 唯一 High，已按 FX/10 完成（任务书缩为指针页）。
+P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不实施；P39–P41 是同日修复、随未发布批次落地的三项（取舍与验证见 [implemented-notes.md](./implemented-notes.md)）；P42 对应 review-v0.4.6 唯一 High，已按 FX/10 完成（任务书已删除）；P43 随行数上限放宽并入 FX/12，FX/11 任务书已删除。
 
 ## 为什么这样分组
 
@@ -72,6 +81,7 @@ P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不
 - **P5 与 P9 写在一起**：都是半天以内的小修，各自单独成文不值得，放同一份任务书里作为两个独立提交。
 - **P1 / P6 / P8 已随 FF/13、FF/15、FF/20 落地**（方案在对应 FF 里，这里只留问题与落点）；**P7 / P11 判定不做**（FF/18、FF/16 已于 2026-12-07 废弃），问题描述保留为已知边界，不再有方案指针。
 - **P12–P31 按修复主题分组**：FX/04 管访问边界，FX/05 管传输完整性，FX/06 管存储与生命周期，FX/07 管客户端状态。每份任务书可独立实施，但都是 FF/22 的阶段 0 门槛。
+- **FX/10–FX/12 是同一条工程主线**：FX/10 建立客户端 esbuild 管线（记录见 [implemented-notes.md](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)）；FX/11 原定按 800/1000 行继续拆客户端，后被 2000 行上限取代并删除；FX/12 承接 P43 的两处超标拆分并把全量手写源码收进 `src/`、统一构建产出 `lib/`，是当前唯一活跃任务书。
 
 ## 依赖关系
 
@@ -88,7 +98,9 @@ FX/06  存储并发与生命周期           （已实施 2026-12-05；前置 FX
 FX/07  客户端状态与资源可靠性       （已实施 2026-12-05；前置 FX/02、FF/15，均已实施）
 FF/22  工程优化与 Future Roadmap    （阶段 0–2 已完成 2026-12-05；M3 保持 Future）
 FX/08  升级审查修复                 （已实施 2026-12-13；无前置）
-FX/10  客户端构建链路正规化           （已完成 2026-12-23；无前置——继承 FX/02 的 chunk 体系与 FF/04 的宿主事实）
+FX/10  客户端构建链路正规化           （已完成 2026-12-23；任务书已删除，见 implemented-notes.md；继承 FX/02 的 chunk 体系与 FF/04 的宿主事实）
+FX/11  客户端代码拆分到行数最优        （已被 FX/12 取代 2026-12-23；任务书已删除）
+FX/12  全量源码入 src + 统一构建        （已立项 2026-12-23，待实施；前置 FX/10，已实施；行数上限取代 FX/11）
 ```
 
 ## 完成后的约定

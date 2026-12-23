@@ -50,7 +50,7 @@
 ## 四、不是待办（避免误读）
 
 - **FF/23 F5 是跟踪信号，不是欠账**：`projection-real` 的 UPSTREAM-1 断言按设计会在上游修掉 `refine(isAbsolute)` 时变红，届时按 `DELETE_THE_WORKAROUND` 记号删分支，而不是改断言迁就。
-- **FF/22「非目标」与既有「判定不做」不重开**：不整体 TypeScript 重写、不引入构建链、不自实现完整 `ssh_config` 语义、不做远端命令沙箱、不承诺断线恢复运行中命令；FF 14、16–19 已判定不做 / 废弃并记入 [docs/FF/README.md](./README.md)「判定不做」。
+- **FF/22「非目标」与既有「判定不做」不重开**：不整体 TypeScript 重写、不引入整包构建链（在案的 [FX/12](../FX/12-src-migration-prompt.md) 仅做 `src/` → `lib/` 逐文件构建与客户端 esbuild 产物，不与此冲突）、不自实现完整 `ssh_config` 语义、不做远端命令沙箱、不承诺断线恢复运行中命令；FF 14、16–19 已判定不做 / 废弃并记入 [docs/FF/README.md](./README.md)「判定不做」。
 
 ## 相关
 
@@ -58,3 +58,4 @@
 - [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) — 待实施任务书
 - [implemented-notes.md](./implemented-notes.md) — 各工作流实施取舍
 - [docs/FX/README.md](../FX/README.md) — 已确认的问题（P34–P36、P38 已于 2026-12-22 实施，任务书已删除；P37 不实施）
+- [docs/FX/12-src-migration-prompt.md](../FX/12-src-migration-prompt.md) — 问题侧当前唯一活跃任务书（全量源码入 `src/`、统一构建产出 `lib/`）

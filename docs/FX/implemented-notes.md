@@ -156,13 +156,13 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 
 ## FX/10 客户端构建链路正规化（2026-12-23）
 
-按 [10-client-bundle-migration-prompt.md](./10-client-bundle-migration-prompt.md) 五阶段完成；任务书已按约定缩为指针页。落点：`client-src/`（入口 18 个 section + `bindings.js` + `index.js`，各 chunk 源码）、`scripts/build-client.mjs`、`scripts/client-src.mjs`、`lib/client/client*.js` 产物、`package.json` 的 `build:client` / `check:client`、CI 与文档。
+按五阶段完成；任务书已按约定删除，本页即为实施记录。落点：`client-src/`（入口 18 个 section + `bindings.js` + `index.js`，各 chunk 源码）、`scripts/build-client.mjs`、`scripts/client-src.mjs`、`lib/client/client*.js` 产物、`package.json` 的 `build:client` / `check:client`、CI 与文档。
 
 - **P0 / P1**：`scripts/build-client.mjs` 用 esbuild 逐 part 产出 IIFE + `factory: (require) => {…}`，保留原文件名和 `window.__ModuleLoader__.load` 形状；`--check` 重构建逐字节比对。18 个 part 全部从 `client-src/<part>/index.js` 生成，产物不 minify、无 sourcemap，提交在 `lib/client/`。`client.chunks.js` 与 `client.markdown-worker.js` 保持手写。
 - **P2**：主入口拆为 `client-src/entry/` 下 18 个 section。177 个 boot 绑定和两个跨模块可变状态（`lastPreviewDecision` / `forgeTabShadowDisposers`）集中到 `bindings.js`（保留原初始值），`installBootBindings(loaded)` 用 setter/原解构语句发布，避免 ESM 对 import 赋值。入口 `index.js` 只重导出 seam + `apply`/`inject`（运行时 73 键）；`loadBootChunks()` 仍用 `Object.assign(module.exports, modules[index])` 发布，主入口 footer 把 ESM 命名空间复制到可写 plain exports 对象，保持 chunk 的 `require(pkg)` 契约。
 - **P3**：`panel/index.js` 拆为 helpers / panel / host-card 3 个模块；`editor/index.js` 拆为 core / highlight / tab-store / editor-panel / pager 5 个模块；`styles/index.js` 的 CSS 拆为 11 个领域模板模块（tokens、layout、surface、dialogs、explanations、narrow-panel、file-editor、file-view、inline-editor、document、short-windows），运行期按原顺序拼接，CSS 文本与原表一致。chunk `CHUNK` 与公共导出留在各 `index.js`；模块内部 `export` 不再被误当成主入口导出。
 - **校验修正**：`scripts/client-deps.mjs` 与 `tests/support/free-names.mjs` 解析主入口导出时只认 `export { … } from './…'` 重导出块；此前会把模块内部 export 误计为主入口导出，使删除主入口导出无法被 `--check-deps` 发现（反向验证先抓到，再修）。`tests/support/client-source.mjs` 的 `clientRegion`/`declarationsOf` 先剥离模块边界 import/export，测试适配只改切片/取源方式，不改行为断言：`panel-ctx-smoke`（模块边界截断）、`file-preview-smoke`（从 `installBootBindings` 取 kernel 解构）、`file-editor-smoke`（pager 到纯 helper 注释止）、`presentation-tokens-smoke`（直接 import 11 个 CSS 模块并校验 runtime 拼接结果）。
-- **P4**：CI 增加 `check:editor && check:client && check:client-map`；`CONTRIBUTING.md`、`docs/development.md`、`docs/FF/README.md`、`docs/FX/README.md`、`docs/FX/review-v0.4.6.md`、`CHANGELOG.md` 更新；`docs/FX/10-client-bundle-migration-prompt.md` 缩为指针页；新增 `scripts/reverse-verify-client-build.mjs`。
+- **P4**：CI 增加 `check:editor && check:client && check:client-map`；`CONTRIBUTING.md`、`docs/development.md`、`docs/FF/README.md`、`docs/FX/README.md`、`docs/FX/review-v0.4.6.md`、`CHANGELOG.md` 更新；`docs/FX/10-client-bundle-migration-prompt.md` 已删除；新增 `scripts/reverse-verify-client-build.mjs`。
 
 验证：
 

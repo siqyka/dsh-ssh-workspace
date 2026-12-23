@@ -1,15 +1,19 @@
 # docs/FF —— 已完成工作流的索引
 
-> 这个目录原先放的是**待实施的设计方案 + 一次性任务书**：`NN-<topic>.md` 是方案，`NN-<topic>-prompt.md` 是任务书。
-> 01–10 全部完成后，按约定**方案与任务书均已删除**；本页只留一行索引，指向每个工作流最终沉淀下来的文档位置。
-> 11、12 是**调查文档**（11 = fork 审阅 + 待建功能调查；12 = 会话窗查看文件 + 两个设置项）。两份都已实施，11 的 ①–⑤ 与 12 的全部内容都落在下表与各文档里；按本页约定，方案页在实施后删除——**两份指针页已于 2026-11-27 删除**，落点只由下表给出。
-> **21 是待实施的功能任务书**（13–20 为 2026-11-27 架构审查产出，21 为 2026-11-29 可行性调查产出）；**25 已于 2026-12-19 完成并删除任务书**（命令审计落盘方案，取舍见 [implemented-notes.md](./implemented-notes.md#ff25-append-only-命令审计2026-12-19)）。14（远端 Git 操作闭环）、19（非 POSIX 远端）已于 2026-12-18 判定不做、任务书删除，判定见下方「判定不做」表。与任务书配套的**问题**任务书在 [docs/FX](../FX/README.md)；两边的依赖关系见 FX 索引的「依赖关系」一节。
-> **16、17、18 已于 2026-12-07 废弃**，任务书删除，判定记在下方「判定不做」表；它们对应的 FX 问题条目（P7、P11）保留诊断描述，但不再以这三份方案为出路。
-> **13、15、20 已完成**，任务书已于 2026-11-29 删除（同 01–12 的约定）：落点见下表，实施时定下的取舍、反向验证与未验证清单在 [implemented-notes.md](./implemented-notes.md)；FX/01–03 的同类记录在 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)。
-> **22 已完成（当前范围：阶段 0–2）**（2026-12-05）：M0（FX/04–07）、M1、M2.1–M2.4 均已落地；M3 保持 Future，只在触发条件出现时另立任务。路线图与原任务书已按约定删除，实施取舍见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证)。
-> **23 已完成（含 Future 段 F2–F5）**（立即修复 2026-12-13；短期与中期 2026-12-15；Future 2026-12-16）：0.3.0-rc.1 升级审查抓出的校验错线与四个假红门控已修（问题见 [FX P32–P33](../FX/README.md)）；真机下载 `verify` 往返已在 `qiyk` 上三笔全过，S2 被发版事实超越；中期 `sidesOfTransfer` 单一入口、替身宿主知识收进 `tests/support/`、client-chunk 构造统一均已落地；Future 的 digest 续传身份、宿主投影代次表（含负向推断修复）、校验呈现归一（探查修正为语义收敛 + 契约测试）均已落地，F5 核实上游未修保持跟踪——路线图已按约定删除，实施取舍见 [implemented-notes.md](./implemented-notes.md)。
-> **24 是未做清单**（2026-12-21）：汇总仍没有做的事项——已排期待实施的功能任务书 21，触发条件未到的 Future 项（FF/22 阶段 3 的 3.1 与 3.4–3.5；3.3 已随 FF/25 完成），以及 2026-12-21 对照得到的候选功能（未立项）。见 [24-open-items.md](./24-open-items.md)。
+> 定位：**已完成工作流的索引**。这个目录原先放的是待实施的设计方案（`NN-<topic>.md`）与一次性任务书（`NN-<topic>-prompt.md`）；按约定，实施完成后任务书删除，只留下表里的落点与 [implemented-notes.md](./implemented-notes.md) 的实施记录。配套的**问题**任务书在 [docs/FX](../FX/README.md)，两边依赖关系见 FX 索引「依赖关系」一节。
+>
+> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）。**21 是当前唯一待实施的功能任务书**（P1）。
+>
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
+
+## 文档索引
+
+| 文件 | 内容 | 状态 |
+| --- | --- | --- |
+| [README.md](./README.md) | 本页：已完成工作流落点表、21 任务书、宿主事实、判定不做 | 完成 |
+| [implemented-notes.md](./implemented-notes.md) | 各工作流实施记录：取舍、反向验证、未验证清单 | 完成 |
+| [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) | FF/21 任务书（本地文件夹拖入远端文件树） | 待实施 |
+| [24-open-items.md](./24-open-items.md) | 未做清单：21、FF/22 阶段 3 Future 项、候选功能 | 清单页 |
 
 ## 已完成的工作流
 
@@ -41,7 +45,7 @@
 | 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传（`path` 带相对目录、`name` 只放基名，服务端零改动） | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
 
 
-路线图口径：**近期** 21（13、20、22、25 已完成；[FX/03](../FX/README.md) 等小修已落地）；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
+路线图口径：**近期** 21（13、20、22、25 已完成；问题侧当前活跃任务书为 [FX/12](../FX/12-src-migration-prompt.md)）；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
 
 ## 客户端 chunk 的宿主事实（04 的方案摘要）
 
@@ -55,9 +59,9 @@
 | 注册 | chunk 里 `load({ id, chunk: 'client.extra.js', factory })` |
 | 取用 | 按插件目录同名文件取，不扫描、不预构建 |
 
-**运维约束**：chunk 的 URL rev 来自主入口 `lib/client/client.js` 的文件元数据；改 chunk 不会改 rev，而宿主按精确 URL 缓存响应。所以只改 chunk 不生效，要重启或触碰主入口。
+**运维约束（04 时代的事实）**：chunk 的 URL rev 来自主入口 `lib/client/client.js` 的文件元数据；改 chunk 不会改 rev，而宿主按精确 URL 缓存响应。所以只改 chunk 不生效，要重启或触碰主入口。FX/10 之后 chunk 由 `scripts/build-client.mjs` 统一重建，主入口产物随 `npm run build:client` 一并产出；现行构建与加载口径见 [FX/10 实施记录](../FX/implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)。
 
-**拆分边界（踩过的坑）**：渲染期就要调用的纯函数留在主包；chunk 失败要自己包 `Suspense fallback: null`；遮蔽组件（`ForgeTabWithHistory`）不能进 chunk；`apply()` 期安装在 `document` 上的桥不能进 chunk；`apply` 可以是 async，但 `await` 之后一切都可能还没到；宿主无条件渲染的空洞要先判 `open`；启动 chunk 的名字要在 `loadBootChunks()` 末尾用 `republishBootNames()` 重发布（`Object.assign` 拷的是值，模块求值时还是占位符）。
+**拆分边界（踩过的坑）**：渲染期就要调用的纯函数留在主包；chunk 失败要自己包 `Suspense fallback: null`；遮蔽组件（`ForgeTabWithHistory`）不能进 chunk；`apply()` 期安装在 `document` 上的桥不能进 chunk；`apply` 可以是 async，但 `await` 之后一切都可能还没到；宿主无条件渲染的空洞要先判 `open`。历史上的 `republishBootNames()` 已在 FX/02 删除，现行启动顺序由 `lib/client/client.chunks.js` 的 `borrows` / `after` 声明并校验。
 
 ## 判定不做（保留理由，不重开）
 
@@ -65,7 +69,7 @@
 
 | 方向 | 理由 | 何时可重开 |
 | --- | --- | --- |
-| 整体重写 TypeScript / 引入构建 | 会打断七个运行时补丁与单入口 bundle；类型收益可先用 JSDoc + 局部 `@ts-check` | 模块拆分后补丁只剩一两处时（范围澄清 2026-12-23：客户端半边已按 [FX/10](../FX/10-client-bundle-migration-prompt.md) 落地例外——仅 `client-src/` 构建、宿主半边与补丁层维持原生 ESM，不与该判定冲突） |
+| 整体重写 TypeScript / 引入构建 | 会打断七个运行时补丁与单入口 bundle；类型收益可先用 JSDoc + 局部 `@ts-check` | 模块拆分后补丁只剩一两处时（范围澄清 2026-12-23：客户端半边已按 [FX/10 实施记录](../FX/implemented-notes.md#fx10-客户端构建链路正规化2026-12-23) 落地例外——仅 `client-src/` 构建、宿主半边与补丁层维持原生 ESM；在案的 [FX/12](../FX/12-src-migration-prompt.md) 也只做 `src/` → `lib/` 逐文件构建，不引入 TypeScript 或整包 bundle，不与该判定冲突） |
 | 自实现完整 `ssh_config` 语义 | 错误解析比不支持更危险；采用「明确子集 + 显式报告」 | 上游有可依赖解析库，或接受硬失败 |
 | 远端命令沙箱 | 需要远端内核能力，一条 SSH 连接证明不了隔离 | 宿主提供 execution world 边界 |
 | 盲目缓存 / 并发预取 | 没测量前加缓存只会让失效更难推理 | 先有可复现延迟测量 |
@@ -92,4 +96,4 @@
 ## 阅读顺序
 
 - 想知道「为什么要做」 / 边界 / 不做什么 → 上面各落点的文档与 `CHANGELOG.md`。
-- 想知道 04 / 09 做过什么 → 本页的摘要段。
+- 想知道 04 / 09 做过什么 → 本页的「客户端 chunk 的宿主事实」与「判定不做」前十二行。
