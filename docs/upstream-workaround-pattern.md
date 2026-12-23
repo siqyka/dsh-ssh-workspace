@@ -101,7 +101,7 @@ path.isAbsolute = current
 - 正对照：**已知已修复**的对象上返回 true；
 - **顺序对照**：补丁**先于**缺陷对象构造时仍必须 false（3b 那行，也是生产的顺序；0.2.8 补上）。
 
-`tests/projection-relax-smoke.mjs` 三个方向都有：`capturedSchema(originalIsAbsolute)` 是负对照，第 8 节的
+`tests/routes/projection-relax-smoke.mjs` 三个方向都有：`capturedSchema(originalIsAbsolute)` 是负对照，第 8 节的
 `fixed` 是正对照，第 10 节 `withBridge(...)` 装配的才是顺序对照。
 
 ### 5. 结论是状态集，不要布尔
@@ -177,7 +177,7 @@ CI 上失败信息是唯一会被看到的东西。本仓库的 `DELETE_THE_WORK
 | 探测状态 | 六态（`PROBE`），见 `src/patch/patch-projection.js` |
 | 退役判据 | 接受 **且** 证明读了 `isAbsolute` 绑定（`observePathBindingReads`） |
 | 退役信号通道 | `ssh_workspace_status` 的 `upstreamWorkarounds` + `upstream` 事件；同一结论也进诊断报告（`## upstream patches`）与面板状态灯 |
-| 反向测试 | `tests/projection-real-smoke.mjs` 第一节（真实宿主 schema，红 = 删补丁） |
+| 反向测试 | `tests/routes/projection-real-smoke.mjs` 第一节（真实宿主 schema，红 = 删补丁） |
 | 删除时要一起改的地方 | 逐条见 [upstream-workarounds.md](./upstream-workarounds.md) 的「删除步骤」 |
 | 手工验证开关 | `DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1` |
 

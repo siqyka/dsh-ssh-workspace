@@ -15,7 +15,7 @@
 - `lib/patch/patch-shell.js`、`lib/patch/patch-subprocess.js`：各自的 `ssh://` 分支里、真正执行前调 `learnCaptureSpelling`（shell 用 `spec.workdir`，subprocess 用 `spec.cwd`）。
 - `lib/fs/fs-shim.js`：`BRIDGED` 增加 `readFile`（`ssh://` 分支整读，保留 encoding）；非 `ssh://` 分支回本机之前先查 `capturePartsOf()`——**命中仍要求 `isWithinRemoteRoots`**（表只负责命名空间，可达性仍是桥的规则）。命中后 `stat` / `lstat` 沿用身份探针语义（无活连接 → `assumedDirectoryStats`，有连接 → 服务器真实属性）；内容读在无活连接时直接 `ENOENT`（**不 acquire、不 withSftp**），有连接时用一个**不 acquire** 的只读 handle（`readHandleOn`，与 `ssh://` open 共用同一构造）。超 256 KiB 的 `readFile` / `handle.readFile` 抛 `EFBIG`。
 - `lib/fs/remote-fs.js`：`#noteHostLocalCapture` 只在「学习表为空」时记 `degraded`。
-- `tests/support/fake-sftp.mjs` 补 `fstat(handle, cb)`；`tests/capture-bridge-smoke.mjs`（新，43 项）。
+- `tests/support/fake-sftp.mjs` 补 `fstat(handle, cb)`；`tests/fs/capture-bridge-smoke.mjs`（新，43 项）。
 - 文档：`CHANGELOG.md`、`docs/features.md`（「逐文件文本对比是远端盲区」一行改写成能力说明）、`docs/architecture.md`（内建桥接表补 `fs.readFile` 与「学习到的裸远端路径」）、`docs/development.md`（套件行）。
 
 有意偏差：
@@ -33,12 +33,12 @@
 
 落点：
 
-- `lib/engine/engine.js`：`execStream(alias, {command, cwd, signal, timeoutMs, audit, channel})` → `{stdout, stderrTail(), result(), terminate()}`。stdout 是真 `Readable`（背压时 pause、drain 后 resume）；stderr 只留 16 KiB 尾窗；**非零退出是有效结果**，通道没报退出状态时 reject（半条流不是一条流）；settle 只释放一次。`tests/exec-stream-smoke.mjs`（26 项）。
+- `lib/engine/engine.js`：`execStream(alias, {command, cwd, signal, timeoutMs, audit, channel})` → `{stdout, stderrTail(), result(), terminate()}`。stdout 是真 `Readable`（背压时 pause、drain 后 resume）；stderr 只留 16 KiB 尾窗；**非零退出是有效结果**，通道没报退出状态时 reject（半条流不是一条流）；settle 只释放一次。`tests/engine/exec-stream-smoke.mjs`（26 项）。
 - `lib/transfer/tar-entries.js`（新）：`parseTarHeader` / `tarEntries` / `assertMemberPath` / `TarImportError`（`EIMPORT`）。支持 ustar prefix、GNU `L`、pax `x`/`g`、目录与普通文件；绝对路径、`..`、NUL 成员名整体中止。文件成员的 `chunks` 必须在取下一个成员之前消费完。
 - `lib/transfer/packed.js`（新）：`chooseTreeMode`（tar → packed；否则 incremental；显式 packed 但无 tar → incremental）、`packedUpload`、`packedDownload`、`incrementalUpload`、`incrementalDownload`、`parseFindListing`、`findListingCommand`、`transferTree` 前门。`verify: true` 比对**整个归档**并写 `{ mode: 'archive', matches, detail }`；`resume` 在 packed 下不支持，结果带 `resumeSupported: false`。
 - `lib/report/capabilities.js` + `engine.probeCapabilities`：`tar` 移回 `TOOL_CAPABILITIES`，多打一行 `dsh-env:tar:%s`（`tar --version | head -n 1`），只有 `GNU tar` / `bsdtar` 才算可用——BusyBox 应答 `command -v` 却吃不下 GNU 参数形状。
 - `lib/fs/remote-fs.js`：新增 `sftpUnlinkOrNull`（暂存清理用；「本来就不在」按成功处理，否则 refused 的传输会在 `finally` 里覆盖真正的失败原因）。
-- 测试：`tests/support/packed-host.mjs`（宿主替身：假 SFTP 树 + 只认四种命令的 shell，用本插件自己的 `tarStream` 造包、`tarEntries` 解包）、`tests/transfer-packed-smoke.mjs`（70 项）、`tests/transfer-incremental-smoke.mjs`（38 项）。
+- 测试：`tests/support/packed-host.mjs`（宿主替身：假 SFTP 树 + 只认四种命令的 shell，用本插件自己的 `tarStream` 造包、`tarEntries` 解包）、`tests/transfer/transfer-packed-smoke.mjs`（70 项）、`tests/transfer/transfer-incremental-smoke.mjs`（38 项）。
 
 有意偏差（与方案的差别）：
 
@@ -62,7 +62,7 @@
 
 - `lib/surface/shell.js`：`parseShellSweep` 的 profile 带上 `login: true|false`；`RemoteShellsRouter` 新增两个**只读缓存**的方法——`loginShell(alias)`（`$SHELL` 那一行）与 `exactShellProfile(alias, path)`（路径完全相等才算「点选」）。
 - `lib/patch/patch-terminal.js`：`remoteShellCommand(argv, router, alias, environment, requestedPath)` 的解析顺序改为 完全相等 → `loginShell` → 家族匹配（`shellProfile`）→ `sh -l`；`spawnTerminal` 把 `spec.shellPath` 也传进去。
-- `tests/remote-shells-smoke.mjs`：新增 9b 段（fish 用例 + 显式点选 + 缓存边界），第 10 段「本机路径 → `exec sh -l`」改为「本机路径 → 登录 shell」（83 项）。
+- `tests/surface/remote-shells-smoke.mjs`：新增 9b 段（fish 用例 + 显式点选 + 缓存边界），第 10 段「本机路径 → `exec sh -l`」改为「本机路径 → 登录 shell」（83 项）。
 
 有意偏差：
 
@@ -147,7 +147,7 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 - `lib/index.js`：启动时从 store 读取 retention/diskBytes 构造 `CommandLog`，把 `engine.diagnostics` 传入以便写入失败/队列溢出进入诊断环；`engine.commandLog` 挂给路由，`onChange` 对单条记录入队，对 `setCapacity`/`restore` 等变更调用 `trimNow()`。
 - `lib/routes/workspaces.js`：`GET /audit` 优先读 `engine.commandLog.readRows()`，返回 `entries / total / retention / sequence / diskBytes`，对外剥离 `id / writerId`；`POST /audit/settings` 校验后先写 store，再更新内存环与磁盘写入器，返回 `ok / retention / diskBytes / sequence / total`；`GET /status.audit` 增加 `diskBytes` 与 `diskUsage`。
 - `lib/client/`：审计面板新增「磁盘上限（MiB）」输入框（0.25–64，默认 4），保留条数说明改为同时约束内存、界面与磁盘总行数；tooltip 采用合并后的 `total`，行 key 改为 `seq + 下标` 以避免不同进程的 `seq` 重复。
-- 测试：`tests/command-log-smoke.mjs` 扩展到 180 项；新增 `tests/command-log-multiprocess-smoke.mjs`（17 项，真实两个 Node 子进程并发追加、轮转、裁剪与合并读取），`tests/support/command-log-child.mjs` 为子进程脚本；`tests/client-deps-smoke.mjs` 的审计 fixture 补齐磁盘 props。
+- 测试：`tests/engine/command-log-smoke.mjs` 扩展到 180 项；新增 `tests/engine/command-log-multiprocess-smoke.mjs`（17 项，真实两个 Node 子进程并发追加、轮转、裁剪与合并读取），`tests/support/command-log-child.mjs` 为子进程脚本；`tests/client/client-deps-smoke.mjs` 的审计 fixture 补齐磁盘 props。
 - 文档：`docs/architecture.md`、`docs/hosts.md`、`docs/ui.md`、`docs/features.md`、`docs/manual-test-checklist.md`、`CHANGELOG.md` 同步。
 
 有意偏差：

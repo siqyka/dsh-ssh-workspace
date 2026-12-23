@@ -1,5 +1,5 @@
 # 手动验收清单（精简版）
-只列自动化测不到、须真人手测的部分。**P0** 回归必过 · **P1** 边界 · **P2** 视觉。配套 `node tests/run.mjs`、`tests/file-preview-smoke.mjs`。
+只列自动化测不到、须真人手测的部分。**P0** 回归必过 · **P1** 边界 · **P2** 视觉。配套 `node tests/run.mjs`、`tests/client/file-preview-smoke.mjs`。
 ## 0. 前置
 - Linux 测试主机（`rg` / `git` 必装，`inotifywait` 可选）+ 空目录；另备本地工作区对照。
 - 记插件 / DSH / 主题 / 时区版本；改过客户端代码须完全退出 DSH（含托盘）重启并 `Ctrl+Shift+R` 硬重载。

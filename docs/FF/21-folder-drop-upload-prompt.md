@@ -43,7 +43,7 @@
 
 ## 实施步骤
 
-1. `tests/tree-os-drop-smoke.mjs` 先加 fake entry 树（directory reader 分批返回），写这几条：嵌套文件夹 → `relPath` 保留；空目录 → 恰好一次 `/mkdir`；超成员上限 → 整批拒绝且不入队；部分文件超 1 GiB → 一次列全；树外拖入仍归宿主。**先让它们红。**
+1. `tests/client/tree-os-drop-smoke.mjs` 先加 fake entry 树（directory reader 分批返回），写这几条：嵌套文件夹 → `relPath` 保留；空目录 → 恰好一次 `/mkdir`；超成员上限 → 整批拒绝且不入队；部分文件超 1 GiB → 一次列全；树外拖入仍归宿主。**先让它们红。**
 2. 实现 walker 与传参改造，`node --check` 三条文件。
 3. 真机：拖一个含子目录、空目录、同名文件的本地目录进远端工作区——`find` 结果与本地逐字节一致、空目录存在、队列条数对、拖入中途取消不留 `.dsh-up-*`。
 4. 反向验证至少 2 处（去掉 `relPath` → 文件落平；去掉空目录 `mkdir` → 空目录消失），`node scripts/check/doc-numbers.mjs --check`、`node scripts/check/lint.mjs`，CHANGELOG 记一条。
@@ -60,7 +60,7 @@
 - 拖 `src/` 进 `/app`：远端 `/app/src/**` 与源逐文件一致（大小 + 内容），空目录也在。
 - 3,000 个文件、一个 1.5 GiB 文件、一处只读目录：各自给出明确拒绝或跳过提示，**没有半截文件**（暂存清理干净）。
 - 拖入本机工作区仍拒绝；树外拖放仍归宿主。
-- `tests/tree-os-drop-smoke.mjs` 旧断言全绿 + 新用例全绿；`npm run check` 全绿。
+- `tests/client/tree-os-drop-smoke.mjs` 旧断言全绿 + 新用例全绿；`npm run check` 全绿。
 
 ## 风险
 
@@ -83,7 +83,7 @@
 - 服务端：`src/routes/transfers.js`（`path` + `name` 的校核）、`src/routes/transfer-bytes.js`（`writeUploadChunk`：围栏 → `sftpMkdirp` → 暂存 → 发布）。
 - 建目录：`src/routes/entries.js` 的 `mkdirRemoteEntry`、`src/routes/routes.js` 的 `ROUTES.mkdir`。
 - 上限：`src/transfer/transfer.js` 的 `DEFAULT_MAX_BYTES`；`src/client/queue.js` 的 `splitOversizeFiles`。
-- 测试：`tests/tree-os-drop-smoke.mjs`。
+- 测试：`tests/client/tree-os-drop-smoke.mjs`。
 
 ## 后续：覆盖语义已被「询问」策略取代（2026-12-13）✅ 已完成
 

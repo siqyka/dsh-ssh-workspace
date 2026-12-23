@@ -219,7 +219,7 @@
 
 ### 测试
 
-- 新增 `tests/peer-mode-smoke.mjs`，用四态合成树驱动检测器自身。
+- 新增 `tests/core/peer-mode-smoke.mjs`，用四态合成树驱动检测器自身。
 
 ### 文档
 

@@ -8,7 +8,7 @@
 
 ## FX/01 接缝契约 + CI 宿主形状信号（P2 + P10，2026-11-28）
 
-落点：`lib/core/host-shapes.js`（表 + `parameterCount()` / `declaredParameters()` + `probeShape()` / `probeShapes()`）、`lib/core/seams.js`（`installSeam()` 本体，从 `lib/index.js` 抽出以便单测）、`lib/index.js`（7 个接缝各自传 `resolve` 与 `onFailedInstall`）、`lib/patch/patch-projection.js`（`probeUpstream` 从表里读 `registrations` 形状）、`tests/peer-stubs.mjs`（`FileSystem` 方法签名按表生成）、`tests/host-shapes-smoke.mjs`（新套件，34 → 42 项）。
+落点：`lib/core/host-shapes.js`（表 + `parameterCount()` / `declaredParameters()` + `probeShape()` / `probeShapes()`）、`lib/core/seams.js`（`installSeam()` 本体，从 `lib/index.js` 抽出以便单测）、`lib/index.js`（7 个接缝各自传 `resolve` 与 `onFailedInstall`）、`lib/patch/patch-projection.js`（`probeUpstream` 从表里读 `registrations` 形状）、`tests/peer-stubs.mjs`（`FileSystem` 方法签名按表生成）、`tests/core/host-shapes-smoke.mjs`（新套件，34 → 42 项）。
 
 与方案不同的一点（有意）：方案写「已装 → 逐条跑形状 → 不符则卸载刚装的包装」，实现改成**安装前探测**——包装本身就是 `function (...args)`，装完再探读到的是我们自己的 rest 参数，形状检查会变成自证。安装前探测还有个更好的结果：形状不符时**什么都没装**，不存在「半装」；`onFailedInstall` 仍保留，用于「安装过程中抛错」这条真正可能半装的路径。
 
@@ -32,7 +32,7 @@ CI 信号：`tests/support/peer-mode.mjs` 的 `assertHostShapes(suiteName, resol
 - 每个手写 chunk 插入声明块：`/** @chunk client.X.js */` + `const CHUNK = Object.freeze({ name, borrows })` + 不可枚举的 `CHUNK` 导出；`client.editor-engine.js` 是构建产物，不声明。
 - `lib/client/client.js`：`loadBootChunks()` 读 manifest → 按 `bootLevels()` 的批次 `Promise.all` → 每批 `Object.assign(module.exports, modules[index])`，批次前跑 `unmetBorrows()` 并调 `noteChunkBorrow()`（`console.error` + `data-sshwsp-chunk-error`，不抛错）。`republishBootNames()` 整个删除；原先只靠它存在的五个字形（`FileIcon` / `GitHubIcon` / `ExternalLinkIcon` / `PauseIcon` / `PlayIcon`）补进 `Object.assign(exports, …)`。
 - `scripts/check/client-deps.mjs` + `scripts/check/client-map.mjs --check-deps`：用 `node:vm` 加假 `window.__ModuleLoader__` 执行清单 chunk 取回真实函数，校验 `@chunk` 标记、`CHUNK.name`、`borrows` 与源码真实读名**双向**相等、每个 borrow 有提供者、provides 不重复、启动项是真实文件、manifest 与常量按集合相等、借名提供者所在批次严格更早、fetcher 表与启动集一致。进了 `npm run check`。
-- `tests/client-deps-smoke.mjs`（新，194 项，不需要宿主，每台机器上真的会跑）。
+- `tests/client/client-deps-smoke.mjs`（新，194 项，不需要宿主，每台机器上真的会跑）。
 - 拆分：`lib/client/client.forwards.js`（248 行，端口转发区）与 `lib/client/client.panel-audit.js`（300 行，审计 tab），由面板 `React.lazy` + `Suspense` 按需取回；草稿、busy、toast、路由调用留在面板，`CappedList` 以 prop 传入。
 
 与文档不同的地方：
@@ -41,7 +41,7 @@ CI 信号：`tests/support/peer-mode.mjs` 的 `assertHostShapes(suiteName, resol
 2. **`client.js` 行数没有下降**（4,911 → 4,950，+39）：声明式加载器与「借名未到」诊断要占地方，而拆出去的两个区域本来就在面板 chunk 里。同一口径记录：`client.panel.js` **−408 行**，两个新 chunk 共 548 行且都按需。
 3. **手写 chunk 是 18 个，不是 12 个**（1 份清单 + 7 个启动期 + 1 个 `apply` 期 + 9 个按需）。
 
-反向验证：给 marks 加一个假 borrow → `--check-deps` 红并三行点名；给 kernel 加 `after: ['client.marks.js']` → 报环；`[9]`（两个界面真调一遍）的来历是一次真实失误——拆分第一版把 `forwardUrlOf` 的调用搬进新区块、定义留在面板，`node tests/client-deps-smoke.mjs` 立刻红 3 项，而静态借名检查看不见它。
+反向验证：给 marks 加一个假 borrow → `--check-deps` 红并三行点名；给 kernel 加 `after: ['client.marks.js']` → 报环；`[9]`（两个界面真调一遍）的来历是一次真实失误——拆分第一版把 `forwardUrlOf` 的调用搬进新区块、定义留在面板，`node tests/client/client-deps-smoke.mjs` 立刻红 3 项，而静态借名检查看不见它。
 
 未验：浏览器实点（审计 tab、转发区）没做（本机没有能加载该插件的客户端页面）；`client-chunk-smoke` 在本机因缺 `DSH_CORE_ROOT` 整体 SKIP。
 
@@ -49,7 +49,7 @@ CI 信号：`tests/support/peer-mode.mjs` 的 `assertHostShapes(suiteName, resol
 
 ## FX/03 两处小修：能力表文案 + 路由层依赖方向（P5 + P9，2026-11-28）
 
-P5：`lib/report/report.js` 的 `remoteforward` 保持 `verdict: 'lost'`（文件里那一行确实不生效），文案改为「the RemoteForward line in this file is not applied; open reverse tunnels from the panel or the ssh_workspace_reverse_forward tool」。`tests/ssh-config-smoke.mjs` 新增四条断言：仍是 `lost`、detail 不含 `not supported`、点名 `ssh_workspace_reverse_forward`、与 `LocalForward` 的写法对称。
+P5：`lib/report/report.js` 的 `remoteforward` 保持 `verdict: 'lost'`（文件里那一行确实不生效），文案改为「the RemoteForward line in this file is not applied; open reverse tunnels from the panel or the ssh_workspace_reverse_forward tool」。`tests/hosts/ssh-config-smoke.mjs` 新增四条断言：仍是 `lost`、detail 不含 `not supported`、点名 `ssh_workspace_reverse_forward`、与 `LocalForward` 的写法对称。
 
 P9：`shellQuote` 改为从 `lib/core/shared.js` 取（`lib/routes/routes.js`、`lib/routes/entries.js`），并顺手改掉同一条转引的其余五处（`lib/transfer/transfer-rules.js` 是路由→引擎**真正剩下的那条边**，另有 `lib/fs/fs-shim.js`、`lib/fs/remote-watch.js`，以及两个补丁里拆开的 `channelExecOptions`（仍在引擎）+ `shellQuote`（去 shared））；`engine.js` 的 re-export 保留。
 
@@ -137,7 +137,7 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 - **P40 主机密钥不匹配就地恢复**。`lib/engine/engine.js` 的 `hostKeyMismatchError` 保留原消息、`fatal` 与 `kind`，追加 `code: 'hostKeyMismatch'` 与 `mismatch: { alias, recorded, presented }`（只有指纹与元数据，不含密钥材料）；`lib/routes/kit.js` 的 `hostKeyMismatchFields` 让 `/ls`、`/test`（表单与已存主机）与 `/mount` 透传这两个字段。浏览器 `fetchJson` 把非 2xx 错误体里的结构挂到 Error；`lib/client/client.kernel.js` 新增 `mismatchOf`、`forgetHostKeyFor`、`HostKeyMismatchCard`（初始只给入口按钮，确认后才调 `onConfirm`，未确认不忘记也不信任新密钥）；RemoteWorkspaceDialog 的列举 / 创建、DirectoryBrowser 的列举 / 挂载、HostEditor 的测试 / 保存、HostCard 的测试失败四处接入：确认后先 forget 再重放原操作，forget 失败在卡片上显示原因。未新增 `/probe` 路由（已有 `probeDescriptor` 与表单测试）。
 - **P41 `allowLan` 默认跟随绑定地址**。`lib/routes/kit.js` 新增 `resolveAllowLan`：显式 true / false 优先；未配置时跟随 webserver 绑定地址——具体非回环 IPv4/IPv6 或通配 `0.0.0.0` / `::` 启用，回环（`localhost`、`127/8`、`::1`、`::ffff:127.x`）、主机名、非法值、读不到值回落 false。`lib/index.js` 安全读取 `webServer.host`（兼容 `webServer.config?.host`）并传入 `makeRoutes`；`makeRoutes` 与 `allowedHosts` 的围栏实现未动，显式 `allowLan: false` 仍强制关闭。
 
-验证：`npm run check` 全绿（lint 257 模块；104 套件 94 passed / 3 partial / 7 skipped / 0 failed；pack dry-run 通过）；新增 `tests/hostkey-recovery-smoke.mjs`（69 项），`routes-smoke`（387 项）、`client-shape-smoke`（456 项）等同步更新；`reverse-verify` 相关变异脚本未受影响。未验证：真实浏览器点击与真实 SSH 主机手测（本环境无 live 主机）；`client-chunk-smoke` 因缺 `@deepseek-ai/dsh-client-modules` 仍 SKIP；`docs/development.md` 的 passing assertions 未重采样。
+验证：`npm run check` 全绿（lint 257 模块；104 套件 94 passed / 3 partial / 7 skipped / 0 failed；pack dry-run 通过）；新增 `tests/hosts/hostkey-recovery-smoke.mjs`（69 项），`routes-smoke`（387 项）、`client-shape-smoke`（456 项）等同步更新；`reverse-verify` 相关变异脚本未受影响。未验证：真实浏览器点击与真实 SSH 主机手测（本环境无 live 主机）；`client-chunk-smoke` 因缺 `@deepseek-ai/dsh-client-modules` 仍 SKIP；`docs/development.md` 的 passing assertions 未重采样。
 
 ---
 
@@ -150,7 +150,7 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 - **P36 请求体中断**：`readJsonBody` 增加 `aborted` / `close` 一次性 settle，保留 413（`BODY_TOO_LARGE`）与坏 JSON → `null`。
 - **P38 兼容测试**：`peers-smoke` 对已验证版本按 `includePrerelease` true / false 求值并钉住当前 peer 范围不修改。
 
-验证：新增 `tests/connection-lifecycle-smoke.mjs`（46 项，`DSH_CORE_ROOT` 下含 SFTP 原语段）与 `scripts/reverse/reverse-verify-connection-lifecycle.mjs`（8 个变异全部变红）；`npm run check` 全绿（105 套件 95 passed / 3 partial / 7 skipped / 0 failed）。未验证：0.3.0-rc.3 宿主树上的实际执行（仅确认 npm 上包版本存在）。P37（真实宿主 CI workflow）按用户要求不实施。
+验证：新增 `tests/engine/connection-lifecycle-smoke.mjs`（46 项，`DSH_CORE_ROOT` 下含 SFTP 原语段）与 `scripts/reverse/reverse-verify-connection-lifecycle.mjs`（8 个变异全部变红）；`npm run check` 全绿（105 套件 95 passed / 3 partial / 7 skipped / 0 failed）。未验证：0.3.0-rc.3 宿主树上的实际执行（仅确认 npm 上包版本存在）。P37（真实宿主 CI workflow）按用户要求不实施。
 
 ---
 
@@ -178,7 +178,7 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 按任务书完成；任务书已按约定删除，本页即为实施记录。落点：`src/`（唯一手写源码树，含 `src/client/`、`src/editor-engine/`、`src/engine/` 拆分后的 `command-audit.js` / `engine-helpers.js`）、`lib/`（唯一构建产物树）、`scripts/build/build-lib.mjs`、`scripts/build/client-src.mjs`、`scripts/check/client-map.mjs`、`tests/support/client-source.mjs`、`scripts/reverse/reverse-verify-src-migration.mjs`。
 
 - **源码与产物分离**：`src/` 收纳全部手写源码；`lib/` 只保留构建产物（host 逐文件、客户端 IIFE、编辑器引擎）。`package.json` 新增 `build` 与 `check:lib`，`check` 顺序改为 `lint && check:lib && check:docs && check:client-map && test && pack --dry-run`；CI 改为 `check:lib && check:client-map`。`lib/` 继续随包提交，`src/` 不进包。
-- **`@source-order` 显式顺序**：`scripts/build/client-src.mjs` 新增 `sourceOrderOf` / `checkSourceOrders` / `listModuleFiles`。带 `@source-order` 的模块目录按清单顺序拼接，清单必须列出目录内全部文件、无重复、`index.js` 排第一；没有清单的目录回退到 `index.js` 优先 + 字典序。`editor`、`entry`、`panel`、`styles` 与 `kernel` 都已有清单；`scripts/check/client-map.mjs` 在构建映射前执行同一检查，`tests/client-shape-smoke.mjs` 覆盖清单校验。
+- **`@source-order` 显式顺序**：`scripts/build/client-src.mjs` 新增 `sourceOrderOf` / `checkSourceOrders` / `listModuleFiles`。带 `@source-order` 的模块目录按清单顺序拼接，清单必须列出目录内全部文件、无重复、`index.js` 排第一；没有清单的目录回退到 `index.js` 优先 + 字典序。`editor`、`entry`、`panel`、`styles` 与 `kernel` 都已有清单；`scripts/check/client-map.mjs` 在构建映射前执行同一检查，`tests/client/client-shape-smoke.mjs` 覆盖清单校验。
 - **语义化文件名**：移除 `src/client/editor`、`entry`、`panel`、`styles` 下 37 个文件的 `01-` / `02-` 等数字前缀（如 `editor/01-core.js` → `editor/core.js`、`entry/18-apply.js` → `entry/apply.js`、`styles/01-tokens.css.js` → `styles/tokens.css.js`），相对导入与文档引用同步更新；拼接顺序由上述清单显式声明。
 - **减少过度拆分**：`entry` 的启动、对话框、面板和 icon 等小模块聚合进 `src/client/entry/boot.js`，`history.js` 并入 `preview.js`；`styles` 的 11 个 CSS 模板合并为 `foundation.css.js`、`dialogs.css.js`、`editors.css.js` 三组，运行期拼接顺序不变。
 - **内核拆分**：`src/client/kernel/index.js` 从 2779 行降到 1941 行；选择器常量移到 `src/client/kernel/selectors.js`，composer / OS drop / 树手势与树选择移到 `src/client/kernel/os-drop.js`（约 856 行）。`index.js` 用清单声明顺序，并把移出的名字重新导出，保持 `client.kernel` 的公共契约与 chunk 加载顺序不变。

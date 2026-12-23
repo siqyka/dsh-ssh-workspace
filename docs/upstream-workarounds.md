@@ -67,9 +67,9 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — the Ho
 但已无法判断是否还有必要，**当警告**。完整状态集：`fixed`（可删）/ `broken`（仍承重）/ `pending`（单元未注册，正常）/ `already`（本进程
 已放宽）/ `unprobeable`（无法判断）/ `disabled`（环境变量关掉）。
 
-**测试信号**：`tests/projection-real-smoke.mjs` 第一节断言「缺陷仍然存在」（未放宽的真实 schema 必须拒
+**测试信号**：`tests/routes/projection-real-smoke.mjs` 第一节断言「缺陷仍然存在」（未放宽的真实 schema 必须拒
 `ssh://`），上游修好后它变红——**红＝「可以删了」不是回归**，失败信息印**简表**（完整清单见下节）。
-`tests/projection-relax-smoke.mjs` 不会也不该变红：它跑自造的 captured / fixed schema，钉的是逻辑。
+`tests/routes/projection-relax-smoke.mjs` 不会也不该变红：它跑自造的 captured / fixed schema，钉的是逻辑。
 
 **手工信号**：`DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1` 重启 DSH 再开一个 `cwd` 是 `ssh://` 的
 存量会话——历史正常加载＝已修；报「历史加载失败」＝仍承重。该开关只跳过上游 workaround，跳过本身也以
@@ -80,19 +80,19 @@ upstream workaround OBSOLETE: UPSTREAM-1-working-directory-isAbsolute — the Ho
 1. `src/index.js`：删 `UPSTREAM WORKAROUND #1` 框注的 `ctx.inject(['sessionProjections'], …)` 块与顶部
    `patch-projection.js` 的 import（先做：ESM 对缺失文件是硬错误，不会静默）。
 2. 删 `src/patch/patch-projection.js`；从 `src/core/upstream-contract.js` 的 `CONTRACTS` 移除条目——否则
-   `tests/upstream-contract-smoke.mjs` 因声明了不存在的模块而变红（契约表是「grep id 列全触碰位置」的前提）。
-3. 删 `tests/projection-relax-smoke.mjs`、`tests/projection-real-smoke.mjs`，从 `tests/run.mjs` 的 `SUITES`
+   `tests/core/upstream-contract-smoke.mjs` 因声明了不存在的模块而变红（契约表是「grep id 列全触碰位置」的前提）。
+3. 删 `tests/routes/projection-relax-smoke.mjs`、`tests/routes/projection-real-smoke.mjs`，从 `tests/run.mjs` 的 `SUITES`
    去掉两条。
 4. 删两份 workarounds 文档，并从 [docs/README.md](./README.md)、根 `README.md` / `README.en.md` 索引去两行。
 5. 更新 [architecture.md](./architecture.md)「一处补丁打不到的地方：按值捕获的 schema」（移除或改成
    「宿主已修复」）；顺带看 `docs/development.md` 中 `patch-projection.js` 与两个投影套件的表行。
 6. `src/core/host-shapes.js`：删 `sessionProjections.registrations` 与 `sessionProjections.viewCells`
-   两条形状声明（`seam: 'UPSTREAM-1'`），从 `tests/host-shapes-smoke.mjs` 的 `EXPECTED_SHAPE_KEYS`
+   两条形状声明（`seam: 'UPSTREAM-1'`），从 `tests/core/host-shapes-smoke.mjs` 的 `EXPECTED_SHAPE_KEYS`
    去这两个键——清单钉死，少一条报数量不符。
 7. `src/engine/engine.js`：删 `upstreamWorkarounds` 字段与 `noteUpstreamWorkaround()`；`src/surface/tools.js`、
    `src/routes/workspaces.js`、`src/routes/routes.js` 的 status 去掉该字段；`src/core/diagnostics.js` 去
    `KINDS.upstream`；`src/report/report.js` 去 `## upstream patches` 与 `upstream:*` 分支。对应测试：
-   `tests/diagnostics-smoke.mjs`、`tests/diagnosis-smoke.mjs`、`tests/redaction-report-smoke.mjs` 里拿
+   `tests/core/diagnostics-smoke.mjs`、`tests/core/diagnosis-smoke.mjs`、`tests/core/redaction-report-smoke.mjs` 里拿
    `UPSTREAM-1` 当样例的断言。
 8. [upstream-workaround-pattern.md](./upstream-workaround-pattern.md)「本仓库的现状」改成「当前没有
    登记在案的补丁」并删「删除时要一起改的地方」——**那一页不要删**，讲的是方法。

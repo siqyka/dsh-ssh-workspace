@@ -29,7 +29,7 @@ npm test
 | **真实主机** | `DSH_WS_TEST_ALIAS` | 远端 SFTP 全量契约、原子写、符号链接、终端 |
 
 「宿主形状表」指 `src/core/host-shapes.js`：每个补丁声明它依赖的宿主形状（参数位置、参数个数、
-容器类型），`tests/host-shapes-smoke.mjs` 把每一条的「符合 / 不符合 / 探不动」三态各驱动一遍，
+容器类型），`tests/core/host-shapes-smoke.mjs` 把每一条的「符合 / 不符合 / 探不动」三态各驱动一遍，
 并由 `tests/peer-stubs.mjs` 用同一张表生成替身的方法签名。改一个接缝却不在表里声明形状，
 等于又回到「装上了就算成功」——那正是 `failed` 这个状态存在的理由。
 
@@ -44,7 +44,7 @@ DSH_WS_TEST_ALIAS=myserver npm test          # 再加真实主机
 
 **注意一个历史陷阱**：这个仓库曾出现「测试全绿但功能坏了」，原因是缺陷只在被 SKIP 的套件里。看到一个 SKIP，先问「这层到底验证了什么」；宁可让它在 CI 里显式失败，也不要让它安静跳过。
 
-这一点在 peer 检测器里有直接体现：`tests/support/peer-mode.mjs` 对每个包返回 `real` / `stub` / `absent` / `broken` 四态。**`broken`（装上了但加载失败）会让套件失败，不是跳过**——跳过一棵装坏的依赖树，等于给一个确实出错的环境发绿。检测器自己有 24 项测试（`tests/peer-mode-smoke.mjs`），因为它是所有 peer 套件的信任根，答错时没有别的套件会发现。
+这一点在 peer 检测器里有直接体现：`tests/support/peer-mode.mjs` 对每个包返回 `real` / `stub` / `absent` / `broken` 四态。**`broken`（装上了但加载失败）会让套件失败，不是跳过**——跳过一棵装坏的依赖树，等于给一个确实出错的环境发绿。检测器自己有 24 项测试（`tests/core/peer-mode-smoke.mjs`），因为它是所有 peer 套件的信任根，答错时没有别的套件会发现。
 
 ## 常用命令
 
@@ -56,7 +56,7 @@ npm test routes boot # 只跑指定套件
 npm run check        # lint + 文档 + 测试 + tarball 校验，提交前跑这个
 ```
 
-单个套件也可以直接跑：`node tests/routes-smoke.mjs`。
+单个套件也可以直接跑：`node tests/routes/routes-smoke.mjs`。
 
 ## 代码约定
 

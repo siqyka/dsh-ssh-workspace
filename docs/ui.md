@@ -14,7 +14,7 @@
 | 设置 | 端口转发表单与已存映射 → 持久远端会话 → 文件引用与本机路径直通 → 浏览对话框 → 传输（同名策略）→ 文件查看 → 环境自检（默认关）→ 诊断报告 → 页脚 |
 
 分四个而不是九个长滚动分区：「端口转发表单在哪」不该取决于滚了多远。审计单独占一格，因为它是**一张要读
-的表**而不是一个开关。行为约束（`tests/client-shape-smoke.mjs` 的「面板 tab」组钉住）：
+的表**而不是一个开关。行为约束（`tests/client/client-shape-smoke.mjs` 的「面板 tab」组钉住）：
 
 - **只渲染选中的 pane**，不是四个都挂上再 `display: none`——否则所有 effect 与轮询一起跑；
 - **选中项存模块级**（`panelTabChoice`）：宿主回到会话时会卸载整个面板，组件 state 会退回第一个 tab；
@@ -139,7 +139,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
   选择器正吞这个键」，需真机验证。
 
 文件编辑器**不在这个名单里**：它不是对话框、没有遮罩，`Esc` 绑在自己的 `keydown` 上。
-`tests/backdrop-dismiss-smoke.mjs` 钉住遮罩总数是 5，且编辑器 chunk 里不许出现 `sshwsp-backdrop`。
+`tests/client/backdrop-dismiss-smoke.mjs` 钉住遮罩总数是 5，且编辑器 chunk 里不许出现 `sshwsp-backdrop`。
 
 ## 七、新建远程工作区对话框
 

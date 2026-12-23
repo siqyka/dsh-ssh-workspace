@@ -163,6 +163,11 @@ node tests/run.mjs live acceptance
 套件数不手写，由上面的生成表给出。断言数只能实测，最近一次完整采样在生成表里带时间戳；
 换机器后可以用 `node scripts/check/doc-numbers.mjs --assertions N` 打自己的。
 
+套件文件按领域放在 `tests/<领域>/<name>-smoke.mjs`（`core`、`engine`、`hosts`、
+`transfer`、`routes`、`client`、`surface`、`fs`、`patch`）；名称到目录的映射在
+`tests/support/suite-files.mjs`，`tests/run.mjs` 与文档检查共用这一份。新增套件要同时
+加入 `SUITES` 顺序表和映射，`tests/support/`、`tests/stubs/` 与 `tests/.peer-stubs/` 不是套件目录。
+
 ### 四种状态：为什么 `broken` 不跳过
 
 `tests/support/peer-mode.mjs` 对每个宿主包给出四态，套件据此决定跑不跑：
@@ -470,7 +475,7 @@ CI（`.github/workflows/ci.yml`）在 push / PR 上跑与本地相同的一组�
 外加一条 `upstream` 事件。探测结论是**六态而不是布尔**：「探不到宿主」与「宿主仍然是坏的」
 必须能分开，否则补丁静默失效时没有任何信号。
 
-第 3 条最容易被写反。`tests/projection-real-smoke.mjs` 第一节断言「缺陷仍然存在」，它红的
+第 3 条最容易被写反。`tests/routes/projection-real-smoke.mjs` 第一节断言「缺陷仍然存在」，它红的
 那天正确的动作是**删代码，不是修测试**。为此那条断言的失败信息自带五步删除清单，因为
 看到红的人不一定是读过文件头注释的人。
 
