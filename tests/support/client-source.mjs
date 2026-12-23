@@ -30,6 +30,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { mentionedNames } from './free-names.mjs'
+import { readPartSource } from '../../scripts/client-src.mjs'
 
 /** The browser half lives in its own directory; the Host serves a chunk from beside its owner. */
 const CLIENT_DIR = path.join('lib', 'client')
@@ -67,11 +68,11 @@ export function clientChunkNames (pluginRoot) {
  * @returns {string} the concatenated source, with CRLF normalized to LF.
  */
 export function clientSource (pluginRoot) {
-  const parts = [readFileSync(path.join(pluginRoot, CLIENT_DIR, 'client.js'), 'utf8')]
+  const parts = [clientPartSource(pluginRoot, 'client.js')]
   for (const name of clientChunkNames(pluginRoot)) {
-    parts.push(readFileSync(path.join(pluginRoot, CLIENT_DIR, name), 'utf8'))
+    parts.push(clientPartSource(pluginRoot, name))
   }
-  return parts.join('\n').replace(/\r\n/gu, '\n')
+  return parts.join('\n')
 }
 
 /**
@@ -82,7 +83,9 @@ export function clientSource (pluginRoot) {
  * @returns {string} that part's source, with CRLF normalized to LF.
  */
 export function clientPartSource (pluginRoot, name = 'client.js') {
-  return readFileSync(path.join(pluginRoot, CLIENT_DIR, name), 'utf8').replace(/\r\n/gu, '\n')
+  const source = readPartSource(pluginRoot, name)
+  if (source === null) throw new Error(`client-source: cannot read ${name}`)
+  return source
 }
 
 /**
@@ -115,9 +118,15 @@ export function clientKernelBlock (pluginRoot) {
       `client-source: cannot read the kernel chunk ${path.join(pluginRoot, CLIENT_DIR, KERNEL_CHUNK)} — a lifted body would fail with a ReferenceError that names the wrong file (${error.code ?? error.message})`
     )
   }
+  let bodyStart
   const afterRequires = source.indexOf("const { jsx, jsxs, Fragment } = require('react/jsx-runtime')")
-  if (afterRequires < 0) return ''
-  const bodyStart = source.indexOf('\n', afterRequires) + 1
+  if (afterRequires >= 0) {
+    bodyStart = source.indexOf('\n', afterRequires) + 1
+  } else {
+    const importLine = /^ {4}import \{ jsx, jsxs, Fragment \} from 'react\/jsx-runtime'[^\n]*$/mu.exec(source)
+    if (importLine === null) return ''
+    bodyStart = importLine.index + importLine[0].length + 1
+  }
   const exportsAt = source.lastIndexOf('// The surface.')
   const bodyEnd = exportsAt < 0 ? source.length : source.lastIndexOf('\n    // ---------------------------------------------------------------------------', exportsAt)
   return source.slice(bodyStart, bodyEnd < 0 ? source.length : bodyEnd).replace(/\s+$/u, '')
@@ -136,9 +145,28 @@ export function clientKernelBlock (pluginRoot) {
  * @param {string} source - file text, 4-space factory indent.
  * @returns {Map<string, string>} name to definition, in file order.
  */
+/**
+ * Drop module-level import/export statements from a source slice before it is
+ * evaluated with `new Function`. Splitting the entry into ESM modules put those
+ * statements at file boundaries; a declaration slice that runs to the next
+ * declaration (or a region that ends at the next section banner) can now carry
+ * the neighbouring module's imports and exports, which are not valid in a
+ * function body. The bindings they import are resolved from the declaration
+ * pool separately.
+ *
+ * @param {string} text - factory-indented source.
+ * @returns {string} the text without module statements.
+ */
+function stripModuleStatements (text) {
+  return text
+    .replace(/^ {4}import \{[\s\S]*?\n {4}\} from '[^']+'\n/gmu, '')
+    .replace(/^ {4}import [^\n]*\n/gmu, '')
+    .replace(/^ {4}export \{[\s\S]*?\n {4}\}(?: from '[^']+')?\n/gmu, '')
+}
+
 function declarationsOf (source) {
   const found = new Map()
-  for (const m of source.matchAll(/^ {4}(?:async )?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gmu)) {
+  for (const m of source.matchAll(/^ {4}(?:export )?(?:async )?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gmu)) {
     if (!found.has(m[1])) found.set(m[1], m.index)
   }
   const starts = [...found.entries()].sort((a, b) => a[1] - b[1])
@@ -146,7 +174,7 @@ function declarationsOf (source) {
   for (let i = 0; i < starts.length; i += 1) {
     const [name, at] = starts[i]
     const next = i + 1 < starts.length ? starts[i + 1][1] : source.length
-    out.set(name, source.slice(at, next).replace(/\s+$/u, ''))
+    out.set(name, stripModuleStatements(source.slice(at, next)).replace(/\s+$/u, ''))
   }
   return out
 }
@@ -186,7 +214,7 @@ export function clientRegion (pluginRoot, options) {
   if (start < 0) return ''
   const end = text.indexOf(options.end, start + options.start.length)
   if (end < 0) return ''
-  const region = text.slice(start, end)
+  const region = stripModuleStatements(text.slice(start, end))
 
   // One flat pool over every part, so it does not matter which file a helper
   // ended up in — that is the property this whole split keeps moving.

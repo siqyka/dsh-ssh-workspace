@@ -18,6 +18,7 @@ import { HostConfigStore } from '../lib/hosts/store.js'
 import { DEFAULT_PREFERENCES, EDITOR_FONT_MAX, EDITOR_FONT_MIN, preferencesOf, preferencesPatchOf } from '../lib/hosts/preferences.js'
 import { DEFAULT_LOCAL_TOOL_GROUPS, LOCAL_TOOL_GROUP_IDS, localToolEnabled, normalizeLocalToolGroups, validateLocalToolGroups } from '../lib/core/tool-groups.js'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
+import { exportedNames } from './support/free-names.mjs'
 import { createFakeSftp, fakeSftpEngine } from './support/fake-sftp.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -110,8 +111,8 @@ console.log('[rules]')
       preferencesOf({}).editorFontSize === 12)
   check('the editor, the view and the store pin the SAME range',
     EDITOR_FONT_MIN === 10 && EDITOR_FONT_MAX === 30 &&
-      /EDITOR_FONT_MIN = 10/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')) &&
-      /DOC_FONT_MIN = 10/.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')))
+      /EDITOR_FONT_MIN = 10/.test(clientPartSource(pluginRoot, 'client.js')) &&
+      /DOC_FONT_MIN = 10/.test(clientPartSource(pluginRoot, 'client.fileview.js')))
 
   // The transfer policy defaults to ASK: a name collision that is silently
   // overwritten was the reported complaint, so the shipped default must be
@@ -558,19 +559,13 @@ console.log('\n[client wiring]')
   // error until something calls it: the directory pickers reported
   // "sortPickerEntries is not a function" from a listing that has nothing to do
   // with that helper. Assert the whole list, not just the two names that broke.
-  const kernel = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.kernel.js'), 'utf8')
-  const bootBody = /async function loadBootChunks \(\) \{([\s\S]*?)\n    \}/u.exec(client)?.[1] ?? ''
-  const kernelNames = (/\(\{([\s\S]*?)\} = kernel\)/u.exec(bootBody)?.[1] ?? '')
+  const kernel = clientPartSource(pluginRoot, 'client.kernel.js')
+  const bindingsStart = client.indexOf('function installBootBindings')
+  const kernelNames = (/\n {6};?\(\{([^{}]*)\} = kernel\)/u.exec(client.slice(bindingsStart))?.[1] ?? '')
     .split(',')
     .map(piece => piece.trim().split(':').pop()?.trim() ?? '')
     .filter(name => /^[A-Za-z_$][\w$]*$/u.test(name))
-  const kernelExports = new Set()
-  for (const match of kernel.matchAll(/Object\.assign\(exports, \{([\s\S]*?)\n    \}\)/gu)) {
-    for (const line of match[1].split('\n')) {
-      const name = line.replace(/\/\/.*$/u, '').trim().replace(/,$/u, '')
-      if (/^[A-Za-z_$][\w$]*$/u.test(name)) kernelExports.add(name)
-    }
-  }
+  const kernelExports = exportedNames(kernel)
   const unexported = kernelNames.filter(name => !kernelExports.has(name))
   check('every name the bundle takes from the kernel is exported by it',
     kernelNames.length > 0 && unexported.length === 0,
@@ -1280,7 +1275,7 @@ console.log('\n[size]')
 {
   const chunk = clientPartSource(pluginRoot, 'client.fileview.js')
   const from = chunk.indexOf('const DOC_FONT_MIN')
-  const to = chunk.indexOf('exports.fontTokensOf')
+  const to = chunk.indexOf('\n    export {')
   const fontTokensOf = new Function(`${chunk.slice(from, to)}\nreturn fontTokensOf`)()
   const base = fontTokensOf(12)
   check('the default size reproduces the historic markdown scale exactly',

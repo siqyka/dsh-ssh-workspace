@@ -118,7 +118,10 @@ const pageSource = sliceBetween(
   'the page wrapper',
 )
 // The slice ends on the marks banner; cut the banner back off.
-const pageCode = pageSource.slice(0, pageSource.indexOf('    // =========================================================================\n    // Remote-workspace marks'))
+const moduleBoundary = pageSource.search(/\n {4}(?:import|export) \{/u)
+const pageCode = pageSource.slice(0, moduleBoundary === -1
+  ? pageSource.indexOf('    // =========================================================================\n    // Remote-workspace marks')
+  : moduleBoundary)
 
 const PanelStub = function RemoteWorkspacePanelStub () { return null }
 const jsxTree = (type, props) => ({ type, props })

@@ -1008,7 +1008,7 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   // Sliced to ReportDialog and COUNTED: grepping for "no area.select()" would pass
   // with areaRef.current?.select(). ReportDialog is the last component in the chunk.
   const dlgStart = dialogs.indexOf('function ReportDialog (')
-  const dlgEnd = dialogs.indexOf('    exports.HostEditor', dlgStart)
+  const dlgEnd = dialogs.indexOf('\n    export {', dlgStart)
   const dlg = dlgStart >= 0 && dlgEnd > dlgStart ? dialogs.slice(dlgStart, dlgEnd) : ''
   const selectSites = (dlg.match(/addRange\(/gu) ?? []).length
   const handleCopyAt = dlg.indexOf('const handleCopy = async () => {')
@@ -2254,7 +2254,7 @@ console.log('\n[the scheme rules are published, not duplicated]')
 // The marks observer sees EVERY streamed token, so its cost is a module property;
 // these assert that a burst does not scan the document per token.
 {
-  const marksSource = readFileSync(path.join(here, '..', 'lib', 'client', 'client.marks.js'), 'utf8')
+  const marksSource = clientPartSource(packageRoot, 'client.marks.js')
   check('the marks observer does not retain the replaced text of every token',
     /characterDataOldValue:\s*false/u.test(marksSource), 'characterDataOldValue is not disabled')
   check('...and coalesces passes behind a minimum interval',

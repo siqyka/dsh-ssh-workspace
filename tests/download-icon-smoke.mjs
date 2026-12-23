@@ -72,7 +72,7 @@ function sliceBetween (startMarker, endMarker, label, text = source) {
 // of that file into the next part and build an uncompilable string.
 const iconsSource = sliceBetween(
   '    const TRAY_BASE_PATH',
-  '    exports.REMOTE_MARK_VIEWBOX = REMOTE_MARK_VIEWBOX',
+  "    /**\n     * GitHub's mark",
   'the tray mark icons',
   iconsPart,
 )

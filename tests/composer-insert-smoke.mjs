@@ -1170,7 +1170,7 @@ console.log('\n[source contract]')
 // ---------------------------------------------------------------------------
 {
   const marksRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const marks = readFileSync(path.join(marksRoot, 'lib', 'client', 'client.marks.js'), 'utf8')
+  const marks = clientPartSource(marksRoot, 'client.marks.js')
   let markPassed = 0
   const markFailures = []
   const markCheck = (name, ok, detail) => {
@@ -1211,7 +1211,7 @@ console.log('\n[source contract]')
   // mechanical: every boot batch is published wholesale as it arrives
   // (`Object.assign(module.exports, modules[index])`), so a name exists because
   // the chunk exports it — not because someone remembered a line.
-  const marksHost = readFileSync(path.join(marksRoot, 'lib', 'client', 'client.js'), 'utf8')
+  const marksHost = clientPartSource(marksRoot, 'client.js')
   markCheck('the boot loader publishes each chunk\'s exports as the chunk lands',
     /level\.forEach\(\(name, index\) => \{[\s\S]{0,200}Object\.assign\(module\.exports, modules\[index\]\)/u.test(marksHost),
     'the loader no longer republishes what a boot chunk exports')

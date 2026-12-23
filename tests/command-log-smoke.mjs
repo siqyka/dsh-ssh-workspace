@@ -7,6 +7,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { clientPartSource } from './support/client-source.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** `file://` URLs, because a Windows absolute path is not an ESM specifier. */
@@ -578,10 +579,10 @@ const toolsSource = fs.readFileSync(path.join(ROOT, 'lib/surface/tools.js'), 'ut
 const routesSource = fs.readFileSync(path.join(ROOT, 'lib/routes/workspaces.js'), 'utf8')
 const routesTable = fs.readFileSync(path.join(ROOT, 'lib/routes/routes.js'), 'utf8')
 const indexSource = fs.readFileSync(path.join(ROOT, 'lib/index.js'), 'utf8')
-const panelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel.js'), 'utf8')
-const auditPaneSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.panel-audit.js'), 'utf8')
-const kernelSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.kernel.js'), 'utf8')
-const localeSource = fs.readFileSync(path.join(ROOT, 'lib/client/client.locale.js'), 'utf8')
+const panelSource = clientPartSource(ROOT, 'client.panel.js')
+const auditPaneSource = clientPartSource(ROOT, 'client.panel-audit.js')
+const kernelSource = clientPartSource(ROOT, 'client.kernel.js')
+const localeSource = clientPartSource(ROOT, 'client.locale.js')
 const statusSource = fs.readFileSync(path.join(ROOT, 'lib/surface/status.js'), 'utf8')
 const patchShellSource = fs.readFileSync(path.join(ROOT, 'lib/patch/patch-shell.js'), 'utf8')
 const transferSource = fs.readFileSync(path.join(ROOT, 'lib/transfer/packed.js'), 'utf8')

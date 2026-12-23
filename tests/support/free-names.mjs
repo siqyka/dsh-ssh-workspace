@@ -266,7 +266,8 @@ export function seamNames (source) {
   // single line that is the React destructuring above it, and the whole span
   // (seam included) was then read as one opaque blob: the chunk looked like a
   // leaf that destructured nothing.
-  const match = /const \{([^{}]*)\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u.exec(source)
+  const match = /import \{([^{}]*)\} from '@shiqyka\/dsh-ssh-workspace'/u.exec(source) ??
+    /const \{([^{}]*)\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u.exec(source)
   const bound = new Set()
   if (match === null) return bound
   // Split on commas, not lines: a short seam is written on ONE line
@@ -276,6 +277,51 @@ export function seamNames (source) {
     if (/^[A-Za-z_$][\w$]*$/u.test(name)) bound.add(name)
   }
   return bound
+}
+
+/**
+ * The names an ES module exports: `export { a, b }` blocks and named
+ * `export const/let/var/function/class NAME` declarations.
+ *
+ * @param {string} source - the module text.
+ * @returns {string[]} exported names.
+ */
+function esmExportNames (source) {
+  const names = new Set()
+  for (const match of source.matchAll(/^ {4}export \{([\s\S]*?)\n {4}\}/gmu)) {
+    for (const piece of match[1].split(',')) {
+      const token = piece.trim()
+      if (token === '') continue
+      const parts = token.split(/\s+as\s+/u)
+      names.add(parts[parts.length - 1].trim())
+    }
+  }
+  for (const match of source.matchAll(/^ {4}export (?:async )?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/gmu)) {
+    names.add(match[1])
+  }
+  return names
+}
+
+/**
+ * Names re-exported by the entry's `export { … } from './…'` blocks.
+ *
+ * Module-internal plain export blocks are not the bundle's export surface, so
+ * they must not satisfy a chunk's borrow of a name the entry forgot to export.
+ *
+ * @param {string} source - the module text.
+ * @returns {string[]} re-exported names.
+ */
+function entryReExports (source) {
+  const names = new Set()
+  for (const match of source.matchAll(/^ {4}export \{([^{}]*)\n {4}\} from '[^']+'/gmu)) {
+    for (const piece of match[1].split(',')) {
+      const token = piece.trim()
+      if (token === '') continue
+      const parts = token.split(/\s+as\s+/u)
+      names.add(parts[parts.length - 1].trim())
+    }
+  }
+  return names
 }
 
 /**
@@ -344,6 +390,7 @@ export function bundleNames (bundleSource) {
   for (const match of bundleSource.matchAll(/^ {4}(?:export )?(?:async )?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/gmu)) {
     names.add(match[1])
   }
+  for (const name of esmExportNames(bundleSource)) names.add(name)
   return names
 }
 
@@ -372,6 +419,11 @@ export function exportedNames (bundleSource) {
     const name = line.replace(/\/\/.*$/u, '').trim().replace(/,$/u, '')
     if (/^[A-Za-z_$][\w$]*$/u.test(name)) names.add(name)
   }
+  // A migrated entry re-exports its public surface from domain modules; a
+  // single-module chunk keeps local export blocks. New entry shape cannot fall
+  // back to every module-internal export, or a missing entry export hides again.
+  const reExports = /^ {4}export \{[^{}]*\n {4}\} from '\.\//mu.test(bundleSource)
+  for (const name of reExports ? entryReExports(bundleSource) : esmExportNames(bundleSource)) names.add(name)
   return names
 }
 
@@ -386,7 +438,7 @@ export function unexportedBorrows (chunkSource, exported) {
   return [...seamNames(chunkSource)].filter(name => !exported.has(name)).sort()
 }
 
-const SEAM_RE = /const \{[^{}]*\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u
+const SEAM_RE = /(?:import \{[^{}]*\} from '@shiqyka\/dsh-ssh-workspace'|const \{[^{}]*\} = require\('@shiqyka\/dsh-ssh-workspace'\))/u
 
 /**
  * The names a chunk uses from the main bundle OUTSIDE its own seam statement.

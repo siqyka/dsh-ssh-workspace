@@ -420,7 +420,7 @@ check('an empty document renders an empty article',
 
 {
   const source = clientSource(pluginRoot)
-  const fileview = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')
+  const fileview = clientPartSource(pluginRoot, 'client.fileview.js')
 
   // Two different caps, and the order matters: the read stops at 400 KiB, so the
   // parser's 512 KiB cut can only fire on input that arrived some other way. If
@@ -428,10 +428,9 @@ check('an empty document renders an empty article',
   // "only the beginning" about a document that had been silently truncated).
   check('the read cap stops before the parse cap can silently cut',
     /const DOCUMENT_RENDER_LIMIT = 400 \* 1024/u.test(fileview) &&
-      /const MAX_MARKDOWN_CHARS = 512 \* 1024/u.test(readFileSync(
-        path.join(pluginRoot, 'lib', 'client', 'client.markdown.js'), 'utf8')))
+      /const MAX_MARKDOWN_CHARS = 512 \* 1024/u.test(clientPartSource(pluginRoot, 'client.markdown.js')))
 
-  const markdownSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.markdown.js'), 'utf8')
+  const markdownSource = clientPartSource(pluginRoot, 'client.markdown.js')
   check('the depth cap is a constant, not a magic number inline',
     /const MAX_BLOCK_DEPTH = 32/u.test(markdownSource) &&
       /if \(depth > MAX_BLOCK_DEPTH\)/u.test(markdownSource))
@@ -469,7 +468,7 @@ check('an empty document renders an empty article',
     /className: 'sshwsp-filepane-bar'/u.test(source) &&
       /className: 'sshwsp-docmodes'/u.test(source) &&
       /\.sshwsp-filepane-bar \{ flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end;/u
-        .test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.styles.js'), 'utf8')))
+        .test(clientPartSource(pluginRoot, 'client.styles.js')))
 
   check('unsaved work blocks the switch and says why in the bar',
     /if \(dirty\) \{\n\s+setModeNotice\(t\('preview\.dirtyBlocked'\)\)/u.test(source) &&
@@ -489,7 +488,7 @@ check('an empty document renders an empty article',
 }
 
 {
-  const styles = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.styles.js'), 'utf8')
+  const styles = clientPartSource(pluginRoot, 'client.styles.js')
   check('the reading column and its parts are styled',
     /\.sshwsp-docpane \{/u.test(styles) &&
       /\.sshwsp-md \{ max-width: 1240px/u.test(styles) &&
@@ -497,7 +496,7 @@ check('an empty document renders an empty article',
       /\.sshwsp-md \.sshwsp-md-table \{/u.test(styles) &&
       /\.sshwsp-md \.sshwsp-md-task\[data-checked="true"\]::before/u.test(styles))
 
-  const locale = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.locale.js'), 'utf8')
+  const locale = clientPartSource(pluginRoot, 'client.locale.js')
   const keys = ['preview.modes', 'preview.modePreview', 'preview.modeSource', 'preview.dirtyBlocked', 'preview.clipped', 'preview.frontmatter', 'preview.imageRemote']
   check('both dictionaries carry every string the preview uses',
     keys.every(key => (locale.match(new RegExp(`'${key.replaceAll('.', '\\.')}'`, 'gu')) ?? []).length === 2),

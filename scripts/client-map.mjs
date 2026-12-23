@@ -25,6 +25,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { checkClientDeps } from './client-deps.mjs'
+import { readPartSource } from './client-src.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -45,7 +46,7 @@ const CHUNK_RE = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/u
 export function clientParts () {
   const directory = path.join(root, 'lib', 'client')
   const names = ['client.js', ...readdirSync(directory).filter(name => CHUNK_RE.test(name)).sort()]
-  return names.map(name => ({ name, source: readFileSync(path.join(directory, name), 'utf8').replace(/\r\n/gu, '\n') }))
+  return names.map(name => ({ name, source: readPartSource(root, name) }))
 }
 
 /**

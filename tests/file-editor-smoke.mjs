@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { clientSource, clientChunkNames } from './support/client-source.mjs'
+import { clientChunkNames, clientPartSource, clientSource } from './support/client-source.mjs'
 import { routeModuleSource } from './support/route-source.mjs'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -46,8 +46,8 @@ console.log('\n=== file editor smoke ===\n')
 const chunks = clientChunkNames(pluginRoot)
 const client = clientSource(pluginRoot)
 const editorPath = path.join(pluginRoot, 'lib', 'client', 'client.editor.js')
-const editor = readFileSync(editorPath, 'utf8').replace(/\r\n/gu, '\n')
-const styles = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.styles.js'), 'utf8').replace(/\r\n/gu, '\n')
+const editor = clientPartSource(pluginRoot, 'client.editor.js')
+const styles = clientPartSource(pluginRoot, 'client.styles.js')
 const textRoutes = routeModuleSource(pluginRoot, 'text')
 
 // ---------------------------------------------------------------------------
@@ -444,10 +444,9 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
       editor.includes('jsx(FilePagerPanel, {'))
 
   const pagerStart = editor.indexOf('function FilePagerPanel')
-  // The pager's own exports come right after it, so the end of the block is the
-  // next `exports.` line rather than the file end: a future component added
-  // below must not silently widen what this section asserts about.
-  const pagerEnd = editor.indexOf('\n    exports.', pagerStart)
+  // The pager is the last component in its domain module; stop at the trailing
+  // pure-helper note so a future module appended below does not widen this block.
+  const pagerEnd = editor.indexOf('// Pure tab store', pagerStart)
   const pager = pagerStart < 0 || pagerEnd < 0 ? '' : editor.slice(pagerStart, pagerEnd)
   check('the pager asks for a byte offset rather than the whole file',
     pager.includes("offset: String(at)"), String(pager.length))
@@ -1079,7 +1078,7 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
 }
 
 {
-  const locale = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.locale.js'), 'utf8')
+  const locale = clientPartSource(pluginRoot, 'client.locale.js')
   const asked = [...editor.matchAll(/\bt\('(edit\.[A-Za-z]+)'/gu)].map(match => match[1])
   const unique = [...new Set(asked)]
   check('the chunk asks for some edit keys', unique.length >= 20, String(unique.length))
@@ -1181,8 +1180,8 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
 // ---------------------------------------------------------------------------
 {
   const engineSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.editor-engine.js'), 'utf8')
-  const locale = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.locale.js'), 'utf8')
-  const clientView = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.fileview.js'), 'utf8')
+  const locale = clientPartSource(pluginRoot, 'client.locale.js')
+  const clientView = clientPartSource(pluginRoot, 'client.fileview.js')
 
   check('the chunk exports the editable range and the row-pitch helper',
     loaded.EDITOR_FONT_MIN === 10 && loaded.EDITOR_FONT_MAX === 30 &&

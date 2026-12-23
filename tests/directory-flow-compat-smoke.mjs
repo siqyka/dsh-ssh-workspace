@@ -25,13 +25,14 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { clientPartSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
 
-const kernelSource = readFileSync(path.join(pluginRoot, 'lib/client/client.kernel.js'), 'utf8')
-const clientSource = readFileSync(path.join(pluginRoot, 'lib/client/client.js'), 'utf8')
-const flowSource = readFileSync(path.join(pluginRoot, 'lib/client/client.add-workspace.js'), 'utf8')
+const kernelSource = clientPartSource(pluginRoot, 'client.kernel.js')
+const clientSource = clientPartSource(pluginRoot, 'client.js')
+const flowSource = clientPartSource(pluginRoot, 'client.add-workspace.js')
 
 let passed = 0
 let failures = 0

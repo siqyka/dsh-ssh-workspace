@@ -22,6 +22,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Syntax-check every module
         run: npm run lint
+      - name: Check generated client artifacts
+        run: npm run check:editor && npm run check:client && npm run check:client-map
       - name: Smoke tests (pure subset; live-host suites skip without env)
         run: npm test
       # The published README links into the repository by absolute URL, because

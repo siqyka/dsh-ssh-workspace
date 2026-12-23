@@ -36,6 +36,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
+import { readPartSource } from './client-src.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -74,7 +75,7 @@ export function clientChunkFiles () {
 
 /** Read one client part by file name. */
 export function clientSource (name) {
-  return readFileSync(path.join(clientDir, name), 'utf8').replace(/\r\n/gu, '\n')
+  return readPartSource(root, name)
 }
 
 /** The bundle's source. */
@@ -93,7 +94,8 @@ export function bundleSource () {
  * @returns {string[]} bound names, in source order.
  */
 export function seamBorrows (source) {
-  const match = /const \{([^{}]*)\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u.exec(source)
+  const match = /import \{([^{}]*)\} from '@shiqyka\/dsh-ssh-workspace'/u.exec(source) ??
+    /const \{([^{}]*)\} = require\('@shiqyka\/dsh-ssh-workspace'\)/u.exec(source)
   if (match === null) return []
   return splitNames(match[1])
 }
@@ -152,12 +154,59 @@ export function chunkMarker (source) {
  * @returns {{name: string, borrows: string[]}|null} the declaration.
  */
 export function chunkDeclaration (source) {
-  const block = /const CHUNK = Object\.freeze\(\{([\s\S]*?)\n {4}\}\)\n\s*Object\.defineProperty\(exports, 'CHUNK'/u.exec(source)?.[1]
+  const block = /const CHUNK = Object\.freeze\(\{([\s\S]*?)\n {4}\}\)\n/u.exec(source)?.[1]
   if (block === undefined) return null
   const name = /name: '([^']+)'/u.exec(block)?.[1]
   const borrows = splitNames(/borrows: Object\.freeze\(\[([\s\S]*?)\]\)/u.exec(block)?.[1] ?? '')
   if (name === undefined) return null
   return { name, borrows }
+}
+
+/**
+ * The names an ES module exports: `export { a, b }` blocks and named
+ * `export const/let/var/function/class NAME` declarations.
+ *
+ * @param {string} source - the module text.
+ * @returns {string[]} exported names, in source order.
+ */
+function esmExportNames (source) {
+  const names = []
+  const add = (name) => { if (/^[A-Za-z_$][\w$]*$/u.test(name) && !names.includes(name)) names.push(name) }
+  for (const match of source.matchAll(/^ {4}export \{([\s\S]*?)\n {4}\}/gmu)) {
+    for (const piece of match[1].split(',')) {
+      const token = piece.trim()
+      if (token === '') continue
+      const parts = token.split(/\s+as\s+/u)
+      add(parts[parts.length - 1].trim())
+    }
+  }
+  for (const match of source.matchAll(/^ {4}export (?:async )?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/gmu)) {
+    add(match[1])
+  }
+  return names
+}
+
+/**
+ * The names a migrated entry re-exports from its domain modules.
+ *
+ * Plain `export { … }` blocks inside a module are internal to that module; only
+ * the entry's `export { … } from './…'` blocks are the bundle's public exports.
+ *
+ * @param {string} source - the concatenated bundle source.
+ * @returns {string[]} exported names, in source order.
+ */
+function reExportNames (source) {
+  const names = []
+  const add = (name) => { if (/^[A-Za-z_$][\w$]*$/u.test(name) && !names.includes(name)) names.push(name) }
+  for (const match of source.matchAll(/^ {4}export \{([^{}]*)\n {4}\} from '[^']+'/gmu)) {
+    for (const piece of match[1].split(',')) {
+      const token = piece.trim()
+      if (token === '') continue
+      const parts = token.split(/\s+as\s+/u)
+      add(parts[parts.length - 1].trim())
+    }
+  }
+  return names
 }
 
 /**
@@ -179,6 +228,7 @@ export function providedNames (source) {
     if (/^[A-Za-z_$][\w$]*$/u.test(name)) add(name)
   }
   for (const match of source.matchAll(/^ {4}(?: {2})?exports\.([A-Za-z_$][\w$]*) =/gmu)) add(match[1])
+  for (const name of esmExportNames(source)) add(name)
   return names
 }
 
@@ -195,6 +245,7 @@ export function bundleExportedNames (source) {
     const name = line.replace(/\/\/.*$/u, '').trim().replace(/,$/u, '')
     if (/^[A-Za-z_$][\w$]*$/u.test(name)) names.push(name)
   }
+  for (const name of reExportNames(source)) if (!names.includes(name)) names.push(name)
   return names
 }
 

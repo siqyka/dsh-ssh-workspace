@@ -21,7 +21,8 @@ import { UNFOLD_VECTORS } from './support/unfold-vectors.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
 const marksSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.marks.js'), 'utf8')
-const iconsSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.icons.js'), 'utf8')
+const marksChunkSource = clientPartSource(pluginRoot, 'client.marks.js')
+const iconsSource = clientPartSource(pluginRoot, 'client.icons.js')
 
 let passed = 0
 let failures = 0
@@ -274,14 +275,14 @@ const FALLBACK = '10.5 6.25 11.5 15'
 }
 
 // 4. The chunk must not copy the borrows at factory time again.
-check('the chunk reads the bundle through a call-time accessor', /const bundle = \(\) => require\('@shiqyka\/dsh-ssh-workspace'\)/.test(marksSource))
-check('no destructure of the bundle at factory time', !/const \{[^}]*\}\s*=\s*require\('@shiqyka\/dsh-ssh-workspace'\)/.test(marksSource))
+check('the chunk reads the bundle through a call-time accessor', /const bundle = \(\) => require\('@shiqyka\/dsh-ssh-workspace'\)/.test(marksChunkSource))
+check('no destructure of the bundle at factory time', !/const \{[^}]*\}\s*=\s*require\('@shiqyka\/dsh-ssh-workspace'\)/.test(marksChunkSource))
 
 // 5. The fallback literal must stay the same box the icons chunk draws in.
 {
   const iconsViewBox = /const REMOTE_MARK_VIEWBOX = '([^']+)'/.exec(iconsSource)?.[1]
   check('the fallback equals the icons viewBox', iconsViewBox === FALLBACK, `${iconsViewBox} vs ${FALLBACK}`)
-  check('the fallback is used by the mark', /mark\.setAttribute\('viewBox', markViewBox\(\)\)/.test(marksSource))
+  check('the fallback is used by the mark', /mark\.setAttribute\('viewBox', markViewBox\(\)\)/.test(marksChunkSource))
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

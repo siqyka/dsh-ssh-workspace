@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const { CommandAudit, AUDIT_CAPACITY, AUDIT_ORIGINS, redactCommand } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
 const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'lib/engine/engine.js')).href)
+import { clientPartSource } from './support/client-source.mjs'
 
 let passed = 0
 let failures = 0
@@ -270,9 +271,9 @@ console.log('\n[the engine records every command it runs]')
   // below read THAT file — and one of them checks the panel no longer holds the
   // table, so a merge that put it back would be caught rather than quietly make
   // the other checks pass in two places.
-  const panelSource = readFileSync(path.join(pluginRoot, 'lib/client/client.panel.js'), 'utf8')
-  const auditSource = readFileSync(path.join(pluginRoot, 'lib/client/client.panel-audit.js'), 'utf8')
-  const stylesSource = readFileSync(path.join(pluginRoot, 'lib/client/client.styles.js'), 'utf8')
+  const panelSource = clientPartSource(pluginRoot, 'client.panel.js')
+  const auditSource = clientPartSource(pluginRoot, 'client.panel-audit.js')
+  const stylesSource = clientPartSource(pluginRoot, 'client.styles.js')
   check('the settings page no longer lists the log a second time',
     !panelSource.includes('sshwsp-cmdrow') && !stylesSource.includes('.sshwsp-cmdrow') && !panelSource.includes("audit.title"),
     'one ring, one table: the audit tab is where commands are read')

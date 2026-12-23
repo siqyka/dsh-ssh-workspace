@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 
 import { HostConfigStore } from '../lib/hosts/store.js'
 import { HostDisabler } from '../lib/hosts/disable.js'
+import { clientPartSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -40,6 +41,8 @@ function check (name, condition, detail) {
 }
 
 function readSource (relative) {
+  const clientPart = /^lib\/client\/(client(?:\.[\w.-]+)?\.js)$/u.exec(relative)
+  if (clientPart !== null) return clientPartSource(pluginRoot, clientPart[1])
   return readFileSync(path.join(pluginRoot, relative), 'utf8')
 }
 
@@ -248,7 +251,7 @@ check('a switched-off host also dims the panel workspace row, not only the sideb
   /hosts\.filter\(host => host\.enabled === false\)\.map\(host => host\.alias\)/u,
   /sshwsp-mount-hostoff/u,
   /hosts\.powerOffBadge/u,
-].every(pattern => pattern.test(panel)) && /\.sshwsp-mount-hostoff \{ opacity: 0\.55; \}/u.test(readFileSync(path.join(pluginRoot, 'lib/client/client.styles.js'), 'utf8')), 'the panel row kept its full colour')
+].every(pattern => pattern.test(panel)) && /\.sshwsp-mount-hostoff \{ opacity: 0\.55; \}/u.test(readSource('lib/client/client.styles.js')), 'the panel row kept its full colour')
 check('the aliases survive the live re-read, instead of being wiped a frame later',
   /remoteMarks\.disabledHostAliases = new Set\(disabledHosts\.map\(String\)\)/u.test(marks) &&
     /const offHosts = new Set\(remoteMarks\.disabledHostAliases \?\? \[\]\)/u.test(marks) &&
@@ -257,7 +260,7 @@ check('the aliases survive the live re-read, instead of being wiped a frame late
     /const hostOffSessions = new Set\(remoteMarks\.hostOffSessionIds \?\? \[\]\)/u.test(marks),
   'every pass re-reads the live workspace store, which knows nothing about the switch and carries no sessionIds; the remembered aliases and membership are what keep the dimming on')
   check('the marks attribute is distinct from detachment', /data-sshwsp-hostoff/u.test(marks) && /data-sshwsp-disabled/u.test(marks))
-  check('the power dialog is lazily reachable', /lazyDialog\('HostPowerDialog'\)/u.test(bundle) && /exports\.HostPowerDialog/u.test(dialogs))
+  check('the power dialog is lazily reachable', /lazyDialog\('HostPowerDialog'\)/u.test(bundle) && /export \{[\s\S]*?HostPowerDialog,/u.test(dialogs))
   check('host pickers skip switched-off hosts', /host\.enabled !== false/u.test(panel))
   check('both locales name the switch and its counts',
     ['hosts.power', 'hosts.powerOffTitle', 'hosts.powerOffStays', 'hosts.resources.connections', 'hosts.allOff', 'hosts.powerOffWarn']
@@ -266,7 +269,7 @@ check('the aliases survive the live re-read, instead of being wiped a frame late
 
   // The confirm is a dialog of the SAME family as the rest, not a wide shell with a
   // flush body: narrow width, its own inset, and the consequence as a band.
-  const powerDialog = dialogs.slice(dialogs.indexOf('function HostPowerDialog'), dialogs.indexOf('exports.HostEditor'))
+  const powerDialog = dialogs.slice(dialogs.indexOf('function HostPowerDialog'), dialogs.indexOf('\n    export {', dialogs.indexOf('function HostPowerDialog')))
   const styles = readSource('lib/client/client.styles.js')
   check('the confirm uses the narrow dialog shell',
     /className: 'sshwsp-dialog sshwsp-dialog-narrow'/u.test(powerDialog) &&

@@ -25,7 +25,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clientSource } from './support/client-source.mjs'
+import { clientPartSource, clientSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -395,7 +395,7 @@ check('...and the genuinely coldest entry is the one that goes',
 // ---- the dictionaries -------------------------------------------------------
 
 console.log('\n[the two new strings]')
-const locale = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.locale.js'), 'utf8')
+const locale = clientPartSource(pluginRoot, 'client.locale.js')
 check('the host-menu-only strings are gone from both dictionaries',
   (locale.match(/'menu\.disabledReason':/gu) ?? []).length === 0 &&
   (locale.match(/'menu\.actionFailed':/gu) ?? []).length === 0)

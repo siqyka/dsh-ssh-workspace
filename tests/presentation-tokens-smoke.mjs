@@ -31,7 +31,8 @@
 
 import path from 'node:path'
 import vm from 'node:vm'
-import { fileURLToPath } from 'node:url'
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { clientChunkNames, clientPartSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -55,13 +56,28 @@ console.log('\n=== presentation tokens smoke ===\n')
 
 const stylesFile = 'client.styles.js'
 const stylesPart = clientPartSource(pluginRoot, stylesFile)
+const stylesBundle = readFileSync(path.join(pluginRoot, 'lib', 'client', stylesFile), 'utf8')
 const openMarker = 'tag.textContent = `'
-const openAt = stylesPart.indexOf(openMarker)
-if (openAt < 0) throw new Error(`${stylesFile} no longer assigns the sheet to tag.textContent`)
-const cssStart = openAt + openMarker.length
-const cssEnd = stylesPart.lastIndexOf('`')
-if (cssEnd <= cssStart) throw new Error(`${stylesFile}: cannot find the end of the sheet template`)
-const css = stylesPart.slice(cssStart, cssEnd)
+if (!stylesPart.includes(openMarker)) throw new Error(`${stylesFile} no longer assigns the sheet to tag.textContent`)
+
+// The stylesheet's authoritative source is split by domain into ordinary ES
+// modules. Import them as the client build does and join their default exports;
+// each template is evaluated, so a stray backtick is loud here as well.
+const stylesDir = path.join(pluginRoot, 'client-src', 'styles')
+const cssFiles = readdirSync(stylesDir).filter(file => /^\d+.*\.css\.js$/u.test(file)).sort()
+let css = ''
+let bareBackticks = 0
+for (const file of cssFiles) {
+  const moduleUrl = pathToFileURL(path.join(stylesDir, file)).href
+  const mod = await import(moduleUrl)
+  if (typeof mod.default !== 'string') throw new Error(`client-src/styles/${file} must default-export its CSS text`)
+  css += mod.default
+  const raw = readFileSync(path.join(stylesDir, file), 'utf8')
+  const open = raw.indexOf('`')
+  const close = raw.lastIndexOf('`')
+  if (open < 0 || close <= open) throw new Error(`client-src/styles/${file} has no template literal`)
+  bareBackticks += [...raw.slice(open + 1, close).matchAll(/(?<!\\)(?:\\\\)*\u0060/gu)].length
+}
 
 // ---- 0. the sheet the runtime produces IS the sheet checked below -----------
 //
@@ -105,7 +121,7 @@ const sheetRuntime = await (async () => {
   }
   vm.createContext(context)
   try {
-    vm.runInContext(stylesPart, context, { filename: stylesFile })
+    vm.runInContext(stylesBundle, context, { filename: stylesFile })
     const registration = registrations[0]
     if (registration === undefined) throw new Error('the chunk registered nothing')
     const exported = registration.factory(() => {
@@ -122,25 +138,18 @@ check('the sheet template evaluates, so injectStyles reaches the end',
   sheetRuntime.error === undefined,
   sheetRuntime.error === undefined ? undefined : `${sheetRuntime.error.name}: ${sheetRuntime.error.message}`)
 
-// The escape sequences are the ONLY difference the template makes to the text,
-// and the sheet uses exactly one kind (`` \` ``). Comparing unescaped-to-written
-// keeps this honest if a second kind is ever introduced: it will show up as a
-// mismatch here rather than as a stylesheet that silently differs from the one
-// under test.
-const sheetAsWritten = css.replace(/\\(.)/gsu, '$1')
 check('...and what it writes is the sheet the checks below read',
-  sheetRuntime.error !== undefined || sheetRuntime.text === sheetAsWritten,
+  sheetRuntime.error !== undefined || sheetRuntime.text === css,
   sheetRuntime.error !== undefined
     ? undefined
-    : `written ${sheetRuntime.text.length} chars, checked ${sheetAsWritten.length}`)
+    : `written ${sheetRuntime.text.length} chars, checked ${css.length}`)
 // A bare backtick is the specific mistake, and it is worth naming directly:
 // the failure mode above is a one-character edit whose symptom (a missing
 // panel) points nowhere near the file that caused it. Escaped ones are the
 // intended spelling, so the check counts backticks that are NOT preceded by an
 // odd number of backslashes.
-const bareBackticks = [...css.matchAll(/(?<!\\)(?:\\\\)*\u0060/gu)]
 check('the sheet holds no bare backtick',
-  bareBackticks.length === 0,
+  bareBackticks === 0,
   'escape it as \\` — an unescaped one ends the template and turns the rest into a tagged template')
 
 /**

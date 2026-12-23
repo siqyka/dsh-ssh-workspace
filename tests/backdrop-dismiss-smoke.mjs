@@ -20,7 +20,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clientSource } from './support/client-source.mjs'
+import { clientPartSource, clientSource } from './support/client-source.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -212,7 +212,7 @@ check('the helper is wired at every floating surface',
 // grows a backdrop again, it belongs in the count above; until then it must
 // not have one, or the two lists disagree and one of them is wrong.
 check('the file editor is not a backdrop surface',
-  !/sshwsp-backdrop/u.test(readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.editor.js'), 'utf8')))
+  !/sshwsp-backdrop/u.test(clientPartSource(pluginRoot, 'client.editor.js')))
 
 console.log('\n[wiring: each dialog keeps its own busy guard]')
 

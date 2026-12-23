@@ -9,6 +9,7 @@ import path from 'node:path'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { clientPartSource } from './support/client-source.mjs'
 
 let totalPassed = 0
 let totalFailures = 0
@@ -322,7 +323,7 @@ console.log('\n=== connection intent smoke ===\n')
   // never the connection actions: reusing /hosts/reconnect and
   // /hosts/disconnect made ticking the box connect the host and unticking it
   // drop the connection the user was working in.
-  const panelSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.panel.js'), 'utf8')
+  const panelSource = clientPartSource(pluginRoot, 'client.panel.js')
   const boxAt = panelSource.indexOf("key: 'autoConnect'")
   const boxSource = boxAt < 0 ? '' : panelSource.slice(boxAt, boxAt + 1200)
   check('the intent box exists in the panel', boxAt >= 0)
