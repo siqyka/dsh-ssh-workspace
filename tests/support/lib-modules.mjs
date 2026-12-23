@@ -10,7 +10,7 @@
  * It stopped being correct the moment `lib/routes/` and `lib/client/` appeared:
  * a flat listing silently drops those modules, and a silent drop in a check
  * that only asserts "at least one match" turns into a check that cannot fail.
- * The figures drift the same way — `scripts/doc-numbers.mjs` reported 79
+ * The figures drift the same way — `scripts/check/doc-numbers.mjs` reported 79
  * modules when a flat listing said 63.
  *
  * @module tests/support/lib-modules

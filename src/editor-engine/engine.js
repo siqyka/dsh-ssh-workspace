@@ -1,7 +1,7 @@
 /**
  * The editor engine: CodeMirror 6, bundled into one lazy chunk.
  *
- * This file is NOT shipped as source. `scripts/build-editor-engine.mjs` bundles
+ * This file is NOT shipped as source. `scripts/build/build-editor-engine.mjs` bundles
  * it into `lib/client/client.editor-engine.js`, which the panel loads with
  * `require.async` the first time a file is opened for editing. Keeping it out of
  * the hand-written client means the plugin's own 730 KB stay hand-written while

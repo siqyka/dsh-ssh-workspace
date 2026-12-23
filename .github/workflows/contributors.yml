@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: 20
       - name: Regenerate contributor sections
-        run: node scripts/update-contributors.mjs
+        run: node scripts/tools/update-contributors.mjs
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

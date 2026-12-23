@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url'
 import { makeToastDom } from './support/toast-dom.mjs'
 import { routeSource } from './support/route-source.mjs'
 import { clientPartSource, clientSource } from './support/client-source.mjs'
-import { compareClientMap } from '../scripts/client-map.mjs'
-import { checkSourceOrders } from '../scripts/client-src.mjs'
+import { compareClientMap } from '../scripts/check/client-map.mjs'
+import { checkSourceOrders } from '../scripts/build/client-src.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.resolve(here, '..')
@@ -1623,7 +1623,7 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
 // ---------------------------------------------------------------------------
 // The map at the top of the bundle must describe the bundle
 // ---------------------------------------------------------------------------
-// The rule lives in scripts/client-map.mjs for npm run check; this suite reports it.
+// The rule lives in scripts/check/client-map.mjs for npm run check; this suite reports it.
 {
   const verdict = compareClientMap()
   const described = verdict.parts.filter(part => part.entries.length > 0)

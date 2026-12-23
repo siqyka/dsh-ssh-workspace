@@ -22,14 +22,14 @@
 // Boot chunks load in manifest batches; `client.chunks.js` is fetched
 // first, and each chunk declares `borrows` (names exported at the bottom of
 // this file) and `after` dependencies, verified by
-// scripts/client-map.mjs --check-deps, tests/support/free-names.mjs and
+// scripts/check/client-map.mjs --check-deps, tests/support/free-names.mjs and
 // client-chunk-smoke.mjs. `client.fileview.js` also loads in `apply`
 // because the first file click can beat a lazy fetch; its HTML preview is a
 // strict sandbox. Other chunks load on demand. Editing this entry bumps
 // the chunk URL revision so the host reloads it.
 //
 // Each section below has a `// ====` banner; keep these entries in matching
-// order (checked by scripts/client-map.mjs and client-shape-smoke).
+// order (checked by scripts/check/client-map.mjs and client-shape-smoke).
 //
 //   1. The stateless bottom layer, loaded in apply (all of it; in the chunk)
 //   2. Locale, loaded in apply (the bindings; the tables are in the chunk)

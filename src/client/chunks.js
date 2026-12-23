@@ -16,7 +16,7 @@
  * `bootLevels()` turns `after` into Kahn batches; `unmetBorrows()` is the
  * loader's pre-batch tripwire. This file is a chunk rather than a bundle
  * constant because the loader cannot read order until it fetches it.
- * `node scripts/client-map.mjs --check-deps` cross-checks every declaration
+ * `node scripts/check/client-map.mjs --check-deps` cross-checks every declaration
  * against the chunk source.
  */
 

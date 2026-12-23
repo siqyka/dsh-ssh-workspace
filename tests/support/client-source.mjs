@@ -30,7 +30,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { mentionedNames } from './free-names.mjs'
-import { readPartSource } from '../../scripts/client-src.mjs'
+import { readPartSource } from '../../scripts/build/client-src.mjs'
 
 /** The browser half lives in its own directory; the Host serves a chunk from beside its owner. */
 const CLIENT_DIR = path.join('lib', 'client')

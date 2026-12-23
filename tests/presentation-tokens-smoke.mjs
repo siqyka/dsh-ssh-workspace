@@ -34,8 +34,8 @@ import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { clientChunkNames, clientPartSource } from './support/client-source.mjs'
-import { minifyCss } from '../scripts/client-css.mjs'
-import { sourceOrderOf } from '../scripts/client-src.mjs'
+import { minifyCss } from '../scripts/build/client-css.mjs'
+import { sourceOrderOf } from '../scripts/build/client-src.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')

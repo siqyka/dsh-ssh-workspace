@@ -1015,7 +1015,7 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
     /window\.__ModuleLoader__\.load\(\{[\s\S]{0,200}?chunk: 'client\.editor-engine\.js'[\s\S]{0,120}?factory: \(\) => window\.__sshwsp_engine/u
       .test(engineSource))
   check('...with build and staleness scripts, so the artifact cannot drift',
-    /node scripts\/build-editor-engine\.mjs/u.test(manifest.scripts?.['build:editor'] ?? '') &&
+    /node scripts\/build\/build-editor-engine\.mjs/u.test(manifest.scripts?.['build:editor'] ?? '') &&
       /--check/u.test(manifest.scripts?.['check:editor'] ?? ''))
   // Word wrap off makes CodeMirror scroll the text under a pinned gutter. A
   // see-through gutter lets a long line print straight over the line numbers,

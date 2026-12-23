@@ -248,7 +248,7 @@ check('require.async needs a "./" prefix for a sibling chunk',
 // with the code, so the order cannot drift silently while this suite is skipped.
 console.log('\n[6] the boot chunks load by declaration, with real values')
 {
-  const { readManifest } = await import('../scripts/client-deps.mjs')
+  const { readManifest } = await import('../scripts/check/client-deps.mjs')
   const bundleSource = readFileSync(path.join(pluginRoot, 'lib', 'client', 'client.js'), 'utf8')
   const bootManifest = readManifest()
   check('the boot manifest materializes outside the page too', bootManifest !== null,

@@ -20,7 +20,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const numbers = await import(pathToFileURL(path.join(pluginRoot, 'scripts', 'doc-numbers.mjs')).href)
+const numbers = await import(pathToFileURL(path.join(pluginRoot, 'scripts', 'check', 'doc-numbers.mjs')).href)
 
 let passed = 0
 let failures = 0
@@ -127,7 +127,7 @@ for (const file of numbers.documentTargets()) {
       })
   const current = numbers.spliceRegion(document, region)
   check(`${label}: splicing the current numbers is a no-op (up to date)`,
-    current === document, `${label} is stale — run node scripts/doc-numbers.mjs`)
+    current === document, `${label} is stale — run node scripts/check/doc-numbers.mjs`)
 
   // Simulate drift: change one generated figure and confirm the splice differs,
   // which is exactly what `--check` compares.

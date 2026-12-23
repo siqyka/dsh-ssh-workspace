@@ -409,7 +409,7 @@ console.log('\n[3] no reader is left that turns a missing file into an empty str
   // splices into, and a missing document then travelled as `''` until a second
   // check reported "does not exist" — the same conclusion, reached by way of a
   // value that reads as "the document is empty".
-  const generator = readFileSync(path.join(pluginRoot, 'scripts', 'doc-numbers.mjs'), 'utf8')
+  const generator = readFileSync(path.join(pluginRoot, 'scripts', 'check', 'doc-numbers.mjs'), 'utf8')
   // Declared, not merely mentioned: the file's comment explains what was removed
   // and why, and a prose mention is not a reader that can answer ''.
   const declared = /(?:function\s+readOrEmpty|const\s+readOrEmpty\b)/u.exec(generator)
@@ -429,7 +429,7 @@ console.log('\n[3] no reader is left that turns a missing file into an empty str
   // absent root is correct, but it has to be SAID — "all N modules parse" over a
   // tree with no `tests/` is a different claim from the same line over a
   // complete one.
-  const lint = readFileSync(path.join(pluginRoot, 'scripts', 'lint.mjs'), 'utf8')
+  const lint = readFileSync(path.join(pluginRoot, 'scripts', 'check', 'lint.mjs'), 'utf8')
   check('lint reports the roots it skipped', /skipped \$\{absent\.length\} directory root/u.test(lint),
     'lint still skips absent roots silently')
   check('lint refuses a root that exists but cannot be read',

@@ -32,7 +32,7 @@ import {
   providedNames,
   readManifest,
   seamBorrows,
-} from '../scripts/client-deps.mjs'
+} from '../scripts/check/client-deps.mjs'
 import { bundleBorrows, bundleNames, seamNames, unboundBorrows, unexportedBorrows } from './support/free-names.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -398,7 +398,7 @@ console.log('\n[9] the mounted areas render from their props alone')
 // the verdict from the shared checker, reported once
 // ---------------------------------------------------------------------------
 console.log('\n[8] the shared checker agrees')
-check('scripts/client-deps reports no problem', verdict.ok,
+check('scripts/check/client-deps reports no problem', verdict.ok,
   verdict.problems.map((problem) => `${problem.file}: ${problem.message}`).join('; '))
 
 if (failures > 0) {
