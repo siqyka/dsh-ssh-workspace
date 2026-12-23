@@ -14,6 +14,10 @@ export const ENTRY_DIR = 'entry'
 export const CLIENT_OUTPUT_DIR = 'lib/client'
 
 const PART_OUTPUT_RE = /^client\.([\w.-]+)\.js$/u
+const RAW_OUTPUTS = {
+  'client.chunks.js': 'chunks.js',
+  'client.markdown-worker.js': 'markdown-worker.js',
+}
 
 /** Directory name in `src/client/` that produces a given output file name. */
 export function dirForOutputName(outputName) {
@@ -208,6 +212,11 @@ export function indentSource(text) {
  * already at that level and returned as they are.
  */
 export function readPartSource(root, outputName) {
+  const raw = RAW_OUTPUTS[outputName]
+  if (raw !== undefined) {
+    const file = path.join(root, CLIENT_SRC_DIR, raw)
+    if (existsSync(file)) return readFileSync(file, 'utf8').replace(/\r\n/gu, '\n')
+  }
   const dir = dirForOutputName(outputName)
   if (dir !== null) {
     const source = readSourceDir(root, dir)

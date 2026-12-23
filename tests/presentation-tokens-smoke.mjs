@@ -34,6 +34,7 @@ import vm from 'node:vm'
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { clientChunkNames, clientPartSource } from './support/client-source.mjs'
+import { minifyCss } from '../scripts/client-css.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '..')
@@ -66,12 +67,14 @@ if (!stylesPart.includes(openMarker)) throw new Error(`${stylesFile} no longer a
 const stylesDir = path.join(pluginRoot, 'src', 'client', 'styles')
 const cssFiles = readdirSync(stylesDir).filter(file => /^\d+.*\.css\.js$/u.test(file)).sort()
 let css = ''
+let cssMin = ''
 let bareBackticks = 0
 for (const file of cssFiles) {
   const moduleUrl = pathToFileURL(path.join(stylesDir, file)).href
   const mod = await import(moduleUrl)
   if (typeof mod.default !== 'string') throw new Error(`src/client/styles/${file} must default-export its CSS text`)
   css += mod.default
+  cssMin += await minifyCss(mod.default)
   const raw = readFileSync(path.join(stylesDir, file), 'utf8')
   const open = raw.indexOf('`')
   const close = raw.lastIndexOf('`')
@@ -139,10 +142,10 @@ check('the sheet template evaluates, so injectStyles reaches the end',
   sheetRuntime.error === undefined ? undefined : `${sheetRuntime.error.name}: ${sheetRuntime.error.message}`)
 
 check('...and what it writes is the sheet the checks below read',
-  sheetRuntime.error !== undefined || sheetRuntime.text === css,
+  sheetRuntime.error !== undefined || sheetRuntime.text === cssMin,
   sheetRuntime.error !== undefined
     ? undefined
-    : `written ${sheetRuntime.text.length} chars, checked ${css.length}`)
+    : `written ${sheetRuntime.text.length} chars, checked ${cssMin.length}`)
 // A bare backtick is the specific mistake, and it is worth naming directly:
 // the failure mode above is a one-character edit whose symptom (a missing
 // panel) points nowhere near the file that caused it. Escaped ones are the

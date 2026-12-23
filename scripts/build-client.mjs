@@ -16,13 +16,29 @@
 import { existsSync } from 'node:fs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { CLIENT_OUTPUT_DIR, CLIENT_SRC_DIR, migratedParts, outputNameForDir } from './client-src.mjs'
+import { minifyCss } from './client-css.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(new URL(import.meta.url))), '..')
 const PACKAGE_ID = '@shiqyka/dsh-ssh-workspace'
 const EXTERNAL = ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', PACKAGE_ID]
+
+/** Replace each styles module's default CSS string with its minified form. */
+const cssPlugin = {
+  name: 'client-css',
+  setup(build) {
+    build.onLoad({ filter: /src[\\/]client[\\/]styles[\\/][^\\/]+\.css\.js$/ }, async (args) => {
+      const module = await import(pathToFileURL(args.path).href)
+      if (typeof module.default !== 'string') {
+        throw new Error(`src/client/styles/${path.basename(args.path)} must default-export its CSS text`)
+      }
+      const css = await minifyCss(module.default)
+      return { contents: `export default ${JSON.stringify(css)}`, loader: 'js' }
+    })
+  },
+}
 
 function bannerFor(dir, outputName, indexFile) {
   const lines = [
@@ -78,10 +94,11 @@ function buildOptions(dir, outputName) {
     format: 'cjs',
     platform: 'browser',
     target: ['chrome110', 'safari16'],
-    minify: false,
+    minify: true,
     keepNames: true,
     charset: 'utf8',
     legalComments: 'none',
+    plugins: dir === 'styles' ? [cssPlugin] : [],
     external: EXTERNAL,
     logLevel: 'warning',
     banner: { js: bannerFor(dir, outputName, entryFile) },
