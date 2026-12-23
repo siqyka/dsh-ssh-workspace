@@ -150,7 +150,7 @@
 - **菜单可用键盘操作**：方向键环绕移动、`Home` / `End` 跳首尾并跳过禁用项、`Tab` 关闭菜单。
 - **诊断文本可导出**：`ssh_workspace_status` 新增 `diagnosticsSchemaVersion` 与 `diagnosticsText`，纯文本、默认脱敏，可直接贴进 issue。
 - **主机列表能区分「空」与「读不出来」**：`ssh_workspace_hosts` 与状态接口返回 `skipped` / `storeError`。
-- **文档数字从源码生成**：新增 `scripts/doc-numbers.mjs`，已接入 `npm run check:docs`。
+- **文档数字从源码生成**：新增 `scripts/check/doc-numbers.mjs`，已接入 `npm run check:docs`。
 - **远程环境自检**（F-06）：7 项工具与 4 项环境事实在一次往返内问完，三态 `present` / `absent` / `unknown`。新增 `GET /self-check` 与 `selfCheck` 字段。
 - **`~/.ssh/config` 审计**（F-04）：新增 `lib/config-audit.js`，`ignored` / `lost` / `refused` 三种判定不合并，结果挂在 `HostStore.listing()` 每行的 `unsupported` 上。
 - **远端命令审计**（F-07）：新增 `lib/audit.js`，容量 200 的有界环，脱敏在写入时发生。
@@ -241,7 +241,7 @@
 - 13 个只在本文件内使用的 `export` 收回为内部定义。
 - 去掉 `routes.js` 未使用的 import，以及两条没有调用方的客户端 API 映射。
 - 删除 16 个没有任何引用的界面文案键（中英词典同步，现为 163 定义 / 163 引用）。
-- 删除 `scripts/verify-sftp.mjs` 中的死代码，以及仓库根目录遗留的 `.peer-stubs/`。
+- 删除 `scripts/tools/verify-sftp.mjs` 中的死代码，以及仓库根目录遗留的 `.peer-stubs/`。
 
 ### 文档
 
@@ -273,7 +273,7 @@
 - 补全命令执行面受模式约束的说明，并修正多处与实现相反的描述（「浏览目录」被说成已屏蔽、文件右键菜单遗漏上传与下载、路由与列表计数错误）。
 - 补全错误码表（新增远端专用的 `FS_OUTSIDE_WORKSPACE`，补上 `FS_ABORTED`）。
 - 两个 README 的全部仓库内链接与头图改为绝对 GitHub URL，修复 npm 页面上 12 个链接与头图失效。
-- 新增 `scripts/check-doc-links.mjs`，校验文档链接、锚点与仓库内绝对 URL。
+- 新增 `scripts/check/check-doc-links.mjs`，校验文档链接、锚点与仓库内绝对 URL。
 
 ## [0.2.4] - 2026-10-18
 

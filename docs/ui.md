@@ -738,7 +738,7 @@ F2 或行菜单把文件名**原位**变成输入框，不弹模态框。输入�
 
 **有意的例外：高亮调色板。** `--sshwsp-hl-*` 保持 6 位 hex。理由不是审美：`file-editor-smoke` 用正则抽这些声明算 WCAG 对比度，换成 `color-mix` 会让抽取返回空数组、循环 0 次、**断言假绿**。
 
-**反向验证。** 守卫测试只对着正确的代码跑过，等于什么都没证明。`scripts/reverse-verify-presentation.mjs` 逐个施加「把这次做的事删掉」的变异，要求套件变红；留在绿上的变异就是漏洞。它抓到过三个：第一版交互态断言问的是「样式表里有没有焦点环」、第一版死规则检查在包含样式表的源码里搜索类名（命中规则自己），以及第三个——它没抓到东西，而是**证明自己缺了一整层**。它**不进 CI**，因为会改写源文件再还原。
+**反向验证。** 守卫测试只对着正确的代码跑过，等于什么都没证明。`scripts/reverse/reverse-verify-presentation.mjs` 逐个施加「把这次做的事删掉」的变异，要求套件变红；留在绿上的变异就是漏洞。它抓到过三个：第一版交互态断言问的是「样式表里有没有焦点环」、第一版死规则检查在包含样式表的源码里搜索类名（命中规则自己），以及第三个——它没抓到东西，而是**证明自己缺了一整层**。它**不进 CI**，因为会改写源文件再还原。
 
 **样式表在模板字面量里，所以必须被真的执行。** 整个 sheet 是 `tag.textContent = \`…\`` 里的文本。注释里一个**未转义的反引号**会提前结束模板，剩下的部分变成**标签模板**（`` `…`.sshwsp`…` ``）——合法 JavaScript：`node --check` 通过，`indexOf` / `lastIndexOf` 照样切出完整样式表，文本级断言全绿，而 `injectStyles()` 一执行就抛 `TypeError: "…".sshwsp is not a function`，模块系统报成 chunk 加载失败、侧边栏一片空白（`acc6872` 修的）。当时一个套件都没抓到，因为 `injectStyles()` 第一行是 `if (typeof document === 'undefined') return`，而 `client-chunk-smoke` 的上下文是**故意**不提供 `document` 的。所以 `presentation-tokens-smoke` 现在把真 chunk 放进 `vm`，用桩 `document` 跑 factory、调 `injectStyles()`，并要求**它写出来的文本等于断言读的那份 sheet**；另两条断言直接点名：sheet 里不得出现裸反引号、转义序列只许有这一种。
 

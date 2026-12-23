@@ -47,7 +47,7 @@
 
 ## 4. 短期优化建议
 
-1. **消除 client.js / client.kernel.js 的 45 处重复行**：抽取共享轮询（`setInterval` + `clearInterval` + 尝试上限）为 `client.chunks.js` 的共享 helper，两处调用。用 `scripts/client-map.mjs --check-deps` 现有机制防止再次分叉。✅ 已处理（`pollUntil`）。
+1. **消除 client.js / client.kernel.js 的 45 处重复行**：抽取共享轮询（`setInterval` + `clearInterval` + 尝试上限）为 `client.chunks.js` 的共享 helper，两处调用。用 `scripts/check/client-map.mjs --check-deps` 现有机制防止再次分叉。✅ 已处理（`pollUntil`）。
 2. **私钥读取异步化**：`connectConfig` 改为 async，私钥内容按 `keyPath + mtime` 缓存，避免每次建连同步读盘；同时解决同一 key 反复解析 PEM 的成本。✅ 已处理。
 3. **补边界单测**（当前 smoke 套件未直接覆盖）：未做。
    - `normalizeRemotePath`：`/../..`、`//`、`/a/./b/../` 的词法解析；`unfoldRemoteSpelling` 对 `ssh://a/x/ssh://`（不完整尾）返回原串。

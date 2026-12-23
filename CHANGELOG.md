@@ -34,7 +34,7 @@
 
 ### 测试
 
-- **客户端构建反向验证**：新增 `scripts/reverse-verify-client-build.mjs`，删除主入口一个借用导出会让 `client-map --check-deps` 变红，改坏 chunk 注册壳会让 chunk 加载显式抛错；同步适配源码拆分后的测试切片。
+- **客户端构建反向验证**：新增 `scripts/reverse/reverse-verify-client-build.mjs`，删除主入口一个借用导出会让 `client-map --check-deps` 变红，改坏 chunk 注册壳会让 chunk 加载显式抛错；同步适配源码拆分后的测试切片。
 - **新增 `connection-lifecycle-smoke` 与 `hostkey-recovery-smoke`**：覆盖 SFTP 打开 / 请求超时、通道错误与关闭、断线重放与写 `unknown`、请求体中途断开、主机密钥指纹对比与确认流程；`transport-smoke`、`ssh-config-smoke`、`routes-smoke`、`client-shape-smoke` 同步补齐本轮覆盖，`peers-smoke` 按 `includePrerelease` true / false 求值已验证版本。
 
 ### 文档
@@ -100,7 +100,7 @@
 
 ### 文档
 
-- `README.md` / `README.en.md` 新增贡献者头像墙（`<!-- CONTRIBUTORS:START/END -->` 区块），由 `scripts/update-contributors.mjs` 与 `.github/workflows/contributors.yml` 在 push 到 main 与每日定时从 GitHub API 同步，有变化才提交。
+- `README.md` / `README.en.md` 新增贡献者头像墙（`<!-- CONTRIBUTORS:START/END -->` 区块），由 `scripts/tools/update-contributors.mjs` 与 `.github/workflows/contributors.yml` 在 push 到 main 与每日定时从 GitHub API 同步，有变化才提交。
 
 ## [0.4.4] - 2026-12-14
 
@@ -131,7 +131,7 @@
 - **连接失败按生命周期分类**：`timeout` / `refused` / `dns` / `unreachable` / `reset` / `protocol` / `auth` / `hostkey` / `unknown` 统一成一句摘要加建议，原始错误留在 `cause`，分类写进诊断环。
 - **字节上限可注入**（`maxBytes`，默认仍 1 GiB）：运行期上限只有「测量时还没那么大」的窗口才区分得出来，那个窗口用真实大小模拟不出来。
 - **行菜单的创建动词覆盖本地目录**：本地目录行也有「新建文件 / 新建文件夹」，走同一组对话框。
-- **`scripts/lint.mjs` 多一道调用目标检查**：不装依赖、不导入被检查模块，裸检出与 CI 里同样能跑。
+- **`scripts/check/lint.mjs` 多一道调用目标检查**：不装依赖、不导入被检查模块，裸检出与 CI 里同样能跑。
 
 ### 修复
 
@@ -236,7 +236,7 @@
 
 - 新增 `transfer-packed-smoke`（72）、`transfer-incremental-smoke`（41）、`exec-stream-smoke`（26）、`capture-bridge-smoke`（43）、`client-deps-smoke`（194）、`host-shapes-smoke`（42）、`markdown-smoke`、`command-log-smoke`、`host-disable-smoke`、`connection-intent-smoke`、`remote-mark-smoke`。
 - `transport-smoke` 补后台任务契约：owner 是会话 id 字符串，`run` 必须同步返回 `{ done, cancel }`，后台任务以 `timeoutMs: 0` 运行。
-- 裸检出 91 套件；`scripts/doc-numbers.mjs` 校验文档里的数字与源码一致。
+- 裸检出 91 套件；`scripts/check/doc-numbers.mjs` 校验文档里的数字与源码一致。
 
 ### 文档
 

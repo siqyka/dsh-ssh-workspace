@@ -46,7 +46,7 @@
 1. `tests/tree-os-drop-smoke.mjs` 先加 fake entry 树（directory reader 分批返回），写这几条：嵌套文件夹 → `relPath` 保留；空目录 → 恰好一次 `/mkdir`；超成员上限 → 整批拒绝且不入队；部分文件超 1 GiB → 一次列全；树外拖入仍归宿主。**先让它们红。**
 2. 实现 walker 与传参改造，`node --check` 三条文件。
 3. 真机：拖一个含子目录、空目录、同名文件的本地目录进远端工作区——`find` 结果与本地逐字节一致、空目录存在、队列条数对、拖入中途取消不留 `.dsh-up-*`。
-4. 反向验证至少 2 处（去掉 `relPath` → 文件落平；去掉空目录 `mkdir` → 空目录消失），`node scripts/doc-numbers.mjs --check`、`node scripts/lint.mjs`，CHANGELOG 记一条。
+4. 反向验证至少 2 处（去掉 `relPath` → 文件落平；去掉空目录 `mkdir` → 空目录消失），`node scripts/check/doc-numbers.mjs --check`、`node scripts/check/lint.mjs`，CHANGELOG 记一条。
 
 ## 约束
 
