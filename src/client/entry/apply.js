@@ -1,29 +1,15 @@
 import {
   chunksModule,
   kernelModule,
-} from './stateless.js'
-import {
   localeModule,
-} from './locale.js'
-import {
   stylesModule,
-} from './styles.js'
-import {
   iconsModule,
-} from './icons.js'
-import {
   FlowSlot,
   trackTriggerRects,
-} from './add-workspace.js'
-import {
   RemoteWorkspaceIcon,
-} from './panel-icon.js'
-import {
   RemoteWorkspacePage,
-} from './panel-page.js'
-import {
   marksModule,
-} from './marks.js'
+} from './boot.js'
 import {
   queueModule,
   selectionModule,
@@ -39,8 +25,6 @@ import {
 import {
   FileEditActionSlot,
   ForgeTabWithHistory,
-} from './history.js'
-import {
   applyPreferences,
   fileView,
   installFileView,

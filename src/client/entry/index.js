@@ -1,22 +1,12 @@
 /**
  * @source-order
  * index.js
- * stateless.js
- * locale.js
- * styles.js
- * icons.js
- * dialogs.js
- * panel.js
- * add-workspace.js
- * panel-icon.js
- * panel-page.js
- * marks.js
+ * boot.js
  * composer-bridge.js
  * queue.js
  * selection.js
  * file-panel-actions.js
  * tree-selection.js
- * history.js
  * preview.js
  * apply.js
  * bindings.js
@@ -116,20 +106,14 @@ export {
 export {
   useDialogA11y,
   useMenuKeyboard,
-} from './icons.js'
-
-export {
   DialogSlot,
   DirectoryBrowser,
   HostEditor,
   HostPowerDialog,
   ReportDialog,
   usePathDraftPreview,
-} from './dialogs.js'
-
-export {
   flowMenuPosition,
-} from './add-workspace.js'
+} from './boot.js'
 
 export {
   notifyUser,
