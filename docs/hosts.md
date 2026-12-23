@@ -161,35 +161,37 @@
 每行带 `keyReady`：key 认证且 `keyPath` 在本机不存在时为 `false`，面板显示「密钥缺失」而不是「就绪」。
 数据里还带 `keyPath` / `agentPath` 供编辑器预填，只有机密从不出现。
 
-## 五、主机密钥校验（TOFU）
+## 五、主机密钥校验（首次信任需人工确认）
 
 每次连接都用 ssh2 的 `hostVerifier` 校验服务器出示的主机密钥，等价于 ssh 的 known_hosts：
 
 | 情形 | 行为 |
 | --- | --- |
-| 首次连接 | 把 `{host, port, keyType, fingerprint(SHA256), recordedAt}` 记进 `knownHosts[别名]`，放行 |
+| 首次连接（无记录） | **拒绝连接**，不写存储；错误带 `code: 'hostKeyUnpinned'` 与出示的 `presented: { keyType, fingerprint(SHA256) }`，并在 `unpinnedHostKeys` 与诊断环各留一条 |
+| 用户确认后 | 面板把用户核对过的指纹经 `POST /hosts/trust-key` 写入 `knownHosts[别名]`（`{host, port, keyType, fingerprint, recordedAt}`），丢弃池化连接并重放刚才的操作；pin 的只是**用户看到的那个指纹**，之后每次握手仍比对该指纹，不一致走下一行 |
 | 指纹一致 | 放行 |
 | 指纹不一致 | **拒绝连接**，消息同时给出已记录与本次出示的指纹（含记录时间）和下一步怎么办；标记为 fatal，**不武装后台重连** |
 | 已记录但读不出来 | **拒绝**——读不出来不等于没记录，重跑 TOFU 等于把信任丢掉 |
-| 新键写不进存储 | 连接照常，但记一条 `degraded` 诊断并在 `unpinnedHostKeys` 里留痕：下次连接会再次首次信任 |
 
-记录按**别名**归属，存储主机与 `~/.ssh/config` 主机一视同仁。升级后的首次连接静默记录、没有确认弹窗——
-这是有意取舍（在面板流程里插入确认对话框成本太高），所以指纹变化时若要放行，先与主机管理员核对再动手。
+记录按**别名**归属，存储主机与 `~/.ssh/config` 主机一视同仁。首次连接不再静默信任：
+确认前不写入任何记录、不发送已保存的密码；只有用户在面板里核对指纹并明确确认后才 pin。
 
-面板每张卡片都有「忘记主机密钥」（就地确认，次级操作）：清掉该别名的记录并丢弃既有连接，下次连接重新 TOFU。
+面板每张卡片都有「忘记主机密钥」（就地确认，次级操作）：清掉该别名的记录并丢弃既有连接，下次连接重新走首连确认。
 它只清密钥记录，不动主机条目。
 
-**不匹配后的就地恢复**：连接池、跳板机某一跳与编辑器草稿测试的拒绝都携带同一个结构化错误——
-`code: 'hostKeyMismatch'` 与 `mismatch: { alias, recorded: { keyType, fingerprint, recordedAt? }, presented: { keyType, fingerprint } }`，
-不含密钥材料，原错误消息、`fatal`、`kind` 不变。`GET /ls`、`POST /test`（表单与已存主机分支）和
-`POST /mount` 只在收到这个标记时把 `code` 与 `mismatch` 并入原有错误体（状态码与其它字段不变）。
-面板在目录列举 / 挂载、主机表单测试 / 保存、主机卡片测试失败处显示 `HostKeyMismatchCard`：并排给出
-已记录指纹（带记录时间）与本次出示指纹，初始只提供「忘记此主机密钥并重试」；点开后显示中间人警告与
-确认 / 取消，只有确认才调用 `POST /hosts/forget-key` 并重放刚才失败的操作，忘记失败的原因留在卡片上。
+**结构化错误与确认入口**：
 
-**「测试」按钮不参与信任建立**：探测用临时连接，校验但**不写**记录。所以密码认证的主机在尚未固定指纹时
-会被拒绝测试并说明「先连一次把密钥记下来，再测」——不会把已保存的密码发到一台还没被信任的主机上。
-跳板机链上**每一跳**各自认证、各自固定自己的密钥；堡垒机换了键就拒绝，不会因为目标机的键没问题而放行。
+- 首连拒绝：`code: 'hostKeyUnpinned'` 与 `unpinned: { alias, presented: { keyType, fingerprint } }`，不含密钥材料。
+- 不匹配拒绝：`code: 'hostKeyMismatch'` 与 `mismatch: { alias, recorded: { keyType, fingerprint, recordedAt? }, presented: { keyType, fingerprint } }`，不含密钥材料，原错误消息、`fatal`、`kind` 不变。
+- `GET /ls`、`POST /test`（表单与已存主机分支）、`POST /mount`、`POST /hosts/reconnect`、`POST /forward`、`POST /forward/save`、`POST /forward/toggle` 以及读写 / 查看 / 传输等数据面路由的失败响应，只在收到对应标记时把 `code` 与 `unpinned` / `mismatch` 并入原有错误体（状态码与其它字段不变；已存转发保存的 `ok: true` 行错误同样带该字段）。
+- 面板在目录列举 / 挂载、主机表单测试 / 保存、主机卡片测试与立即重连、新建工作区、已存端口转发保存 / 开启、启用已停用工作区处显示 `HostKeyFirstTrustCard`：给出 alias、keyType 与出示指纹，提示先用 `ssh-keygen -lf` 等方式与服务器核对；初始只有「核对并确认此指纹」，点开才出现二次确认与取消，确认后调用 `POST /hosts/trust-key` 并重放刚才的失败操作，失败原因留在卡片上。该卡出现时不再并列显示红色失败文本或错误 toast；面板主机卡片与转发行显示「待确认指纹」。文件树行菜单「挂载为工作区」只提示去面板确认指纹并保留重试。
+- `HostKeyMismatchCard`：并排给出已记录指纹（带记录时间）与本次出示指纹，初始只提供「忘记此主机密钥并重试」；点开后显示中间人警告与确认 / 取消，只有确认才调用 `POST /hosts/forget-key` 并重放刚才失败的操作，忘记失败的原因留在卡片上。
+- 诊断与状态文本：`host-key` finding 是 WARN（面板圆点与 findings 徽章为黄，不是红），文案说明首连被拒并指引到远程工作区面板测试主机、确认指纹；面板该行有「去确认」按钮（切到主机 tab 并触发测试）；`ssh_workspace_status` 的告警行与支持包 `## host keys` 的 `NOT PINNED` 行同步使用「首连被拒 / 等待确认」措辞。
+
+**「测试」按钮不参与信任建立**：探测用临时连接，校验但**不写**记录。尚未固定指纹的主机（无论密码还是密钥认证）
+测试会被拒绝并给出 `hostKeyUnpinned` 与出示指纹——不会把已保存的密码发到尚未确认的主机上，也不会自动 pin；
+在面板确认该指纹后再测。跳板机链上**每一跳**各自认证、各自固定自己的密钥，首连未确认时错误带该跳的 alias；
+堡垒机换了键就拒绝，不会因为目标机的键没问题而放行。
 
 ## 六、面板上的动作与它们的真实语义
 

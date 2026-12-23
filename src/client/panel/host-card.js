@@ -1,5 +1,6 @@
 import {
   HostKeyMismatchCard,
+  HostKeyFirstTrustCard,
   relativeTimeText,
 } from '@shiqyka/dsh-ssh-workspace'
 import * as React from 'react'
@@ -13,7 +14,7 @@ export {
 // Host card
 // =========================================================================
 // Rendered only by the panel; kept out of the boot bundle.
-function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForgetKey, onDisconnect, onReconnect, onSetIntent, onTogglePower, powerBusy, testState, mismatchBusy, mismatchError, onMismatchConfirm, deleteError, deleting }) {
+function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForgetKey, onDisconnect, onReconnect, onSetIntent, onTogglePower, powerBusy, testState, mismatchBusy, mismatchError, onMismatchConfirm, onUnpinnedConfirm, deleteError, deleting }) {
   // null | 'delete' | 'forget' — only one confirmation row shows at a time.
   const [confirming, setConfirming] = React.useState(null)
   const [disconnecting, setDisconnecting] = React.useState(false)
@@ -22,6 +23,7 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
   const [intentBusy, setIntentBusy] = React.useState(false)
   const testing = testState?.status === 'testing'
   const testMismatch = testState?.status === 'failed' ? (testState.mismatch ?? null) : null
+  const testUnpinned = testState?.status === 'failed' ? (testState.unpinned ?? null) : null
   const busy = (conn?.inFlight ?? 0) > 0
   const live = conn?.state === 'connected'
   // Marks the persisted INTENT only: on while the host will connect at next
@@ -157,27 +159,34 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
   // connected" would read as "never tried"). A fatal failure arms no retry
   // row, so `conn.failure` is the only way to show "connection failed".
   const starting = conn?.connecting === true && !live && retry === undefined
-  const failed = !live && !starting && (typeof conn?.failure === 'string' && conn.failure !== '')
+  // A key the user has not confirmed yet is a prompt on the card, not a
+  // connection failure: show "awaiting trust" instead of the refusal text.
+  const awaitingTrust = !live && conn?.hostKeyUnpinned === true
+  const failed = !live && !starting && !awaitingTrust && (typeof conn?.failure === 'string' && conn.failure !== '')
   const stateLabel = starting
     ? t('connections.connecting')
-    : failed
-      ? t('connections.failed')
-      : retry === undefined
-        ? (conn === undefined ? undefined : t(`connections.${conn.state}`))
-        : retry.phase === 'gave-up'
-          ? t('connections.gaveUp')
-          : retry.phase === 'connecting'
-            ? t('connections.reconnectingNow', { n: retry.attempts })
-            : t('connections.reconnecting', { n: retry.attempts, s: retrySeconds ?? 0 })
+    : awaitingTrust
+      ? t('connections.awaitingTrust')
+      : failed
+        ? t('connections.failed')
+        : retry === undefined
+          ? (conn === undefined ? undefined : t(`connections.${conn.state}`))
+          : retry.phase === 'gave-up'
+            ? t('connections.gaveUp')
+            : retry.phase === 'connecting'
+              ? t('connections.reconnectingNow', { n: retry.attempts })
+              : t('connections.reconnecting', { n: retry.attempts, s: retrySeconds ?? 0 })
   const dotClass = starting
     ? 'sshwsp-dot sshwsp-dot-warn'
-    : failed
-      ? 'sshwsp-dot sshwsp-dot-err'
-      : retry !== undefined
-        ? 'sshwsp-dot sshwsp-dot-warn'
-        : conn === undefined
-          ? ''
-          : `sshwsp-dot ${live ? 'sshwsp-dot-ok' : 'sshwsp-dot-err'}`
+    : awaitingTrust
+      ? 'sshwsp-dot sshwsp-dot-warn'
+      : failed
+        ? 'sshwsp-dot sshwsp-dot-err'
+        : retry !== undefined
+          ? 'sshwsp-dot sshwsp-dot-warn'
+          : conn === undefined
+            ? ''
+            : `sshwsp-dot ${live ? 'sshwsp-dot-ok' : 'sshwsp-dot-err'}`
 
   const powered = host.enabled !== false
   return jsxs('div', {
@@ -220,7 +229,7 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
           // Colour comes from the stylesheet class, not inline `--dsw-*`
           // tokens: the presentation contract keeps tokens in the CSS.
           jsx('span', {
-            className: starting
+            className: starting || awaitingTrust
               ? 'sshwsp-conn-state sshwsp-conn-state-idle'
               : retry !== undefined || !live
                 ? 'sshwsp-conn-state sshwsp-conn-state-bad'
@@ -230,12 +239,12 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
           conn?.inFlight > 0 && jsx('span', { className: 'sshwsp-conn-busy', children: t('connections.inFlight', { n: conn.inFlight }) }),
         ]}),
       ]}),
-      retry !== undefined && retry.lastError !== '' && jsx('div', { className: 'sshwsp-error', children: retry.lastError }),
+      retry !== undefined && retry.lastError !== '' && !awaitingTrust && jsx('div', { className: 'sshwsp-error', children: retry.lastError }),
       // A fatal failure arms no retry row, so show its reason here; a
       // switched-off host hides stale failures (engine keeps the record).
       failed && typeof conn.failure === 'string' && conn.failure !== '' && jsx('div', { className: 'sshwsp-error', children: conn.failure }),
       jsx('div', { className: 'sshwsp-host-addr', children: `${host.user}@${host.host}:${host.port}` }),
-      testState?.status === 'failed' && typeof testState.error === 'string' && testState.error !== '' &&
+      testUnpinned == null && testState?.status === 'failed' && typeof testState.error === 'string' && testState.error !== '' &&
         jsx('div', { className: 'sshwsp-error', children: testState.error }),
       testMismatch != null && jsx(HostKeyMismatchCard, {
         mismatch: testMismatch,
@@ -243,6 +252,14 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
         busy: mismatchBusy === true,
         error: mismatchError,
         onConfirm: () => onMismatchConfirm?.(host.alias),
+      }),
+      testUnpinned != null && jsx(HostKeyFirstTrustCard, {
+        alias: testUnpinned.alias ?? host.alias,
+        unpinned: testUnpinned,
+        t,
+        busy: mismatchBusy === true,
+        error: mismatchError,
+        onConfirm: () => onUnpinnedConfirm?.(host.alias, testUnpinned),
       }),
       host.description && jsx('div', { className: 'sshwsp-host-desc', children: host.description }),
       // Why this store record has no edit/delete: the same alias also has a

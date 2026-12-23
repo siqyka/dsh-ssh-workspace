@@ -295,7 +295,7 @@ Multi-select lives directly in the host's own "Files" tree — no extra dialog o
 
 ### Connection model
 
-One long-lived connection per alias — an always-open SFTP channel plus exec channels for shell commands — recycled after 30 minutes idle, never mid-operation. The first connection records the host-key fingerprint (TOFU); a later mismatch is refused, and a legitimate reinstall re-trusts via "Forget host key" in the panel. See [features.md → Hosts and security](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#主机与安全).
+One long-lived connection per alias — an always-open SFTP channel plus exec channels for shell commands — recycled after 30 minutes idle, never mid-operation. The first connection presents the host-key fingerprint and pins it only after the user confirms it in the panel (nothing is trusted automatically and no saved password is sent); a later mismatch is refused, and a legitimate reinstall is re-confirmed via "Forget host key". See [features.md → Hosts and security](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#主机与安全).
 
 ## Limitations
 

@@ -216,6 +216,12 @@ async function main () {
     hosts: [{ alias: 'fake', host: '127.0.0.1', port: server.port, user: 'tester', auth: { kind: 'password', password: 'sekret' } }],
   }, null, 2), 'utf8')
   const entryStore = new HostConfigStore(storeFile)
+  entryStore.rememberHostKey('fake', {
+    host: '127.0.0.1',
+    port: server.port,
+    keyType: 'ssh-ed25519',
+    fingerprint: server.fingerprint,
+  })
   const hostStore = new HostStore(path.join(dir, 'no-ssh-config'), entryStore)
   const engine = new SshWorkspaceEngine({
     store: hostStore,

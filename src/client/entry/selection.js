@@ -34,6 +34,7 @@ import {
   toastError,
   treeContainerOf,
   treeSelectableRows,
+  unpinnedOf,
 } from './bindings.js'
 
 export {
@@ -79,6 +80,19 @@ async function copyRowPath (absPath) {
  * dialog. `register: true` keeps the user's explicit mount across restarts.
  */
 async function mountRowAsRoot (alias, remotePath) {
+  const needTrust = (failure) => {
+    const unpinned = unpinnedOf(failure)
+    if (unpinned == null) return false
+    const presented = unpinned.presented
+    const detail = presented == null ? '' : `${presented.keyType ?? ''} ${presented.fingerprint ?? ''}`.trim()
+    notifyUser(toastError(
+      translate('rowmenu.mountNeedTrust', { alias }),
+      detail,
+      'SSHWSP-E-MOUNT',
+      () => mountRowAsRoot(alias, remotePath),
+    ))
+    return true
+  }
   try {
     const result = await fetchJson(API.mount, {
       method: 'POST',
@@ -89,10 +103,14 @@ async function mountRowAsRoot (alias, remotePath) {
       notifyUser(translate('rowmenu.mountOk', { path: result.workspacePath ?? remotePath }), 'ok')
       return true
     }
-    notifyUser(toastError(translate('rowmenu.mountFail'), result?.error ?? 'unknown', 'SSHWSP-E-MOUNT'))
+    if (!needTrust(result)) {
+      notifyUser(toastError(translate('rowmenu.mountFail'), result?.error ?? 'unknown', 'SSHWSP-E-MOUNT'))
+    }
     return false
   } catch (err) {
-    notifyUser(toastError(translate('rowmenu.mountFail'), err, 'SSHWSP-E-MOUNT'))
+    if (!needTrust(err)) {
+      notifyUser(toastError(translate('rowmenu.mountFail'), err, 'SSHWSP-E-MOUNT'))
+    }
     return false
   }
 }

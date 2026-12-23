@@ -273,7 +273,7 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
 
 ### 连接模型
 
-每别名一条长连接（常开 SFTP 通道 + shell 的 exec 通道），空闲 30 分钟回收、有操作在飞不回收；首连记录主机密钥指纹（TOFU），变更即拒绝连接，重装后可在面板「忘记主机密钥」重新信任。详见 [features.md → 主机与安全](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#主机与安全)。
+每别名一条长连接（常开 SFTP 通道 + shell 的 exec 通道），空闲 30 分钟回收、有操作在飞不回收；首次连接出示主机密钥指纹、由用户在面板确认后才固定（不自动信任，也不发送已保存密码），变更即拒绝连接，重装后可在面板「忘记主机密钥」重新确认。详见 [features.md → 主机与安全](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#主机与安全)。
 
 ## 限制
 

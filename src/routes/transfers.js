@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { formatRemotePath, normalizeRemotePath, sftpReaddir, sftpStatOrNull } from '../fs/remote-fs.js'
 import { withOperationJournal } from '../engine/operation-journal.js'
 import { DEFAULT_MAX_BYTES, archiveNameOf, downloadTree, downloadTreeAsArchive, oversizeMessage, transferFile, uploadTree } from '../transfer/transfer.js'
-import { abortOnClientGone, codedError, readJsonBody, refuseJsonBody, statusForActionError, statusForDownloadError, trimmedParam, writeJson } from './kit.js'
+import { abortOnClientGone, codedError, hostKeyMismatchFields, hostKeyUnpinnedFields, readJsonBody, refuseJsonBody, statusForActionError, statusForDownloadError, trimmedParam, writeJson } from './kit.js'
 import { basenameOf, contentDispositionValue, openLocalRead, openRemoteRead, readLocalSlice, readRemoteSlice, readUploadText, writeRemoteFromRequest, writeUploadChunk, writeUploadText } from './transfer-bytes.js'
 import { isRemotePath } from '../core/protocol.js'
 import { transferVerificationFields } from '../core/transfer-verification.js'
@@ -193,7 +193,12 @@ async function openByteSource (url, req) {
             ...(result.verification === undefined ? {} : { verification: result.verification }),
           })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, statusForActionError(error, 500), {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },
@@ -248,7 +253,12 @@ async function openByteSource (url, req) {
           }
           writeJson(res, 200, { ok: true, existing })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, statusForActionError(error, 500), {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },
@@ -361,7 +371,11 @@ async function openByteSource (url, req) {
             // `{"error":"..."}` is indistinguishable from file content once the
             // headers are gone. The status is the only channel the browser's
             // download flow respects, so it carries the failure.
-            writeJson(res, statusForDownloadError(error), { error: error instanceof Error ? error.message : String(error) })
+            writeJson(res, statusForDownloadError(error), {
+              error: error instanceof Error ? error.message : String(error),
+              ...hostKeyMismatchFields(error),
+              ...hostKeyUnpinnedFields(error),
+            })
             return
           }
           res.end()
@@ -442,7 +456,11 @@ async function openByteSource (url, req) {
           res.end()
         } catch (error) {
           if (!res.headersSent) {
-            writeJson(res, statusForDownloadError(error), { error: error instanceof Error ? error.message : String(error) })
+            writeJson(res, statusForDownloadError(error), {
+              error: error instanceof Error ? error.message : String(error),
+              ...hostKeyMismatchFields(error),
+              ...hostKeyUnpinnedFields(error),
+            })
             return
           }
           // Headers are out, so the only honest signal left is a cut stream: the
@@ -548,7 +566,12 @@ async function openByteSource (url, req) {
           })
           writeJson(res, 200, { ok: true, ...result })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, statusForActionError(error, 500), {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },
@@ -593,7 +616,12 @@ async function openByteSource (url, req) {
           const written = await writeRemoteFromRequest(engine, alias, remotePath, req, router, transferTimeoutsFromQuery(url))
           writeJson(res, 200, { ok: true, bytes: written, remotePath })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, statusForActionError(error, 500), {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         } finally {
           releaseWindow()
         }

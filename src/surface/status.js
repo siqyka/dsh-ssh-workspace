@@ -337,8 +337,9 @@ export const STATUS_OUTPUT_SCHEMA = {
     },
     diagnosticsSchemaVersion: { type: 'integer' },
     diagnosticsText: { type: 'string', description: 'Recent events as redacted plain text, safe to share: paths, usernames, key names and passwords are masked.' },
-    // Present only when a host's key could not be pinned, so an empty
-    // array is not required: absence means "nothing to report".
+    // Present only when a host's key was presented on a first connection
+    // and awaits confirmation, so an empty array is not required: absence
+    // means "nothing to report".
     unpinnedHostKeys: {
       type: 'array',
       items: {
@@ -467,10 +468,10 @@ export function renderStatus (value) {
     for (const line of String(value.diagnosis.text ?? '').split('\n')) lines.push(line)
     lines.push('')
   }
-  // Lead with the warning: a key that is trusted but not pinned means the
-  // next connection will trust whatever the server presents again.
+  // Lead with the warning: an unconfirmed first-connection key was refused
+  // and needs the user's confirmation in the panel.
   for (const entry of value.unpinnedHostKeys ?? []) {
-    lines.push(`WARNING: the host key for ${entry.alias} could not be saved (${entry.keyType} ${entry.fingerprint}) — it was accepted this time but is NOT pinned; the next connection will trust this key again on first use`)
+    lines.push(`WARNING: the host key for ${entry.alias} has not been confirmed (${entry.keyType} ${entry.fingerprint}) — the first connection was refused; test the host in the remote-workspace panel and confirm the fingerprint`)
   }
   lines.push(`mounted remote workspaces: ${value.mounted.length === 0 ? 'none' : ''}`)
   for (const root of value.mounted) lines.push(`  ${root}`)

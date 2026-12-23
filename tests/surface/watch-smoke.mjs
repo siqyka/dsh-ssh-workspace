@@ -523,6 +523,12 @@ console.log('\n[3] a real socket drop does not grow or double the watcher')
         }],
       }, null, 2), 'utf8')
       const entryStore = new HostConfigStore(storeFile)
+      entryStore.rememberHostKey('fake', {
+        host: '127.0.0.1',
+        port: server.port,
+        keyType: 'ssh-ed25519',
+        fingerprint: server.fingerprint,
+      })
       const store = new HostStore(path.join(dir, 'no-ssh-config'), entryStore)
       const engine = new SshWorkspaceEngine({
         store,

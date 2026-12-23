@@ -35,6 +35,7 @@ const API = {
   hostSave: '/api/dsh-ssh-workspace/hosts/save',
   hostDelete: '/api/dsh-ssh-workspace/hosts/delete',
   hostForgetKey: '/api/dsh-ssh-workspace/hosts/forget-key',
+  hostTrustKey: '/api/dsh-ssh-workspace/hosts/trust-key',
   hostDisconnect: '/api/dsh-ssh-workspace/hosts/disconnect',
   hostReconnect: '/api/dsh-ssh-workspace/hosts/reconnect',
   hostIntent: '/api/dsh-ssh-workspace/hosts/intent',
@@ -97,15 +98,21 @@ async function fetchJson (url, init) {
     const text = await res.text().catch(() => '')
     let message = text || res.statusText
     let mismatch
+    let unpinned
     try {
       const parsed = JSON.parse(text)
       if (typeof parsed?.error === 'string' && parsed.error !== '') message = parsed.error
       if (parsed?.code === 'hostKeyMismatch' && parsed.mismatch != null) mismatch = parsed.mismatch
+      if (parsed?.code === 'hostKeyUnpinned' && parsed.unpinned != null) unpinned = parsed.unpinned
     } catch { /* not a JSON error body */ }
     const error = new Error(message)
     if (mismatch !== undefined) {
       error.code = 'hostKeyMismatch'
       error.mismatch = mismatch
+    }
+    if (unpinned !== undefined) {
+      error.code = 'hostKeyUnpinned'
+      error.unpinned = unpinned
     }
     throw error
   }
@@ -125,6 +132,18 @@ function mismatchOf (failure) {
 }
 
 /**
+ * The presented host key carried by a first-connection refusal, or null for
+ * any other failure. Only the structured marker counts: prose that mentions
+ * a host key is not something a confirmation action may act on.
+ *
+ * @param {unknown} failure - a thrown Error or a route result body.
+ * @returns {object|null} the unpinned payload, when present.
+ */
+function unpinnedOf (failure) {
+  return failure?.code === 'hostKeyUnpinned' && failure?.unpinned != null ? failure.unpinned : null
+}
+
+/**
  * Forget the recorded host key for one alias. The server also drops the
  * pooled connection; the next connection re-records what the host presents.
  *
@@ -139,6 +158,27 @@ async function forgetHostKeyFor (alias) {
   })
   if (result?.ok !== true) {
     throw new Error(typeof result?.error === 'string' && result.error !== '' ? result.error : 'could not forget the host key')
+  }
+  return result
+}
+
+/**
+ * Pin the host key the user just confirmed on first connect. The server
+ * records exactly the key type/fingerprint sent here and drops the pooled
+ * connection; the caller replays the failed action afterwards.
+ *
+ * @param {string} alias - the host alias the confirmation names.
+ * @param {{keyType: string, fingerprint: string}} presented - the key the user saw.
+ * @returns {Promise<object>} the route's answer.
+ */
+async function trustHostKeyFor (alias, presented) {
+  const result = await fetchJson(API.hostTrustKey, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ alias, keyType: presented?.keyType, fingerprint: presented?.fingerprint }),
+  })
+  if (result?.ok !== true) {
+    throw new Error(typeof result?.error === 'string' && result.error !== '' ? result.error : 'could not trust the host key')
   }
   return result
 }
@@ -188,6 +228,62 @@ function HostKeyMismatchCard ({ mismatch, t, busy, error, onConfirm }) {
                   disabled: busy === true,
                   onClick: onConfirm,
                   children: busy === true ? t('hostkey.forgetting') : t('hostkey.confirmYes'),
+                }),
+                jsx('button', {
+                  className: 'sshwsp-btn',
+                  disabled: busy === true,
+                  onClick: () => setConfirming(false),
+                  children: t('remote.cancel'),
+                }),
+              ] }),
+            ],
+          }),
+      error != null && error !== '' && jsx('div', { className: 'sshwsp-error', children: String(error) }),
+    ],
+  })
+}
+
+/**
+ * The in-place confirmation card for a first connection: the server presented
+ * a key that is not on record yet, so nothing was recorded and the connection
+ * was refused. The fingerprint is shown for comparison with the remote host
+ * (for example `ssh-keygen -lf`), and only an explicit second click pins
+ * exactly that fingerprint and replays the failed action.
+ */
+function HostKeyFirstTrustCard ({ alias, unpinned, t, busy, error, onConfirm }) {
+  // Confirmation belongs to THIS presented key; a different refusal starts
+  // unarmed so a previously armed click cannot carry over to a new key.
+  const [confirming, setConfirming] = React.useState(false)
+  React.useEffect(() => { setConfirming(false) }, [unpinned])
+  if (unpinned == null) return null
+  const presented = unpinned.presented ?? {}
+  const shownAlias = typeof alias === 'string' && alias !== '' ? alias : (unpinned.alias ?? '')
+  return jsxs('div', {
+    className: 'sshwsp-status sshwsp-status-warn',
+    role: 'alert',
+    style: { marginTop: 8, padding: '8px 12px', borderRadius: 6, display: 'flex', flexDirection: 'column', gap: 4 },
+    children: [
+      jsx('div', { children: t('hostkey.firstTrustTitle') }),
+      shownAlias !== '' && jsx('div', { className: 'sshwsp-entry-meta', children: t('hostkey.firstTrustAlias', { alias: shownAlias }) }),
+      jsx('div', { className: 'sshwsp-entry-meta', children: t('hostkey.presented', { keyType: presented.keyType ?? '', fingerprint: presented.fingerprint ?? '' }) }),
+      jsx('div', { className: 'sshwsp-entry-meta', children: t('hostkey.firstTrustHint') }),
+      !confirming
+        ? jsx('button', {
+            className: 'sshwsp-btn sshwsp-btn-primary',
+            disabled: busy === true,
+            onClick: () => setConfirming(true),
+            children: t('hostkey.firstTrustAction'),
+          })
+        : jsxs('div', {
+            style: { display: 'flex', flexDirection: 'column', gap: 4 },
+            children: [
+              jsx('div', { className: 'sshwsp-warnnote', role: 'status', children: t('hostkey.firstTrustConfirmHint') }),
+              jsxs('div', { style: { display: 'flex', gap: 6 }, children: [
+                jsx('button', {
+                  className: 'sshwsp-btn sshwsp-btn-primary',
+                  disabled: busy === true,
+                  onClick: onConfirm,
+                  children: busy === true ? t('hostkey.trusting') : t('hostkey.firstTrustConfirm'),
                 }),
                 jsx('button', {
                   className: 'sshwsp-btn',
@@ -1857,6 +1953,7 @@ export {
   FORGE_TAB_KEYS,
   FORGE_TAB_SHADOW_PRIORITY,
   HostKeyMismatchCard,
+  HostKeyFirstTrustCard,
   MENU_GLYPH_PATHS,
   PANEL_ID,
   PANEL_ORDER,
@@ -1883,6 +1980,7 @@ export {
   forgeFaceOf,
   forgeHookCache,
   forgetHostKeyFor,
+  trustHostKeyFor,
   formatBytes,
   hasSlotTabHook,
   identity,
@@ -1893,6 +1991,7 @@ export {
   makeLocalPicker,
   mentionToken,
   mismatchOf,
+  unpinnedOf,
   modalLayer,
   mutationPolicyOf,
   narrowDirectoryEntries,

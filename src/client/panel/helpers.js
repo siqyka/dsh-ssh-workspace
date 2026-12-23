@@ -318,11 +318,12 @@ const panelTabIdOf = (id) => `sshwsp-tab-${id}`
  * The tone of one finding, for its badge.
  * Shared with the report's `reportLineTone`: WARN is amber, only text
  * naming something broken is red, and "could not be judged" is quiet, so
- * badge and report cannot describe one finding differently.
+ * badge and report cannot describe one finding differently. An unconfirmed
+ * host key is a WARN awaiting confirmation, not a broken thing.
  */
 function findingToneOf (finding) {
   const detail = String(finding?.detail ?? '')
-  if (/\bfailed\b|NOT PINNED|could not be saved/u.test(detail)) return 'bad'
+  if (/\bfailed\b/u.test(detail)) return 'bad'
   return finding?.state === 'warn' ? 'warn' : 'unknown'
 }
 

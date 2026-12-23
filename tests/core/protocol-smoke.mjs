@@ -58,6 +58,9 @@ console.log('\n[normalizeRemotePath]')
 check('collapses duplicate and dot segments', normalizeRemotePath('/a//b/./c') === '/a/b/c')
 check('resolves ..', normalizeRemotePath('/a/b/../../c') === '/c')
 check('keeps / for the root', normalizeRemotePath('///') === '/')
+check('clamps .. above the root to /', normalizeRemotePath('/../..') === '/', normalizeRemotePath('/../..'))
+check('a doubled leading slash is just /', normalizeRemotePath('//') === '/', normalizeRemotePath('//'))
+check('a trailing slash and inner dot/.. collapse', normalizeRemotePath('/a/./b/../') === '/a', normalizeRemotePath('/a/./b/../'))
 let relative
 try {
   normalizeRemotePath('a/b')

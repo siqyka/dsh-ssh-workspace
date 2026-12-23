@@ -14,7 +14,7 @@
 
 import { ROUTES } from './routes.js'
 import { SANDBOX_CSP } from './byte-range.js'
-import { writeJson } from './kit.js'
+import { hostKeyMismatchFields, hostKeyUnpinnedFields, writeJson } from './kit.js'
 import { readRemoteSlice } from './transfer-bytes.js'
 import { rewriteHtmlReferences } from './html-rewrite.js'
 import { resolveRemoteTarget } from './remote-target.js'
@@ -87,7 +87,11 @@ export function viewRoutes ({ engine, router, guard, ctx }) {
           res.end(body)
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error)
-          writeJson(res, 404, { error: text })
+          writeJson(res, 404, {
+            error: text,
+            ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },

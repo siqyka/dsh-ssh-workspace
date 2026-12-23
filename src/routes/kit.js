@@ -126,13 +126,52 @@ function isPrivateNetworkAddress (address) {
 }
 
 /**
+ * How long the interface-address list is reused before re-querying the OS.
+ * `os.networkInterfaces()` is a synchronous OS query that every LAN-mode
+ * request would otherwise pay, while the address list changes rarely (DHCP
+ * renewal, a VPN coming up). The short TTL bounds how long a new address is
+ * refused while keeping the query off the per-request path.
+ */
+const SERVER_HOST_TTL_MS = 30_000
+
+/** @type {{ sampledAt: number, addresses: string[] } | undefined} */
+let serverAddressCache
+
+/**
+ * Non-internal interface addresses of this machine, cached for
+ * {@link SERVER_HOST_TTL_MS}.
+ *
+ * @returns {string[]} the cached or freshly read interface addresses.
+ */
+function localInterfaceAddresses () {
+  const now = Date.now()
+  // A clock that stepped backwards is not evidence the cached sample is fresh:
+  // refresh instead of trusting a timestamp from the future.
+  if (serverAddressCache !== undefined
+    && now >= serverAddressCache.sampledAt
+    && now - serverAddressCache.sampledAt < SERVER_HOST_TTL_MS) {
+    return serverAddressCache.addresses
+  }
+  const addresses = []
+  for (const interfaces of Object.values(os.networkInterfaces())) {
+    for (const entry of interfaces ?? []) {
+      if (entry?.internal === true) continue
+      if (typeof entry?.address !== 'string' || entry.address === '') continue
+      addresses.push(entry.address)
+    }
+  }
+  serverAddressCache = { sampledAt: now, addresses }
+  return addresses
+}
+
+/**
  * Collect the `Host` spellings that name THIS server on the given port.
  *
  * The browser sends as `Host` the address it dialled, so on a LAN deployment
  * that is one of the machine's own interface addresses plus the listening
- * port. The list comes from `os.networkInterfaces()` (every non-internal
- * address, bracketed when IPv6), joined by the loopback spellings the
- * loopback-only mode has always accepted. Because a rebound page must send
+ * port. The list comes from the cached `os.networkInterfaces()` result (every
+ * non-internal address, bracketed when IPv6), joined by the loopback spellings
+ * the loopback-only mode has always accepted. Because a rebound page must send
  * its own hostname to complete the DNS-rebinding attack, an attacker hostname
  * is still absent from this list — the anti-rebinding property carries over
  * from the loopback fence unchanged.
@@ -140,13 +179,8 @@ function isPrivateNetworkAddress (address) {
  */
 function serverHostCandidates (port) {
   const allowed = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`])
-  for (const interfaces of Object.values(os.networkInterfaces())) {
-    for (const entry of interfaces ?? []) {
-      if (entry?.internal === true) continue
-      if (typeof entry?.address !== 'string' || entry.address === '') continue
-      const address = entry.address
-      allowed.add(address.includes(':') ? `[${address.toLowerCase()}]:${port}` : `${address.toLowerCase()}:${port}`)
-    }
+  for (const address of localInterfaceAddresses()) {
+    allowed.add(address.includes(':') ? `[${address.toLowerCase()}]:${port}` : `${address.toLowerCase()}:${port}`)
   }
   return allowed
 }
@@ -589,6 +623,23 @@ export function codedError (message, code) {
 export function hostKeyMismatchFields (error) {
   if (error?.code !== 'hostKeyMismatch' || error.mismatch == null) return {}
   return { code: error.code, mismatch: error.mismatch }
+}
+
+/**
+ * The structured fields a first-connection host-key refusal adds to a
+ * route's error body.
+ *
+ * Only a refusal carrying both the dedicated code and the presented-key
+ * payload contributes anything; every other failure keeps its historical body
+ * shape byte for byte. The payload holds the alias and the presented key
+ * type/fingerprint only, never key material.
+ *
+ * @param {unknown} error - the failure a route caught.
+ * @returns {{code?: string, unpinned?: object}} fields to spread into the body.
+ */
+export function hostKeyUnpinnedFields (error) {
+  if (error?.code !== 'hostKeyUnpinned' || error.unpinned == null) return {}
+  return { code: error.code, unpinned: error.unpinned }
 }
 
 /**

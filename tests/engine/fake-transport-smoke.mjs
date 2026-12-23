@@ -94,7 +94,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  * several attempts; the real defaults are minutes and would make this a
  * minutes-long test. `jitter: 0` makes the ladder's timing exact.
  */
-async function engineOver (server, { reconnect = true, agentForward = false } = {}) {
+async function engineOver (server, { reconnect = true, agentForward = false, trust = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-fake-transport-'))
   track(() => rmSync(dir, { recursive: true, force: true }))
   const storeFile = path.join(dir, 'hosts.json')
@@ -110,6 +110,17 @@ async function engineOver (server, { reconnect = true, agentForward = false } = 
     }],
   }, null, 2), 'utf8')
   const entryStore = new HostConfigStore(storeFile)
+  // Most cases here are about transport behavior, not first trust: pin the
+  // fake server's key up front so `acquire` reaches the handshake. The
+  // explicit-trust cases pass `trust: false`.
+  if (trust) {
+    entryStore.rememberHostKey('fake', {
+      host: '127.0.0.1',
+      port: server.port,
+      keyType: 'ssh-ed25519',
+      fingerprint: server.fingerprint,
+    })
+  }
   // A config path that does not exist: the store entry must be the only source,
   // so a `Host fake` block in the developer's own ~/.ssh/config cannot leak in.
   const store = new HostStore(path.join(dir, 'no-ssh-config'), entryStore)
@@ -232,9 +243,21 @@ console.log('\n[4] a changed host key is refused and is not retried forever')
 {
   const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
   track(() => server.close())
-  const engine = await engineOver(server)
+  const engine = await engineOver(server, { trust: false })
   engine.addWantedCheck(() => true)
 
+  let firstError
+  try {
+    await engine.acquire('fake')
+  } catch (error) {
+    firstError = error
+  }
+  check('a first connection is refused with hostKeyUnpinned and writes nothing',
+    firstError?.code === 'hostKeyUnpinned' &&
+      firstError?.unpinned?.presented?.fingerprint === server.fingerprint &&
+      engine.store.knownHostKey('fake') === undefined,
+    JSON.stringify({ code: firstError?.code, unpinned: firstError?.unpinned, recorded: engine.store.knownHostKey('fake') }))
+  engine.trustHostKey('fake', firstError.unpinned.presented)
   const record = await engine.acquire('fake')
   check('the first connection pins the key', engine.store.knownHostKey('fake')?.fingerprint === server.fingerprint, String(engine.store.knownHostKey('fake')?.fingerprint))
 
@@ -446,7 +469,14 @@ console.log('\n[6] editing the SSH config drops a live connection')
   }, null, 2), 'utf8')
   const configPath = path.join(dir, 'ssh_config')
   writeFileSync(configPath, 'Host unrelated\n  HostName example.test\n', 'utf8')
-  const store = new HostStore(configPath, new HostConfigStore(storeFile))
+  const entryStore = new HostConfigStore(storeFile)
+  entryStore.rememberHostKey('fake', {
+    host: '127.0.0.1',
+    port: server.port,
+    keyType: 'ssh-ed25519',
+    fingerprint: server.fingerprint,
+  })
+  const store = new HostStore(configPath, entryStore)
   const engine = new SshWorkspaceEngine({ store, reconnect: false, sweepIntervalMs: 3_600_000 })
   track(() => engine.dispose())
   engine.addWantedCheck(() => true)
@@ -496,7 +526,7 @@ console.log('[probe] an unsaved form is dialed and then hung up')
 {
   const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
   track(() => server.close())
-  const engine = await engineOver(server)
+  const engine = await engineOver(server, { trust: false })
   const resolved = engine.store.descriptorForForm({
     alias: '',
     host: '127.0.0.1',
@@ -515,17 +545,25 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   // connection makes. (A key-based form carries no secret to leak and is still
   // dialed; this one carries a password, so it is refused up front.)
   let unpinnedRefusal = null
+  const authBefore = server.authAttempts
   try {
     await engine.probeDescriptor(resolved)
   } catch (error) {
     unpinnedRefusal = error
   }
   check('an unpinned host key refuses to send the saved password',
-    unpinnedRefusal !== null && unpinnedRefusal.fatal === true, String(unpinnedRefusal?.message))
+    unpinnedRefusal !== null && unpinnedRefusal.fatal === true &&
+      unpinnedRefusal.code === 'hostKeyUnpinned' &&
+      unpinnedRefusal.unpinned?.presented?.fingerprint === server.fingerprint,
+    String(unpinnedRefusal?.message))
   check('...and tells the user how to unblock it',
-    /Connect once to record the key/u.test(String(unpinnedRefusal?.message)), String(unpinnedRefusal?.message))
+    /not been confirmed yet/u.test(String(unpinnedRefusal?.message)) &&
+      /confirm it in the remote-workspace panel/u.test(String(unpinnedRefusal?.message)),
+    String(unpinnedRefusal?.message))
   check('...after a real handshake attempt on a real socket',
     server.connections > before, `${before} → ${server.connections}`)
+  check('...and no authentication request was sent',
+    server.authAttempts === authBefore, `${authBefore} → ${server.authAttempts}`)
   check('...and pools nothing: a probe is not a connection',
     engine.pool.size === 0, String(engine.pool.size))
   check('...and arms no reconnect loop', engine.reconnector?.stateOf?.('fake') === undefined,
@@ -543,6 +581,7 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   // and check the store does not move again. Pinning is not a verifier's only
   // duty either — a probe that skipped the comparison would call a
   // MITM-presented host "reachable".
+  engine.trustHostKey('fake', { keyType: 'ssh-ed25519', fingerprint: server.fingerprint })
   await engine.acquire('fake')
   check('a real connection still pins the host key', engine.store.knownHostKey('fake') !== undefined,
     JSON.stringify(engine.store.knownHostKey('fake')))

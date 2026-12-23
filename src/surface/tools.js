@@ -767,7 +767,8 @@ function statusTool (engine, router, forwards, shells, reverseForwards, remoteSk
         ...(engine.ownership === undefined ? {} : { ownership: ownershipSnapshotCopy(engine.ownership) }),
         // Present only when this composition has a `skills` registry.
         ...(remoteSkills === undefined ? {} : { remoteSkills: remoteSkills.describe() }),
-        // A host key accepted but not stored is outside trust-on-first-use.
+        // A host key shown on a first connection but not confirmed: the
+        // connection was refused and the user must confirm the fingerprint.
         unpinnedHostKeys: (engine.unpinnedHostKeyRows?.() ?? []).map(entry => ({
           alias: entry.alias,
           keyType: entry.keyType,

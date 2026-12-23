@@ -76,7 +76,16 @@ async function engineOver (server, tuning = {}) {
       auth: { kind: 'password', password: 'sekret' },
     }],
   }, null, 2), 'utf8')
-  const store = new HostStore(path.join(dir, 'no-ssh-config'), new HostConfigStore(storeFile))
+  const entryStore = new HostConfigStore(storeFile)
+  // These cases exercise transport/SFTP lifecycle, not first trust: pin the
+  // fake server's key so `acquire` reaches the handshake.
+  entryStore.rememberHostKey('fake', {
+    host: '127.0.0.1',
+    port: server.port,
+    keyType: 'ssh-ed25519',
+    fingerprint: server.fingerprint,
+  })
+  const store = new HostStore(path.join(dir, 'no-ssh-config'), entryStore)
   const engine = new SshWorkspaceEngine({
     store,
     reconnect: false,

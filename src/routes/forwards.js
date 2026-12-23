@@ -12,7 +12,7 @@
  */
 
 import { probeLocalPort } from '../forward/forward.js'
-import { readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
+import { hostKeyUnpinnedFields, readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
 import { ROUTES } from './routes.js'
 
 /**
@@ -99,7 +99,11 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
           })
           writeJson(res, 200, { ok: true, forward })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 502), { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, statusForActionError(error, 502), {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },
@@ -165,9 +169,14 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
             ok: true,
             forward: row,
             ...(row.error === undefined ? {} : { error: row.error }),
+            ...hostKeyUnpinnedFields(savedForwards.failureOf?.(row.id)),
           })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, statusForActionError(error, 500), {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },
@@ -187,10 +196,20 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
           // reports the runtime truth: an `enabled: true` request that could
           // not bind comes back with `live: false` and an `error`.
           const row = enabled ? await savedForwards.openById(id) : savedForwards.closeById(id)
-          writeJson(res, 200, { ok: row.error === undefined, forward: row, ...(row.error === undefined ? {} : { error: row.error }) })
+          writeJson(res, 200, {
+            ok: row.error === undefined,
+            forward: row,
+            ...(row.error === undefined ? {} : { error: row.error }),
+            ...hostKeyUnpinnedFields(savedForwards.failureOf?.(id)),
+          })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          writeJson(res, statusForActionError(error, 500), { ok: false, error: message, forward: savedForwards.rowById(id) })
+          writeJson(res, statusForActionError(error, 500), {
+            ok: false,
+            error: message,
+            forward: savedForwards.rowById(id),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },

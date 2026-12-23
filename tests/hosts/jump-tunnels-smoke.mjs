@@ -321,6 +321,16 @@ function engineWith (entries) {
   return engine
 }
 
+/** Pin one fake server's key under an alias, as an explicit trust would. */
+function pinServer (engine, alias, server) {
+  engine.store.rememberHostKey(alias, {
+    host: '127.0.0.1',
+    port: server.port,
+    keyType: 'ssh-ed25519',
+    fingerprint: server.fingerprint,
+  })
+}
+
 try {
   // ====================================================== [1] one hop, for real
   console.log('[1] a one-hop chain tunnels through the bastion')
@@ -347,6 +357,8 @@ try {
         proxyJump: ['bastion'],
       },
     ])
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
 
     const record = await engine.acquire('inner')
     check('the target connection came up', record.broken === false)
@@ -416,6 +428,8 @@ try {
         proxyJump: ['bastion'],
       },
     ])
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
 
     let error
     try {
@@ -458,6 +472,21 @@ try {
       },
     ]
     const engine = engineWith(entries)
+    let unpinnedError
+    try {
+      await engine.acquire('inner')
+    } catch (failure) {
+      unpinnedError = failure
+    }
+    check('a first jump hop is refused with hostKeyUnpinned and names the hop alias',
+      unpinnedError?.code === 'hostKeyUnpinned' && unpinnedError?.unpinned?.alias === 'bastion' &&
+        unpinnedError?.unpinned?.presented?.fingerprint === bastion.fingerprint,
+      JSON.stringify({ code: unpinnedError?.code, unpinned: unpinnedError?.unpinned }))
+    check('...without recording either the hop or the target key',
+      engine.store.knownHostKey('bastion') === undefined &&
+        engine.store.knownHostKey('inner') === undefined)
+    engine.trustHostKey('bastion', { keyType: 'ssh-ed25519', fingerprint: bastion.fingerprint })
+    engine.trustHostKey('inner', { keyType: 'ssh-ed25519', fingerprint: target.fingerprint })
     await engine.acquire('inner')
 
     check('the bastion key was recorded under the bastion alias',
@@ -513,6 +542,9 @@ try {
         proxyJump: ['near', 'far'],
       },
     ])
+    pinServer(engine, 'near', near)
+    pinServer(engine, 'far', far)
+    pinServer(engine, 'inner', target)
 
     const record = await engine.acquire('inner')
     check('the target connection came up', record.broken === false)

@@ -283,8 +283,9 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 封顶，均可在配置 `engine` 段覆盖。SFTP 通道打开默认 15 s、单次 SFTP 请求默认 30 s 超时
 （非法值或 `0` 回落默认，不可禁用；与传输截止时间叠加按先到者）；超时、通道 `error` /
 `end` / `close` 与同步 `Not connected` 都会把记录标为 broken 并摘池，由既有的重连与
-`replay: 'safe'` / `outcome: 'unknown'` 分支接管。握手做 TOFU 主机密钥校验，指纹不一致直接
-拒绝；ssh2 失败映射为稳定 `FsError` 错误码，消费方只按码分支。
+`replay: 'safe'` / `outcome: 'unknown'` 分支接管。握手做主机密钥校验：首连未确认的键拒绝并返回
+`hostKeyUnpinned`（用户确认后才 pin），已记录指纹不一致拒绝并返回 `hostKeyMismatch`；ssh2 失败映射为
+稳定 `FsError` 错误码（先按错误 `code` 查表，消息正则仅末级回退），消费方只按码分支。
 
 ### 后台重连（src/engine/reconnect.js）
 

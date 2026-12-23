@@ -762,6 +762,14 @@ export class SavedForwardManager {
      * @type {Map<string, string>}
      */
     this.failures = new Map()
+    /**
+     * The raw Error behind each recorded failure, kept beside `failures`:
+     * `failures` stays a message string for the panel and the report, while
+     * the routes need the structured host-key refusal to spread it.
+     *
+     * @type {Map<string, Error>}
+     */
+    this.failureDetails = new Map()
     this.autoStaring = false
   }
 
@@ -846,6 +854,7 @@ export class SavedForwardManager {
         await this.openById(entry.id, { strict: true })
       } catch (error) {
         this.failures.set(entry.id, error instanceof Error ? error.message : String(error))
+        this.failureDetails.set(entry.id, error)
       }
     }
     return this.rowById(entry.id)
@@ -871,9 +880,11 @@ export class SavedForwardManager {
         strictLocalPort: options.strict !== false,
       })
       this.failures.delete(entry.id)
+      this.failureDetails.delete(entry.id)
       this.store.setForwardEnabled(entry.id, true)
     } catch (error) {
       this.failures.set(entry.id, error instanceof Error ? error.message : String(error))
+      this.failureDetails.set(entry.id, error)
       throw error
     }
     return this.rowById(entry.id)
@@ -893,6 +904,7 @@ export class SavedForwardManager {
     this.forwards.close(entry.id)
     this.store.setForwardEnabled(entry.id, false)
     this.failures.delete(entry.id)
+    this.failureDetails.delete(entry.id)
     return this.rowById(entry.id)
   }
 
@@ -943,6 +955,7 @@ export class SavedForwardManager {
   remove (id) {
     this.forwards.close(String(id))
     this.failures.delete(String(id))
+    this.failureDetails.delete(String(id))
     return this.store.deleteForward(String(id))
   }
 
@@ -975,6 +988,7 @@ export class SavedForwardManager {
     this.forwards.close(String(liveId))
     void this.openById(entry.id, { strict: true }).catch((error) => {
       this.failures.set(entry.id, error instanceof Error ? error.message : String(error))
+      this.failureDetails.set(entry.id, error)
     })
     return this.rowById(entry.id)
   }
@@ -1100,6 +1114,7 @@ export class SavedForwardManager {
     try {
       if (this.store.forwards().items.some(item => item.id === entry.id)) {
         this.failures.set(entry.id, reason)
+        this.failureDetails.delete(entry.id)
       }
     } catch { /* an unreadable store cannot be annotated */ }
   }
@@ -1118,5 +1133,15 @@ export class SavedForwardManager {
   /** One joined row, or a bare row when the store no longer holds it. */
   rowById (id) {
     return this.list().find(row => row.id === String(id)) ?? { id: String(id), persisted: false, live: false }
+  }
+
+  /**
+   * The raw failure recorded for one saved forward, when it exists.
+   *
+   * @param {string} id - the saved forward id.
+   * @returns {Error|undefined} the recorded error object, not just its message.
+   */
+  failureOf (id) {
+    return this.failureDetails.get(String(id))
   }
 }

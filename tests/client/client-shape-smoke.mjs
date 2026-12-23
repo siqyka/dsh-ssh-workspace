@@ -800,7 +800,8 @@ console.log('\n[a11y: the menu contract]')
   // findings; previously every WARN wore the danger tone.
   check('a finding badge is yellow for a warning and red for a broken thing',
     /function findingToneOf \(finding\) \{/u.test(source) &&
-      source.includes(String.raw`\bfailed\b|NOT PINNED|could not be saved`) &&
+      source.includes(String.raw`\bfailed\b`) &&
+      !source.includes(String.raw`\bfailed\b|NOT PINNED`) &&
       /findingToneOf\(finding\) === 'bad' \? 'sshwsp-status-err'/u.test(source) &&
       /: findingToneOf\(finding\) === 'warn' \? 'sshwsp-status-warn'/u.test(source),
     'the badge must agree with the report line for the same finding')
@@ -958,8 +959,10 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('...and the only place the settings view opens a tab is the About links',
     (section.match(/target: '_blank'/gu) ?? []).length === (aboutStart > start ? 2 : 0),
     'a stray target=_blank sits outside the About strip')
-  check('the report section renders the open control as a single button',
-    countIn(/jsx\('button', \{/gu) === 1,
+  check('the report section renders the open control plus the per-finding confirm action',
+    countIn(/jsx\('button', \{/gu) === 2 &&
+      /onClick: openSupportBundle/u.test(reportSection) &&
+      /selectPanelTab\('hosts'\); void testAction\(finding\.alias\)/u.test(reportSection),
     `${countIn(/jsx\('button', \{/gu)} button(s) — copy moved into the dialog`)
 
   // The dialog replaces the window; it must exist, be mounted by the panel, and be dismissible.
@@ -989,7 +992,8 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
     'the tone must come from the text, never from a second source of truth')
   check('a warning is yellow and a broken thing is red',
     /\^WARN\\b[\s\S]{0,120}?return 'warn'/u.test(client) &&
-      /NOT PINNED\|\^store error:/u.test(client) &&
+      /if \(\/\\bNOT PINNED\\b\/u\.test\(line\)\) return 'warn'/u.test(client) &&
+      /\\bfailed\\b\|\^store error:\|\^skipped:/u.test(client) &&
       /\.sshwsp-report-line-warn \{ color: var\(--sshwsp-warn\)/u.test(client) &&
       /\.sshwsp-report-line-bad \{ color: var\(--sshwsp-danger\)/u.test(client),
     'the two tones a reader acts on must not be the same colour as the prose')
@@ -1181,8 +1185,12 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
     /className: 'sshwsp-report-title'/u.test(section) && /sshwsp-dot sshwsp-dot-/u.test(section),
     'the verdict needs a mark beside the title, not another sentence')
   check('the dot distinguishes all three states',
-    /\$\{diagnosis\.state === 'ok' \? 'ok' : diagnosis\.state === 'warn' \? 'err' : 'warn'\}/u.test(section),
+    /\$\{diagnosis\.state === 'ok' \? 'ok' : diagnosis\.state === 'warn' \? 'warn' : 'off'\}/u.test(section),
     'ok / warn / unknown must not collapse into two colours — "could not judge" is neither')
+  check('...with amber for warn and a neutral grey for unknown',
+    /\.sshwsp-dot-off \{ background: var\(--sshwsp-muted\)/u.test(stylesText) &&
+      /\.sshwsp-dot-warn \{ background: var\(--sshwsp-warn\)/u.test(stylesText),
+    'a warning must not wear the danger colour and unknown needs its own neutral')
   check('the dot is not hardcoded to a single state',
     !/className: 'sshwsp-dot sshwsp-dot-ok'/u.test(section),
     'a literal green dot asserts health nothing checked')
@@ -1199,6 +1207,11 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
     !/\(diagnosis\.findings \?\? \[\]\)\.slice\(0, 0\)/u.test(section) &&
       !/\(diagnosis\.findings \?\? \[\]\)\.length > [2-9][0-9]/u.test(section),
     'a list that renders nothing is the same as no list')
+  check('...and a host-key finding offers the go-confirm action',
+    /finding\.id === 'host-key' && typeof finding\.alias === 'string' && jsx\('button'/u.test(section) &&
+      /selectPanelTab\('hosts'\); void testAction\(finding\.alias\)/u.test(section) &&
+      /t\('diagnosis\.confirmKey'\)/u.test(section),
+    'the warning must lead to the card that asks for the fingerprint confirmation')
   // The verdict is computed on the server from the same fields the report prints.
   check('the dot reads the server verdict rather than deriving its own',
     /const diagnosis = status\.diagnosis/u.test(client),

@@ -32,7 +32,7 @@ import {
   writeFenceRoots,
 } from '../fs/remote-fs.js'
 import { withSftpTimeout } from '../fs/sftp-timeout.js'
-import { codedError, hostKeyMismatchFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
+import { codedError, hostKeyMismatchFields, hostKeyUnpinnedFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
 import { ROUTES } from './routes.js'
 
 /**
@@ -47,6 +47,8 @@ function mutationFailure (error) {
     ok: false,
     error: error instanceof Error ? error.message : String(error),
     code: error?.code,
+    ...hostKeyMismatchFields(error),
+    ...hostKeyUnpinnedFields(error),
   }
   if (typeof error?.readOnlyReason === 'string') body.readOnlyReason = error.readOnlyReason
   return body
@@ -1055,7 +1057,7 @@ export function entryRoutes ({ engine, router, ctx, guard }) {
             uploadable: isUploadable(path),
           })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error), ...hostKeyMismatchFields(error) })
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error), ...hostKeyMismatchFields(error), ...hostKeyUnpinnedFields(error) })
         }
       },
     },

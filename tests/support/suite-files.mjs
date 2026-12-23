@@ -14,6 +14,7 @@ const testsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 export const SUITE_GROUPS = Object.freeze({
   core: [
     'protocol',
+    'shared',
     'peers',
     'peer-mode',
     'diagnostics',

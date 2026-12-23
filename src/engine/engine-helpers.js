@@ -323,6 +323,36 @@ function hostKeyMismatchError (alias, resolved, mismatch, cause) {
   }
   return error
 }
+
+/**
+ * Refusal for a host key that has never been confirmed for this alias. First
+ * contact no longer trusts and records the key automatically; the browser
+ * shows the presented fingerprint and the user pins it explicitly. The
+ * structured half carries the presented key type/fingerprint only, never key
+ * material.
+ */
+function hostKeyUnpinnedError (alias, resolved, presented, cause) {
+  const where = `${resolved.user}@${resolved.host}:${resolved.port}`
+  const error = new Error(
+    `host ${JSON.stringify(alias)} (${where}): first connection — this host key has not been confirmed yet.\n`
+    + `presented: ${presented.keyType} ${presented.fingerprint}\n`
+    + 'Verify this fingerprint (for example with "ssh-keygen -lf") against the remote host, confirm it in the remote-workspace panel, then connect again. '
+    + 'Nothing was recorded and the connection was refused.',
+    { cause },
+  )
+  // An unconfirmed key is fatal: retrying would hammer the server uninvited.
+  error.fatal = true
+  error.kind = 'hostkey'
+  error.code = 'hostKeyUnpinned'
+  error.unpinned = {
+    alias,
+    presented: {
+      keyType: presented.keyType,
+      fingerprint: presented.fingerprint,
+    },
+  }
+  return error
+}
 /**
  * Tag a failure whose remote effect is unknown (e.g. a transport death during
  * write): the staged rename may have landed, so callers must say "check before
@@ -379,4 +409,4 @@ async function agentIsReachable (agentPath) {
 }
 
 
-export { DEFAULTS, tuningOf, ftpCodeOf, runRemoteCommand, isAgentForwardingRefusal, hostKeyTypeOf, hostKeyFingerprint, hostKeyMismatchError, markOutcomeUnknown, resolveAgentPath, agentIsReachable }
+export { DEFAULTS, tuningOf, ftpCodeOf, runRemoteCommand, isAgentForwardingRefusal, hostKeyTypeOf, hostKeyFingerprint, hostKeyMismatchError, hostKeyUnpinnedError, markOutcomeUnknown, resolveAgentPath, agentIsReachable }

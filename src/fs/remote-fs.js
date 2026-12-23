@@ -45,14 +45,44 @@ const CACHE_MAX_ENTRIES = 1024
 const MAX_MKDIR_DEPTH = 64
 
 /**
+ * Authoritative mapping from the `code` a failure carries onto the seam's
+ * typed code. The numeric SFTP statuses (2 = SSH_FX_NO_SUCH_FILE,
+ * 3 = SSH_FX_PERMISSION_DENIED) and the Node errno strings do not depend on
+ * the server's locale, so `code` is preferred over the message text.
+ */
+const FS_CODE_BY_CODE = new Map([
+  [2, 'FS_NOT_FOUND'],
+  [3, 'FS_PERMISSION_DENIED'],
+  ['ENOENT', 'FS_NOT_FOUND'],
+  ['ENOTDIR', 'FS_NOT_FOUND'],
+  ['EACCES', 'FS_PERMISSION_DENIED'],
+  ['EPERM', 'FS_PERMISSION_DENIED'],
+  ['EROFS', 'FS_PERMISSION_DENIED'],
+])
+
+/**
+ * Last-resort message patterns, consulted only when `code` is absent or not
+ * in {@link FS_CODE_BY_CODE}; sshd translates its status text for a
+ * non-English locale, which is why the regex never outranks a known `code`.
+ */
+const FS_CODE_MESSAGE_FALLBACKS = [
+  [/no such file/iu, 'FS_NOT_FOUND'],
+  [/permission denied/iu, 'FS_PERMISSION_DENIED'],
+]
+
+/**
  * Map a raw SFTP/ssh2 failure onto the seam's typed `FsError` code so consumers
  * branch on codes, never message text.
  * @param {unknown} error - the underlying failure.
+ * @returns {'FS_NOT_FOUND' | 'FS_PERMISSION_DENIED' | 'FS_IO_ERROR'} the seam code.
  */
-function fsCodeOf (error) {
-  const code = error?.code
-  if (code === 2 || code === 'ENOENT' || /no such file/iu.test(error?.message ?? '')) return 'FS_NOT_FOUND'
-  if (code === 3 || code === 'EACCES' || code === 'EPERM' || /permission denied/iu.test(error?.message ?? '')) return 'FS_PERMISSION_DENIED'
+export function fsCodeOf (error) {
+  const mapped = FS_CODE_BY_CODE.get(error?.code)
+  if (mapped !== undefined) return mapped
+  const message = typeof error?.message === 'string' ? error.message : ''
+  for (const [pattern, fallback] of FS_CODE_MESSAGE_FALLBACKS) {
+    if (pattern.test(message)) return fallback
+  }
   return 'FS_IO_ERROR'
 }
 

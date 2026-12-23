@@ -19,7 +19,7 @@
 | 文件 | 内容 | 状态 |
 | --- | --- | --- |
 | [README.md](./README.md) | 本页：问题总表 P1–P44、分组理由、依赖关系 | 完成 |
-| [implemented-notes.md](./implemented-notes.md) | 已完成任务书的实现记录（01–10、P32–P33、P39–P41）：取舍、反向验证、未验证清单 | 完成 |
+| [implemented-notes.md](./implemented-notes.md) | 已完成任务书的实现记录（01–10、P32–P33、P39–P41、FX/12、review-v0.4.6 补充）：取舍、反向验证、未验证清单 | 完成 |
 | [review-v0.4.6.md](./review-v0.4.6.md) | v0.4.6 全量代码审查（评级 A-，10 条问题 + 重构建议 + 测试建议 + 待补信息），处理状态已逐项标注 | 完成 |
 
 ## 问题总表

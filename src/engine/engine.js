@@ -20,11 +20,11 @@ import { enrichConnectError } from './connect-errors.js'
 import { probedTools } from '../report/capabilities.js'
 import { shellQuote } from '../core/shared.js'
 import { CommandAudit } from './command-audit.js'
-import { DEFAULTS, tuningOf, ftpCodeOf, isTransportLossError, channelExecOptions, runRemoteCommand, isAgentForwardingRefusal, hostKeyTypeOf, hostKeyFingerprint, hostKeyMismatchError, markOutcomeUnknown, resolveAgentPath, agentIsReachable } from './engine-helpers.js'
+import { DEFAULTS, tuningOf, ftpCodeOf, isTransportLossError, channelExecOptions, runRemoteCommand, isAgentForwardingRefusal, hostKeyTypeOf, hostKeyFingerprint, hostKeyMismatchError, hostKeyUnpinnedError, markOutcomeUnknown, resolveAgentPath, agentIsReachable } from './engine-helpers.js'
 export { CommandAudit, AUDIT_ORIGINS } from './command-audit.js'
 export { AUDIT_CAPACITY, AUDIT_MAX_CAPACITY, AUDIT_MIN_CAPACITY } from './audit-limits.js'
 export { redactCommand } from '../core/diagnostics.js'
-export { DEFAULTS as ENGINE_DEFAULTS, ftpCodeOf, agentIsReachable, isAgentForwardingRefusal, channelExecOptions, isTransportLossError, runRemoteCommand, tuningOf, hostKeyTypeOf, hostKeyFingerprint, hostKeyMismatchError, markOutcomeUnknown, resolveAgentPath } from './engine-helpers.js'
+export { DEFAULTS as ENGINE_DEFAULTS, ftpCodeOf, agentIsReachable, isAgentForwardingRefusal, channelExecOptions, isTransportLossError, runRemoteCommand, tuningOf, hostKeyTypeOf, hostKeyFingerprint, hostKeyMismatchError, hostKeyUnpinnedError, markOutcomeUnknown, resolveAgentPath } from './engine-helpers.js'
 
 // `ssh2` is this plugin's own dependency, not a Host peer: a missing tree is a
 // dependency problem, not a Host problem (see ROLES in peers.js).
@@ -196,8 +196,8 @@ export class SshWorkspaceEngine {
     this.onReconnected = undefined
     this.disposed = false
     /**
-     * Hosts whose key was accepted but could not be recorded, so it was not
-     * actually pinned; surfaced in status instead of a silent log.
+     * Hosts whose key was shown on a first connection but not confirmed:
+     * the connection was refused; surfaced in status instead of a silent log.
      * @type {Map<string, {keyType: string, fingerprint: string, at: number}>}
      */
     this.unpinnedHostKeys = new Map()
@@ -360,12 +360,50 @@ export class SshWorkspaceEngine {
       port: overrides.port ?? 22,
       user: overrides.user ?? 'tester',
     }
-    return this.#makeHostKeyVerifier(resolved, overrides.state ?? { mismatch: undefined })
+    return this.#makeHostKeyVerifier(resolved, overrides.state ?? { mismatch: undefined, unpinned: undefined })
   }
 
-  /** Hosts whose key was accepted without being pinned. */
+  /** Hosts that were dialed but whose key has not been confirmed yet. */
   unpinnedHostKeyRows () {
     return [...this.unpinnedHostKeys.entries()].map(([alias, value]) => ({ alias, ...value }))
+  }
+
+  /**
+   * Pin the host key the user explicitly confirmed in the panel. Only the
+   * key type and fingerprint the browser displayed are recorded; nothing is
+   * dialed here, and a later connection still compares the presented key with
+   * this record (a different key becomes a hostKeyMismatch refusal).
+   *
+   * @param {string} alias - the host alias the confirmation names.
+   * @param {{keyType: string, fingerprint: string}} presented - the key the user saw.
+   * @returns {{alias: string, keyType: string, fingerprint: string}} the recorded identity.
+   */
+  trustHostKey (alias, presented) {
+    if (typeof alias !== 'string' || alias.trim() === '') throw new Error('alias is required')
+    const name = alias.trim()
+    const keyType = presented?.keyType
+    const fingerprint = presented?.fingerprint
+    if (typeof keyType !== 'string' || !/^[a-z0-9-]+$/u.test(keyType)) {
+      throw new Error(`invalid host key type ${JSON.stringify(keyType)}`)
+    }
+    if (typeof fingerprint !== 'string' || !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(fingerprint)) {
+      throw new Error(`invalid host key fingerprint ${JSON.stringify(fingerprint)}`)
+    }
+    let host
+    let port
+    try {
+      const resolved = this.store.resolve(name)
+      if (typeof resolved?.host === 'string' && resolved.host !== '') host = resolved.host
+      if (Number.isInteger(resolved?.port)) port = resolved.port
+    } catch { /* an unresolvable alias still records the key identity */ }
+    this.store.rememberHostKey(name, {
+      ...(host === undefined ? {} : { host }),
+      ...(port === undefined ? {} : { port }),
+      keyType,
+      fingerprint,
+    })
+    this.unpinnedHostKeys.delete(name)
+    return { alias: name, keyType, fingerprint }
   }
 
   /**
@@ -671,9 +709,10 @@ export class SshWorkspaceEngine {
   }
 
   /**
-   * Host-key verifier: trust on first use, then pin. The first key seen for an
-   * alias is recorded and accepted; afterwards only the same fingerprint passes,
-   * otherwise the handshake fails with both fingerprints in the error.
+   * Host-key verifier: explicit first trust, then pin. A key with no record is
+   * refused and reported for confirmation (nothing is written automatically);
+   * after the user confirms it, only the same fingerprint passes, otherwise the
+   * handshake fails with both fingerprints in the error.
    */
   #makeHostKeyVerifier (resolved, state) {
     return (key) => {
@@ -696,17 +735,17 @@ export class SshWorkspaceEngine {
         return false
       }
       if (recorded === undefined) {
-        try {
-          this.store.rememberHostKey(resolved.alias, { host: resolved.host, port: resolved.port, keyType, fingerprint })
-          this.logger?.info?.(`ssh-workspace: recorded host key for ${resolved.alias} (${keyType} ${fingerprint})`)
-        } catch (error) {
-          // The connection still succeeds, but the unpinned state must be
-          // visible in status, not silently logged.
-          this.diagnostics.record(KINDS.degraded, `host key NOT pinned: could not write it to the host store (${error instanceof Error ? error.message : String(error)}). The next connection will trust this key again on first use.`, { alias: resolved.alias })
-          state.unpinned = { keyType, fingerprint }
-          this.unpinnedHostKeys.set(resolved.alias, { keyType, fingerprint, at: Date.now() })
-        }
-        return true
+        // First contact is a decision for the user, not for the verifier.
+        // Nothing is written to the store here; the browser shows this
+        // fingerprint and pins exactly it through `trustHostKey`.
+        state.unpinned = { keyType, fingerprint }
+        this.unpinnedHostKeys.set(resolved.alias, { keyType, fingerprint, at: Date.now() })
+        this.diagnostics.record(
+          KINDS.degraded,
+          `host key for ${resolved.alias} is not confirmed yet (${keyType} ${fingerprint}); confirm the fingerprint in the remote-workspace panel before connecting`,
+          { alias: resolved.alias },
+        )
+        return false
       }
       if (recorded.fingerprint === fingerprint) {
         // A key that is now on record no longer needs the warning.
@@ -720,10 +759,11 @@ export class SshWorkspaceEngine {
 
   /**
    * Verifier for a probe: refuses a key disagreeing with the record and writes
-   * nothing. Pinning is what a real connection does; an unknown key is accepted
-   * here, but a saved password is never sent to an unpinned host.
+   * nothing. An unknown key is refused too — the presented fingerprint is
+   * reported for confirmation, and no saved password is ever sent to an
+   * unconfirmed host.
    * @param {object} resolved - the descriptor being probed.
-   * @param {{mismatch?: object}} state - receives the refusal details.
+   * @param {{mismatch?: object, unpinned?: object}} state - receives the refusal details.
    * @returns {(key: Buffer) => boolean} the verifier.
    */
   #makeProbeHostKeyVerifier (resolved, state) {
@@ -744,17 +784,9 @@ export class SshWorkspaceEngine {
         return false
       }
       if (recorded === undefined) {
-        // Never send a saved password to an unpinned host from a probe.
-        if (resolved.auth?.kind === 'password') {
-          const failure = new Error(
-            `host ${JSON.stringify(resolved.alias)}: the host key is not pinned yet, so the probe will not send the saved password. ` +
-            'Connect once to record the key, then test it.',
-          )
-          failure.fatal = true
-          state.error = failure
-          return false
-        }
-        return true
+        // Never send a saved password, and never pin, from a probe.
+        state.unpinned = { keyType: hostKeyTypeOf(blob), fingerprint }
+        return false
       }
       if (recorded.fingerprint === fingerprint) return true
       state.mismatch = { recorded, presented: { keyType: hostKeyTypeOf(blob), fingerprint } }
@@ -773,7 +805,7 @@ export class SshWorkspaceEngine {
     // A probe dials the host too: a switched-off host must not answer "test".
     this.assertHostEnabled(resolved?.alias)
     const config = await this.connectConfig(resolved)
-    const hostKey = { mismatch: undefined }
+    const hostKey = { mismatch: undefined, unpinned: undefined }
     config.hostVerifier = this.#makeProbeHostKeyVerifier(resolved, hostKey)
     const started = Date.now()
     const client = await this.#dial(config, resolved, hostKey)
@@ -860,6 +892,10 @@ export class SshWorkspaceEngine {
           reject(hostKey.error)
           return
         }
+        if (hostKey.unpinned !== undefined) {
+          reject(hostKeyUnpinnedError(resolved.alias, resolved, hostKey.unpinned, error))
+          return
+        }
         if (hostKey.mismatch !== undefined) {
           reject(hostKeyMismatchError(resolved.alias, resolved, hostKey.mismatch, error))
           return
@@ -927,7 +963,7 @@ export class SshWorkspaceEngine {
     if (chain.sock !== undefined) config.sock = chain.sock
     // A refused host key is recorded here because ssh2's transport error cannot
     // carry the details.
-    const hostKey = { mismatch: undefined }
+    const hostKey = { mismatch: undefined, unpinned: undefined }
     config.hostVerifier = this.#makeHostKeyVerifier(resolved, hostKey)
     const client = await this.#dial(config, resolved, hostKey, signal)
 
@@ -1033,7 +1069,7 @@ export class SshWorkspaceEngine {
         const hop = plan[index]
         const hopConfig = await this.connectConfig(hop)
         if (sock !== undefined) hopConfig.sock = sock
-        const hopKeyState = { mismatch: undefined }
+        const hopKeyState = { mismatch: undefined, unpinned: undefined }
         hopConfig.hostVerifier = this.#makeHostKeyVerifier({ ...hop }, hopKeyState)
         const hopClient = await new Promise((resolve, reject) => {
           const candidate = new Client()
@@ -1042,6 +1078,10 @@ export class SshWorkspaceEngine {
             if (settled) return
             settled = true
             try { candidate.destroy() } catch { /* already closed */ }
+            if (hopKeyState.unpinned !== undefined) {
+              reject(hostKeyUnpinnedError(hop.alias, hop, hopKeyState.unpinned, error))
+              return
+            }
             if (hopKeyState.mismatch !== undefined) {
               reject(hostKeyMismatchError(hop.alias, hop, hopKeyState.mismatch, error))
               return

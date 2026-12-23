@@ -143,10 +143,14 @@ export function selects (section, alias) {
  * "supported" — so the distinction lives here, next to the section rule, and
  * both consumers read the same answer.
  *
+ * A literal alias is not enough on its own: `Host a !a` names `a` and then
+ * excludes it, so the block selects nobody and must not supply identity for
+ * `a` either. The exact test therefore also consults the section rule.
+ *
  * @returns {boolean} true when a pattern is literally the alias.
  */
 export function isExact (section, alias) {
-  return section.kind === 'host' && section.patterns.includes(alias)
+  return section.kind === 'host' && section.patterns.includes(alias) && selects(section, alias)
 }
 
 // ---------------------------------------------------------------------------

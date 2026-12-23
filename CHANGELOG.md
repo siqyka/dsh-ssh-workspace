@@ -4,11 +4,26 @@
 
 ## [未发布]
 
+### 新增
+
+- **首次连接主机密钥改为人工确认**：未记录的主机密钥不再自动 pin，引擎拒绝握手并返回 `code: 'hostKeyUnpinned'` 与出示的 `{ keyType, fingerprint }`（不写存储、不发已保存密码、不武装重连）；用户在面板核对指纹后经 `POST /api/dsh-ssh-workspace/hosts/trust-key` 固定用户看到的指纹并重放原操作，之后指纹变化仍走 `hostKeyMismatch`；测试（probe）同样不 pin。`/ls`、`/test`（表单与已存主机分支）和 `/mount` 的错误体透传 `code` 与 `unpinned`，`unpinnedHostKeys` 表示已尝试连接但指纹尚未确认的主机。
+
 ### 变更
 
 - **文件树支持左键拖动文件或目录到其他目录**：拖到目录行后调用 `POST /rename` 的可选 `toDir` 保留原名移动；目标已存在、越界、只读、移入自身子目录与跨主机由服务端拒绝，批量中部分失败逐项汇总。已在目标目录中的项静默跳过；行菜单 / F2 的重命名仍只改名。
 - **手写源码统一迁入 `src/` 并由统一构建产出 `lib/`**：宿主模块、浏览器 part（入口模块与各 chunk 源码）和编辑器引擎源码都收进 `src/`；`npm run build` 生成并校验整个 `lib/`，`npm run check` 串入 `check:lib`。浏览器 part 改为 esbuild 构建并 minify，CSS 模板串单独压缩；启动顺序由 `@source-order` 清单声明并双向校验。`lib/` 仍是提交入库的发布产物，宿主契约、发布内容与运行时行为不变。
 - **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统；`package.json` / `package-lock.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，两份 README 的许可证标识与徽章同步。该许可为 source-available，非 OSI 开源许可。
+- **`allowLan` 主机候选的接口地址列表缓存 30 秒**：`serverHostCandidates` 不再每个请求调用一次 `os.networkInterfaces()`；TTL 内复用采样，过期或时钟回拨时刷新，Host 头校验行为与放行范围不变。
+
+### 修复
+
+- **首连主机密钥未确认只显示指纹确认卡片**：测试连接、保存、目录浏览 / 挂载、新建远程工作区、已存端口转发的保存与开启、主机卡片立即重连、启用已停用工作区遇 `hostKeyUnpinned` 时只显示 `HostKeyFirstTrustCard`，不再并列显示红色失败文本或错误 toast；面板主机卡片与转发行显示「待确认指纹」并隐藏拒绝原文，确认后 pin 并重放原操作。文件树行菜单「挂载为工作区」只给出去面板确认指纹的指引（保留重试）；指纹不匹配仍保留原错误文案与错误提示。`/hosts/reconnect`、`/forward`、`/forward/save`、`/forward/toggle` 及数据面路由的失败响应同步透传 `code` 与 `unpinned` / `mismatch` 字段（状态码与错误消息不变）。
+- **诊断 WARN 不再显示为红色**：诊断圆点改为 `ok` 绿、`warn` 黄、`unknown` 灰；报告里 `NOT PINNED` 行与面板 findings 徽章随 WARN 变黄，`host-key` 告警文案改为「首连被拒，请到远程工作区面板测试主机并确认指纹」，面板 findings 行新增「去确认」按钮（跳转主机页并触发测试以展示指纹确认卡片），`ssh_workspace_status` 的告警文本同步；指纹不匹配（`failed`）仍为红色。
+- **SFTP 错误分类以错误 `code` 为准**：`fsCodeOf` 先按 SFTP 状态码（2 / 3）与 errno 字符串（ENOENT / ENOTDIR / EACCES / EPERM / EROFS）查表映射，消息文本正则仅作未识别 code 时的末级回退；非英文 locale 的 sshd 下不再把「不存在 / 权限不足」退化为 `FS_IO_ERROR`。
+
+### 测试
+
+- **补边界单测与首连确认覆盖**：新增 `tests/core/shared-smoke.mjs`（`shellQuote` 经 `sh printf` 往返、`escapeRegExp` 等）；`protocol-smoke` 补 `/../..`、`/a/./b/../`、`//` 与不完整尾拼写；`ssh-config-smoke` 补 `Match all` 归属、`Host a !a` 全否定与含正则元字符 alias；`remote-fs-smoke` 补 `fsCodeOf` 表驱动；`hostkey-recovery-smoke`、`host-intent-smoke`、`jump-tunnels-smoke`、`fake-transport-smoke`、`routes-smoke` 补首连确认、trust-key 路由与缓存断言。
 
 ## [0.4.7] - 2026-12-22
 

@@ -420,7 +420,7 @@ export function diagnose (input) {
   // ---- host keys: the security fact the report used to omit entirely
   for (const entry of arrayOf(source.unpinnedHostKeys)) {
     add('host-key', STATE.warn,
-      `the host key was accepted but could not be pinned (${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')}), so the next connection will trust whatever it is shown`,
+      `the first connection was refused: host key ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} has not been confirmed yet — test the host in the remote-workspace panel and confirm this fingerprint`,
       entry.alias)
   }
 
@@ -648,7 +648,7 @@ export function maskPath (path) {
  * @property {Array<object>} [forwardRows] - SAVED forwards joined with live state, `error` when one failed.
  * @property {Array<object>} [commands] - audit rows (already redacted at write time).
  * @property {string} [auditText] - fallback text, used only when no rows are given.
- * @property {Array<{alias: string, keyType: string, fingerprint: string}>} [unpinnedHostKeys] - keys accepted but not pinned.
+ * @property {Array<{alias: string, keyType: string, fingerprint: string}>} [unpinnedHostKeys] - keys presented on a first connection and awaiting confirmation.
  * @property {Array<{alias?: string, reason: string}>} [hostsSkipped] - config entries that cannot be used.
  * @property {string} [storeError] - why the host store could not be read.
  * @property {number} [generation] - the highest connection generation seen, for the continuity note.
@@ -727,7 +727,7 @@ export function buildSupportBundle (input) {
 
   // ---- host keys: the security fact the report did not carry at all
   //
-  // A key that was accepted but never pinned is the one piece of state where
+  // A key presented on a first connection and never confirmed is the one piece of state where
   // "the report says nothing" and "the report says everything is fine" were
   // the same screen. It belongs above the host table: it is a standing risk,
   // not a configuration detail.
@@ -737,7 +737,7 @@ export function buildSupportBundle (input) {
     lines.push('every key seen this session is pinned')
   } else {
     for (const entry of unpinned) {
-      lines.push(`${maskAlias(entry.alias)}: NOT PINNED — ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} was accepted but could not be saved; the next connection will trust whatever it is shown`)
+      lines.push(`${maskAlias(entry.alias)}: NOT PINNED — ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} was presented on a first connection and awaits confirmation; test the host in the remote-workspace panel and confirm the fingerprint`)
     }
   }
   lines.push('')

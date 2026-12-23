@@ -40,7 +40,7 @@ if (!coreRoot) {
 }
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
-const { RemoteFileSystem, compareEntries } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
+const { RemoteFileSystem, compareEntries, fsCodeOf } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 
 /** The alias every target below lives on. */
 const ALIAS = 'box'
@@ -80,6 +80,40 @@ async function codeOf (operation) {
 
 /** The spelling of a path inside the mounted root. */
 const inside = (relative) => `ssh://${ALIAS}/srv/app/${relative}`
+
+// ---------------------------------------------------------------------------
+// fsCodeOf: the error `code` is authoritative, message text is a last resort
+//
+// sshd translates its status text for a non-English locale, so classifying by
+// message alone degrades every failure to FS_IO_ERROR there. The numeric SFTP
+// status and the Node errno string survive the locale, so the table must win
+// even when the message is localized or mentions nothing recognizable.
+// ---------------------------------------------------------------------------
+{
+  const cases = [
+    { label: 'SFTP status 2', input: { code: 2 }, want: 'FS_NOT_FOUND' },
+    { label: 'SFTP status 3', input: { code: 3 }, want: 'FS_PERMISSION_DENIED' },
+    { label: 'errno ENOENT', input: { code: 'ENOENT' }, want: 'FS_NOT_FOUND' },
+    { label: 'errno ENOTDIR', input: { code: 'ENOTDIR' }, want: 'FS_NOT_FOUND' },
+    { label: 'errno EACCES', input: { code: 'EACCES' }, want: 'FS_PERMISSION_DENIED' },
+    { label: 'errno EPERM', input: { code: 'EPERM' }, want: 'FS_PERMISSION_DENIED' },
+    { label: 'errno EROFS', input: { code: 'EROFS' }, want: 'FS_PERMISSION_DENIED' },
+    { label: 'status 2 with Chinese message', input: { code: 2, message: '没有那个文件或目录' }, want: 'FS_NOT_FOUND' },
+    { label: 'status 3 with Chinese message', input: { code: 3, message: '权限不够' }, want: 'FS_PERMISSION_DENIED' },
+    { label: 'no code, English not-found message', input: { message: 'No such file or directory' }, want: 'FS_NOT_FOUND' },
+    { label: 'no code, English permission message', input: { message: 'Permission denied' }, want: 'FS_PERMISSION_DENIED' },
+    { label: 'unmapped status 4', input: { code: 4 }, want: 'FS_IO_ERROR' },
+    { label: 'unmapped errno EIO', input: { code: 'EIO' }, want: 'FS_IO_ERROR' },
+    { label: 'unmapped status 4 with unrelated message', input: { code: 4, message: 'connection reset by peer' }, want: 'FS_IO_ERROR' },
+    { label: 'unmapped status 4 with matching message falls back', input: { code: 4, message: 'no such file' }, want: 'FS_NOT_FOUND' },
+    { label: 'gibberish message', input: { message: 'unrecognized gibberish' }, want: 'FS_IO_ERROR' },
+    { label: 'bare string error', input: 'not an error object', want: 'FS_IO_ERROR' },
+  ]
+  for (const { label, input, want } of cases) {
+    const got = fsCodeOf(input)
+    check(`fsCodeOf: ${label} maps to ${want}`, got === want, `input ${JSON.stringify(input)} → ${got}`)
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Reading: stat, listDir, readText

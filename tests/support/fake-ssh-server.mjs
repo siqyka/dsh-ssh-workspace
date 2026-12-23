@@ -129,7 +129,7 @@ export async function startFakeSshServer (options = {}) {
   let closed = false
   let boundPort = 0
   const clients = new Set()
-  const state = { connections: 0, sessions: 0, execs: [], sftpChannels: 0, agentRequests: 0, forwardRequests: [], forwardedChannels: 0, peerPorts: [], forwardSourcePorts: [], reverseListeners: new Map(), reverseConnections: 0, reverseRequests: [] }
+  const state = { connections: 0, authAttempts: 0, sessions: 0, execs: [], sftpChannels: 0, agentRequests: 0, forwardRequests: [], forwardedChannels: 0, peerPorts: [], forwardSourcePorts: [], reverseListeners: new Map(), reverseConnections: 0, reverseRequests: [] }
 
   /**
    * Build and listen on one ssh2 Server.
@@ -157,6 +157,7 @@ export async function startFakeSshServer (options = {}) {
       clients.add(client)
       client.on('close', () => clients.delete(client))
       client.on('authentication', (ctx) => {
+        state.authAttempts += 1
         if (ctx.method === 'password' && password !== undefined && ctx.password === password) {
           ctx.accept()
           return
@@ -348,6 +349,8 @@ export async function startFakeSshServer (options = {}) {
     get port () { return boundPort },
     get fingerprint () { return fingerprintOf(keyPair.public) },
     get connections () { return state.connections },
+    /** Authentication requests seen (zero when the handshake was refused earlier). */
+    get authAttempts () { return state.authAttempts },
     get sessions () { return state.sessions },
     get sftpChannels () { return state.sftpChannels },
     /** Count of per-channel agent-forwarding requests seen. */

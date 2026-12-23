@@ -96,6 +96,7 @@ export const ROUTES = {
   hostSave: '/api/dsh-ssh-workspace/hosts/save',
   hostDelete: '/api/dsh-ssh-workspace/hosts/delete',
   hostForgetKey: '/api/dsh-ssh-workspace/hosts/forget-key',
+  hostTrustKey: '/api/dsh-ssh-workspace/hosts/trust-key',
   hostDisconnect: '/api/dsh-ssh-workspace/hosts/disconnect',
   hostReconnect: '/api/dsh-ssh-workspace/hosts/reconnect',
   hostIntent: '/api/dsh-ssh-workspace/hosts/intent',

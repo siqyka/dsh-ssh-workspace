@@ -22,7 +22,9 @@ import {
   usePathDraftPreview,
   fetchJson,
   HostKeyMismatchCard,
+  HostKeyFirstTrustCard,
   forgetHostKeyFor,
+  trustHostKeyFor,
   BROWSE_LIST_LIMIT,
 } from '@shiqyka/dsh-ssh-workspace'
 
@@ -49,7 +51,9 @@ const CHUNK = Object.freeze({
     'usePathDraftPreview',
     'fetchJson',
     'HostKeyMismatchCard',
+    'HostKeyFirstTrustCard',
     'forgetHostKeyFor',
+    'trustHostKeyFor',
     'BROWSE_LIST_LIMIT',
   ]),
 })
@@ -103,11 +107,13 @@ function HostEditor ({ host, t, onClose, onSaved }) {
   const [testKeyBusy, setTestKeyBusy] = React.useState(false)
   const [testKeyError, setTestKeyError] = React.useState(null)
   const [saveMismatch, setSaveMismatch] = React.useState(null)
+  const [saveUnpinned, setSaveUnpinned] = React.useState(null)
   const [saveKeyBusy, setSaveKeyBusy] = React.useState(false)
   const [saveKeyError, setSaveKeyError] = React.useState(null)
   // Inline on purpose: this component is lifted by tests with a fixed stub
   // set, so plain paths must not read module-level helpers.
   const mismatchFrom = (failure) => (failure?.code === 'hostKeyMismatch' && failure?.mismatch != null ? failure.mismatch : null)
+  const unpinnedFrom = (failure) => (failure?.code === 'hostKeyUnpinned' && failure?.unpinned != null ? failure.unpinned : null)
 
   // Secrets are never sent back to the browser, so an untouched field is
   // empty on edit — blank means "keep the stored one".
@@ -167,9 +173,9 @@ function HostEditor ({ host, t, onClose, onSaved }) {
       })
       setProbe(result.ok
         ? { ok: true, durationMs: result.durationMs ?? 0, for: JSON.stringify(payload) }
-        : { ok: false, error: result.error ?? t('editor.testFail'), for: JSON.stringify(payload), mismatch: mismatchFrom(result) })
+        : { ok: false, error: result.error ?? t('editor.testFail'), for: JSON.stringify(payload), mismatch: mismatchFrom(result), unpinned: unpinnedFrom(result) })
     } catch (err) {
-      setProbe({ ok: false, error: err.message, for: JSON.stringify(payload), mismatch: mismatchFrom(err) })
+      setProbe({ ok: false, error: err.message, for: JSON.stringify(payload), mismatch: mismatchFrom(err), unpinned: unpinnedFrom(err) })
     } finally {
       setTesting(false)
     }
@@ -212,6 +218,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
     setSaving(true)
     setError(null)
     setSaveMismatch(null)
+    setSaveUnpinned(null)
     setSaveKeyError(null)
     try {
       const result = await fetchJson(API.hostSave, {
@@ -220,14 +227,17 @@ function HostEditor ({ host, t, onClose, onSaved }) {
         body: JSON.stringify(buildPayload()),
       })
       if (!result.ok) {
-        setError(result.error ?? t('editor.saveFail'))
+        // First-connection refusal is answered by the trust card, not a red line.
+        setError(unpinnedFrom(result) == null ? (result.error ?? t('editor.saveFail')) : null)
         setSaveMismatch(mismatchFrom(result))
+        setSaveUnpinned(unpinnedFrom(result))
         return
       }
       onSaved?.()
     } catch (err) {
-      setError(err.message)
+      setError(unpinnedFrom(err) == null ? err.message : null)
       setSaveMismatch(mismatchFrom(err))
+      setSaveUnpinned(unpinnedFrom(err))
     } finally {
       setSaving(false)
     }
@@ -252,6 +262,34 @@ function HostEditor ({ host, t, onClose, onSaved }) {
         await test()
       } else {
         setSaveMismatch(null)
+        await submit()
+      }
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * After the user confirms the fingerprint of a first connection, pin the
+   * key they saw and replay the failed verb (test or save). A failed trust
+   * stays visible on the card instead of silently dropping the retry.
+   */
+  const recoverFirstTrust = async (kind) => {
+    const setBusy = kind === 'test' ? setTestKeyBusy : setSaveKeyBusy
+    const setFailure = kind === 'test' ? setTestKeyError : setSaveKeyError
+    const current = kind === 'test' ? (probe?.unpinned ?? null) : saveUnpinned
+    const trustAlias = typeof current?.alias === 'string' && current.alias !== '' ? current.alias : alias.trim()
+    setBusy(true)
+    setFailure(null)
+    try {
+      await trustHostKeyFor(trustAlias, current?.presented)
+      if (kind === 'test') {
+        setProbe(null)
+        await test()
+      } else {
+        setSaveUnpinned(null)
         await submit()
       }
     } catch (err) {
@@ -312,7 +350,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
         checkbox(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),
         checkbox(t('editor.compress'), t('editor.compressHint'), compress, setCompress),
         error && jsx('div', { className: 'sshwsp-error', children: error }),
-        probeLive && jsx('div', {
+        probeLive && (probe.ok || probe.unpinned == null) && jsx('div', {
           className: probe.ok ? 'sshwsp-probe sshwsp-probe-ok' : 'sshwsp-probe sshwsp-probe-err',
           role: 'status',
           children: probe.ok
@@ -332,6 +370,22 @@ function HostEditor ({ host, t, onClose, onSaved }) {
           busy: saveKeyBusy || saving,
           error: saveKeyError,
           onConfirm: () => { void recoverKey('save') },
+        }),
+        probeLive && probe.unpinned != null && jsx(HostKeyFirstTrustCard, {
+          alias: probe.unpinned.alias ?? alias.trim(),
+          unpinned: probe.unpinned,
+          t,
+          busy: testKeyBusy || testing,
+          error: testKeyError,
+          onConfirm: () => { void recoverFirstTrust('test') },
+        }),
+        saveUnpinned != null && jsx(HostKeyFirstTrustCard, {
+          alias: saveUnpinned.alias ?? alias.trim(),
+          unpinned: saveUnpinned,
+          t,
+          busy: saveKeyBusy || saving,
+          error: saveKeyError,
+          onConfirm: () => { void recoverFirstTrust('save') },
         }),
       ]}) }),
       jsxs('div', { className: 'sshwsp-dialog-footer', children: [
@@ -374,13 +428,16 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
   // listing and mount each keep their own card so one failure cannot hide
   // or replace the other.
   const [loadMismatch, setLoadMismatch] = React.useState(null)
+  const [loadUnpinned, setLoadUnpinned] = React.useState(null)
   const [loadKeyBusy, setLoadKeyBusy] = React.useState(false)
   const [loadKeyError, setLoadKeyError] = React.useState(null)
   const [mountMismatch, setMountMismatch] = React.useState(null)
+  const [mountUnpinned, setMountUnpinned] = React.useState(null)
   const [mountKeyBusy, setMountKeyBusy] = React.useState(false)
   const [mountKeyError, setMountKeyError] = React.useState(null)
   const lastLoadRef = React.useRef({ target: null, preview: false })
   const mismatchFrom = (failure) => (failure?.code === 'hostKeyMismatch' && failure?.mismatch != null ? failure.mismatch : null)
+  const unpinnedFrom = (failure) => (failure?.code === 'hostKeyUnpinned' && failure?.unpinned != null ? failure.unpinned : null)
   // This dialog only NAVIGATES and MOUNTS. Transfers — upload, single
   // download, batch download — live in the Files panel's row menu and the
   // transfer queue. Offering a second set of them here meant two answers
@@ -440,6 +497,7 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
     setError(null)
     setTruncation(null)
     setLoadMismatch(null)
+    setLoadUnpinned(null)
     setLoadKeyError(null)
     if (!preview) setListing(null)
     try {
@@ -475,6 +533,7 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
       if (seq === loadSeq.current) {
         setError(err.message)
         setLoadMismatch(mismatchFrom(err))
+        setLoadUnpinned(unpinnedFrom(err))
       }
     } finally {
       if (seq === loadSeq.current) setLoading(false)
@@ -512,6 +571,7 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
     setMounting(true)
     setMountResult(null)
     setMountMismatch(null)
+    setMountUnpinned(null)
     setMountKeyError(null)
     try {
       const result = await fetchJson(API.mount, {
@@ -521,10 +581,12 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
       })
       setMountResult(result)
       setMountMismatch(mismatchFrom(result))
+      setMountUnpinned(unpinnedFrom(result))
       if (result.ok) onMount?.(result)
     } catch (err) {
       setMountResult({ ok: false, error: err.message })
       setMountMismatch(mismatchFrom(err))
+      setMountUnpinned(unpinnedFrom(err))
     } finally {
       setMounting(false)
     }
@@ -549,6 +611,34 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
         await loadDir(last.target, { preview: last.preview })
       } else {
         setMountMismatch(null)
+        await handleMount()
+      }
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * Pin the fingerprint the user confirmed on first connect, then replay the
+   * failed listing or mount. A trust failure stays on its card.
+   */
+  const retryAfterTrust = async (kind) => {
+    const setBusy = kind === 'load' ? setLoadKeyBusy : setMountKeyBusy
+    const setFailure = kind === 'load' ? setLoadKeyError : setMountKeyError
+    const current = kind === 'load' ? loadUnpinned : mountUnpinned
+    setBusy(true)
+    setFailure(null)
+    try {
+      const trustAlias = typeof current?.alias === 'string' && current.alias !== '' ? current.alias : alias
+      await trustHostKeyFor(trustAlias, current?.presented)
+      if (kind === 'load') {
+        setLoadUnpinned(null)
+        const last = lastLoadRef.current
+        await loadDir(last.target, { preview: last.preview })
+      } else {
+        setMountUnpinned(null)
         await handleMount()
       }
     } catch (err) {
@@ -638,7 +728,7 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
             children:
             loading && listing == null
               ? jsx('div', { className: 'sshwsp-empty', children: t('browser.loading') })
-              : error
+              : error && loadUnpinned == null
                 ? jsxs('div', { className: 'sshwsp-empty', children: [t('browser.error'), jsx('br', {}), jsx('span', { style: { fontSize: 11 }, children: error })] })
                 : entries?.length === 0
                   ? jsx('div', { className: 'sshwsp-empty', children: fragment === '' ? t('browser.empty') : t('browser.noMatch') })
@@ -699,6 +789,14 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
           error: loadKeyError,
           onConfirm: () => { void retryAfterForget('load') },
         }),
+        loadUnpinned != null && jsx(HostKeyFirstTrustCard, {
+          alias: loadUnpinned.alias ?? alias,
+          unpinned: loadUnpinned,
+          t,
+          busy: loadKeyBusy,
+          error: loadKeyError,
+          onConfirm: () => { void retryAfterTrust('load') },
+        }),
         // The cap is announced where the list is, not in a footer the eye
         // skips: a user who cannot find a directory in this listing must be
         // able to tell "it is not here" from "it is past the cut-off".
@@ -708,7 +806,7 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
           role: 'status',
           children: t('browser.truncated', { shown: truncation.shown, total: truncation.total }),
         }),
-        mountResult && jsx('div', {
+        mountResult && (mountResult.ok || mountUnpinned == null) && jsx('div', {
           className: mountResult.ok
             ? 'sshwsp-status sshwsp-status-ok'
             : 'sshwsp-status sshwsp-status-err',
@@ -723,6 +821,14 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
           busy: mountKeyBusy || mounting,
           error: mountKeyError,
           onConfirm: () => { void retryAfterForget('mount') },
+        }),
+        mountUnpinned != null && jsx(HostKeyFirstTrustCard, {
+          alias: mountUnpinned.alias ?? alias,
+          unpinned: mountUnpinned,
+          t,
+          busy: mountKeyBusy || mounting,
+          error: mountKeyError,
+          onConfirm: () => { void retryAfterTrust('mount') },
         }),
         // Capability advisories: only a tool the probe proved missing gets a
         // line, so an unprobeable host stays quiet instead of guessing.
@@ -765,16 +871,19 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
  * this does not recognise stays neutral rather than guessing.
  *
  * `bad` is the tone for the lines that name a thing that is BROKEN —
- * a seam that failed to install, a host key that was accepted but not
- * pinned, a store that could not be read. Those are the ones a reader is
- * expected to act on; everything else is information.
+ * a seam that failed to install, a failed operation, a store that could
+ * not be read. An unconfirmed first-connection host key is `warn`, the
+ * same amber as its finding badge; everything else is information.
  */
 function reportLineTone (line) {
   if (/^#{1,6} /u.test(line)) return 'head'
+  // An unconfirmed first-connection key is a warning awaiting confirmation,
+  // not a broken thing.
+  if (/\bNOT PINNED\b/u.test(line)) return 'warn'
   // Broken first, and deliberately BEFORE the WARN branch: a WARN line
   // whose detail names a failed seam is the same fact the panel paints red
   // on its badge, and the two surfaces must not disagree.
-  if (/\bfailed\b|NOT PINNED|^store error:|^skipped:/u.test(line)) return 'bad'
+  if (/\bfailed\b|^store error:|^skipped:/u.test(line)) return 'bad'
   if (/^WARN\b/u.test(line) || /^verdict: needs attention\b/u.test(line)) return 'warn'
   if (/^UNKNOWN\b/u.test(line) || /^NOTE\b/u.test(line) || /^verdict: could not judge\b/u.test(line)) return 'unknown'
   if (/^verdict: ok\b/u.test(line)) return 'ok'
@@ -791,7 +900,7 @@ function reportLineTone (line) {
  * rendered as selectable lines: the report is scanned for the ONE line that
  * says what is wrong, and a single monospaced field made every line look
  * identical. Each line keeps the tone its own first word already carries
- * (`WARN` / `UNKNOWN` / `failed` / `NOT PINNED`), so the colour can never
+ * (`WARN` / `UNKNOWN` / `failed`), so the colour can never
  * disagree with the text, and the copy path still puts the same plain text
  * on the clipboard. When the clipboard is denied, the selection fallback
  * selects these very lines, so what the reader sees is what Ctrl+C takes.

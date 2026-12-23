@@ -5,6 +5,7 @@ import {
   ExternalLinkIcon,
   GitHubIcon,
   HostEditor,
+  HostKeyFirstTrustCard,
   HostPowerDialog,
   RemoteMarkIcon,
   ReportDialog,
@@ -12,7 +13,9 @@ import {
   fetchJson,
   fetchReportText,
   forgetHostKeyFor,
+  trustHostKeyFor,
   mismatchOf,
+  unpinnedOf,
   noteServerCompatibility,
   notifyUser,
   provenanceText,
@@ -113,6 +116,11 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // runs in the panel, so its busy/error state lives beside the card test.
   const [testKeyBusyAlias, setTestKeyBusyAlias] = React.useState(null)
   const [testKeyErrors, setTestKeyErrors] = React.useState({})
+  // First-trust refusals from dialing actions without their own card surface
+  // (reconnect / self-check / enable): the matching section renders the card.
+  const [pendingTrust, setPendingTrust] = React.useState(null)
+  const [pendingTrustBusy, setPendingTrustBusy] = React.useState(false)
+  const [pendingTrustError, setPendingTrustError] = React.useState(null)
   const [browserAlias, setBrowserAlias] = React.useState(null)
   const [loading, setLoading] = React.useState(true)
   // undefined = closed, null = create, a host row = edit that host.
@@ -129,6 +137,11 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // Which saved row is mid-toggle, so only that row's button shows progress.
   const [forwardRowBusy, setForwardRowBusy] = React.useState(null)
   const [forwardDeleteId, setForwardDeleteId] = React.useState(null)
+  // First-trust refusal from saving or toggling a saved forward: the card
+  // collects the user's confirmation instead of a failure toast.
+  const [forwardUnpinned, setForwardUnpinned] = React.useState(null)
+  const [forwardUnpinnedBusy, setForwardUnpinnedBusy] = React.useState(false)
+  const [forwardUnpinnedError, setForwardUnpinnedError] = React.useState(null)
   // Advisory local-port verdict for the form, keyed by "host:port".
   const [portCheck, setPortCheck] = React.useState(null)
   // Armed unmount confirmation, per workspace. First click arms,
@@ -324,13 +337,17 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ alias }),
       })
+      // An unconfirmed host key is a confirmation prompt, not a failure:
+      // showing it as an error would put the refusal text beside the card.
+      const refusedUnpinned = !result.ok && unpinnedOf(result) != null
       setTestStates((prev) => ({
         ...prev,
         [alias]: {
           status: result.ok ? 'ok' : 'failed',
           durationMs: result.durationMs,
-          error: result.error,
+          error: refusedUnpinned ? undefined : result.error,
           mismatch: result.ok ? null : mismatchOf(result),
+          unpinned: result.ok ? null : unpinnedOf(result),
         },
       }))
       // The probe released its connection, so re-read status; a failed
@@ -340,14 +357,17 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         setStatus(s)
       } catch { /* best-effort refresh */ }
       if (!result.ok) {
+        if (refusedUnpinned) return null
         return toastError(t('hosts.testFail'), result.error, 'SSHWSP-E-HOST-TEST', () => testAction(alias))
       }
       return { kind: 'ok', text: t('hosts.testOk', { ms: result.durationMs }) }
     } catch (err) {
+      const refusedUnpinned = unpinnedOf(err) != null
       setTestStates((prev) => ({
         ...prev,
-        [alias]: { status: 'failed', error: err.message, mismatch: mismatchOf(err) },
+        [alias]: { status: 'failed', error: refusedUnpinned ? undefined : err.message, mismatch: mismatchOf(err), unpinned: unpinnedOf(err) },
       }))
+      if (refusedUnpinned) return null
       return toastError(t('hosts.testFail'), err, 'SSHWSP-E-HOST-TEST', () => testAction(alias))
     }
   }
@@ -368,6 +388,28 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     try {
       await forgetHostKeyFor(alias)
       reportToast(await testAction(alias))
+    } catch (err) {
+      setTestKeyErrors((prev) => ({ ...prev, [alias]: err instanceof Error ? err.message : String(err) }))
+    } finally {
+      setTestKeyBusyAlias(null)
+    }
+  }
+
+  /** After the card's first-connection confirmation: pin the shown key, then re-test. */
+  const handleUnpinnedConfirm = async (alias, unpinned) => {
+    const kind = testStates[alias]?.retryKind
+    setTestKeyBusyAlias(alias)
+    setTestKeyErrors((prev) => {
+      if (!(alias in prev)) return prev
+      const next = { ...prev }
+      delete next[alias]
+      return next
+    })
+    try {
+      const trustAlias = typeof unpinned?.alias === 'string' && unpinned.alias !== '' ? unpinned.alias : alias
+      await trustHostKeyFor(trustAlias, unpinned?.presented)
+      if (kind === 'reconnect') reportToast(await reconnectAction(alias))
+      else reportToast(await testAction(alias))
     } catch (err) {
       setTestKeyErrors((prev) => ({ ...prev, [alias]: err instanceof Error ? err.message : String(err) }))
     } finally {
@@ -461,12 +503,28 @@ function RemoteWorkspacePanel ({ t, ctx }) {
    * hopeful "retrying": the background loop already shows its own progress.
    */
   const reconnectAction = async (alias) => {
+    // A previous reconnect refusal's card goes away while the retry runs; the
+    // failure branches below restore it when the key is still unconfirmed.
+    setTestStates((prev) => {
+      if (!(alias in prev) || prev[alias]?.retryKind !== 'reconnect') return prev
+      const next = { ...prev }
+      delete next[alias]
+      return next
+    })
     try {
       const result = await fetchJson(API.hostReconnect, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ alias }),
       })
+      const unpinned = unpinnedOf(result)
+      if (unpinned != null) {
+        setTestStates((prev) => ({
+          ...prev,
+          [alias]: { status: 'failed', error: undefined, mismatch: null, unpinned, retryKind: 'reconnect' },
+        }))
+        return null
+      }
       if (!result.ok) {
         return toastError(t('connections.retryFail'), result.error, 'SSHWSP-E-HOST-RECONNECT', () => reconnectAction(alias))
       }
@@ -476,6 +534,14 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       } catch { /* best-effort refresh */ }
       return { kind: 'ok', text: t('connections.retryOk') }
     } catch (err) {
+      const unpinned = unpinnedOf(err)
+      if (unpinned != null) {
+        setTestStates((prev) => ({
+          ...prev,
+          [alias]: { status: 'failed', error: undefined, mismatch: null, unpinned, retryKind: 'reconnect' },
+        }))
+        return null
+      }
       return toastError(t('connections.retryFail'), err, 'SSHWSP-E-HOST-RECONNECT', () => reconnectAction(alias))
     }
   }
@@ -600,11 +666,21 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ workspacePath, unarchiveSessions: true }),
       })
+      const unpinned = unpinnedOf(result)
+      if (unpinned != null) {
+        setPendingTrust({ alias: unpinned.alias ?? workspaceAliasOf(workspacePath), unpinned, kind: 'enable', workspacePath })
+        return null
+      }
       if (!result.ok) {
         return toastError(t('detached.enableFail'), result.error, 'SSHWSP-E-ENABLE', () => enableAction(workspacePath))
       }
       return { kind: 'ok', text: t('detached.enableOk').replace('{path}', workspacePath) }
     } catch (err) {
+      const unpinned = unpinnedOf(err)
+      if (unpinned != null) {
+        setPendingTrust({ alias: unpinned.alias ?? workspaceAliasOf(workspacePath), unpinned, kind: 'enable', workspacePath })
+        return null
+      }
       return toastError(t('detached.enableFail'), err, 'SSHWSP-E-ENABLE', () => enableAction(workspacePath))
     } finally {
       setEnableBusy(null)
@@ -616,6 +692,40 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   const handleEnable = async (workspacePath) => {
     reportToast(await enableAction(workspacePath))
   }
+
+  /**
+   * Pin the shown key after a reconnect / self-check / enable card's
+   * confirmation, then replay the failed action. A trust failure stays on the
+   * card.
+   */
+  const handlePendingTrustConfirm = async () => {
+    const current = pendingTrust
+    if (current === null) return
+    setPendingTrustBusy(true)
+    setPendingTrustError(null)
+    try {
+      await trustHostKeyFor(current.alias, current.unpinned?.presented)
+      setPendingTrust(null)
+      if (current.kind === 'reconnect') reportToast(await reconnectAction(current.alias))
+      else if (current.kind === 'enable') reportToast(await enableAction(current.workspacePath))
+    } catch (err) {
+      setPendingTrustError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPendingTrustBusy(false)
+    }
+  }
+
+  /** The pending trust card for one section, or null for the others. */
+  const trustCardFor = (kind) => pendingTrust?.kind === kind
+    ? jsx(HostKeyFirstTrustCard, {
+        alias: pendingTrust.alias,
+        unpinned: pendingTrust.unpinned,
+        t,
+        busy: pendingTrustBusy,
+        error: pendingTrustError,
+        onConfirm: () => { void handlePendingTrustConfirm() },
+      })
+    : null
 
   /**
    * Delete a workspace, asking two independent questions:
@@ -684,16 +794,33 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ alias: forwardAlias, remotePort, localPort }),
       })
+      const unpinned = unpinnedOf(result)
       if (!result.ok) {
-        reportToast(toastError(t('forwards.fail'), result.error, 'SSHWSP-E-FORWARD-SAVE'))
+        if (unpinned != null) {
+          // Keep the typed ports: the user confirms, then the save replays.
+          setForwardUnpinned({ alias: forwardAlias, unpinned, kind: 'save' })
+        } else {
+          reportToast(toastError(t('forwards.fail'), result.error, 'SSHWSP-E-FORWARD-SAVE'))
+        }
+      } else if (unpinned != null) {
+        // The mapping was stored; only opening the tunnel needs confirmation.
+        setForwardRemotePort('')
+        setForwardLocalPort('')
+        setForwardUnpinned({ alias: forwardAlias, unpinned, kind: 'toggle', id: result.forward?.id })
       } else {
         setForwardRemotePort('')
         setForwardLocalPort('')
+        setForwardUnpinned(null)
         if (result.error !== undefined) reportToast(toastError(t('forwards.fail'), result.error, 'SSHWSP-E-FORWARD-SAVE'))
       }
       await refresh()
     } catch (err) {
-      reportToast(toastError(t('forwards.fail'), err, 'SSHWSP-E-FORWARD-SAVE'))
+      const unpinned = unpinnedOf(err)
+      if (unpinned != null) {
+        setForwardUnpinned({ alias: forwardAlias, unpinned, kind: 'save' })
+      } else {
+        reportToast(toastError(t('forwards.fail'), err, 'SSHWSP-E-FORWARD-SAVE'))
+      }
     } finally {
       setForwardBusy(false)
       setPortCheck(null)
@@ -732,14 +859,49 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         // Runtime fact, not stored intent: a dead tunnel still shows "turn on".
         body: JSON.stringify({ id: row.id, enabled: row.live !== true }),
       })
+      const unpinned = unpinnedOf(result)
       if (!result.ok) {
-        reportToast(toastError(t('forwards.fail'), result.error, 'SSHWSP-E-FORWARD-TOGGLE'))
+        if (unpinned != null) {
+          setForwardUnpinned({ alias: row.alias, unpinned, kind: 'toggle', id: row.id })
+        } else {
+          reportToast(toastError(t('forwards.fail'), result.error, 'SSHWSP-E-FORWARD-TOGGLE'))
+        }
+      } else if (unpinned != null) {
+        setForwardUnpinned({ alias: row.alias, unpinned, kind: 'toggle', id: row.id })
+      } else {
+        setForwardUnpinned(null)
       }
       await refresh()
     } catch (err) {
-      reportToast(toastError(t('forwards.fail'), err, 'SSHWSP-E-FORWARD-TOGGLE'))
+      const unpinned = unpinnedOf(err)
+      if (unpinned != null) {
+        setForwardUnpinned({ alias: row.alias, unpinned, kind: 'toggle', id: row.id })
+      } else {
+        reportToast(toastError(t('forwards.fail'), err, 'SSHWSP-E-FORWARD-TOGGLE'))
+      }
     } finally {
       setForwardRowBusy(null)
+    }
+  }
+
+  /**
+   * Pin the shown key after the forward card's confirmation, then replay the
+   * failed save or toggle. A trust failure stays on the card.
+   */
+  const handleForwardTrustConfirm = async () => {
+    const current = forwardUnpinned
+    if (current === null) return
+    setForwardUnpinnedBusy(true)
+    setForwardUnpinnedError(null)
+    try {
+      await trustHostKeyFor(current.alias, current.unpinned?.presented)
+      setForwardUnpinned(null)
+      if (current.kind === 'toggle') await handleForwardToggle({ id: current.id, alias: current.alias, live: false })
+      else await handleForward()
+    } catch (err) {
+      setForwardUnpinnedError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setForwardUnpinnedBusy(false)
     }
   }
 
@@ -1049,11 +1211,24 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   for (const row of status.failures ?? []) {
     if (typeof row?.alias === 'string' && typeof row.error === 'string') failureMap.set(row.alias, row.error)
   }
+  // A host waiting for its first-connection confirmation is not broken: mark
+  // the rows that already exist and keep the refusal out of the failure text.
+  const unpinnedSet = new Set()
+  for (const row of status.unpinnedHostKeys ?? []) {
+    if (typeof row?.alias === 'string') unpinnedSet.add(row.alias)
+  }
+  for (const alias of unpinnedSet) {
+    const row = connMap.get(alias)
+    if (row !== undefined) row.hostKeyUnpinned = true
+  }
   const ensureRow = (alias) => {
     if (!connMap.has(alias)) connMap.set(alias, { alias, state: 'broken', inFlight: 0 })
     return connMap.get(alias)
   }
-  for (const alias of failureMap.keys()) ensureRow(alias).failure = failureMap.get(alias)
+  for (const alias of failureMap.keys()) {
+    if (unpinnedSet.has(alias)) continue
+    ensureRow(alias).failure = failureMap.get(alias)
+  }
   for (const alias of connectingSet) ensureRow(alias).connecting = true
   for (const alias of autoConnectSet) ensureRow(alias).autoConnect = true
   for (const retry of status.reconnecting ?? []) {
@@ -1149,6 +1324,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
               mismatchBusy: testKeyBusyAlias === host.alias,
               mismatchError: testKeyErrors[host.alias],
               onMismatchConfirm: handleMismatchConfirm,
+              onUnpinnedConfirm: handleUnpinnedConfirm,
               deleteError: deleteErrors[host.alias],
               deleting: deletingAlias === host.alias,
             })),
@@ -1161,6 +1337,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           listingGaps.skipped.length > 0 &&
             jsx('div', { className: 'sshwsp-empty-detail', children: t('panel.skipped').replace('{n}', String(listingGaps.skipped.length)) }),
         ]}),
+    trustCardFor('reconnect'),
   ]
 
   // Workspace rows show the stored title alongside the path, falling back
@@ -1345,6 +1522,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
             ]})
           })}),
         ]}),
+    trustCardFor('enable'),
   ]
 
   const paneSettings = [
@@ -1384,6 +1562,14 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       handleUnforward,
       CappedList,
     }) }),
+    forwardUnpinned != null && jsx(HostKeyFirstTrustCard, {
+      alias: forwardUnpinned.alias,
+      unpinned: forwardUnpinned.unpinned,
+      t,
+      busy: forwardUnpinnedBusy,
+      error: forwardUnpinnedError,
+      onConfirm: () => { void handleForwardTrustConfirm() },
+    }),
     // ---- Persistent remote shells
     // Shown only once the agent has opened one.
     (status.shells ?? []).length > 0 && jsxs('div', { children: [
@@ -1687,14 +1873,14 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     // The one artifact meant to be pasted publicly; the hint says what it
     // contains and that it is already masked.
     // The dot beside the title is the server-derived verdict (green fine,
-    // amber unknown, red action needed) from the same fields the report
-    // prints, so dot and paste cannot disagree.
+    // amber warning, grey unknown) from the same fields the report prints,
+    // so dot and paste cannot disagree.
     // "Copy" lives inside the report window, where a report exists to copy.
     jsxs('div', { className: 'sshwsp-section-head', children: [
       jsxs('h3', { className: 'sshwsp-report-title', children: [
         jsx('span', { children: t('support.title') }),
         diagnosis !== undefined && jsx('span', {
-          className: `sshwsp-dot sshwsp-dot-${diagnosis.state === 'ok' ? 'ok' : diagnosis.state === 'warn' ? 'err' : 'warn'}`,
+          className: `sshwsp-dot sshwsp-dot-${diagnosis.state === 'ok' ? 'ok' : diagnosis.state === 'warn' ? 'warn' : 'off'}`,
           role: 'img',
           title: diagnosis.state === 'ok'
             ? t('diagnosis.ok')
@@ -1740,6 +1926,11 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           }),
           finding.alias !== undefined && jsx('span', { className: 'sshwsp-entry-meta', children: finding.alias }),
           jsx('span', { className: 'sshwsp-diagnosis-detail', children: finding.detail }),
+          finding.id === 'host-key' && typeof finding.alias === 'string' && jsx('button', {
+            className: 'sshwsp-btn',
+            onClick: () => { selectPanelTab('hosts'); void testAction(finding.alias) },
+            children: t('diagnosis.confirmKey'),
+          }),
         ],
       })),
       (diagnosis.findings ?? []).length > 8 && jsx('div', { className: 'sshwsp-entry-meta', children: t('audit.more', { n: diagnosis.findings.length }) }),

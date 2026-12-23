@@ -27,6 +27,7 @@ export {
   FolderIcon,
   GitHubIcon,
   GlobeIcon,
+  HostKeyFirstTrustCard,
   HostKeyMismatchCard,
   MENU_GLYPH_PATHS,
   NS,
@@ -88,6 +89,7 @@ export {
   forgeHookCache,
   forgeTabShadowDisposers,
   forgetHostKeyFor,
+  trustHostKeyFor,
   formatBytes,
   hasForwardingDirectoryFlow,
   hasSlotTabHook,
@@ -106,6 +108,7 @@ export {
   makeTranslate,
   mentionToken,
   mismatchOf,
+  unpinnedOf,
   modalLayer,
   mutationPolicyOf,
   narrowDirectoryEntries,
@@ -235,8 +238,11 @@ let fetchJson = undefined
 let fetchReportText = undefined
 let filesTransferOf = undefined
 let HostKeyMismatchCard = undefined
+let HostKeyFirstTrustCard = undefined
 let forgetHostKeyFor = undefined
+let trustHostKeyFor = undefined
 let mismatchOf = undefined
+let unpinnedOf = undefined
 let firstClaim = undefined
 let focusSoleComposer = undefined
 let focusTreeCursor = undefined
@@ -394,10 +400,10 @@ function installBootBindings (loaded) {
     dropOffsetFromEvent, dropPointFromEvent, entryNameOf, fetchJson,
     fetchReportText, filesTransferOf, firstClaim, focusSoleComposer,
     focusTreeCursor, focusableWithin, focusedElement, forgeFaceOf,
-    forgeHookCache, forgetHostKeyFor, formatBytes, HostKeyMismatchCard, hasSlotTabHook, hideDropCaret, identity,
+    forgeHookCache, forgetHostKeyFor, formatBytes, HostKeyMismatchCard, HostKeyFirstTrustCard, hasSlotTabHook, hideDropCaret, identity,
     isForgeTabEntry, isNetworkFailure, isUsableForgeSplit, joinLocalPath,
     localBlankTargetOf, makeLocalPicker, mentionToken, modalLayer,
-    mismatchOf, mutationPolicyOf, narrowDirectoryEntries, sortPickerEntries,
+    mismatchOf, unpinnedOf, trustHostKeyFor, mutationPolicyOf, narrowDirectoryEntries, sortPickerEntries,
     nextMenuIndex, normalizeRoot,
     officialTranslateSeat, osDropPlan, pickDirTarget, pickFileTarget,
     pickLocalFiles, pollUntil, postFileInChunks, postUploadChunk, randomHexId,

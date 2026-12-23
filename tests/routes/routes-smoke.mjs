@@ -20,7 +20,7 @@ import { createHost } from '../support/plugin-host.mjs'
 import { fakeUploadEngine } from '../support/fake-upload-sftp.mjs'
 import { clientSource } from '../support/client-source.mjs'
 import { resolveRemoteTarget } from '../../src/routes/remote-target.js'
-import { resolveAllowLan } from '../../src/routes/kit.js'
+import { accessRefusal, resolveAllowLan } from '../../src/routes/kit.js'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -1353,6 +1353,55 @@ async function postChunk (route, body, chunks = []) {
       }
     }
 
+    // A first-connection refusal on save/toggle keeps its structured fields.
+    {
+      const { createServer } = await import('node:net')
+      const localPort = await new Promise((resolve, reject) => {
+        const probe = createServer()
+        probe.once('error', reject)
+        probe.listen(0, '127.0.0.1', () => {
+          const port = probe.address().port
+          probe.close(() => resolve(port))
+        })
+      })
+      const unpinnedPayload = {
+        alias: 'alpha',
+        presented: { keyType: 'ssh-ed25519', fingerprint: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' },
+      }
+      const refusal = Object.assign(new Error('first connection — this host key has not been confirmed yet.'), {
+        code: 'hostKeyUnpinned',
+        unpinned: unpinnedPayload,
+      })
+      const unpinnedStore = new HostConfigStore(path.join(dir, 'unpinned.json'))
+      const unpinnedForwards = new ForwardManager({ engine: { async acquire () { throw refusal } } })
+      const unpinnedSaved = new SavedForwardManager({ forwards: unpinnedForwards, store: unpinnedStore })
+      const unpinnedRoutes = makeRoutes({
+        engine, router: mountedRouter(), forwards: unpinnedForwards, savedForwards: unpinnedSaved, shells, ctx: { get: () => undefined },
+      })
+      const saveRes = fakeRes()
+      await unpinnedRoutes.find(route => route.path === ROUTES.forwardSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { alias: 'alpha', remotePort: 22, localPort },
+      }), saveRes.res)
+      const saveBody = JSON.parse(saveRes.state.body)
+      check('a saved forward refused for an unconfirmed key carries code and unpinned',
+        saveBody.ok === true && saveBody.code === 'hostKeyUnpinned' &&
+          JSON.stringify(saveBody.unpinned) === JSON.stringify(unpinnedPayload) &&
+          typeof saveBody.forward?.error === 'string', saveRes.state.body)
+      const toggleRes = fakeRes()
+      await unpinnedRoutes.find(route => route.path === ROUTES.forwardToggle).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { id: saveBody.forward?.id, enabled: true },
+      }), toggleRes.res)
+      const toggleBody = JSON.parse(toggleRes.state.body)
+      check('toggling it on carries code and unpinned too',
+        toggleBody.ok === false && toggleBody.code === 'hostKeyUnpinned' &&
+          JSON.stringify(toggleBody.unpinned) === JSON.stringify(unpinnedPayload), toggleRes.state.body)
+      unpinnedForwards.dispose()
+    }
+
     forwards.dispose()
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1994,6 +2043,43 @@ async function postChunk (route, body, chunks = []) {
     await plainDownload.handler(fakeReq({ remoteAddress: '192.168.1.244', headers: { host: 'panel.lan:4074' } }), res)
     check('default download keeps its terse refusal for a LAN origin',
       state.status === 403 && state.body === '{"error":"forbidden"}', `${state.status} ${state.body}`)
+  }
+}
+
+// --- allowLan: the interface list is cached for a short TTL ---------------
+// `serverHostCandidates` used to call `os.networkInterfaces()` on every LAN
+// request. The list changes rarely, so the decision caches it for 30 seconds;
+// a stale entry is still the machine's own address, never an attacker's.
+{
+  const originalNetworkInterfaces = os.networkInterfaces
+  const originalDateNow = Date.now
+  let now = originalDateNow() + 60_000
+  let calls = 0
+  try {
+    os.networkInterfaces = () => {
+      calls += 1
+      return { eth0: [{ address: '10.1.2.3', internal: false, family: 'IPv4' }] }
+    }
+    Date.now = () => now
+    const policy = { allowLan: true, allowedHosts: [] }
+    const req = {
+      socket: { localPort: 4074, remoteAddress: '10.1.2.9' },
+      headers: { host: '10.1.2.3:4074' },
+    }
+    check('allowLan admits the interface Host from a fresh read',
+      accessRefusal(req, policy) === undefined, JSON.stringify(accessRefusal(req, policy)))
+    check('...which read the interface list once', calls === 1, String(calls))
+    check('a request within the TTL reuses the cached list',
+      accessRefusal(req, policy) === undefined && calls === 1, String(calls))
+    now += 29_999
+    check('the last millisecond inside the TTL still reuses it',
+      accessRefusal(req, policy) === undefined && calls === 1, String(calls))
+    now += 1
+    check('a request after the TTL refreshes the list',
+      accessRefusal(req, policy) === undefined && calls === 2, String(calls))
+  } finally {
+    os.networkInterfaces = originalNetworkInterfaces
+    Date.now = originalDateNow
   }
 }
 

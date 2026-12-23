@@ -81,6 +81,11 @@ export const UNFOLD_VECTORS = Object.freeze([
     expected: 'ssh://box/srv/app/ssh://',
   },
   {
+    label: 'an incomplete trailing ssh:// keeps the whole spelling unchanged',
+    input: 'ssh://a/x/ssh://',
+    expected: 'ssh://a/x/ssh://',
+  },
+  {
     label: 'a tail naming an alias but no path is not a spelling either',
     input: 'ssh://box/srv/app/ssh://other',
     expected: 'ssh://box/srv/app/ssh://other',

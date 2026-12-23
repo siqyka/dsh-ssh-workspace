@@ -61,8 +61,8 @@ function keyBlob (algorithm, body = 'key-material') {
   ])
 }
 
-/** An engine whose store can be made to fail on write. */
-function engineWith ({ recordFails = false, known = undefined } = {}) {
+/** An engine with a stub host store that records writes and can fail them. */
+function engineWith ({ recordFails = false, known = undefined, resolvable = true } = {}) {
   const engine = new SshWorkspaceEngine({ reconnect: false })
   const writes = []
   engine.store = {
@@ -70,6 +70,10 @@ function engineWith ({ recordFails = false, known = undefined } = {}) {
     rememberHostKey: (alias, value) => {
       if (recordFails) throw new Error('EACCES: cannot write the host store')
       writes.push({ alias, value })
+    },
+    resolve: () => {
+      if (!resolvable) throw new Error('unknown host')
+      return { alias: 'h', host: 'example.test', port: 2222, user: 'tester' }
     },
   }
   return { engine, writes }
@@ -85,45 +89,65 @@ function engineWith ({ recordFails = false, known = undefined } = {}) {
  * observable here.
  */
 function verifierOf (engine, alias = 'h') {
-  const state = { mismatch: undefined }
+  const state = { mismatch: undefined, unpinned: undefined }
   return { verify: engine.verifierForTest(alias, { state }), state }
 }
 
-console.log('\n[1] a first-use key is recorded when the store accepts it')
+console.log('\n[1] a first-use key is refused and reported, never written automatically')
 {
   const { engine, writes } = engineWith()
-  const { verify } = verifierOf(engine)
+  const { verify, state } = verifierOf(engine)
   const blob = keyBlob('ssh-ed25519')
-  check('the key is accepted', verify(blob) === true, 'refused')
-  check('the key was written to the store', writes.length === 1, `${writes.length} writes`)
-  check('the stored fingerprint is the OpenSSH SHA256 form',
-    /^SHA256:[A-Za-z0-9+/]+$/u.test(writes[0]?.value?.fingerprint ?? ''), String(writes[0]?.value?.fingerprint))
-  check('the stored key type was parsed from the blob',
-    writes[0]?.value?.keyType === 'ssh-ed25519', String(writes[0]?.value?.keyType))
-  check('nothing is reported as unpinned', engine.unpinnedHostKeyRows().length === 0,
+  check('the first-use key is refused', verify(blob) === false, 'accepted')
+  check('nothing is written to the store', writes.length === 0, `${writes.length} writes`)
+  check('the verifier reports the presented key for confirmation',
+    state.unpinned?.keyType === 'ssh-ed25519' &&
+      /^SHA256:[A-Za-z0-9+/]{43}$/u.test(state.unpinned?.fingerprint ?? ''),
+    JSON.stringify(state.unpinned))
+  check('the unpinned state is recorded on the engine',
+    engine.unpinnedHostKeyRows().length === 1, JSON.stringify(engine.unpinnedHostKeyRows()))
+  check('the recorded row names the host and carries the presented fingerprint',
+    engine.unpinnedHostKeyRows()[0]?.alias === 'h' &&
+      engine.unpinnedHostKeyRows()[0]?.fingerprint === state.unpinned?.fingerprint,
+    JSON.stringify(engine.unpinnedHostKeyRows()))
+  check('the first connection is recorded in the diagnostics log',
+    engine.diagnostics.list().some(entry => /not confirmed yet/u.test(entry.message)),
+    JSON.stringify(engine.diagnostics.list()))
+
+  const trusted = engine.trustHostKey('h', state.unpinned)
+  check('trustHostKey pins exactly the key the user saw',
+    trusted?.alias === 'h' && trusted?.keyType === 'ssh-ed25519' &&
+      trusted?.fingerprint === state.unpinned.fingerprint &&
+      writes.length === 1 && writes[0]?.alias === 'h' &&
+      writes[0]?.value?.fingerprint === state.unpinned.fingerprint &&
+      writes[0]?.value?.keyType === 'ssh-ed25519' &&
+      writes[0]?.value?.host === 'example.test' && writes[0]?.value?.port === 2222,
+    JSON.stringify({ trusted, writes }))
+  check('the unpinned row is cleared by the trust', engine.unpinnedHostKeyRows().length === 0,
     JSON.stringify(engine.unpinnedHostKeyRows()))
 }
 
-console.log('\n[2] THE DEFECT: a key that cannot be saved is accepted but marked')
+console.log('\n[2] trustHostKey validates its input and survives an unresolvable alias')
 {
-  const { engine } = engineWith({ recordFails: true })
-  const { verify } = verifierOf(engine)
-  const blob = keyBlob('ssh-ed25519')
-  check('the connection is NOT refused over a persistence failure', verify(blob) === true, 'refused')
-  check('the unpinned state is recorded on the engine',
-    engine.unpinnedHostKeyRows().length === 1, JSON.stringify(engine.unpinnedHostKeyRows()))
-  check('the recorded row names the host',
-    engine.unpinnedHostKeyRows()[0]?.alias === 'h', JSON.stringify(engine.unpinnedHostKeyRows()))
-  check('the recorded row carries the fingerprint that was trusted',
-    /^SHA256:/u.test(engine.unpinnedHostKeyRows()[0]?.fingerprint ?? ''), JSON.stringify(engine.unpinnedHostKeyRows()))
-  // The warning must reach a surface a user actually reads: `ctx.logger` does
-  // not, which is why this went unnoticed.
-  check('the failure is recorded in the diagnostics log',
-    engine.diagnostics.list().some(entry => /host key NOT pinned/u.test(entry.message)),
-    JSON.stringify(engine.diagnostics.list()))
-  check('the diagnostic explains the consequence',
-    engine.diagnostics.list().some(entry => /next connection will trust this key again/u.test(entry.message)),
-    JSON.stringify(engine.diagnostics.list()))
+  const { engine, writes } = engineWith({ resolvable: false })
+  const fingerprint = 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+  for (const [label, args] of [
+    ['an empty alias', ['', { keyType: 'ssh-ed25519', fingerprint }]],
+    ['a non-string alias', [42, { keyType: 'ssh-ed25519', fingerprint }]],
+    ['a bad key type', ['h', { keyType: 'SSH KEY', fingerprint }]],
+    ['a bad fingerprint', ['h', { keyType: 'ssh-ed25519', fingerprint: 'SHA256:short' }]],
+  ]) {
+    let error
+    try { engine.trustHostKey(...args) } catch (caught) { error = caught }
+    check(`trustHostKey rejects ${label}`, error instanceof Error, String(error))
+  }
+  check('...and invalid input writes nothing', writes.length === 0)
+  const trusted = engine.trustHostKey('h', { keyType: 'ssh-ed25519', fingerprint })
+  check('an unresolvable alias still records the key identity',
+    trusted?.fingerprint === fingerprint && writes.length === 1 &&
+      writes[0]?.value?.fingerprint === fingerprint && writes[0]?.value?.host === undefined &&
+      writes[0]?.value?.port === undefined,
+    JSON.stringify(writes))
 }
 
 console.log('\n[3] a key that is already pinned is never reported as unpinned')
@@ -141,11 +165,11 @@ console.log('\n[3] a key that is already pinned is never reported as unpinned')
 
 console.log('\n[4] a later successful pin clears the warning')
 {
-  const { engine } = engineWith({ recordFails: true })
+  const { engine } = engineWith()
   const { verify } = verifierOf(engine)
   const blob = keyBlob('ssh-ed25519')
   verify(blob)
-  check('the warning exists after the failed write', engine.unpinnedHostKeyRows().length === 1)
+  check('the warning exists after the first refusal', engine.unpinnedHostKeyRows().length === 1)
 
   // Now the store works and the key is on record: the warning is obsolete.
   const fingerprint = engine.unpinnedHostKeyRows()[0].fingerprint
@@ -161,11 +185,12 @@ console.log('\n[4] a later successful pin clears the warning')
 
 console.log('\n[5] a different key is still refused, pinned or not')
 {
-  const { engine } = engineWith({ recordFails: true })
+  const { engine } = engineWith()
   const { verify, state } = verifierOf(engine)
   verify(keyBlob('ssh-ed25519', 'first'))
-  // Record what the first connect trusted, then present something else.
+  // Pin what the first refusal presented, then present something else.
   const trusted = engine.unpinnedHostKeyRows()[0].fingerprint
+  engine.trustHostKey('h', { keyType: 'ssh-ed25519', fingerprint: trusted })
   engine.store = { knownHostKey: () => ({ fingerprint: trusted, keyType: 'ssh-ed25519' }), rememberHostKey: () => {} }
   const second = verifierOf(engine)
   check('a changed key is refused', second.verify(keyBlob('ssh-ed25519', 'second')) === false, 'accepted')
@@ -173,6 +198,11 @@ console.log('\n[5] a different key is still refused, pinned or not')
     JSON.stringify(second.state.mismatch))
   check('the refusal names the recorded fingerprint',
     /SHA256:/u.test(second.state.mismatch?.recorded?.fingerprint ?? ''), JSON.stringify(second.state.mismatch))
+  check('a pinned matching key is accepted and clears the unpinned row', (() => {
+    const matching = verifierOf(engine)
+    return matching.verify(keyBlob('ssh-ed25519', 'first')) === true &&
+      engine.unpinnedHostKeyRows().length === 0
+  })())
 }
 
   totalPassed += (typeof passed !== 'undefined' ? passed : (typeof passes !== 'undefined' ? passes : 0))

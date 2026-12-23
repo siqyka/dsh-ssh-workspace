@@ -826,6 +826,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-dot-ok { background: var(--sshwsp-success); }
 .sshwsp-dot-err { background: var(--sshwsp-danger); }
 .sshwsp-dot-warn { background: var(--sshwsp-warn); }
+.sshwsp-dot-off { background: var(--sshwsp-muted); }
 .sshwsp-error { color: var(--sshwsp-danger); font-size: var(--sshwsp-font-xs); margin-top: 4px; }
 /* A probe answer reads as a status, not an error: the same sentence in the
    danger colour would tell a user their host is broken when the form merely

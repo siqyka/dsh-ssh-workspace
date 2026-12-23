@@ -191,3 +191,21 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 - 打包等价核对：以 `ef40efc` 为基线，基线 `npm pack --dry-run` 105 个文件，当前 107 个文件；新增项只有任务要求的 `lib/engine/command-audit.js`、`lib/engine/engine-helpers.js`，无缺失文件。
 - 反向验证 `node scripts/reverse/reverse-verify-src-migration.mjs`：① 改 `src/core/protocol.js` 的 `SSH_SCHEME` 不重建 → `build-lib --check` 报 `lib/core/protocol.js` stale；② 从 `src/client/entry/index.js` 删除 `pickerShowsFiles` → `client-map --check-deps` 红；③ 把 `src/client/kernel/index.js` 移出清单第一项 → `client-map` 报 `index.js must be the first entry`；恢复后均通过。
 - 未验证：真实 DSH 宿主页面 / 浏览器点击走查（`client-chunk-smoke` / `boot-smoke` 因缺 `DSH_CORE_ROOT` SKIP）；未触发远端 GitHub Actions；未在真实 SSH 主机上执行新构建产物。
+
+---
+
+## review-v0.4.6 第 4.3/4.4 与 5.3/5.4 项补充（2026-12-23）
+
+按用户选择实施第 5 节第 3、4 项与第 4 节第 3、4 项；第 5.2 项（`tools.js` / `engine.js` 职责拆分）用户明确不做，不列入待办。无独立任务书。
+
+- **边界单测（第 4.3）**：`tests/core/protocol-smoke.mjs` 补 `/../..`、`/a/./b/../`、`//` 归一化；`tests/support/unfold-vectors.mjs` 补 `ssh://a/x/ssh://` 返回原串；新增 `tests/core/shared-smoke.mjs`（`shellQuote` 经 `sh -c "printf '%s' …"` 往返单引号 / 换行 / `$()` / 反引号，无 POSIX shell 时 SKIP 并说明原因；`escapeRegExp` / `positive` 静态断言）；`tests/hosts/ssh-config-smoke.mjs` 补 `Match all` 后条目归属、`Host a !a` 全否定（`src/hosts/ssh-config.js` 的 `isExact` 尊重否定）与 `patternMatches` 对 `a.b` / `web[1]` / `a+b` 的元字符转义回归。
+- **allowLan 缓存（第 4.4）**：`src/routes/kit.js` 的 `localInterfaceAddresses` 以 `SERVER_HOST_TTL_MS = 30_000` 缓存非内部接口地址，TTL 内复用；时钟回拨（`now < sampledAt`）不信任旧样本而刷新；`tests/routes/routes-smoke.mjs` 打桩 `os.networkInterfaces` 与 `Date.now` 断言 TTL 内复用、末毫秒复用、过期刷新。
+- **`fsCodeOf` 错误码优先（第 5.3）**：`src/fs/remote-fs.js` 新增 `FS_CODE_BY_CODE`（2 / 3、ENOENT / ENOTDIR / EACCES / EPERM / EROFS）并命名导出 `fsCodeOf`；消息正则只作未识别 code 时的末级回退；`tests/fs/remote-fs-smoke.mjs` 新增 17 条表驱动断言（含中文消息配数字码 2 / 3）。
+- **TOFU 首连人工确认（第 5.4）**：`src/engine/engine-helpers.js` 新增 `hostKeyUnpinnedError`（`fatal`、`kind: 'hostkey'`、`code: 'hostKeyUnpinned'`、`unpinned: { alias, presented }`）；`src/engine/engine.js` 的 `#makeHostKeyVerifier` / `#makeProbeHostKeyVerifier` 对未记录 key 只置 `state.unpinned`、写 `unpinnedHostKeys` 与 `degraded` 诊断并返回 false，不再自动写 `knownHosts`；`#dial` 在 mismatch 前处理 unpinned，jump 链带该跳 alias；新增 `SshWorkspaceEngine.trustHostKey(alias, { keyType, fingerprint })`（校验格式、尽量带 resolve 的 host/port、写 `store.rememberHostKey` 并清 unpinned，不拨号）。路由新增 `POST /api/dsh-ssh-workspace/hosts/trust-key`（`ROUTES.hostTrustKey`），校验后调用 `trustHostKey` 并 `engine.forget(alias)`；`src/routes/kit.js` 新增 `hostKeyUnpinnedFields`，`/ls`、`/test` 两分支、`/mount` 的错误体同时展开 unpinned 字段。客户端 `src/client/kernel/index.js` 解析 `hostKeyUnpinned`、新增 `unpinnedOf` / `trustHostKeyFor` / `HostKeyFirstTrustCard`（先 arm 再确认、换载荷复位），经 `src/client/entry/bindings.js` 等发布桩导出，接入 dialogs（test / save / load / mount）、add-workspace（load / create）、panel host-card 的测试失败面，确认后重放原操作；中英文 `hostkey.firstTrust*` / `trusting` 文案写入 `src/client/locale/index.js`。
+
+验证：
+
+- `npm run build` 成功（76 宿主模块、2 raw、18 client part、编辑器引擎）；`npm run check` 全绿：lint（293 模块）、`check:lib`（97 产物）、`check:docs`（doc-numbers 更新为 106 suites / 45 routes）、`check:client-map`、`npm test`（106 套件：96 passed / 3 partial / 7 skipped / 0 failed）、`npm pack --dry-run`。
+- 受影响套件：`remote-fs` 105、`host-intent` 45、`hostkey-recovery` 131（含路由段时）、`jump-tunnels` 82、`fake-transport` 60、`connection-lifecycle` 46、`routes` 392 及 `client-shape` 等均通过。
+- 反向验证：新增 `scripts/reverse/reverse-verify-hostkey-first-trust.mjs`，两条变异（verifier 恢复首连自动 pin；`trustHostKey` 不再写指纹）均让 `host-intent` / `hostkey-recovery` 变红（2 failed），还原后字节一致并通过。
+- 未验证：真实 SSH 主机上的非英文 locale 错误码路径与首连确认流程（均为桩 / 假服务器级断言）；真实 DSH 浏览器页面的卡片点击走查；`client-chunk-smoke` 因当前环境缺 `@deepseek-ai/dsh-client-modules` 仍 SKIP。

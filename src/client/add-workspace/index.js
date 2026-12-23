@@ -5,7 +5,9 @@ import {
   API,
   fetchJson,
   HostKeyMismatchCard,
+  HostKeyFirstTrustCard,
   forgetHostKeyFor,
+  trustHostKeyFor,
   BROWSE_LIST_LIMIT,
   FLOW_MENU_WIDTH_ROOMY,
   flowMenuPosition,
@@ -35,7 +37,9 @@ const CHUNK = Object.freeze({
     'API',
     'fetchJson',
     'HostKeyMismatchCard',
+    'HostKeyFirstTrustCard',
     'forgetHostKeyFor',
+    'trustHostKeyFor',
     'BROWSE_LIST_LIMIT',
     'FLOW_MENU_WIDTH_ROOMY',
     'flowMenuPosition',
@@ -215,15 +219,18 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
   // message: the card needs both fingerprints, and only the confirmed
   // action may forget the recorded key.
   const [loadMismatch, setLoadMismatch] = React.useState(null)
+  const [loadUnpinned, setLoadUnpinned] = React.useState(null)
   const [loadKeyBusy, setLoadKeyBusy] = React.useState(false)
   const [loadKeyError, setLoadKeyError] = React.useState(null)
   const [createMismatch, setCreateMismatch] = React.useState(null)
+  const [createUnpinned, setCreateUnpinned] = React.useState(null)
   const [createKeyBusy, setCreateKeyBusy] = React.useState(false)
   const [createKeyError, setCreateKeyError] = React.useState(null)
   // Read the structured comparison inline rather than through a module
   // helper: tests lift this component out of its chunk with a fixed stub
   // set, so only names the component itself defines may sit on plain paths.
   const mismatchFrom = (failure) => (failure?.code === 'hostKeyMismatch' && failure?.mismatch != null ? failure.mismatch : null)
+  const unpinnedFrom = (failure) => (failure?.code === 'hostKeyUnpinned' && failure?.unpinned != null ? failure.unpinned : null)
   // What the last listing asked for, so recovery re-runs that same target
   // (a failed preview must not silently become a reload of the old directory).
   const lastLoadRef = React.useRef({ target: null, preview: false })
@@ -264,8 +271,10 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
     setWritable(null)
     setWritableError(null)
     setLoadMismatch(null)
+    setLoadUnpinned(null)
     setLoadKeyError(null)
     setCreateMismatch(null)
+    setCreateUnpinned(null)
     setCreateKeyError(null)
   }, [alias])
 
@@ -324,6 +333,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
     setWritable(null)
     setWritableError(null)
     setLoadMismatch(null)
+    setLoadUnpinned(null)
     setLoadKeyError(null)
     if (!preview) setListing(null)
     try {
@@ -360,6 +370,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
       if (seq === loadSeq.current) {
         setLoadError(err.message)
         setLoadMismatch(mismatchFrom(err))
+        setLoadUnpinned(unpinnedFrom(err))
       }
     } finally {
       if (seq === loadSeq.current) setLoading(false)
@@ -395,6 +406,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
     setCreating(true)
     setCreateError(null)
     setCreateMismatch(null)
+    setCreateUnpinned(null)
     setCreateKeyError(null)
     try {
       const result = await fetchJson(API.mount, {
@@ -411,6 +423,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
     } catch (err) {
       setCreateError(t('remote.createFail', { msg: err.message }))
       setCreateMismatch(mismatchFrom(err))
+      setCreateUnpinned(unpinnedFrom(err))
       setCreating(false)
     }
   }
@@ -435,6 +448,34 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
         await loadDir(last.target, { preview: last.preview })
       } else {
         setCreateMismatch(null)
+        await handleCreate()
+      }
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * Pin the fingerprint the user confirmed on first connect, then replay the
+   * failed listing or create. A trust failure stays on its card.
+   */
+  const retryAfterTrust = async (kind) => {
+    const setBusy = kind === 'load' ? setLoadKeyBusy : setCreateKeyBusy
+    const setFailure = kind === 'load' ? setLoadKeyError : setCreateKeyError
+    const current = kind === 'load' ? loadUnpinned : createUnpinned
+    setBusy(true)
+    setFailure(null)
+    try {
+      const trustAlias = typeof current?.alias === 'string' && current.alias !== '' ? current.alias : alias
+      await trustHostKeyFor(trustAlias, current?.presented)
+      if (kind === 'load') {
+        setLoadUnpinned(null)
+        const last = lastLoadRef.current
+        await loadDir(last.target, { preview: last.preview })
+      } else {
+        setCreateUnpinned(null)
         await handleCreate()
       }
     } catch (err) {
@@ -542,7 +583,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
           jsx('button', { className: 'sshwsp-btn', onClick: recheckWritability, children: t('remote.retry') }),
         ]}),
         truncation != null && jsx('div', { className: 'sshwsp-warn', role: 'status', children: t('remote.truncated', { total: truncation.total }) }),
-        createError != null && jsx('div', { className: 'sshwsp-warn', children: createError }),
+        createError != null && createUnpinned == null && jsx('div', { className: 'sshwsp-warn', children: createError }),
         loadMismatch != null && jsx(HostKeyMismatchCard, {
           mismatch: loadMismatch,
           t,
@@ -557,6 +598,22 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
           error: createKeyError,
           onConfirm: () => { void retryAfterForget('create') },
         }),
+        loadUnpinned != null && jsx(HostKeyFirstTrustCard, {
+          alias: loadUnpinned.alias ?? alias,
+          unpinned: loadUnpinned,
+          t,
+          busy: loadKeyBusy,
+          error: loadKeyError,
+          onConfirm: () => { void retryAfterTrust('load') },
+        }),
+        createUnpinned != null && jsx(HostKeyFirstTrustCard, {
+          alias: createUnpinned.alias ?? alias,
+          unpinned: createUnpinned,
+          t,
+          busy: createKeyBusy || creating,
+          error: createKeyError,
+          onConfirm: () => { void retryAfterTrust('create') },
+        }),
         jsx('div', { className: 'sshwsp-dirlist', children:
           hostsError != null
             ? jsx('div', { className: 'sshwsp-empty', children: t('remote.hostsFail', { msg: hostsError }) })
@@ -564,7 +621,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
               ? jsx('div', { className: 'sshwsp-empty', children: t('panel.empty') })
               : loading && listing == null
                 ? jsx('div', { className: 'sshwsp-empty', children: t('remote.loading') })
-                : loadError != null
+                : loadError != null && loadUnpinned == null
                   ? jsx('div', { className: 'sshwsp-empty', children: t('remote.loadError', { msg: loadError }) })
                   : (entries?.length ?? 0) === 0
                     ? jsx('div', { className: 'sshwsp-empty', children: fragment === '' ? t('remote.empty') : t('remote.noMatch') })

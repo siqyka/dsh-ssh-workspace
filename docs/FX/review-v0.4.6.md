@@ -1,7 +1,7 @@
 # dsh-ssh-workspace v0.4.6 代码审查报告
 
 > 记录日期：2026-12-22。审查范围覆盖 `engine/`、`hosts/`、`core/`、`fs/`、`routes/`、`transfer/`、`client/`，并核对了 git 历史、npm pack 内容与发布配置。
-> 处理状态截至 2026-12-23：High 已实施（[FX/10 实施记录](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)）；Medium 中两项为已文档化的设计限制，其余已修复；Low 全部已处理。
+> 处理状态截至 2026-12-23：High 已实施（[FX/10 实施记录](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)）；Medium 中两项为已文档化的设计限制，其余已修复；Low 全部已处理。第 4.3 / 4.4 项与第 5.3 / 5.4 项同日晚些时候补齐（[补充记录](./implemented-notes.md#review-v046-第-4344-与-5354-项补充2026-12-23)）；第 5.2 项经用户确认不做。
 
 ## 1. 总体结论
 
@@ -49,19 +49,19 @@
 
 1. **消除 client.js / client.kernel.js 的 45 处重复行**：抽取共享轮询（`setInterval` + `clearInterval` + 尝试上限）为 `client.chunks.js` 的共享 helper，两处调用。用 `scripts/check/client-map.mjs --check-deps` 现有机制防止再次分叉。✅ 已处理（`pollUntil`）。
 2. **私钥读取异步化**：`connectConfig` 改为 async，私钥内容按 `keyPath + mtime` 缓存，避免每次建连同步读盘；同时解决同一 key 反复解析 PEM 的成本。✅ 已处理。
-3. **补边界单测**（当前 smoke 套件未直接覆盖）：未做。
+3. **补边界单测**（当前 smoke 套件未直接覆盖）：✅ 已补。
    - `normalizeRemotePath`：`/../..`、`//`、`/a/./b/../` 的词法解析；`unfoldRemoteSpelling` 对 `ssh://a/x/ssh://`（不完整尾）返回原串。
    - `shellQuote` 对单引号、换行、`$()`、反引号的往返（远端 `printf '%s'` 回读比对）。
    - `sectionsOf`：`Match all` 后的条目归属、`Host a !a` 全否定。
    - `patternMatches` 对包含正则元字符的 alias（已 escape，补回归）。
-4. **`allowLan` 的 `serverHostCandidates` 每次请求调用 `os.networkInterfaces()`**（kit.js:142）：接口列表基本不变，建议缓存 + TTL（30s），LAN 部署下每个请求省一次系统调用。未做。
+4. **`allowLan` 的 `serverHostCandidates` 每次请求调用 `os.networkInterfaces()`**（kit.js:142）：接口列表基本不变，建议缓存 + TTL（30s），LAN 部署下每个请求省一次系统调用。✅ 已做（`SERVER_HOST_TTL_MS = 30_000`，TTL 内复用、过期或时钟回拨刷新；`routes-smoke` 补缓存 / 过期断言）。
 
 ## 5. 中期重构建议
 
 1. **客户端构建链路正规化**（最大的可维护性债务）：`client.js` 5116 行手写 bundle + 自定义 `__ModuleLoader__` + 脚本校验的 chunk 边界，本质是在手工做打包器的工作。建议迁移到 esbuild（已是 devDependency 且有 `build:editor` 先例），`client.*.js` 变成真模块、产物为构建输出。分两步：先让现有 chunk 文件变成 ESM 源码、入口 bundle 由 esbuild 产出（行为不变），再逐步拆分 `client.panel.js`（113KB）。✅ 已实施（[FX/10 实施记录](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)，2026-12-23）。
-2. **`lib/surface/tools.js`（81KB）与 `lib/engine/engine.js`（90KB）按职责再切分**：tools.js 的 11 个 `ssh_workspace_*` 工具定义可按第 0.4.6 引入的五组分组边界物理分文件，与运行时过滤逻辑同构；engine.js 的连接池/命令执行/探测三段可拆为 `connection-pool.js` / `exec.js` / `probe.js`。未做。
-3. **`fsCodeOf` 的正则兜底**（remote-fs.js:51-56）：`/no such file/`、`/permission denied/` 按消息文本分类，在非英文 locale 的 sshd 下会退化为 `FS_IO_ERROR`。短期可在错误上打 `code` 的权威映射表并补测试；中期推动 ssh2 层统一错误码。未做。
-4. **TOFU 首次信任的人因加固**：当前设计（首连记录指纹 + 未固定不发密码 + 状态面板可见 unpinned）已经合理；中期可在面板加"首连指纹确认"步骤（显示 fingerprint，用户点确认才 pin），把 TOFU 窗口从自动变人工。未做。
+2. **`lib/surface/tools.js`（81KB）与 `lib/engine/engine.js`（90KB）按职责再切分**：tools.js 的 11 个 `ssh_workspace_*` 工具定义可按第 0.4.6 引入的五组分组边界物理分文件，与运行时过滤逻辑同构；engine.js 的连接池/命令执行/探测三段可拆为 `connection-pool.js` / `exec.js` / `probe.js`。**不做**（2026-12-23 用户决定）。
+3. **`fsCodeOf` 的正则兜底**（remote-fs.js:51-56）：`/no such file/`、`/permission denied/` 按消息文本分类，在非英文 locale 的 sshd 下会退化为 `FS_IO_ERROR`。短期可在错误上打 `code` 的权威映射表并补测试；中期推动 ssh2 层统一错误码。✅ 已实施（2026-12-23）：`fsCodeOf` 先按错误 `code` 查表（SFTP 状态码 2 / 3，errno ENOENT / ENOTDIR / EACCES / EPERM / EROFS），消息正则仅作末级回退；`tests/fs/remote-fs-smoke.mjs` 补 17 条表驱动断言。
+4. **TOFU 首次信任的人因加固**：当前设计（首连记录指纹 + 未固定不发密码 + 状态面板可见 unpinned）已经合理；中期可在面板加"首连指纹确认"步骤（显示 fingerprint，用户点确认才 pin），把 TOFU 窗口从自动变人工。✅ 已实施（2026-12-23）：首连不再自动 pin，引擎以 `hostKeyUnpinned`（携带出示指纹、不写存储）拒绝；面板显示 `HostKeyFirstTrustCard`，二次确认后经 `POST /hosts/trust-key` 固定用户看到的指纹并重放原操作；探针同样不 pin、不发送已保存密码。
 
 ## 6. Future Roadmap
 

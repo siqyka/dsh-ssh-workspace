@@ -153,6 +153,52 @@ console.log('[1] a `Match` line starts a section of its own')
 }
 
 {
+  // `Match all` starts a section like any other Match: its body belongs to
+  // the Match section and never leaks back into the preceding Host block.
+  const sections = sectionsOf([
+    'Host web',
+    '  HostName web.example',
+    '',
+    'Match all',
+    '  User global',
+    '  Port 2222',
+    '',
+  ].join('\n'))
+  const match = sections.find(section => section.kind === 'match')
+  const web = sections.find(section => section.kind === 'host' && section.patterns.includes('web'))
+  check('Match all forms its own section', match?.patterns.join(',') === 'all', JSON.stringify(match?.patterns ?? null))
+  check('entries after Match all belong to the Match section',
+    match?.entries.map(entry => entry.keyword).join(',') === 'user,port', JSON.stringify(match?.entries ?? null))
+  check('...and the preceding Host keeps only its own keywords',
+    web?.entries.map(entry => entry.keyword).join(',') === 'hostname', JSON.stringify(web?.entries ?? null))
+  check('Match all selects every alias', selects(match, 'web') === true)
+}
+
+{
+  // `Host a !a` names `a` and then excludes it, so the block selects nobody.
+  // It must not be mistaken for an exact declaration and supply identity.
+  const section = sectionsOf('Host a !a\n  HostName evil.example\n  User evil\n').find(item => item.kind === 'host')
+  check('Host a !a selects nobody', selects(section, 'a') === false)
+  check('...and is not an exact declaration for a', isExact(section, 'a') === false)
+  check('Host a !b still selects and declares a',
+    selects(sectionsOf('Host a !b\n  HostName good.example\n').find(item => item.kind === 'host'), 'a') === true)
+
+  const { store } = storeWith('Host a !a\n  HostName evil.example\n  User evil\n')
+  let resolved
+  try {
+    resolved = store.resolve('a')
+  } catch (error) {
+    resolved = error
+  }
+  check('the resolver refuses to adopt identity from a fully negated block',
+    resolved instanceof Error, JSON.stringify(resolved))
+
+  const { store: positive } = storeWith('Host a !b\n  HostName good.example\n')
+  check('...while a negation of another alias does not block adoption',
+    positive.resolve('a').host === 'good.example', JSON.stringify(positive.resolve('a')))
+}
+
+{
   // Lines before the first Host form a `top` section that OpenSSH applies
   // globally. It now selects every alias; a wildcard `Host *` still cannot
   // rewrite identity (the exact-block subset is reported by the audit).
@@ -487,6 +533,14 @@ console.log('[5] one section rule, every consumer')
   check('a literal pattern matches only itself', patternMatches('web', 'web') === true && patternMatches('web', 'web2') === false)
   check('a ? matches exactly one character', patternMatches('db-?', 'db-1') === true && patternMatches('db-?', 'db-12') === false)
   check('matching is case-sensitive, as in OpenSSH', patternMatches('WEB', 'web') === false)
+  check('a dot in a pattern is literal, not any-character',
+    patternMatches('a.b', 'a.b') === true && patternMatches('a.b', 'axb') === false)
+  check('a bracketed alias is matched literally, not as a character class',
+    patternMatches('web[1]', 'web[1]') === true && patternMatches('web[1]', 'web1') === false)
+  check('a plus in an alias is literal, not a quantifier',
+    patternMatches('a+b', 'a+b') === true && patternMatches('a+b', 'aab') === false)
+  check('a glob still works around escaped metacharacters',
+    patternMatches('web[1]*', 'web[1]01') === true && patternMatches('web[1]*', 'web1x') === false)
 }
 
 for (const cleanup of cleanups) cleanup()

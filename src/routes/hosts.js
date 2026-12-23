@@ -11,7 +11,7 @@
  * @module @shiqyka/dsh-ssh-workspace/routes/hosts
  */
 
-import { hostKeyMismatchFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, writeJson } from './kit.js'
+import { hostKeyMismatchFields, hostKeyUnpinnedFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, writeJson } from './kit.js'
 import { ROUTES } from './routes.js'
 
 /**
@@ -211,6 +211,39 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
         }
       },
     },
+    // ---- pin the host key the user explicitly confirmed on first connect
+    //
+    // The engine refuses an unconfirmed key and reports its fingerprint; the
+    // panel shows that fingerprint and only this route writes the pin. It
+    // records exactly the key the browser displayed, never re-dials, and drops
+    // any pooled connection so the replay uses the fresh record.
+    {
+      kind: 'exact',
+      path: ROUTES.hostTrustKey,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        if (refuseJsonBody(res, body)) return
+        const alias = typeof body?.alias === 'string' ? body.alias.trim() : ''
+        const keyType = typeof body?.keyType === 'string' ? body.keyType : ''
+        const fingerprint = typeof body?.fingerprint === 'string' ? body.fingerprint : ''
+        if (alias === '') {
+          writeJson(res, 400, { ok: false, error: 'alias is required' })
+          return
+        }
+        if (!/^[a-z0-9-]+$/u.test(keyType) || !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(fingerprint)) {
+          writeJson(res, 400, { ok: false, error: 'keyType and fingerprint must name a valid host key' })
+          return
+        }
+        try {
+          const record = engine.trustHostKey(alias, { keyType, fingerprint })
+          engine.forget(alias)
+          writeJson(res, 200, { ok: true, alias: record.alias, keyType: record.keyType, fingerprint: record.fingerprint })
+        } catch (error) {
+          writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
     // ---- disconnect (close the pooled connection for one host)
     {
       kind: 'exact',
@@ -396,7 +429,12 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           const result = await engine.reconnector.retryNow(alias)
           writeJson(res, 200, { ...result, durationMs: Date.now() - started })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 502), { ok: false, error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, statusForActionError(error, 502), {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },
@@ -438,6 +476,7 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
               error: error instanceof Error ? error.message : String(error),
               durationMs: Date.now() - started,
               ...hostKeyMismatchFields(error),
+              ...hostKeyUnpinnedFields(error),
             })
           }
           return
@@ -477,6 +516,7 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             error: error instanceof Error ? error.message : String(error),
             durationMs: Date.now() - started,
             ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
           })
         }
       },

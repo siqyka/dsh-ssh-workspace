@@ -383,7 +383,14 @@ function engineFor (server) {
     version: 1,
     hosts: [{ alias: 'fake', host: '127.0.0.1', port: server.port, user: 'tester', auth: { kind: 'password', password: 'sekret' } }],
   }, null, 2), 'utf8')
-  const store = new HostStore(path.join(dir, 'no-ssh-config'), new HostConfigStore(storeFile))
+  const entryStore = new HostConfigStore(storeFile)
+  entryStore.rememberHostKey('fake', {
+    host: '127.0.0.1',
+    port: server.port,
+    keyType: 'ssh-ed25519',
+    fingerprint: server.fingerprint,
+  })
+  const store = new HostStore(path.join(dir, 'no-ssh-config'), entryStore)
   const engine = new SshWorkspaceEngine({ store, reconnect: false, sweepIntervalMs: 3_600_000 })
   track(() => engine.dispose())
   return engine

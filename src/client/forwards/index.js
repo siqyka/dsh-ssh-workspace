@@ -71,6 +71,12 @@ function ForwardsSection (props) {
     CappedList,
   } = props
 
+  // A forward whose host is waiting for first-connection trust is not a
+  // failure: the panel's trust card asks for confirmation, the row states why.
+  const unpinnedAliases = new Set((status.unpinnedHostKeys ?? [])
+    .map(row => row?.alias)
+    .filter(alias => typeof alias === 'string'))
+
   return [
     // ---- Port forwards
     // The autostart switch lives in the head, next to the title, the way the
@@ -159,6 +165,7 @@ function ForwardsSection (props) {
       : jsx(CappedList, { className: 'sshwsp-forwards', children: (status.forwardRows ?? []).map((forward) => {
           const busy = forwardRowBusy === forward.id
           const live = forward.live === true
+          const awaiting = !live && unpinnedAliases.has(forward.alias)
           const url = forwardUrlOf(forward)
           return jsxs('div', {
             key: forward.id,
@@ -172,10 +179,10 @@ function ForwardsSection (props) {
               // only decides whether a tunnel comes back on startup.
               jsx('span', {
                 className: `sshwsp-status ${live ? 'sshwsp-status-ok' : 'sshwsp-status-warn'}`,
-                children: live ? t('forwards.enabled') : t('forwards.disabled'),
+                children: live ? t('forwards.enabled') : awaiting ? t('connections.awaitingTrust') : t('forwards.disabled'),
               }),
               live && forward.connections > 0 && jsx('span', { className: 'sshwsp-entry-meta', children: t('forwards.connections', { n: forward.connections }) }),
-              !live && typeof forward.error === 'string' && forward.error !== '' && jsx('span', {
+              !live && !awaiting && typeof forward.error === 'string' && forward.error !== '' && jsx('span', {
                 className: 'sshwsp-error sshwsp-forward-error',
                 title: forward.error,
                 children: forward.error.includes('connection') ? t('forwards.lost') : forward.error,

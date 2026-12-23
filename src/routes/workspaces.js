@@ -16,7 +16,7 @@ import { renderSelfCheck, selfCheck } from '../report/capabilities.js'
 import { buildSupportBundle, diagnose, DIAGNOSIS_VERSION } from '../report/report.js'
 import { schemeRules } from '../fs/passthrough.js'
 import { withSftpTimeout } from '../fs/sftp-timeout.js'
-import { hostKeyMismatchFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
+import { hostKeyMismatchFields, hostKeyUnpinnedFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
 import { ROUTES, SERVER_FEATURES } from './routes.js'
 
 /**
@@ -370,7 +370,7 @@ export function workspaceRoutes (deps) {
             ...(capabilities !== undefined ? { capabilities } : {}),
           })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error), ...hostKeyMismatchFields(error) })
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error), ...hostKeyMismatchFields(error), ...hostKeyUnpinnedFields(error) })
         }
       },
     },
@@ -448,7 +448,11 @@ export function workspaceRoutes (deps) {
             ...(archived.failed.length === 0 ? {} : { archiveFailed: archived.failed }),
           })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, {
+            error: error instanceof Error ? error.message : String(error),
+            ...hostKeyMismatchFields(error),
+            ...hostKeyUnpinnedFields(error),
+          })
         }
       },
     },
