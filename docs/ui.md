@@ -190,7 +190,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 
 ## 九、远端标记与停用置灰
 
-行图标没有插件插槽，远端标记是 **DOM 装饰**（`lib/client/client.marks.js` 的 `installRemoteWorkspaceMarks()`）：不删改 React 节点，只用内联 `style` 隐藏文件夹字形、旁插带 `data-sshwsp-mark` 的 svg（对向 chevron 16px、`flex-shrink: 0`）——**不拿文件夹图标冒充本地**。三原则：React 安全、`MutationObserver` 监听 `document.body` 自愈、身份匹配（live `workspaces` store 的 `getSnapshot()` 取 id / title，不可达时退回 `/status`；侧栏行按 id，菜单与 hero 按钮只有标题，故 basename 也计入）。
+行图标没有插件插槽，远端标记是 **DOM 装饰**（`src/client/marks/index.js` 的 `installRemoteWorkspaceMarks()`）：不删改 React 节点，只用内联 `style` 隐藏文件夹字形、旁插带 `data-sshwsp-mark` 的 svg（对向 chevron 16px、`flex-shrink: 0`）——**不拿文件夹图标冒充本地**。三原则：React 安全、`MutationObserver` 监听 `document.body` 自愈、身份匹配（live `workspaces` store 的 `getSnapshot()` 取 id / title，不可达时退回 `/status`；侧栏行按 id，菜单与 hero 按钮只有标题，故 basename 也计入）。
 
 同名是常态（本仓库既是本机检出又是 `ssh://` 挂载）：远端 title / basename 进 `titles`、本地进 `localTitles`，两边都有的标签**不标识任何一方**——`remoteMarks.titles.has(text) && !remoteMarks.localTitles.has(text)`。`remoteTitleMatch` / `detachedTitleMatch` 是唯一入口；`titlesSettled` 只在读过 DSH 自己的 store 后置真（`/status` 只回报远端），服务不可达时只做 id 匹配。
 
@@ -253,7 +253,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 ## 十二、新建终端的 shell 菜单
 
 菜单是宿主「新建终端」按钮里的下拉，插件没有一行 UI 代码，但**菜单项来源被接管**：`ssh://` 会话的
-`terminalController.shells()` 改为问远端主机（`lib/surface/shell.js` 下半），列出的是**这台主机上真的存在**
+`terminalController.shells()` 改为问远端主机（`src/surface/shell.js` 下半），列出的是**这台主机上真的存在**
 的 shell。
 
 - 远端独有的 shell 现在可选（此前远端有 zsh、本机没有时根本不在菜单里；本机独有的 pwsh 选中后在远端只能落
@@ -309,7 +309,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 
 ### 状态灯
 
-报告是事实汇总、不给结论，判定由 `lib/report/report.js` 在标题后画圆点：`ok` 绿、`warn` 红（N 项需要处理，`title` 与读屏标签给条数）、`unknown` 琥珀（N 项无法判断）。**三态不折叠成两色**，聚合时确定的坏压过不确定。判定只读报告**已经在打印的字段**，在**服务端**算（`/status` 的 `diagnosis`），浏览器只渲染。
+报告是事实汇总、不给结论，判定由 `src/report/report.js` 在标题后画圆点：`ok` 绿、`warn` 红（N 项需要处理，`title` 与读屏标签给条数）、`unknown` 琥珀（N 项无法判断）。**三态不折叠成两色**，聚合时确定的坏压过不确定。判定只读报告**已经在打印的字段**，在**服务端**算（`/status` 的 `diagnosis`），浏览器只渲染。
 
 findings 列在标题下（最多 8 条，其余显示总数）。**徽章取它那句话的语气**：`WARN` 黄；`failed` / `NOT PINNED` / `could not be saved` 才红；「无法判断」用静默的灰。
 
@@ -396,9 +396,9 @@ Star」），右边 `文档` / `更新日志` 两个外链。**没有「仓库�
 
 ### 事件不是命令，所以不在命令表里
 
-命令表只收有文本、退出码、通道的**命令**；文件写入是一段字节，塞进来会得到半列空白、每次自动保存多一行、把要找的那条 `rm` 挤出环。四条进表路径：`ssh_workspace_exec`（`exec`）、`ssh_workspace_shell`（`shell`）、前者后台形态（`background`）、面板里的远端终端（`terminal`）。第五条不显眼但最常用：`ssh://` 会话里直接跑 `bash` / `pwsh`，不走 `engine.exec()` 而由 `lib/patch/patch-shell.js` 自己开 ssh2 通道（`channel: 'shell'`、远端 workdir 记 `cwd`、`DSH_SESSION_ID` 记 `sessionId`）。
+命令表只收有文本、退出码、通道的**命令**；文件写入是一段字节，塞进来会得到半列空白、每次自动保存多一行、把要找的那条 `rm` 挤出环。四条进表路径：`ssh_workspace_exec`（`exec`）、`ssh_workspace_shell`（`shell`）、前者后台形态（`background`）、面板里的远端终端（`terminal`）。第五条不显眼但最常用：`ssh://` 会话里直接跑 `bash` / `pwsh`，不走 `engine.exec()` 而由 `src/patch/patch-shell.js` 自己开 ssh2 通道（`channel: 'shell'`、远端 workdir 记 `cwd`、`DSH_SESSION_ID` 记 `sessionId`）。
 
-事件另记：`lib/routes/text.js` 的 `auditWrite()`（`saved N bytes to <path>` / `refused to save <path>: <reason>`），`lib/routes/entries.js` 的 `auditCreated()` / `auditMutation()`（`created` / `removed` / `renamed` / `made directory`）。进 diagnostics 事件环（`CAPACITY = 40`，只留路径、字节数、结果，**永不记内容**——它会被装进 support bundle 交出去）。审计 tab 因此两段：命令表 + **最近事件**（kind / 消息 / 时间，最多 20）；字段本来不相交，并表就得为一半的行留空列。
+事件另记：`src/routes/text.js` 的 `auditWrite()`（`saved N bytes to <path>` / `refused to save <path>: <reason>`），`src/routes/entries.js` 的 `auditCreated()` / `auditMutation()`（`created` / `removed` / `renamed` / `made directory`）。进 diagnostics 事件环（`CAPACITY = 40`，只留路径、字节数、结果，**永不记内容**——它会被装进 support bundle 交出去）。审计 tab 因此两段：命令表 + **最近事件**（kind / 消息 / 时间，最多 20）；字段本来不相交，并表就得为一半的行留空列。
 
 ### 脱敏是设计约束
 
@@ -454,7 +454,7 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 插入与「`@` 补全里选中候选」走同一条管线：取 composer 的 `captureInsertion()` 跨度，经会话作用域的 `slash/input-insert-reference` 事件交给编辑器——chip 节点、序列化与失效判定因此与补全完全一致；会话不声称该事件时降级为纯文本。拼写规则同补全：树根即会话 cwd 时用**工作区相对路径**（`/` 分隔），否则保留绝对拼写；含空格按引号语法；带控制字符或双引号的路径拒绝插入。
 
-实现要点（`lib/client/client.js` 的 "Composer file bridge" 段）：行的 `draggable` 标记并入 DOM 装饰的同一趟 pass（`MutationObserver` 触发、rAF 合并）；拖拽只写自定义 MIME、**不写 `text/plain`**（否则会触发输入框文本粘贴，也与宿主的「拖入文件」浮层冲突）；载荷是**版本化 JSON**（`{v:1, items:[{path,isDir}], root}`）；`drop` 先用当前事件重算落点（不缓存 dragover 的值）；坐标映射与视觉光标各只有一处实现；`openMenuAt` 收定位、首项聚焦、Esc / Tab、外点、滚动 / resize / 失焦。
+实现要点（`src/client/entry/11-composer-bridge.js` 的 "Composer file bridge" 段）：行的 `draggable` 标记并入 DOM 装饰的同一趟 pass（`MutationObserver` 触发、rAF 合并）；拖拽只写自定义 MIME、**不写 `text/plain`**（否则会触发输入框文本粘贴，也与宿主的「拖入文件」浮层冲突）；载荷是**版本化 JSON**（`{v:1, items:[{path,isDir}], root}`）；`drop` 先用当前事件重算落点（不缓存 dragover 的值）；坐标映射与视觉光标各只有一处实现；`openMenuAt` 收定位、首项聚焦、Esc / Tab、外点、滚动 / resize / 失焦。
 
 ## 二十、从系统拖入文件（上传）
 
@@ -499,7 +499,7 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 ### 本地会话的 SSH 工具分组
 
 设置页新增「本地会话的 SSH 工具」区：五个分组开关在同一排横向排列（面板过窄时允许换行）。整个区域的总说明（只影响非 `ssh://` 的本地会话、`ssh://` 会话始终全量）收在标题后的 `?` 提示标记里，不再单独占一行；每个开关的标签后也各有一个 `?`（`TipMark`，悬停或键盘聚焦显示该组说明），不再在每个开关下铺一行说明文字；`?` 位于标签行内不会切换开关。
-下面五个开关按 `LOCAL_TOOL_GROUPS` 顺序排列、与 `lib/core/tool-groups.js` 的 `LOCAL_TOOL_GROUP_IDS` 保持一致：
+下面五个开关按 `LOCAL_TOOL_GROUPS` 顺序排列、与 `src/core/tool-groups.js` 的 `LOCAL_TOOL_GROUP_IDS` 保持一致：
 基础入口（`entry`）、工作区管理（`workspace`）、持久终端（`shell`）、文件传输（`transfer`）、端口转发（`forward`）。
 每个开关都是 `.sshwsp-check` + `.sshwsp-switch`，名称与 `TipMark` 同行（`.sshwsp-field-label-row`），说明通过 `?` 提示显示；五个开关全部可独立勾选/取消，包括基础入口，没有禁用开关或徽章。面板读取 `localToolGroups` 时沿用服务端返回值，空数组即五个全关。任一开关切换后调用同一 `saveFileViewPreference({ localToolGroups })` →
 `POST /preferences`，以服务端返回的规范列表更新 `status.preferences`；失败 toast 用 `localtools.saveFail`。
@@ -527,7 +527,7 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 | 尺寸 | 宽 400（窄视口不超过视口宽 - 16）、最大高 320，内部列表滚动 |
 | 绘制顺序 | 排队 / 运行中在上、按到达顺序；已结算在下且**最新在前**；store 仍按到达顺序调度（`queueDrain` 依赖它） |
 | 每行 | 方向图标（`UploadIcon` / `DownloadIcon`，运行中变蓝）+ 名称（按码点截断，`title` 给全名）+ 百分比或字节 + 取消；下载在跑时套 `TransferProgressIcon`——已知总量按比例填充，目录归档转一段固定 30% 的弧，**排队中只有空环、不转**；行内下载入口在下载期间禁用 |
-| 图标而非字符 | `↓` / `↑` 是字体字形，字重随主题漂移、画不进同一个环；下载与上传共用 `TRAY_ARROW_PATHS`（`lib/client/client.icons.js`），菜单其余动作各用独立图形；**只有知道总量才画百分比** |
+| 图标而非字符 | `↓` / `↑` 是字体字形，字重随主题漂移、画不进同一个环；下载与上传共用 `TRAY_ARROW_PATHS`（`src/client/icons/index.js`），菜单其余动作各用独立图形；**只有知道总量才画百分比** |
 | 进度条 | 名称下一条浅蓝条（`aria-hidden`，数字仍由文本给出）：已知总量按百分比、已完成填满，目录归档用横向扫描动画，**不画 0% 或 100% 冒充**；**没有比例的行不画条**（排队中 / 失败 / 已取消）；运行中显示速度（`45% · 1.2 MB/s · 23.4 MB`），速率按动作时钟采样并平滑，**两次采样不足 250 ms 不更新**、**停顿超过 5 s 归零重测** |
 | 失败行 | **不染红底**：红色说明句 + 重试按钮已说清结论，三行同时泛红会把队列变成告警墙 |
 | 底部 | 常驻「刷新或关闭页面会中断传输」（`.sshwsp-queue-hint`：12px、常规字体、`--sshwsp-muted`）+「清除已完成」（只在有终态项时可用） |
@@ -569,11 +569,11 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 两个都查、先 version 后 revision（多数冲突一次比对就 409，不必读文件；只查哈希则每次保存都读整份）。不对时回 **409** 并带当前两令牌，客户端显示冲突条：**默认「重新加载」**，「覆盖」在后且需二次确认，且是**重读一次拿新令牌再写**（否则第二次写仍撞同一堵墙）。**没有 `force`，也不打算加**。
 
-**行尾与 BOM。** 读时服务端**分开报告**：`text` 永远 LF 归一化、不含 BOM，`eol` 是 `'LF'` / `'CRLF'`，`bom` 是布尔；保存时客户端原样回传、服务端重组字节——CRLF + BOM 的文件编辑一行后必须还是 CRLF + BOM。`eol: 'auto'` 默认「用磁盘现有风格」，显式传才改；底部行尾下拉就是**保存策略选择器**（只改行尾也算未保存改动，切标签随草稿保留，保存成功回到 `自动` 并采用服务端回传的**实际**行尾）。`detectLineEndings` / `restoreLineEndings` **与 `editText` 工具同一份实现**（`lib/fs/remote-fs.js` 导出）。
+**行尾与 BOM。** 读时服务端**分开报告**：`text` 永远 LF 归一化、不含 BOM，`eol` 是 `'LF'` / `'CRLF'`，`bom` 是布尔；保存时客户端原样回传、服务端重组字节——CRLF + BOM 的文件编辑一行后必须还是 CRLF + BOM。`eol: 'auto'` 默认「用磁盘现有风格」，显式传才改；底部行尾下拉就是**保存策略选择器**（只改行尾也算未保存改动，切标签随草稿保留，保存成功回到 `自动` 并采用服务端回传的**实际**行尾）。`detectLineEndings` / `restoreLineEndings` **与 `editText` 工具同一份实现**（`src/fs/remote-fs.js` 导出）。
 
 **大文件。** 超 2 MiB 不给编辑入口（`EDIT_MAX_BYTES`）；铅笔仍在，点开的是 `FilePagerPanel` 只读分页（`PAGE_BYTES = 128 KiB` 一页、无保存入口）。被截断读取的文件 `revision` 是 `null`，写路由又要求 revision 是字符串，所以截断文件**在协议层面就无法保存**，不靠客户端自觉。
 
-**内核：按需加载的 CM6。** `textarea` 的上限在输入本身（没有按词移动、折行后按行移光标要靠浏览器），所以换成 **CM6**，但只在**拿到 chunk 时**换：文件先读出来上屏，再 `require.async('./client.editor-engine.js')`（互不等待）；取不到（离线 / 缓存未命中 / 产物没提交）继续用 `textarea`，失败被**记住**（rejected promise 只打一次）、不每次 render 重试。保存 / 查找 / `Esc` 回调进面板自己的策略（`handlersRef`），两套编辑器键位语义是同一份代码。产物 `lib/client/client.editor-engine.js`（744 KiB，含 CM6 与 15 种语言解析器）由 `npm run build:editor` 从 `editor-engine/engine.js` 构建，`npm run check:editor` 重编译比对并已并入 `npm run check`。chunk 是**求值**的（`new Function`）不是 `import`，esbuild IIFE 顶层的 `var` 不出现在 `window` 上，所以尾巴先 `window.__sshwsp_engine = __sshwsp_engine` 再 `__ModuleLoader__.load({ chunk: …, factory: () => window.__sshwsp_engine })`——少了第一句 factory 返回 `undefined`，面板会以为加载失败而悄悄退回 `textarea`。高亮样式与配色全引 `--sshwsp-hl-*`，不新增第二份主题。
+**内核：按需加载的 CM6。** `textarea` 的上限在输入本身（没有按词移动、折行后按行移光标要靠浏览器），所以换成 **CM6**，但只在**拿到 chunk 时**换：文件先读出来上屏，再 `require.async('./client.editor-engine.js')`（互不等待）；取不到（离线 / 缓存未命中 / 产物没提交）继续用 `textarea`，失败被**记住**（rejected promise 只打一次）、不每次 render 重试。保存 / 查找 / `Esc` 回调进面板自己的策略（`handlersRef`），两套编辑器键位语义是同一份代码。产物 `lib/client/client.editor-engine.js`（744 KiB，含 CM6 与 15 种语言解析器）由 `npm run build:editor` 从 `src/editor-engine/engine.js` 构建，`npm run check:editor` 重编译比对并已并入 `npm run check`。chunk 是**求值**的（`new Function`）不是 `import`，esbuild IIFE 顶层的 `var` 不出现在 `window` 上，所以尾巴先 `window.__sshwsp_engine = __sshwsp_engine` 再 `__ModuleLoader__.load({ chunk: …, factory: () => window.__sshwsp_engine })`——少了第一句 factory 返回 `undefined`，面板会以为加载失败而悄悄退回 `textarea`。高亮样式与配色全引 `--sshwsp-hl-*`，不新增第二份主题。
 
 **多标签。** 编辑按钮挂在**某个预览**上、面板随预览卸载，打开的文件若只活在面板 state 里，点另一个文件的铅笔就等于换掉上一个（含未保存内容）。所以标签与草稿存在**模块级、按会话分组**的 `createTabStore`：再点别的文件是加标签并切过去；切换**先看草稿再看磁盘**（草稿只在「正文 ≠ 磁盘」期间存在，保存成功即删）；关闭脏标签才问；关当前标签右邻顶上、末尾取左邻、全关收起面板；保存不再顺手关面板；标签**横向滚动不换行**；**不声称是 `tablist`**（容器 `role="group"`、当前文件 `aria-current`）。保存提示是 `role="status"`，冲突条是 `alertdialog`。
 

@@ -31,9 +31,9 @@
 ### 1. 可 grep 的稳定 id
 
 形如 `UPSTREAM-<序号>-<包名>-<主题>`：`UPSTREAM-1-working-directory-isAbsolute`。它必须出现在**所有需要
-一起改的地方**：安装点框注（`lib/index.js`）、补丁模块导出的 `WORKAROUND_ID`、契约表
-（`lib/core/upstream-contract.js` 的 `CONTRACTS`）、声明它读哪条宿主形状的那一行
-（`lib/core/host-shapes.js` 的 `seam`），加上登记文档。于是 `grep -rn UPSTREAM-1 .` 直接给出删除时需触碰
+一起改的地方**：安装点框注（`src/index.js`）、补丁模块导出的 `WORKAROUND_ID`、契约表
+（`src/core/upstream-contract.js` 的 `CONTRACTS`）、声明它读哪条宿主形状的那一行
+（`src/core/host-shapes.js` 的 `seam`），加上登记文档。于是 `grep -rn UPSTREAM-1 .` 直接给出删除时需触碰
 的全部位置，删除清单不再依赖记忆。CHANGELOG 是唯一例外：只在补丁**被删掉**的那一版提一句。
 
 ### 2. 缺陷原文 + 一行修法
@@ -130,7 +130,7 @@ path.isAbsolute = current
 exporter，`ctx.logger` 写进全树**没有任何读者**的环形缓冲，`debug`（级别 3）在所有 exporter 默认级别 1
 之下、进缓冲前就被丢弃。**写 `logger.debug` 与写注释等效。**
 
-所以退役信号走真正能到达的通道（本插件是 `lib/core/diagnostics.js` 的有界环形缓冲，经
+所以退役信号走真正能到达的通道（本插件是 `src/core/diagnostics.js` 的有界环形缓冲，经
 `ssh_workspace_status` 与面板 status 路由暴露），上游一修好状态里就出现
 `upstream workaround OBSOLETE: UPSTREAM-1-… `。两条设计要求：**事件流之外还要「当前状态」字段**（事件会被
 挤出缓冲，而「某个补丁该删了」必须任何一次启动都能一眼回答；做法是 `upstreamWorkarounds` 数组 + `upstream`
@@ -174,7 +174,7 @@ CI 上失败信息是唯一会被看到的东西。本仓库的 `DELETE_THE_WORK
 | 项 | 状态 |
 | --- | --- |
 | 登记的补丁数 | **1**（`UPSTREAM-1-working-directory-isAbsolute`） |
-| 探测状态 | 六态（`PROBE`），见 `lib/patch/patch-projection.js` |
+| 探测状态 | 六态（`PROBE`），见 `src/patch/patch-projection.js` |
 | 退役判据 | 接受 **且** 证明读了 `isAbsolute` 绑定（`observePathBindingReads`） |
 | 退役信号通道 | `ssh_workspace_status` 的 `upstreamWorkarounds` + `upstream` 事件；同一结论也进诊断报告（`## upstream patches`）与面板状态灯 |
 | 反向测试 | `tests/projection-real-smoke.mjs` 第一节（真实宿主 schema，红 = 删补丁） |

@@ -4,7 +4,7 @@
 
 ## 一、错误码
 
-远端文件错误来自 `FsError`（`lib/fs/remote-fs.js`）；面板侧另有 `SSHWSP-E-*` 诊断码。
+远端文件错误来自 `FsError`（`src/fs/remote-fs.js`）；面板侧另有 `SSHWSP-E-*` 诊断码。
 
 | 错误码 | 判据 / 处置 |
 | --- | --- |
@@ -76,7 +76,7 @@ cannot access "ssh://myserver/home/user/project/src/app.ts": the remote workspac
 
 不是会话损坏，不用删缓存，只发生在 `cwd` 是 `ssh://…` 的会话上。
 
-根因：`@deepseek-ai/dsh-working-directory` 的 `refine(isAbsolute)` 按值捕获了 `node:path.isAbsolute`，对 `ssh://host/path` 返回 `false`（`syncBuiltinESMExports()` 只影响读取绑定）。插件侧 `lib/patch/patch-projection.js` 把该单元已注册的 schema 换成惰性判定（`ssh://` 放行，其余走原 schema；按宿主代次放宽 0.2.x 的两个 schema 或 0.3.0 擦除副本里的 `wire.viewSchema`）。没装插件时看到它，才说明会话真带着宿主无法解释的 `cwd`。
+根因：`@deepseek-ai/dsh-working-directory` 的 `refine(isAbsolute)` 按值捕获了 `node:path.isAbsolute`，对 `ssh://host/path` 返回 `false`（`syncBuiltinESMExports()` 只影响读取绑定）。插件侧 `src/patch/patch-projection.js` 把该单元已注册的 schema 换成惰性判定（`ssh://` 放行，其余走原 schema；按宿主代次放宽 0.2.x 的两个 schema 或 0.3.0 擦除副本里的 `wire.viewSchema`）。没装插件时看到它，才说明会话真带着宿主无法解释的 `cwd`。
 
 登记为 `UPSTREAM-1-working-directory-isAbsolute`。DSH 改成 `refine((value) => isAbsolute(value))` 后插件自动停止打补丁并报 `probe: 'fixed'`；判据看 `status` 的 `upstreamWorkarounds` 出现 `upstream workaround OBSOLETE: UPSTREAM-1-…`。
 
@@ -127,7 +127,7 @@ cannot read "ssh://myserver/Users/me/.dsh/attachments/v1/files/…": not found
 | dsh-ops 的 `inspect_local_file` / `read_files` / `glob` / `grep` | `EXECUTOR_UNAVAILABLE: … only git and ripgrep (rg) are supported over the remote subprocess bridge` |
 | 带 `workdir` 的 `ops_bash` | `invalid workdir: must be an existing directory` |
 
-dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`lib/patch/patch-subprocess.js` 的 `remoteCommandFor()`）只放行 `git` 与 `rg`；worker 的 `Path::new(root).is_absolute()` + `canonicalize` 也消化不了 `ssh://`。
+dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`src/patch/patch-subprocess.js` 的 `remoteCommandFor()`）只放行 `git` 与 `rg`；worker 的 `Path::new(root).is_absolute()` + `canonicalize` 也消化不了 `ssh://`。
 
 所以换入口：读远端用 `exec` / `shell`；读本机文件用 `transfer` 上传到该主机 `/tmp` 再读。远端的 `read` / `glob` / `grep` 不受影响。
 
@@ -149,9 +149,9 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 
 现象：下半部「最近提交历史」空白或停在旧数据，上半部「本地变更」空白。不是命令问题，也不是远端少 git。
 
-根因：面板每次测量都 `runGit()`（先 `ctx.sandbox.confine()` 再 `ctx.subprocess.spawn()`）。`workspace-write` / `read-only` 下 Windows 的封闭实现把 argv 包成 `[<runner.js> …, '--', git, …]`，前缀是 `process.execPath`（打包版即 `DeepSeek Harness.exe`）；远端桥 `unwrapSandboxArgv` 只认 `node*` / POSIX launcher，没剥包装就撞白名单。修复：`lib/patch/patch-subprocess.js` 的前缀识别加上与本进程 `process.execPath` 同名的打包可执行文件（另加 `electron` / `electron.exe`），且必须在 `--` 之前看到沙箱命名空间才当包装。bash / 非 git、rg 照旧拒绝。
+根因：面板每次测量都 `runGit()`（先 `ctx.sandbox.confine()` 再 `ctx.subprocess.spawn()`）。`workspace-write` / `read-only` 下 Windows 的封闭实现把 argv 包成 `[<runner.js> …, '--', git, …]`，前缀是 `process.execPath`（打包版即 `DeepSeek Harness.exe`）；远端桥 `unwrapSandboxArgv` 只认 `node*` / POSIX launcher，没剥包装就撞白名单。修复：`src/patch/patch-subprocess.js` 的前缀识别加上与本进程 `process.execPath` 同名的打包可执行文件（另加 `electron` / `electron.exe`），且必须在 `--` 之前看到沙箱命名空间才当包装。bash / 非 git、rg 照旧拒绝。
 
-> 服务端改动（`lib/`），必须重启 DSH；刷新页面不会加载新桥代码。
+> 服务端改动（`src/`），必须重启 DSH；刷新页面不会加载新桥代码。
 
 ### 7.2 `events` 里有 `not routing plain path … more than one mounted root`
 
@@ -168,7 +168,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 1. `ctx.subprocess.spawn` 的远端桥按白名单只放行 `git` / `rg`，宿主可执行文件被拒——工具结果里就是这句。
 2. 即便放行也跑不成：每次求值宿主把 `spec.cwd` 经控制通道发给子进程并 `process.chdir(cwd)`；Windows 把 `ssh://dev/…` 当相对路径（`<cwd>\ssh:\dev\…`），文件名不允许 `:`，以 ENOENT 结束。
 
-修复点是 `ctx.ptcRuntime.resolve()` 返回的 `spec.cwd`：`lib/patch/patch-ptc.js` 把它换成本机替身目录（与沙箱那层同一个替身根），spawn 与每次求值前的 chdir 一起修好。程序里调用的工具仍在远端执行。
+修复点是 `ctx.ptcRuntime.resolve()` 返回的 `spec.cwd`：`src/patch/patch-ptc.js` 把它换成本机替身目录（与沙箱那层同一个替身根），spawn 与每次求值前的 chdir 一起修好。程序里调用的工具仍在远端执行。
 
 代价：程序自身的文件访问解析的是那个本机 scratch 目录——`process.cwd()`、相对 `import()`、直接 `node:fs` 读相对路径都碰不到远端。写程序时把路径显式交给工具（如 `tools.read({ path: '…' })`）。
 
@@ -188,10 +188,10 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 
 仍空着看：`publishError` 非空（刷新页面即可）、`stage` 没到 `done`、宿主无 `sessions` 服务或 `refresh`。救不回来的三种：工作区停用（只算 `skipped`）、远端目录已删（进 `failures`，`reason` 带 `ENOENT`）、清单不可读（`degraded` 非空、`pending` 记 0）。
 
-> 服务端改动（`lib/surface/ownership.js`）；重新启用插件不必重启，只有重建 `unsupported` 或 `failed: …` 才需重启。刷新页面不会重跑补偿。每个 await 都有预算（清单 10 s、重建 45 s、认领 10 s、整趟 60 s）。
+> 服务端改动（`src/surface/ownership.js`）；重新启用插件不必重启，只有重建 `unsupported` 或 `failed: …` 才需重启。刷新页面不会重跑补偿。每个 await 都有预算（清单 10 s、重建 45 s、认领 10 s、整趟 60 s）。
 ## 十、连接问题
 
-先看诊断历史。环容量 **40** 条（`lib/core/diagnostics.js` 的 `CAPACITY`），每个导出面只取最新一段：`status` 的 `events` 是 **10** 条，面板 `/status` 路由、`diagnosticsText` 与诊断报告都是 **20** 条。`degraded` 里的 `inotifywait watcher ended; fell back to polling`＝文件树改轮询；`stream channel unavailable`＝大文件读取退回共享 SFTP 通道。
+先看诊断历史。环容量 **40** 条（`src/core/diagnostics.js` 的 `CAPACITY`），每个导出面只取最新一段：`status` 的 `events` 是 **10** 条，面板 `/status` 路由、`diagnosticsText` 与诊断报告都是 **20** 条。`degraded` 里的 `inotifywait watcher ended; fell back to polling`＝文件树改轮询；`stream channel unavailable`＝大文件读取退回共享 SFTP 通道。
 
 连接失败会富化为 `host "别名" (user@host:port): 摘要` + 建议，原始错误在 `cause`、分类在 `kind`，并写入诊断历史（`connect-failed`）：
 

@@ -170,3 +170,22 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 - 反向验证 `node scripts/reverse-verify-client-build.mjs`：① 从 `client-src/entry/index.js` 删除 `pickerShowsFiles` 重导出 → `scripts/client-map.mjs --check-deps` 非零退出并点名 `pickerShowsFiles`；② 把 `scripts/build-client.mjs` 的 banner 改为 `window.__ModuleLoader__.load(` 重建后，VM 加载 `lib/client/client.icons.js` 抛 `SyntaxError: missing ) after argument list`（不静默注册）；恢复 builder 并重建后 `--check` 与 icons 注册均通过。脚本另用 VM 验证主入口 `apply` 启动 boot chunks 后 API、PANEL_ID、CloseIcon 等 live binding 与旧运行时一致。
 - 额外 VM 冒烟：在 Node VM 中加载 `lib/client/client.js` 并执行 `apply` 后，逐一加载 `panel`/`dialogs`/`editor`/`fileview`/`add-workspace`/`history`/`markdown`/`transfer-queue`/`forwards`/`panel-audit` 等产物，均正常注册并返回导出；主入口 `apply` 后 `API`、`PANEL_ID`、`CloseIcon` 为可用 live binding。
 - 仍未验证：真实 DSH 宿主页面/浏览器点击走查（本机 `client-chunk-smoke` / `boot-smoke` 因缺 `DSH_CORE_ROOT` SKIP）；CI 本次仅本地按步骤执行，未触发远端 GitHub Actions。
+
+---
+
+## FX/12 全量源码迁移到 src（2026-12-23）
+
+按任务书完成；任务书已按约定删除，本页即为实施记录。落点：`src/`（唯一手写源码树，含 `src/client/`、`src/editor-engine/`、`src/engine/` 拆分后的 `command-audit.js` / `engine-helpers.js`）、`lib/`（唯一构建产物树）、`scripts/build-lib.mjs`、`scripts/client-src.mjs`、`scripts/client-map.mjs`、`tests/support/client-source.mjs`、`scripts/reverse-verify-src-migration.mjs`。
+
+- **源码与产物分离**：`src/` 收纳全部手写源码；`lib/` 只保留构建产物（host 逐文件、客户端 IIFE、编辑器引擎）。`package.json` 新增 `build` 与 `check:lib`，`check` 顺序改为 `lint && check:lib && check:docs && check:client-map && test && pack --dry-run`；CI 改为 `check:lib && check:client-map`。`lib/` 继续随包提交，`src/` 不进包。
+- **`@source-order` 显式顺序**：`scripts/client-src.mjs` 新增 `sourceOrderOf` / `checkSourceOrders` / `listModuleFiles`。带 `@source-order` 的模块目录按清单顺序拼接，清单必须列出目录内全部文件、无重复、`index.js` 排第一；没有清单的目录回退到 `index.js` 优先 + 字典序。`scripts/client-map.mjs` 在构建映射前执行同一检查，`tests/client-shape-smoke.mjs` 覆盖清单校验。
+- **内核拆分**：`src/client/kernel/index.js` 从 2779 行降到 1941 行；选择器常量移到 `src/client/kernel/selectors.js`，composer / OS drop / 树手势与树选择移到 `src/client/kernel/os-drop.js`（约 856 行）。`index.js` 用清单声明顺序，并把移出的名字重新导出，保持 `client.kernel` 的公共契约与 chunk 加载顺序不变。
+- **测试支撑**：`tests/support/client-source.mjs` 的 `clientKernelBlock` 改为保留 surface 导出块之后的模块声明；`stripModuleStatements` 会去掉单行 `export { … } from` 与 `export const/function` 前缀，避免拆分后测试切片误删其他模块。`composer-insert-smoke`（126 项）、`tree-os-drop-smoke`（63 项）、`client-shape-smoke`、`client-map` 均通过。
+- **文档与索引**：`docs/architecture.md`、`docs/protocol.md`、`docs/troubleshooting.md`、`docs/ui.md`、`docs/development.md`、`CONTRIBUTING.md`、`CHANGELOG.md`（未发布条目）及 FF/FX 索引已同步到 `src/` 手写 / `lib/` 产物口径；FX/12 任务书删除，FX/README 的 P43、P44 与 FF/24、FF/README 中的活跃任务书引用已移除。
+
+验证：
+
+- `npm run check` 全绿：lint、`check:lib`（97 个产物）、`check:docs`、`check:client-map`、`npm test`、`npm pack --dry-run`（107 个文件）。`npm test` 为 105 套件：95 passed / 3 partial / 7 skipped / 0 failed；按套件收尾行加总 7678 项通过断言（6 个完全跳过且无收尾行的套件不计）。
+- 打包等价核对：以 `ef40efc` 为基线，基线 `npm pack --dry-run` 105 个文件，当前 107 个文件；新增项只有任务要求的 `lib/engine/command-audit.js`、`lib/engine/engine-helpers.js`，无缺失文件。
+- 反向验证 `node scripts/reverse-verify-src-migration.mjs`：① 改 `src/core/protocol.js` 的 `SSH_SCHEME` 不重建 → `build-lib --check` 报 `lib/core/protocol.js` stale；② 从 `src/client/entry/index.js` 删除 `pickerShowsFiles` → `client-map --check-deps` 红；③ 把 `src/client/kernel/index.js` 移出清单第一项 → `client-map` 报 `index.js must be the first entry`；恢复后均通过。
+- 未验证：真实 DSH 宿主页面 / 浏览器点击走查（`client-chunk-smoke` / `boot-smoke` 因缺 `DSH_CORE_ROOT` SKIP）；未触发远端 GitHub Actions；未在真实 SSH 主机上执行新构建产物。

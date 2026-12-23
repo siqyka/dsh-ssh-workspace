@@ -12,7 +12,7 @@
 | `ssh://` 但别名空或路径非绝对 | 抛错 |
 | 非 `ssh://` | `undefined`，交本地 |
 
-别名过 `ALIAS_PATTERN`（`lib/hosts/store.js`）：非空、≤64、非 `-` 开头、不含空白/斜杠/引号/通配符；`~/.ssh/config` 别名不写存储、不校验，`Host *`/`Host ?`/`!name` 跳过，`Host a b` 各成主机。
+别名过 `ALIAS_PATTERN`（`src/hosts/store.js`）：非空、≤64、非 `-` 开头、不含空白/斜杠/引号/通配符；`~/.ssh/config` 别名不写存储、不校验，`Host *`/`Host ?`/`!name` 跳过，`Host a b` 各成主机。
 
 ## 规范化
 
@@ -34,7 +34,7 @@
 | 沙箱模式 | `read-only` 拒写；模式取 `sandboxPolicy`，缺席回落后端 `sandboxMode`，未知即拒（同本地）；`workspace-write` 比 `session.header.cwd`，`/tmp` 例外 | `FS_SANDBOX_DENIED` |
 | 工作区停用 | 读写皆拒 | `FS_PERMISSION_DENIED`，文案 `the remote workspace is detached` |
 
-命令面走 `lib/core/mode-gate.js`，终端在开 PTY 与每次写入时判定；命令不收窄（内核边界跨不过 SSH）。停用用权限码而非沙箱码：宿主会把 `FS_SANDBOX_DENIED` 改写为可升权重试。
+命令面走 `src/core/mode-gate.js`，终端在开 PTY 与每次写入时判定；命令不收窄（内核边界跨不过 SSH）。停用用权限码而非沙箱码：宿主会把 `FS_SANDBOX_DENIED` 改写为可升权重试。
 
 判定顺序：`ctx.fs` 写入 停用→模式→挂载根；条目路由 名字→模式→停用→挂载根；文本路由 模式→停用→挂载根。后果：模型侧 `FS_PERMISSION_DENIED`，`read-only` 会话里面板先得 `FS_SANDBOX_DENIED`。
 
@@ -48,7 +48,7 @@
 
 ## 本机 scheme 前缀
 
-`lib/fs/passthrough.js` 单点定义，面板从 `/status.passthrough.schemeRules` 取。
+`src/fs/passthrough.js` 单点定义，面板从 `/status.passthrough.schemeRules` 取。
 
 | 字段 | 含义 |
 | --- | --- |

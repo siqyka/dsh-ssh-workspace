@@ -11,10 +11,10 @@
 
 ## 现状：一次拖入今天走过的四段路
 
-1. **接住**：document 级捕获的 `onDrop`（`lib/client/client.js`）→ `filesTransferOf` 判断 `types` 里有 `Files` → `osDropPlan` 解析落点（目录行自身 / 文件行父目录 / 展开目录内的嵌套空白 / 树体空白与树头归根；树体内 `preventDefault + stopPropagation`，宿主拿不到这次拖放）。
-2. **分拣**：`splitDroppedFolders`（`lib/client/client.kernel.js`）用 `item.webkitGetAsEntry()?.isDirectory` 把文件夹挑出来直接拒绝，只把文件交给下一步；文案 `osdrop.folders` / `osdrop.foldersSkipped`（`lib/client/client.locale.js`）。
-3. **入队**：`enqueueUploads`（`lib/client/client.js`）把每个 `File` 变成一条队列项，`remotePath = dir + '/' + file.name`——**只有文件名，没有相对路径**。
-4. **上传**：`runUploadJob` → `postFileInChunks`（`lib/client/client.kernel.js`）→ `POST /upload-chunk` → `writeUploadChunk`（`lib/routes/transfer-bytes.js`）：`fenceUploadTarget` → `sftpMkdirp(父目录)` → 写暂存 → `sftpPublishRename`。
+1. **接住**：document 级捕获的 `onDrop`（`src/client/entry/index.js`）→ `filesTransferOf` 判断 `types` 里有 `Files` → `osDropPlan` 解析落点（目录行自身 / 文件行父目录 / 展开目录内的嵌套空白 / 树体空白与树头归根；树体内 `preventDefault + stopPropagation`，宿主拿不到这次拖放）。
+2. **分拣**：`splitDroppedFolders`（`src/client/kernel/index.js`）用 `item.webkitGetAsEntry()?.isDirectory` 把文件夹挑出来直接拒绝，只把文件交给下一步；文案 `osdrop.folders` / `osdrop.foldersSkipped`（`src/client/locale/index.js`）。
+3. **入队**：`enqueueUploads`（`src/client/entry/index.js`）把每个 `File` 变成一条队列项，`remotePath = dir + '/' + file.name`——**只有文件名，没有相对路径**。
+4. **上传**：`runUploadJob` → `postFileInChunks`（`src/client/kernel/index.js`）→ `POST /upload-chunk` → `writeUploadChunk`（`src/routes/transfer-bytes.js`）：`fenceUploadTarget` → `sftpMkdirp(父目录)` → 写暂存 → `sftpPublishRename`。
 
 ## 目标
 
@@ -25,7 +25,7 @@
 1. **不改协议：把相对目录塞进 `path`，`name` 只放基名。** 上传路由要求 `name` 是单个路径段（含 `/`、`\`、`.`、`..` 一律 400），而 `path`（父目录）没有额外限制。所以每个文件送 `path = 目标目录 + '/' + 相对目录`、`name = file.name`。单段校验因此原样保留，围栏与 `mkdirp` 语义不变，服务端零改动。
 2. **目录先建、文件后传。** 遍历时收集目录项：只有**没有任何文件后代**的目录需要显式 `/mkdir`（非空目录的父链由 `sftpMkdirp` 顺手建），按深度升序建，`409` 视为已存在而忽略。
 3. **`webkitGetAsEntry` 是唯一入口，`readEntries` 必须循环到空。** 该 API 已经在拒绝逻辑里用了；`FileSystemDirectoryReader.readEntries()` 在 Chromium 一次最多回 100 条，**不循环就是静默截断**——这是整件事里最容易踩的坑。
-4. **上限在遍历中判，整批拒绝而不是截断。** 成员上限 20,000（与 `lib/transfer/packed.js` 的 `PACKED_MAX_MEMBERS` 对齐），单文件 1 GiB（沿用 `DEFAULT_MAX_BYTES`，超限文件由现有 `splitOversizeFiles` 一次列全）。超了就说清楚拖的是个多大的树，不传一半。
+4. **上限在遍历中判，整批拒绝而不是截断。** 成员上限 20,000（与 `src/transfer/packed.js` 的 `PACKED_MAX_MEMBERS` 对齐），单文件 1 GiB（沿用 `DEFAULT_MAX_BYTES`，超限文件由现有 `splitOversizeFiles` 一次列全）。超了就说清楚拖的是个多大的树，不传一半。
 5. **冲突沿用「覆盖」。** 上传的既有语义是覆盖；目录因此是「逐文件合并」。第一阶段不做目录级的「合并 / 取消」确认，但提示行必须写明「同名文件按覆盖处理」，否则用户会以为拖进去的是一份新拷贝。
 6. **队列先不分组。** 方案 B（把目录折成一条队列项）会逼着队列状态机开一层嵌套，暂停/重试的语义都要重新定义。第一步只加一条聚合提示（「已加入 N 个文件」）并复用浮层既有的聚合进度环；3,000 条队列行是已知的体验问题，实测难用再进第二步。
 
@@ -35,10 +35,10 @@
 
 ## 改造
 
-1. `lib/client/client.kernel.js`：新增 `walkDroppedTree(items)` → `{ files: [{ file, relPath }], dirs: [relPath], unreadable: [names] }`，替换 `splitDroppedFolders` 的调用点；普通文件项的 `relPath = file.name`。`webkitGetAsEntry` 缺失或返回 `null` 时退回旧行为（当作单个文件）。
-2. `lib/client/client.js`：`queueTreeUploads(alias, dir, files, folders)` 改为先针对空目录调 `API.mkdir`（失败按 409 忽略、其余按批次提示），再把 `{file, relPath}` 交给 `enqueueUploads`；`enqueueUploads` 的 `remotePath` 由 `dir + '/' + relPath` 拼（`dir === '/'` 时不出现 `//`）。
-3. `lib/client/client.kernel.js`：`postFileInChunks(alias, dir, file)` 里的 `base = { alias, path: dir, name: file.name }` 由调用方传入算好的相对目录与基名，函数本身不再假设「dir 就是最终父目录」。
-4. 文案（`lib/client/client.locale.js` 中英两份）：`osdrop.folders` 改成「已展开 {n} 个文件夹」，`osdrop.foldersSkipped` 改成「跳过 {names}（{reason}）」，新增「正在展开本地目录…」与成员上限的拒绝文案。
+1. `src/client/kernel/index.js`：新增 `walkDroppedTree(items)` → `{ files: [{ file, relPath }], dirs: [relPath], unreadable: [names] }`，替换 `splitDroppedFolders` 的调用点；普通文件项的 `relPath = file.name`。`webkitGetAsEntry` 缺失或返回 `null` 时退回旧行为（当作单个文件）。
+2. `src/client/entry/index.js`：`queueTreeUploads(alias, dir, files, folders)` 改为先针对空目录调 `API.mkdir`（失败按 409 忽略、其余按批次提示），再把 `{file, relPath}` 交给 `enqueueUploads`；`enqueueUploads` 的 `remotePath` 由 `dir + '/' + relPath` 拼（`dir === '/'` 时不出现 `//`）。
+3. `src/client/kernel/index.js`：`postFileInChunks(alias, dir, file)` 里的 `base = { alias, path: dir, name: file.name }` 由调用方传入算好的相对目录与基名，函数本身不再假设「dir 就是最终父目录」。
+4. 文案（`src/client/locale/index.js` 中英两份）：`osdrop.folders` 改成「已展开 {n} 个文件夹」，`osdrop.foldersSkipped` 改成「跳过 {names}（{reason}）」，新增「正在展开本地目录…」与成员上限的拒绝文案。
 5. 文档：`docs/features.md` 的「从系统拖入文件」一行改写（文件夹不再是拒绝项），`docs/ui.md` 的「从系统拖入文件上传」一节补目录语义、上限与覆盖提示。
 
 ## 实施步骤
@@ -73,16 +73,16 @@
 
 - **方案 B**：目录折成一条队列项、内部串行。队列状态机要开嵌套层，暂停是暂停当前文件还是整批、重试是否重算冲突都要重新定义，等方案 A 实测后再决定。
 - **保留 mtime / 权限**：浏览器 `File` 只有 `size` / `lastModified`，远端 mtime 由上传时刻决定，不要假装能保留。
-- **复用服务端 `uploadTree`**：那是「本机路径 → 远端」的通道（`lib/transfer/transfer.js`），浏览器手上只有 `File` 对象，没有可传的路径。
+- **复用服务端 `uploadTree`**：那是「本机路径 → 远端」的通道（`src/transfer/transfer.js`），浏览器手上只有 `File` 对象，没有可传的路径。
 
 ## 附：关键位置（行号会漂，按函数名找）
 
-- 拖放接住与落点：`lib/client/client.js` 的 `onDrop`；`lib/client/client.kernel.js` 的 `filesTransferOf`、`osDropPlan`、`OS_TREE_SELECTOR` / `OS_PAGE_SELECTOR`。
-- 分拣：`lib/client/client.kernel.js` 的 `splitDroppedFolders`、`dropFolderNames`。
-- 入队与上传：`lib/client/client.js` 的 `enqueueUploads`、`runUploadJob`、`queueTreeUploads`；`lib/client/client.kernel.js` 的 `postFileInChunks`、`postUploadChunk`、`UPLOAD_CHUNK_BYTES`。
-- 服务端：`lib/routes/transfers.js`（`path` + `name` 的校核）、`lib/routes/transfer-bytes.js`（`writeUploadChunk`：围栏 → `sftpMkdirp` → 暂存 → 发布）。
-- 建目录：`lib/routes/entries.js` 的 `mkdirRemoteEntry`、`lib/routes/routes.js` 的 `ROUTES.mkdir`。
-- 上限：`lib/transfer/transfer.js` 的 `DEFAULT_MAX_BYTES`；`lib/client/queue.js` 的 `splitOversizeFiles`。
+- 拖放接住与落点：`src/client/entry/index.js` 的 `onDrop`；`src/client/kernel/index.js` 的 `filesTransferOf`、`osDropPlan`、`OS_TREE_SELECTOR` / `OS_PAGE_SELECTOR`。
+- 分拣：`src/client/kernel/index.js` 的 `splitDroppedFolders`、`dropFolderNames`。
+- 入队与上传：`src/client/entry/index.js` 的 `enqueueUploads`、`runUploadJob`、`queueTreeUploads`；`src/client/kernel/index.js` 的 `postFileInChunks`、`postUploadChunk`、`UPLOAD_CHUNK_BYTES`。
+- 服务端：`src/routes/transfers.js`（`path` + `name` 的校核）、`src/routes/transfer-bytes.js`（`writeUploadChunk`：围栏 → `sftpMkdirp` → 暂存 → 发布）。
+- 建目录：`src/routes/entries.js` 的 `mkdirRemoteEntry`、`src/routes/routes.js` 的 `ROUTES.mkdir`。
+- 上限：`src/transfer/transfer.js` 的 `DEFAULT_MAX_BYTES`；`src/client/queue.js` 的 `splitOversizeFiles`。
 - 测试：`tests/tree-os-drop-smoke.mjs`。
 
 ## 后续：覆盖语义已被「询问」策略取代（2026-12-13）✅ 已完成

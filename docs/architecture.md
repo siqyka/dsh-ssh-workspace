@@ -7,17 +7,17 @@
 
 | 半边 | 入口 | 加载 |
 | --- | --- | --- |
-| 宿主 | [lib/index.js](../lib/index.js) | Cordis 插件，`ctx.inject([...])` 在服务出现时接管，与安装顺序无关 |
-| 客户端 | [lib/client/client.js](../lib/client/client.js) | DSH 客户端加载器执行，无构建步骤 |
+| 宿主 | [src/index.js](../src/index.js) | Cordis 插件，`ctx.inject([...])` 在服务出现时接管，与安装顺序无关 |
+| 客户端 | [src/client/entry/index.js](../src/client/entry/index.js) | 经 `npm run build` 产出 `lib/client/client.js`，由 DSH 客户端加载器执行 |
 
 宿主注入点：`fs`、`shell`、`subprocess`、`ptcRuntime`、`fs + workspaceRegistry`（重启恢复）、
-`fs + webServer`（路由）。客户端是多份手写 chunk，`client.chunks.js` 是启动清单（7 个启动期
+`fs + webServer`（路由）。客户端源码在 `src/client/`，构建产出多份 `lib/client/client*.js` chunk；`src/client/chunks.js` 是启动清单（7 个启动期
 + 若干按需 + 产物 `client.editor-engine.js`），`borrows` / `after` 与源码真实读名双向校验——
 chunk 在**自己 factory 执行期间**就解构借来的名字，漏一个不报错、只在运行时拿到 `undefined`。
 
 ```
 read 工具 → ctx.fs.readText(target)   targetKey = ssh://alias/abs/path
-          → RemoteFileSystem（lib/fs/remote-fs.js）按拼写分派
+          → RemoteFileSystem（src/fs/remote-fs.js）按拼写分派
           → 远端走 SFTP，其余转发给部署的本地后端
 ```
 
@@ -25,20 +25,20 @@ read 工具 → ctx.fs.readText(target)   targetKey = ssh://alias/abs/path
 
 Cordis 拒绝第二次 `provide('fs')`（实现按服务的隔离符号登记，会撞键），`ctx.set` 也被拒
 ——只有提供该服务的 fiber 能覆盖它，而部署已经挂了本地后端。统一四步
-（[patch-fs.js](../lib/patch/patch-fs.js) 是模板）：不重新注册服务 → 远端行为装成实例的
+（[patch-fs.js](../src/patch/patch-fs.js) 是模板）：不重新注册服务 → 远端行为装成实例的
 **自有属性**（覆盖原型链）→ 其余方法**绑定原始 receiver** 转发（本地围栏完全不变）→ 装
 `Symbol.for(...installed)` 标记，卸载时删属性即复原。
 
 | seam | 文件 | 接管后 |
 | --- | --- | --- |
-| `ctx.fs` | [patch-fs.js](../lib/patch/patch-fs.js) | `ssh://` 走 SFTP，其余转发 |
-| `ctx.sandbox.confine` | [patch-sandbox.js](../lib/patch/patch-sandbox.js) | 远端 `workspaceRoot` 换成本机替身根 |
-| `ctx.shell` | [patch-shell.js](../lib/patch/patch-shell.js) | `workdir` 是 `ssh://` 就在远端执行 |
-| `ctx.subprocess` | [patch-subprocess.js](../lib/patch/patch-subprocess.js) | 远端跑 rg / git；另接 `spawnTerminal` |
-| `ctx.terminalController.shells()` | [surface/shell.js](../lib/surface/shell.js) | shell 菜单问远端主机 |
-| `ctx.ptcRuntime.resolve` | [patch-ptc.js](../lib/patch/patch-ptc.js) | 远端 cwd 换成本机 scratch 根 |
-| `node:fs` / `node:path` | [fs-shim.js](../lib/fs/fs-shim.js) | 宿主绕过 `ctx.fs` 的那批调用 |
-| `sessionProjections` | [patch-projection.js](../lib/patch/patch-projection.js) | 上游临时补丁 |
+| `ctx.fs` | [patch-fs.js](../src/patch/patch-fs.js) | `ssh://` 走 SFTP，其余转发 |
+| `ctx.sandbox.confine` | [patch-sandbox.js](../src/patch/patch-sandbox.js) | 远端 `workspaceRoot` 换成本机替身根 |
+| `ctx.shell` | [patch-shell.js](../src/patch/patch-shell.js) | `workdir` 是 `ssh://` 就在远端执行 |
+| `ctx.subprocess` | [patch-subprocess.js](../src/patch/patch-subprocess.js) | 远端跑 rg / git；另接 `spawnTerminal` |
+| `ctx.terminalController.shells()` | [surface/shell.js](../src/surface/shell.js) | shell 菜单问远端主机 |
+| `ctx.ptcRuntime.resolve` | [patch-ptc.js](../src/patch/patch-ptc.js) | 远端 cwd 换成本机 scratch 根 |
+| `node:fs` / `node:path` | [fs-shim.js](../src/fs/fs-shim.js) | 宿主绕过 `ctx.fs` 的那批调用 |
+| `sessionProjections` | [patch-projection.js](../src/patch/patch-projection.js) | 上游临时补丁 |
 
 一处例外：`ctx.terminalController` 是 traceable proxy，普通赋值会落到 shadow 上（读不到），
 所以用 `Object.defineProperty` 覆盖；加的是自有属性、没新建端点，不撞网关的
@@ -249,7 +249,7 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 | `failed` | 服务在，但**形状被证伪** | 是 |
 
 - **形状是第三件事**：方法名还在、类型还是 function，不代表它还在读那个参数位。形状在
-  [host-shapes.js](../lib/core/host-shapes.js) 成表，安装**之前**逐条纯读探测——装完再探读到
+  [host-shapes.js](../src/core/host-shapes.js) 成表，安装**之前**逐条纯读探测——装完再探读到
   的是我们自己的 rest 参数，检查会变成自证。
 - **证伪才拒绝**：Cordis 把方法包成 traceable Proxy，`toString` 只答 `[native code]`；代理
   转发 `.length`，所以"下界 ≥ 要求"能证参数位存在、"下界 < 要求"什么也证不了。读不到只是
@@ -265,7 +265,7 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 服务的根在内存里、登记是持久的，所以重启后 `ctx.inject(['fs', 'workspaceRegistry'])` 会把
 所有 `ssh://` 项重新 `addRoot`——否则会出现"UI 里有、文件却打不开"。
 
-## 远端技能发现（lib/surface/remote-skills.js）
+## 远端技能发现（src/surface/remote-skills.js）
 
 注册的 provider rank **250**，夹在项目级（100 / 200）与用户级（400 / 500）之间：同名远端技能
 压过用户级、让位给项目级。三处不能复用宿主代码：`discoverRoot` 用 `node:path.join` 拼
@@ -286,7 +286,7 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 `replay: 'safe'` / `outcome: 'unknown'` 分支接管。握手做 TOFU 主机密钥校验，指纹不一致直接
 拒绝；ssh2 失败映射为稳定 `FsError` 错误码，消费方只按码分支。
 
-### 后台重连（lib/engine/reconnect.js）
+### 后台重连（src/engine/reconnect.js）
 
 别名一台状态机，由**连接意外关闭**驱动（所有主动路径都先摘池再 `end()`，所以"仍在池中"等价于
 "不是我们关的"）。**停止规则比延迟阶梯更重要**：每次尝试前重问"还有人要这条连接吗"（已挂载
@@ -294,7 +294,7 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 后台拨号。不可恢复的错误标 `fatal` 后立刻停。恢复回调只由后台循环调用，否则每次首次连接都
 像一次"恢复"，会重开用户关掉的隧道。
 
-### 主机硬停用（lib/hosts/disable.js）
+### 主机硬停用（src/hosts/disable.js）
 
 准入门 + 拆除，不是 UI 状态：`acquire` / `exec` / `openChannel` 一进来就 `assertHostEnabled()`，
 被拒的 `exec` 仍写审计（`refused: true`）。拆除顺序：**先持久化**（写失败就整体失败）→
@@ -302,7 +302,7 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 能在这几步之间重新拨上），池化连接必须最后丢（前面每一步还要用它道别）。`enable()` 只持久化
 并开闸、**不拨号**——开关是权限，拨号是另一件事。会话与工作区属于宿主，插件不关它们。
 
-### 命令审计的落盘与终端捕获（lib/engine/command-log.js）
+### 命令审计的落盘与终端捕获（src/engine/command-log.js）
 
 环在内存里，落盘是外围：磁盘为 **append-only JSONL**，1 个活动段加 3 个轮转段，默认磁盘
 上限 4 MiB（可设 256 KiB–64 MiB，每段上限为总预算的四分之一），每次写入在跨进程文件锁内
@@ -328,7 +328,7 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 当历史总数。终端捕获用状态机把击键重建成行，明确**不是**行编辑器模拟器；
 馈入点在通道接受**之后**，被闸门拒绝的字节没到远端。
 
-## peer 解析（lib/core/peers.js）
+## peer 解析（src/core/peers.js）
 
 宿主包（`ssh2` 之外的 `@deepseek-ai/*`）不写进本插件依赖，运行时按序解析并记忆化：本包自己的
 `node_modules`（profile 安装时即 profile 的依赖树）→ `DSH_PEER_ROOT`（可用路径分隔符列多个）
@@ -375,7 +375,7 @@ exec 带 `audit: false`：界面读取和 `readdir` 同性质，记进去只会�
   后到，命中就把写动作就地 `disabled`。
 - **接口安全**：路由默认只服务**回环请求**，且要求 `Host` 头精确为本机监听端口——仅凭回环地址
   挡不住 DNS rebinding。`allowLan` 显式开启，或未配置时跟随 webserver 绑定地址（绑定具体
-  非回环接口地址或通配 `0.0.0.0` / `::` 即启用，见 `lib/routes/kit.js` 的
+  非回环接口地址或通配 `0.0.0.0` / `::` 即启用，见 `src/routes/kit.js` 的
   `resolveAllowLan`）后，来源放宽到私网段，`Host` 仍须匹配本机真实网卡地址或
   `allowedHosts`，公网来源与不匹配的 `Host` 都被拒。POST 额外要求
   `content-type: application/json`，把整类跨站表单写请求挡在门外。

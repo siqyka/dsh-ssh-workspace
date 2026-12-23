@@ -1,7 +1,7 @@
 # 开发、调试与发布
 
 从改一行代码到装进 profile 生效，中间只有四件事：**源码结构 → 调试 → 测试 → 打包**。
-这个项目没有构建步骤（唯一例外是编辑器引擎 chunk），所以「改完即所测」基本成立。
+手写源码全部在 `src/`，`lib/` 是由 `npm run build` 生成并提交的产物；改完源码必须重建。
 
 ## 规模
 
@@ -16,62 +16,69 @@
 | HTTP routes | 44 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 133 | recursive listing |
+| modules under `src/` | 137 | recursive listing |
 | test suites | 105 | `tests/run.mjs` |
-| passing assertions (sampled) | 7912 | measured 2026-12-19 |
+| passing assertions (sampled) | 7678 | measured 2026-12-23 |
 
 <!-- doc-numbers:end -->
 
 ## 源码结构
 
-纯 loader 插件：宿主半边是原生 ESM，浏览器半边源码在 `client-src/`，由 esbuild 按 chunk
-生成为 `lib/client/client*.js` 并提交入库，仍由 DSH 自己的 `window.__ModuleLoader__.load({id, factory})`
-约定加载；发到 npm 的只有 `lib/` 产物。
+纯 loader 插件：宿主半边是原生 ESM，浏览器半边源码在 `src/client/`；两者都由
+`scripts/build-lib.mjs` 构建到 `lib/` 并提交入库。浏览器产物仍由 DSH 自己的
+`window.__ModuleLoader__.load({id, factory})` 约定加载；发到 npm 的只有 `lib/` 产物。
 
-**分层的唯一规则：越靠下越不依赖别人。** `lib/core/` 里的模块不 import `lib/` 内任何东西，
+**分层的唯一规则：越靠下越不依赖别人。** `src/core/` 里的模块不 import `src/` 内任何东西，
 所以任何层都能安全引用它们；其余文件夹可以引用 `core/` 和自己这一层，不能反向。
-`scripts/graph-cycles.mjs` 守这条规则——现在是 7 个环，全部在 `lib/routes/` 内部
+`scripts/graph-cycles.mjs` 守这条规则——现在是 7 个环，全部在 `src/routes/` 内部
 （每加一个 handler 模块就多一条它到组合点的回边），没有跨层的。
 
 | 目录 | 放什么 |
 | --- | --- |
-| `lib/core/` | 所有人都用的词汇与探针：`ssh://` 路径、诊断环与脱敏、写入围栏、schema 校验、补丁契约表 |
-| `lib/engine/` | 连接本身：SSH 引擎、命令审计、断线重连、提交历史 |
-| `lib/hosts/` | 主机来源：存储与加密、`~/.ssh/config` 切分、`Include` / `ProxyJump`、硬停用 |
-| `lib/fs/` | 远端文件系统与桥：SFTP 后端、共享监视器、`node:fs` / `node:path` 桥、本机直通 |
-| `lib/transfer/` | 搬字节：传输本体、动手前的五个判定、tar / zip |
-| `lib/forward/` | 端口转发：两个方向加已存映射 |
-| `lib/report/` | 观测：自检、诊断报告与判定 |
-| `lib/surface/` | 面向模型与浏览器的出口：工具、状态、持久 shell、远端技能、会话归属补偿 |
-| `lib/patch/` | 七个上游补丁，一个宿主缺陷一个文件 |
-| `lib/routes/` | 浏览器半边的 HTTP 路由，按资源域分模块，`routes.js` 是组合点 |
-| `lib/client/` | 浏览器半边：主 bundle 与 chunk |
+| `src/core/` | 所有人都用的词汇与探针：`ssh://` 路径、诊断环与脱敏、写入围栏、schema 校验、补丁契约表 |
+| `src/engine/` | 连接本身：SSH 引擎、命令审计、断线重连、提交历史 |
+| `src/hosts/` | 主机来源：存储与加密、`~/.ssh/config` 切分、`Include` / `ProxyJump`、硬停用 |
+| `src/fs/` | 远端文件系统与桥：SFTP 后端、共享监视器、`node:fs` / `node:path` 桥、本机直通 |
+| `src/transfer/` | 搬字节：传输本体、动手前的五个判定、tar / zip |
+| `src/forward/` | 端口转发：两个方向加已存映射 |
+| `src/report/` | 观测：自检、诊断报告与判定 |
+| `src/surface/` | 面向模型与浏览器的出口：工具、状态、持久 shell、远端技能、会话归属补偿 |
+| `src/patch/` | 七个上游补丁，一个宿主缺陷一个文件 |
+| `src/routes/` | 浏览器半边的 HTTP 路由，按资源域分模块，`routes.js` 是组合点 |
+| `src/client/` | 浏览器半边源码：入口、chunk 源码与构建清单 |
+| `src/editor-engine/` | CodeMirror 6 编辑器引擎源码 |
+| `lib/` | **生成产物**：由 `scripts/build-lib.mjs` 从 `src/` 构建，提交入库，不手改 |
 
 几个值得单独记住的文件：
 
 | 文件 | 一句话 |
 | --- | --- |
-| [lib/index.js](../lib/index.js) | 插件入口：`inject` 声明、引擎装配、`ctx.inject(['fs'])` 接管时序、工具与路由注册、系统提示公告 |
-| [lib/engine/engine.js](../lib/engine/engine.js) | 按别名维护连接与 SFTP 通道、连接池、空闲回收、`exec`。文件底部是**命令审计**：有界环、脱敏在写入时发生、不记输出。它**不是沙箱**——远端命令以登录用户权限运行 |
-| [lib/fs/remote-fs.js](../lib/fs/remote-fs.js) | 实现 `ctx.fs` 的远端方法；监视优先 `inotifywait` 推送，无则轮询 |
-| [lib/core/mode-gate.js](../lib/core/mode-gate.js) | 远端写入的统一门禁，六条可写路径共用；判定失败 fail-closed |
-| [lib/core/tool-groups.js](../lib/core/tool-groups.js) | 本地会话 SSH 工具分组表（五组均可由用户独立开关，默认全关），以及偏好读写的宽容归一 / 严格校验 / 可见性判定 |
-| [lib/fs/passthrough.js](../lib/fs/passthrough.js) | 本机路径直通：前缀匹配、`@` 引用表、显式 scheme，加它的唯一写入点 |
-| [lib/surface/tools.js](../lib/surface/tools.js) | 11 个 `ssh_workspace_*` 工具，加文件底部的命令确认策略（减速带，不是沙箱） |
-| [lib/client/client.chunks.js](../lib/client/client.chunks.js) | 启动清单：`borrows` / `after` 是数据，`bootLevels()` 把它算成批次 |
-| [lib/client/client.js](../lib/client/client.js) | 浏览器主包：常驻行为与 `loadBootChunks()` |
+| [src/index.js](../src/index.js) | 插件入口：`inject` 声明、引擎装配、`ctx.inject(['fs'])` 接管时序、工具与路由注册、系统提示公告 |
+| [src/engine/engine.js](../src/engine/engine.js) | 按别名维护连接与 SFTP 通道、连接池、空闲回收、`exec`；命令审计的公共逻辑在 `src/engine/command-audit.js`。它**不是沙箱**——远端命令以登录用户权限运行 |
+| [src/fs/remote-fs.js](../src/fs/remote-fs.js) | 实现 `ctx.fs` 的远端方法；监视优先 `inotifywait` 推送，无则轮询 |
+| [src/core/mode-gate.js](../src/core/mode-gate.js) | 远端写入的统一门禁，六条可写路径共用；判定失败 fail-closed |
+| [src/core/tool-groups.js](../src/core/tool-groups.js) | 本地会话 SSH 工具分组表（五组均可由用户独立开关，默认全关），以及偏好读写的宽容归一 / 严格校验 / 可见性判定 |
+| [src/fs/passthrough.js](../src/fs/passthrough.js) | 本机路径直通：前缀匹配、`@` 引用表、显式 scheme，加它的唯一写入点 |
+| [src/surface/tools.js](../src/surface/tools.js) | 11 个 `ssh_workspace_*` 工具，加文件底部的命令确认策略（减速带，不是沙箱） |
+| [src/client/chunks.js](../src/client/chunks.js) | 启动清单：`borrows` / `after` 是数据，`bootLevels()` 把它算成批次 |
+| [src/client/entry/index.js](../src/client/entry/index.js) | 浏览器主包源码：常驻行为与 `loadBootChunks()`；构建产物是 `lib/client/client.js` |
 
 ### 浏览器半边的 chunk
 
-`lib/client/` 下有 20 个 `client.*.js`，分成四类：
+`src/client/` 是浏览器半边源码，`lib/client/` 下生成 20 个 `client.*.js`，分成四类：
 
-- **17 个 loader chunk 的源码**在 `client-src/<part>/`（入口的 18 个 section 在 `client-src/entry/`）：
+- **17 个 loader chunk 的源码**在 `src/client/<part>/`（入口的 18 个 section 在 `src/client/entry/`）：
   7 个启动期（kernel、icons、locale、styles、queue、selection、marks）、2 个显式声明为懒加载
   （forwards、panel-audit）、8 个由 `require.async` 就地取回（panel、dialogs、editor、fileview、
   markdown、history、transfer-queue、add-workspace）。构建产物是 `lib/client/client.*.js`。
-- `client.chunks.js`：启动清单本身，页面**第一个**取回它。
-- `client.markdown-worker.js`：交给 `new Worker(...)`，不走 loader，也不声明借用。
-- `client.editor-engine.js`：编辑器引擎的构建产物（`editor-engine/`，见下）。
+- `src/client/chunks.js` → `lib/client/client.chunks.js`：启动清单本身，页面**第一个**取回它。
+- `src/client/markdown-worker.js` → `lib/client/client.markdown-worker.js`：交给 `new Worker(...)`，不走 loader，也不声明借用。
+- `src/editor-engine/engine.js` → `lib/client/client.editor-engine.js`：编辑器引擎的构建产物（见下）。
+
+客户端 part 的顺序由 `index.js` 里的 `@source-order` 清单声明（当前 `kernel` 拆为
+`index.js` / `selectors.js` / `os-drop.js`）；`scripts/client-map.mjs` 双向校验清单与目录。
+`lib/` 是纯生成目录：`npm run build` 清空后重建，`npm run check:lib` 逐字节比对并检查多余产物。
+`npm run build:client` / `build:editor` 仍保留为只构建单边的兼容别名。
 
 启动顺序是**数据不是注释**。清单里每个 chunk 声明 `borrows`（从 bundle 读了哪些名字）
 与 `after`（必须先发布的 chunk），`bootLevels()` 做 Kahn 分层，`unmetBorrows()` 在每批
@@ -87,13 +94,14 @@
 
 ## 调试
 
-宿主半边是原生 ESM，无编译步骤；改动浏览器端源码后先跑 `npm run build:client` 重建 `lib/client/`。
+宿主半边与浏览器半边都从 `src/` 构建；改完任一源码后先跑 `npm run build` 重建 `lib/`。
 
 | 改了什么 | 怎么生效 |
 | --- | --- |
-| `lib/` 下除 client 外的模块、样式、文案 | 装进 profile 后**重启 DSH** |
-| `client-src/**` | `npm run build:client`，重装并重启 DSH，再**重载页面** |
+| `src/` 下除 `client/` 外的宿主模块 | `npm run build`，装进 profile 后**重启 DSH** |
+| `src/client/**` | `npm run build`，重装并重启 DSH，再**重载页面** |
 | 某个 chunk | 同上，且**还要碰一下 `client.js` 或重启** |
+| `src/editor-engine/**` | `npm run build`（或 `npm run build:editor`）重建编辑器引擎 |
 
 调试源码检出的宿主半边可以用 DSH 自带的 Electron：`ELECTRON_RUN_AS_NODE=1` 跑源码脚本，
 `DSH_PEER_ROOT` 指向安装目录的 `node_modules`。
@@ -102,7 +110,7 @@
 
 CodeMirror 6 不可能手抄，所以它独立构建、单独校验：
 
-- 源码 `editor-engine/engine.js`（不随包发布，`files` 只收 `lib/`），产物
+- 源码 `src/editor-engine/engine.js`（不随包发布，`files` 只收 `lib/`），产物
   `lib/client/client.editor-engine.js`（744 KiB，**已提交**，随包发布）。
 - 构建 `npm run build:editor`；校验 `npm run check:editor` 重编译后逐字节比对，过期就
   退出码 1。已并入 `npm run check`，所以「改了源码忘了重建」会变红，而不是让用户拿到
@@ -131,13 +139,13 @@ CodeMirror 6 不可能手抄，所以它独立构建、单独校验：
 | `ssh_workspace_status` 工具 | 挂载、连接、转发、持久 shell，以及最近的 `events` |
 | `GET /status` 路由 | 同上，供浏览器半边用 |
 
-事件记在 [lib/core/diagnostics.js](../lib/core/diagnostics.js)：固定 40 条的环形缓冲，
+事件记在 [src/core/diagnostics.js](../src/core/diagnostics.js)：固定 40 条的环形缓冲，
 由引擎在状态转换处写入（连接 / 断连 / 重连 / 降级 / 补丁结论 / 接缝接管 / 归属补偿）。
 要加新的诊断信息往这里记。容量有上限是有意的——长期开着的会话会反复重连，无界的日志
 就是 Host 进程里的内存泄漏。
 
 `ctx.logger` 仍用于启动期一次性信息（如「注册了 N 条路由」）。面向模型的能力公告在
-`lib/index.js` 的 `SSH_WORKSPACE_GUIDANCE`。
+`src/index.js` 的 `SSH_WORKSPACE_GUIDANCE`。
 
 ## 测试
 
@@ -413,24 +421,26 @@ node scripts/reverse-verify-presentation.mjs
 `npm run check` 的顺序：
 
 ```
-lint → check:editor → check:client → check:docs → check:client-map → test → npm pack --dry-run
+lint → check:lib → check:docs → check:client-map → test → npm pack --dry-run
 ```
 
-先证明源码能解析、产物没漂，再证明文档与客户端地图对得上，最后才是全量测试与打包预演。
+`check:lib` 逐字节校验整个 `lib/`（宿主模块、客户端 part、raw 脚本与编辑器引擎，并检查多余
+产物），替代原先分开的 `check:editor` / `check:client`；旧脚本名仍保留为兼容别名。先证明
+源码能解析、产物没漂，再证明文档与客户端地图对得上，最后才是全量测试与打包预演。
 
 `npm run lint` 做**三件事**，都不 import 被检查的模块，所以裸检出与 CI 同样能跑：
 
 1. 逐个 `node --check`——只证明能解析。
-2. **依赖方向**：`lib/routes/**` 不得 import `lib/engine/engine.js`。这条边曾经真实存在
+2. **依赖方向**：`src/routes/**` 不得 import `src/engine/engine.js`。这条边曾经真实存在
    （`shellQuote` 只是被引擎转手导出），代价是每个只想要路由的套件都得先满足引擎加载时的
    `requirePeer('ssh2')`，于是 `routes-smoke` 在裸检出上 SKIP，而 SKIP 不会失败。
 3. **调用目标是否存在**。`node --check` 不证明能运行——调用一个从未绑定的名字能完美通过
    解析，直到控制流走到那一行才抛 `ReferenceError`。这条检查就是这么发现
-   `lib/hosts/store.js` 里 `sleepSync` 既没定义也没 import 的：竞态的输家不是重试，
+   `src/hosts/store.js` 里 `sleepSync` 既没定义也没 import 的：竞态的输家不是重试，
    而是当场崩掉，而那个竞态很少真的输，走不到那一行，所以纯靠测试覆盖不住。
 
 第 3 条宁可多收绑定也不误报，因为会喊狼来了的 lint 最终会被跳过。两个口子按目录放行：
-`lib/client/**` 是浏览器半区（`MutationObserver`、`requestAnimationFrame` 在这一侧就是
+`src/client/**` 是浏览器半区（`MutationObserver`、`requestAnimationFrame` 在这一侧就是
 平台本身），生成的编辑器引擎按文件头的「do not edit」跳过。
 
 CI（`.github/workflows/ci.yml`）在 push / PR 上跑与本地相同的一组命令：
@@ -470,7 +480,7 @@ DSH_SSH_WORKSPACE_DISABLE_UPSTREAM_WORKAROUNDS=1
 ## 依赖解析
 
 `ssh2` 是直接依赖（随 `npm install` 装）；`@deepseek-ai/cordis`、`@deepseek-ai/dsh-fs`、
-`@deepseek-ai/dsh-tools` 声明为 peer，运行时由 [lib/core/peers.js](../lib/core/peers.js)
+`@deepseek-ai/dsh-tools` 声明为 peer，运行时由 [src/core/peers.js](../src/core/peers.js)
 按顺序定位（每处先找 `node_modules/<pkg>`，再直接按包名 require；结果按目录记忆化）：
 
 1. 本包自身依赖树（总是先试）；

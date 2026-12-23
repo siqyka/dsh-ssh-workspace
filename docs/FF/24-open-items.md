@@ -35,12 +35,12 @@
 
 | # | 候选功能 | 现状与依据 | 建议形态与成本 |
 | --- | --- | --- | --- |
-| C1 | 跳板机链面板配置 | 引擎与存储已支持 ProxyJump（`lib/hosts/hosts.js` 的 `parseJumpChain`、`lib/hosts/store.js` 的 `proxyJump: []`），但主机表单没有该字段，只能手改 `dsh-ssh.json` | 主机编辑器加有序「跳板机链」行（选已有别名或填 `user@host:port`），复用 `parseJumpChain` / `checkJumpChain`；卡片显示「经 A → B」。成本低，优先 |
+| C1 | 跳板机链面板配置 | 引擎与存储已支持 ProxyJump（`src/hosts/hosts.js` 的 `parseJumpChain`、`src/hosts/store.js` 的 `proxyJump: []`），但主机表单没有该字段，只能手改 `dsh-ssh.json` | 主机编辑器加有序「跳板机链」行（选已有别名或填 `user@host:port`），复用 `parseJumpChain` / `checkJumpChain`；卡片显示「经 A → B」。成本低，优先 |
 | C2 | 最近远程目录 | 新建远程工作区每次从登录目录逐级浏览；`recent` 只记主机 `lastUsedAt`，不记远端目录 | 每主机记住最近成功挂载 / 浏览的远端目录（≤5），首屏列「最近」可直接预填 / 挂载，默认浏览从上次目录开始。成本低到中 |
-| C3 | `ssh_workspace_exec` 超时转后台 | `timeoutMs`（默认 60 s）到期直接终止并置 `timedOut`；显式 `run_in_background` 才走 `startBackgroundExec`（`lib/surface/tools.js`） | 先把命令登记为后台任务，等待超时不 abort，返回 `jobId` 与 `promoted: true`，交既有 `job_output` / `job_kill`；取消仍可终止；把远端通道 timeout 与本次等待预算分开，不改变「断线结果未知」语义。成本低到中 |
-| C4 | 已存转发行内编辑 + 逐条自动重连 | 已存映射只有开启 / 关闭 / 删除，改端口要删了重建；`forwardSettings.autoStart` 是全局开关（`lib/client/client.forwards.js`） | 行内编辑（运行中先 close、保存后按新配置重开，失败保留旧配置）；逐条自动重连并迁移旧全局偏好；反向转发首次勾选加远端监听确认。成本低到中 |
+| C3 | `ssh_workspace_exec` 超时转后台 | `timeoutMs`（默认 60 s）到期直接终止并置 `timedOut`；显式 `run_in_background` 才走 `startBackgroundExec`（`src/surface/tools.js`） | 先把命令登记为后台任务，等待超时不 abort，返回 `jobId` 与 `promoted: true`，交既有 `job_output` / `job_kill`；取消仍可终止；把远端通道 timeout 与本次等待预算分开，不改变「断线结果未知」语义。成本低到中 |
+| C4 | 已存转发行内编辑 + 逐条自动重连 | 已存映射只有开启 / 关闭 / 删除，改端口要删了重建；`forwardSettings.autoStart` 是全局开关（`src/client/forwards/index.js`） | 行内编辑（运行中先 close、保存后按新配置重开，失败保留旧配置）；逐条自动重连并迁移旧全局偏好；反向转发首次勾选加远端监听确认。成本低到中 |
 | C5 | `文件:行号` 与编译诊断跳转 | 预览 / 编辑器有行号与查找，但打开路由无 `line` 参数；`ssh_workspace_exec` 只回 stdout/stderr/exitCode | 打开协议加 `line/col`，编辑器滚到该行并高亮；解析常见诊断格式（gcc/clang、tsc）映射到会话工作区路径。成本中；先确认宿主是否已有 `file:line` 链接入口 |
-| C6 | 远端技能写后即时失效 + 可选 HOME 根 | 远端技能已有（默认关、按主机白名单、一层深、64 KiB / 5 s、realpath 围栏），但缓存只有 5 分钟 TTL、只在挂载 / 停用 / 注册销毁时清（`lib/surface/remote-skills.js`）；根只在会话 cwd 下 | create / rename / delete / 写文件落地后立即 `invalidate()`；另加默认空、opt-in 的 `remoteUserSkillDirs`，以登录用户 HOME 为边界。成本低到中 |
+| C6 | 远端技能写后即时失效 + 可选 HOME 根 | 远端技能已有（默认关、按主机白名单、一层深、64 KiB / 5 s、realpath 围栏），但缓存只有 5 分钟 TTL、只在挂载 / 停用 / 注册销毁时清（`src/surface/remote-skills.js`）；根只在会话 cwd 下 | create / rename / delete / 写文件落地后立即 `invalidate()`；另加默认空、opt-in 的 `remoteUserSkillDirs`，以登录用户 HOME 为边界。成本低到中 |
 | C7 | 每主机备注（小形态） | 只有 hosts 的 `description` / `tags` 与默认关闭的远端技能，没有按主机的经验备注 | 只做本机按主机一份 Markdown 备注，面板可编辑，默认关闭，只注入 cwd 属于该主机已挂载工作区的会话，写前用现有脱敏规则拦密钥形状；不做跨机同步。成本低到中，需产品拍板 |
 | C8 | 每主机显式选择系统 OpenSSH 后端 | 仅 ssh2；支持直连与 ProxyJump，ProxyCommand 明确拒绝；认证仅 key / password / agent | 每主机显式启用、默认 ssh2，绝不因 `~/.ssh/config` 有 ProxyCommand 自动切系统 ssh（守住「配置是数据」）；先覆盖 exec / shell / terminal，SFTP 与转发二期。需求出现前不做；工程大 |
 | C9 | 面板与工作区小项 | 新建对话框总是从登录目录开始；未归属主机工作区兜底、名称自动跟随目录、主机默认目录可浏览选择、主机别名标签均未做 | 按需逐项评估，每项成本低到中。Windows 远端方向见第二节 3.1 |
@@ -50,7 +50,7 @@
 ## 四、不是待办（避免误读）
 
 - **FF/23 F5 是跟踪信号，不是欠账**：`projection-real` 的 UPSTREAM-1 断言按设计会在上游修掉 `refine(isAbsolute)` 时变红，届时按 `DELETE_THE_WORKAROUND` 记号删分支，而不是改断言迁就。
-- **FF/22「非目标」与既有「判定不做」不重开**：不整体 TypeScript 重写、不引入整包构建链（在案的 [FX/12](../FX/12-src-migration-prompt.md) 仅做 `src/` → `lib/` 逐文件构建与客户端 esbuild 产物，不与此冲突）、不自实现完整 `ssh_config` 语义、不做远端命令沙箱、不承诺断线恢复运行中命令；FF 14、16–19 已判定不做 / 废弃并记入 [docs/FF/README.md](./README.md)「判定不做」。
+- **FF/22「非目标」与既有「判定不做」不重开**：不整体 TypeScript 重写、不引入整包构建链（已完成的 [FX/12](../FX/implemented-notes.md#fx12-全量源码迁移到-src2026-12-23) 仅做 `src/` → `lib/` 逐文件构建与客户端 esbuild 产物，不与此冲突）、不自实现完整 `ssh_config` 语义、不做远端命令沙箱、不承诺断线恢复运行中命令；FF 14、16–19 已判定不做 / 废弃并记入 [docs/FF/README.md](./README.md)「判定不做」。
 
 ## 相关
 
@@ -58,4 +58,4 @@
 - [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) — 待实施任务书
 - [implemented-notes.md](./implemented-notes.md) — 各工作流实施取舍
 - [docs/FX/README.md](../FX/README.md) — 已确认的问题（P34–P36、P38 已于 2026-12-22 实施，任务书已删除；P37 不实施）
-- [docs/FX/12-src-migration-prompt.md](../FX/12-src-migration-prompt.md) — 问题侧当前唯一活跃任务书（全量源码入 `src/`、统一构建产出 `lib/`）
+- [docs/FX/implemented-notes.md](../FX/implemented-notes.md) — 各问题修复实施记录（含 FX/12 全量源码迁移）
