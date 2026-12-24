@@ -76,7 +76,7 @@
 | `verify` | 否 | 只对单文件与 packed（incremental / per-file 无 `verified`）；需 `sha256sum`/`shasum`/`openssl`；packed 比归档 SHA-256，`verification: 'archive'` |
 
 - `mode`（`packed`/`incremental`/`per-file`）无参数，按能力自动选：有 `tar` → packed，否则 incremental，再退 per-file。返回 `ok` `bytes` `files`（递归）`error`；`skip` 带 `skipped: true` + `note`；递归另有 `skippedFiles`、`excludedPaths`（0 时缺席）、`skippedLinks[]`；上限 1 GiB/文件（413）、20000 成员、解包 4 GiB，均转移前拒。
-- 上传**写同级暂存名再 rename 发布**、下载读至 EOF；冲突按文件判定、`../` 成员整体中止、暂存成败都删。上传围栏同 `write`、任何字节前判定：沙箱模式、会话范围（`workspace-write` 限会话工作区或该主机 `/tmp`）、挂载根、符号链接落点（父目录逃出即拒），递归对每个新建目录同样判定。
+- 上传**写同级暂存名再 rename 发布**、下载读至 EOF；冲突按文件判定、`../` 成员整体中止、暂存成败都删。上传围栏同 `write`、任何字节前判定：沙箱模式、会话范围（`workspace-write` 限会话工作区、会话 `additionalWritableRoots`（剔除 `/`）或该主机 `/tmp`）、挂载根、符号链接落点（父目录逃出即拒），递归对每个新建目录同样判定。
 - 下载写**本机**、走 `node:fs`、不经 `ctx.fs`，**answer 同一 mode**：`read-only` 拒；`workspace-write` 限本机临时目录或会话自己的**本地**工作区根（远端会话无本地根）；`danger-full-access` 任意；读不懂的模式一律拒（fail closed），被拒时不创建任何文件与目录。面板 `/transfer`、`/download` 不受此约束（模式管 agent 不管用户）。
 
 ## ssh_workspace_forward

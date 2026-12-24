@@ -89,7 +89,7 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
   拒绝、先试"，越权在它看来完全合规。
 - 模式取自 `writeText` / `editText` 的**第 5 个参数**，缺席时回落到后端默认——缺席不等于
   "不限制"。读不懂的模式字符串一律拒绝，只有 `undefined` 才不受限。
-- `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），与本地一致。
+- `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），并核对会话 `sandboxPolicy` 的 `additionalWritableRoots`：`extraRemoteRootsOf()` 只接受能解析的 `ssh://` 项，剔除规范化后 `remotePath === '/'` 的根（含 `ssh://box`、`ssh://box/`），跨主机目标只有显式命中该集合才放行（`workspaceWriteScopeRefusal()`，`src/core/mode-gate.js`）。附加目录保存进环境 `resources` 后须等会话下一轮（`agent/pre-step` 刷新 `sandboxPolicy.resolve()`）才生效；模型 `write` / `edit` 与面板文本写 / 改同源。
 - **词法围栏只是快路径**：写 / 删落盘前还要看目标**父目录**的服务器 `realpath`，否则围栏内
   一个指向外部的符号链接就能越界。
 - **读面窄一档**：`ctx.fs` 的读只有「停用」一道围栏，不问挂载根，因此不做 `realpath` 裁决；
@@ -98,11 +98,17 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
 - **命令约束不了**：限制进程需要内核边界，它跨不过 SSH。
 
 写围栏用**原始挂载根 + 该主机 `/tmp`**（与本地把 `/tmp` 列为可写根一致）；放宽只在写围栏
-生效，读探针、`node:fs` 桥、停用围栏仍按原始根作答。
+生效，读探针、`node:fs` 桥、停用围栏仍按原始根作答。落盘前的 `assertFencedRealpath` 仍只校验
+「解析后仍在挂载根集合（含该主机 `/tmp`）内」，不因 `workspace-write` 的附加授权根而放宽——
+词法范围按授权根，realpath 围栏防的是逃出挂载根集合。
 
 插件工具**不经 `ctx.fs`**，各自解析一次策略：`ssh_workspace_transfer` 的**上传**四道围栏与
 `write` / `edit` 完全同步、**下载**不门禁；浏览器面板的上传过挂载根与 realpath、不过模式
-（那是用户自己的动作）。`node:fs` 桥刻意不看模式：它服务宿主的记账调用，本地同一批调用同样
+（那是用户自己的动作）。面板的文本写 / 改（`saveText` / `editText`）经 `router.writeText`
+进入同一个 `#assertWritable`，与模型同范围（同样依赖会话 `additionalWritableRoots` 刷新）；
+面板的条目路由（`mkdir` / `rename` / `delete` / `create-file`）只查模式与挂载根，不核对
+`workspace-write` 范围；浏览器 `/upload` 只查挂载根与启用状态，不查模式（既存边界）。
+`node:fs` 桥刻意不看模式：它服务宿主的记账调用，本地同一批调用同样
 不受沙箱约束，而且它只看得到部署默认。
 
 ### 远端变更监视与流式读取
@@ -264,6 +270,14 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 同一份持久化路径的 `createCanonical()`：保留完整持久化与顺序写入，只跳过 realpath 断言。被
 服务的根在内存里、登记是持久的，所以重启后 `ctx.inject(['fs', 'workspaceRegistry'])` 会把
 所有 `ssh://` 项重新 `addRoot`——否则会出现"UI 里有、文件却打不开"。
+
+**附加远端目录（环境 `resources`）**：一个工作区的环境 `resources` 里除主根外的 `ssh://` 目录
+同样要挂载才可达。启动恢复与对账收尾按未 detached 的工作区枚举环境全部 `ssh://` `resources`，
+当前挂载根里没有自身或祖先覆盖时补 `addRoot`；已停用（detach）工作区的附加目录不复活，停用主机
+（`disabledHosts`）的目录跳过。在「编辑工作区」中添加目录时先以 `register: false` 挂进内存并登记
+30 分钟 TTL 的租约；对账（`POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile`、周期清理、
+弹层关闭与进程重启后的首次对账）只调用 `router.removeRoot` 摘掉未保存且无有效租约的挂载根，
+不写停用标记、不调用 `disableRoot` / `disableWorkspace`，也不触碰登记主根与其它入口挂载的根。
 
 ## 远端技能发现（src/surface/remote-skills.js）
 

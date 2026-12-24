@@ -31,7 +31,7 @@
 
 ## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap，未立项）
 
-来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。立项后按 FF 约定另写任务书。
+来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。立项后按 FF 约定另写任务书。其中 C16 已于 2026-12-24 在分支实现（待真机验收 / 发版），其余仍为候选。
 
 | # | 候选功能 | 现状与依据 | 建议形态与成本 |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@
 | C13 | OpenSSH 配置兼容性收敛 | 顶部全局段继承已实现；`Include`、`ProxyJump` 多跳语义、与 `ssh -G` 输出对齐未做；保持「明确子集 + 显式报告」 | 实现 `Include`、`ProxyJump` 多跳语义，并用 `ssh -G` 作事实校验器做黄金测试；需求驱动，不追全量 `ssh_config` 语义（见「判定不做」）；成本中 |
 | C14 | 结构化可观测性（OpenTelemetry 风格 span） | 诊断环 40 条 + append-only 命令审计已就位；排障靠读脱敏文本 | 导出 connect / exec / transfer 的 span，让排障从文本升级为结构化检索；本机导出、默认不向外部上报；成本中到高 |
 | C15 | 传输完整性校验 | 手写 tar/zip 靠测试 fixture 钉住字节格式；分片传输依赖 TCP 与 SFTP 的完整性 | zip writer 补 data-descriptor 的签名校验路径测试，并对接系统 `unzip -t` 做反向验证的 CI 化（复用已有 `reverse-verify-*` 脚本模式）；成本中 |
-| C16 | 编辑工作区并列多远端目录 + 跨根/跨主机写授权 | 裸 DSH 的 `Environments.setResources` / `unavailable` 用本机 realpath+stat 拒绝 `ssh://`，但插件三层桥接已让它们对已挂载远端目录生效；真正缺口是 `workspace.dialogs.directoryFlow` 入口、挂载前置与 `workspaceWriteScopeRefusal` 单根限制；本地/远端混用与二选一菜单已判定先不做 | 路线 B 细化方案见 [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md)；成本中，强耦合宿主内部结构，需用户拍板立项 |
+| C16 | 编辑工作区并列多远端目录 + 跨根/跨主机写授权 | **已实施（分支，待真机验收 / 发版）**：裸 DSH 的 `Environments.setResources` / `unavailable` 用本机 realpath+stat 拒绝 `ssh://`，但插件三层桥接已让它们对已挂载远端目录生效；真正缺口是 `workspace.dialogs.directoryFlow` 入口、挂载前置与 `workspaceWriteScopeRefusal` 单根限制；本地/远端混用与二选一菜单已判定先不做 | 已按路线 B 落地（方案见 [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md)）：编辑工作区多远端目录、远端图标角标、租约对账与 `workspace-write` 附加授权根 |
 
 不列为候选（与本仓库定位或既有判定冲突）：自建 IDE、镜像副本与 `rw_*` 工具层、工作台产品层（AI 活动视图 / 快照 / 任务与并行工作树 / LSP / DAP）、共享记忆跨机同步与常驻提示词注入、自更新、改写 `~/.ssh/config`、远端 Git 写闭环、断线恢复运行中的命令等。原在这条里的「系统钥匙串」已因 2026-12-24 的答复移出，改为 C10。
 
@@ -63,7 +63,7 @@
 
 - [docs/FF/README.md](./README.md) — 工作流索引与完成范围
 - [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) — 待实施任务书
-- [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) — 多远端目录与跨根写授权的修改计划（未立项）
+- [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) — 多远端目录与跨根写授权的修改计划（已实施，待真机验收 / 发版）
 - [implemented-notes.md](./implemented-notes.md) — 各工作流实施取舍
 - [docs/FX/README.md](../FX/README.md) — 已确认的问题（P34–P36、P38 已于 2026-12-22 实施，任务书已删除；P37 不实施）
 - [docs/FX/implemented-notes.md](../FX/implemented-notes.md) — 各问题修复实施记录（含 FX/12 全量源码迁移）

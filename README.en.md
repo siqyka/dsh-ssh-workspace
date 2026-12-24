@@ -132,6 +132,9 @@ Confirm your hosts in the "Remote Workspaces" panel (add one if needed)
 "Add workspace → New remote workspace": pick a host, browse the remote directory, mount
         │
         ▼
+(optional) In "Edit workspace", add several remote directories to a remote workspace, across hosts
+        │
+        ▼
 Create a session in that workspace — file I/O, shell, search and change tracking
 all land on the remote host automatically
 ```
@@ -254,7 +257,7 @@ See [features.md → File reads and writes](https://github.com/siqyka/dsh-ssh-wo
 - **Atomic writes** — A staging file in the same directory is replaced in place; `posix-rename@openssh.com` is preferred, degrading to delete-then-rename where unsupported
 - **Line-ending fidelity** — Editing a CRLF file won't rewrite it to LF
 - **Binary and encoding** — Text reads reject NUL / invalid UTF-8; `readBytes` returns raw bytes
-- **Write fence** — Writes may only land inside a mounted remote workspace (plus that host's `/tmp`); read-only sessions block writes too. **Reads are fenced one step less**: `ctx.fs` reads only ask whether the workspace is detached, so the model can read a directory that is not mounted but the SSH account can see; the panel's own read routes are the ones that require a mounted root
+- **Write fence** — In a `workspace-write` session, model writes may land under the session workspace root, the session environment's `additionalWritableRoots` (directories added to that session environment; a root path `/` is always excluded and cross-host directories count only when listed there), and that host's `/tmp`; the mount-root fence still requires the target to sit under a mounted root or that host's `/tmp`, otherwise `FS_OUTSIDE_WORKSPACE`. A remote directory saved in the "Edit workspace" dialog becomes writable only after the session's next authorization refresh; read-only sessions block writes too. **Reads are fenced one step less**: `ctx.fs` reads only ask whether the workspace is detached, so the model can read a directory that is not mounted but the SSH account can see; the panel's own read routes are the ones that require a mounted root
 - **Large files stream** — Previews and `read` stream in 256 KiB chunks instead of loading the whole file
 - **Host-path passthrough** — Host-absolute paths such as chat attachments keep their local meaning in an `ssh://` session; other absolute paths stay remote and existence is never probed
 - **Remote changes auto-refresh** — inotifywait push events are preferred; without it polling runs about every 2 s and backs off while idle
@@ -281,6 +284,7 @@ See [features.md → Panel and UI](https://github.com/siqyka/dsh-ssh-workspace/b
 - **Drag or right-click a file onto the task** — Tree rows can be dragged onto the chat input or added via right-click, equivalent to an `@` selection
 - **Drop system files onto the tree** — The drop point decides the target directory; folders and local trees are refused
 - **"Add workspace" gets a remote entry** — A two-step local/remote menu; the remote branch picks a host, browses directories, and mounts
+- **Multiple remote directories from "Edit workspace"** — For a remote workspace, "+ Add folder" opens the remote-folder picker directly and can add several remote directories across SSH hosts; additions persist across restarts / reopens, and model writes pick them up after the session's next authorization refresh; local workspaces keep the host's native flow
 - **Recent commit history under the change-request tab** — A read-only history strip is appended to the official panel's lower half, collapsible by clicking the title with the state remembered
 - **Remote workspaces wear a dedicated mark** — Sidebar rows, the picker, and the session's workspace button show the remote mark
 - **Host management panel** — Add / edit / delete hosts, test connection with a 7-second toast, inline connection state, and forwards torn down on disconnect

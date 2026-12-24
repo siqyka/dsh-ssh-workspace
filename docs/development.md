@@ -13,11 +13,11 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 45 | `src/routes/` |
+| HTTP routes | 46 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
 | modules under `src/` | 119 | recursive listing |
-| test suites | 106 | `tests/run.mjs` |
+| test suites | 110 | `tests/run.mjs` |
 | passing assertions (sampled) | 7678 | measured 2026-12-23 |
 
 <!-- doc-numbers:end -->
@@ -335,12 +335,16 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |
 | `backdrop-dismiss-smoke` | 无 | 31 | 遮罩关闭判据：按下与松开都必须在遮罩上、主键-only、触屏 `button: -1` 仍可关；**文件编辑器不在名单里**（它已不是对话框） |
 | `directory-flow-compat-smoke` | 无 | 25 | 目录选择器在 DSH 0.3.0 组合下的兼容：`DirectoryFlowOutlet` 转发器识别（browse/native 不算；自有 FlowSlot 带 `sshwspFlowSlot` 标记被跳过，即使同名也跳过）、kernel 导出与 bundle 绑定、「本地」分支先渲染已安装 browse、再渲染 `directory.browser` 工厂（经 `renderFactorySlot`）、最后才回落 `pick()`；旧直连 browse 组件仍渲染、`onError` 透传 |
+| `edit-workspace-flow-smoke` | 无 | 94 | 编辑工作区目录 flow 按目录行 `title` 分流：本地委托 `directory.browser` 工厂（缺失回退本地 picker）、远端直弹 `RemoteWorkspaceDialog(mode='add-folder')`、身份不可判定只报一次 `onError`；`add-folder` 载荷 `register: false` + `leaseToken` 且无 `title`，失败留弹层 |
+| `edit-workspace-icons-smoke` | 无 | 28 | 远端目录行图标 CSS 规则生成：`:has()` 主规则含 `:not([data-unavailable])` 的宿主 svg 隐藏与 mask 双箭头；不支持时降级为标题 `::before` 且不隐藏宿主 svg；不含 `UPSTREAM-` id 与 env 开关 |
 
 **安全与围栏**
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `mode-gate-smoke` | 无 | 119 | 门禁的三个解析结果、六条路径的放行与拒绝、**拒绝时未触达主机**（直接数 `exec` / `acquire` / `openChannel`）、`workspace-write` 收窄到会话工作区而主机 `/tmp` 同主机放行、换主机不跟 |
+| `mode-gate-smoke` | 无 | 119 | 门禁的三个解析结果、六条路径的放行与拒绝、**拒绝时未触达主机**（直接数 `exec` / `acquire` / `openChannel`）、`workspace-write` 收窄到会话工作区与 `additionalWritableRoots`（剔除 `/`）、同主机 `/tmp` 放行、换主机未授权不跟 |
+| `multi-root-write-smoke` | 无 | 58 | `workspace-write` 多授权根：会话 cwd 根、同机 `/tmp`、非 `/` 的 `extraRoots`（同机与跨主机）放行，未授权兄弟目录 / 跨主机拒绝；`extraRemoteRootsOf` 剔除 `ssh://box`、`ssh://box/`、`ssh://box//` 归一的 `/` 与非远端项；`sessionPolicyOf` 保留 `additionalWritableRoots`；`#writeModeOf` / `#assertWritable` 经 `writeText` / `editText` 真实透传；上传工具与面板文本写同源 |
+| `extra-dir-lease-smoke` | 无 | 90 | 附加目录租约：`register: false` 的挂载登记租约、对账回收未保存且无有效租约的根（只走 `removeRoot`，不写停用标记）、保留已保存进环境 `resources` 的根、不动无租约的外部挂载根与登记主根；启动恢复补挂未 detached 工作区的附加目录、跳过 detached 工作区与 `disabledHosts`；`POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile` 幂等 |
 | `command-approval-smoke` | 无 | 97 | 策略匹配是字面量（不假装是沙箱）、无人可问时的失败语义；网关对审批服务的每一种返回都真的拒绝，且两个命令工具都确实经过它——通过调用验证，不靠 grep |
 | `content-policy-smoke` | 无 | 48 | 活动内容策略：`contentPolicyFor` 让声明类型**互相不能洗白**（`innocent.png` 声明成 `text/html` 仍降级成附件）；单区间 `Range` 与 16 MiB 上限 |
 | `remote-env-smoke` | 无 | 28 | 环境变量白名单：`DSH_` / `GIT_` / `LC_` 三前缀 + 八个具名项放行，`GITHUB_TOKEN` / `PATH` / `HOME` / 小写名一律拒绝；`undefined` 省略而**不字符串化成 `'undefined'`** |
@@ -395,7 +399,7 @@ remote-host 段仍跳过）。再设 `DSH_WS_TEST_ALIAS` 才有全部零 SKIP �
 
 守卫测试只对着正确的代码跑过，等于什么都没证明。
 
-`scripts/reverse/reverse-verify-*.mjs`（31 个）逐个施加「把这次做的事删掉」的变异，要求对应套件
+`scripts/reverse/reverse-verify-*.mjs`（33 个）逐个施加「把这次做的事删掉」的变异，要求对应套件
 **变红**。留在绿上的变异就是漏洞，脚本以非零退出。
 
 它们**不进 CI**：会改写源文件再还原，并行跑或中途被杀会留下半改的文件。这是评审动作，

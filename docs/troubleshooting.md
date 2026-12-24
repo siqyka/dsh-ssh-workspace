@@ -9,7 +9,7 @@
 | 错误码 | 判据 / 处置 |
 | --- | --- |
 | `FS_OUTSIDE_WORKSPACE` | 写入不在任何挂载根下、也不在该主机 `/tmp` 下；升权无用，先 `mount`。写前对父目录做服务器 `realpath`，符号链接越界同拒 |
-| `FS_SANDBOX_DENIED` | `read-only` 下远端 write / edit；`workspace-write` 要求目标在会话自己的工作区或该主机 `/tmp`；模式字符串不认识也回此码。策略解析失败同码（`sessionPolicyOf`）；`ctx.fs` 的 write / edit 只认 `sandboxPolicy.mode` |
+| `FS_SANDBOX_DENIED` | `read-only` 下远端 write / edit；`workspace-write` 要求目标在会话自己的工作区、会话 `additionalWritableRoots`（不含根 `/`）或该主机 `/tmp`；模式字符串不认识也回此码。策略解析失败同码（`sessionPolicyOf`）；`ctx.fs` 的 write / edit 只认 `sandboxPolicy.mode` |
 | `FS_NOT_FOUND` | 目标不存在 / 非法远端路径；查拼写 |
 | `FS_PERMISSION_DENIED` | 远端账号权限不足，或工作区已停用（文案带 `the remote workspace is detached`） |
 | `FS_STALE_VERSION` / `FS_NOT_OBSERVED` | 并发改 / 未读先写；重读再写 |
@@ -28,7 +28,7 @@
 | 报错 | 判据 | 处置 |
 | --- | --- | --- |
 | `FS_PERMISSION_DENIED` + `the remote workspace is detached` | 工作区被 `detach` | 面板「启用」或 `ssh_workspace_enable` |
-| `FS_SANDBOX_DENIED` | `read-only`，或 `workspace-write` 越界 | 切 `workspace-write` / `danger-full-access`；越界先 `mount` |
+| `FS_SANDBOX_DENIED` | `read-only`，或 `workspace-write` 越界（含附加目录尚未在会话下一轮生效） | 切 `workspace-write` / `danger-full-access`；确认目录已在「编辑工作区」保存并等会话下一轮；越界先 `mount` |
 | `FS_OUTSIDE_WORKSPACE` + `outside every mounted remote workspace` | 不在挂载根、也不在该主机 `/tmp` 下 | 先 `mount` |
 | `EXECUTOR_UNAVAILABLE: … only git and ripgrep (rg) are supported over the remote subprocess bridge` | dsh-ops 把会话 `ssh://` cwd 交给本机 worker | 换入口：远端用 `exec` / `shell`，见第六节 |
 | `invalid workdir: must be an existing directory` | 带 `ssh://` workdir 的 `ops_bash` | 同上 |
@@ -67,6 +67,17 @@ cannot access "ssh://myserver/home/user/project/src/app.ts": the remote workspac
 | `cannot run a remote command …: the session sandbox mode is "read-only"` | 同上，目标是命令 | 切模式；插件工具没有 `sandbox_permissions` 字段 |
 
 其余两种（`FS_OUTSIDE_WORKSPACE`、`FS_PERMISSION_DENIED` + detached）见第二节。
+
+### 编辑工作区保存了附加目录，模型写仍报 `FS_SANDBOX_DENIED`
+
+| 可能原因 | 判据 | 怎么办 |
+| --- | --- | --- |
+| 会话还没进入下一轮 | 目录刚保存，当前会话的 `sandboxPolicy` 尚未刷新 `additionalWritableRoots`（模型与面板文本写都等 `agent/pre-step`） | 等会话下一轮，或新开会话 |
+| 附加根是根路径 `/` | `ssh://box`、`ssh://box/` 归一成 `/` 后被 `extraRemoteRootsOf` 硬剔除，不会成为授权根 | 选择具体子目录 |
+| 跨主机目录未进 `additionalWritableRoots` | 目标在另一台主机，未出现在会话的 `additionalWritableRoots` 中 | 确认已在「编辑工作区」保存，并等会话下一轮刷新 |
+| 落盘前 `realpath` 挂载根围栏 | 词法上在授权根内，但目标（或父目录）的 `realpath` 逃出挂载根集合与该主机 `/tmp` | 检查符号链接落点，或先挂载真实目录 |
+
+`workspace-write` 的授权根只是词法范围；`realpath` 围栏仍只查「挂载根 + 同机 `/tmp`」，不因附加根或跨主机授权额外放宽。另：面板条目路由（`mkdir` / `rename` / `delete` / `create-file`）与浏览器 `/upload` 不核对 `workspace-write` 范围（既存边界），它们的拒绝原因不是 `additionalWritableRoots` 未命中。
 
 ## 四、打开远端会话报「历史加载失败」
 
@@ -264,7 +275,7 @@ error: command timed out after 60000 ms
 | --- | --- | --- |
 | 远端搜索与变更追踪依赖远端工具 | glob / grep 用远端 `rg`，缺失时远端桥先 `command -v` 再以退出码 **127** 结束并在 stderr 打安装提示（`apt install ripgrep` / `brew install ripgrep`）；变更追踪用远端 `git`，缺失时同样 127 加 `git is not installed on this remote host`，面板「最近提交」显示一条失败行、会话不受影响；目录不是 git 仓库则显示「当前目录不是 Git 仓库」 | 装工具；挂载时能力探测会报出缺项（mount 的 note、主机卡片 `caps.*`、`status` 的 `capabilities`） |
 | shell 命令落点由 `workdir` 决定 | `workdir` 是 `ssh://` 时在远端执行、按 POSIX 语义、不受本机文件沙箱约束；本地 `workdir` 仍在本机、仍受围栏 | 要跑到未挂载路径或确认命令在哪台机器执行，用 `exec` |
-| `workspace-write` 不收窄远端命令 | 文件写入被收窄到会话工作区与该主机 `/tmp`，命令没有——限制进程需要内核边界，跨不过 SSH | 远端命令以登录用户完整权限运行 |
+| `workspace-write` 不收窄远端命令 | 文件写入被收窄到会话工作区、会话 `additionalWritableRoots`（剔除 `/`）与该主机 `/tmp`，命令没有——限制进程需要内核边界，跨不过 SSH | 远端命令以登录用户完整权限运行 |
 | 变更监视：优先事件推送，否则轮询 | 有 `inotifywait` 时走 `-m` 事件流；没有时回落轮询（基础约 2 秒、空闲目录退避到 5–10 秒、任一变更立即回到 2 秒，读路径另有 1.5 秒元数据缓存）。轮询下 SFTP 元数据没有亚秒时间戳——同一秒内等长的连续改写可能不触发刷新（增、删、改名总能感知） | 推送通道意外中断会自动重新挂上轮询 |
 | 终端的 shell 偏好是全局单值 | 浏览器只记一个路径、不区分主机，切换主机时偏好路径在另一台不存在，菜单回落到那台发现列表的第一项；菜单列的是该主机上真的存在的 shell，主机不可达时显示 failed 并可重试、不会退回本机列表；没选 shell 直接开时宿主给的 `shellPath` 来自本机 `resolveShell`，插件按家族换成该主机发现到的那一支，没有该家族才回落 `sh -l` | 清单只在重连时重探。默认 80×24，并发数受 `maxTerminals` 上限 |
 | `ProxyCommand` 不支持 | 仅 `ProxyJump` 支持 | 排查见「十、连接问题」 |
