@@ -335,7 +335,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |
 | `backdrop-dismiss-smoke` | 无 | 31 | 遮罩关闭判据：按下与松开都必须在遮罩上、主键-only、触屏 `button: -1` 仍可关；**文件编辑器不在名单里**（它已不是对话框） |
 | `directory-flow-compat-smoke` | 无 | 25 | 目录选择器在 DSH 0.3.0 组合下的兼容：`DirectoryFlowOutlet` 转发器识别（browse/native 不算；自有 FlowSlot 带 `sshwspFlowSlot` 标记被跳过，即使同名也跳过）、kernel 导出与 bundle 绑定、「本地」分支先渲染已安装 browse、再渲染 `directory.browser` 工厂（经 `renderFactorySlot`）、最后才回落 `pick()`；旧直连 browse 组件仍渲染、`onError` 透传 |
-| `edit-workspace-flow-smoke` | 无 | 94 | 编辑工作区目录 flow 按目录行 `title` 分流：本地委托 `directory.browser` 工厂（缺失回退本地 picker）、远端直弹 `RemoteWorkspaceDialog(mode='add-folder')`、身份不可判定只报一次 `onError`；`add-folder` 载荷 `register: false` + `leaseToken` 且无 `title`，失败留弹层 |
+| `edit-workspace-flow-smoke` | 无 | 97 | 编辑工作区目录 flow 按目录行 `title` 分流：本地委托 `directory.browser` 工厂（缺失回退本地 picker）、远端直弹 `RemoteWorkspaceDialog(mode='add-folder')`、身份不可判定只报一次 `onError`；`add-folder` 载荷 `register: false` + `leaseToken` 且无 `title`，失败留弹层 |
 | `edit-workspace-icons-smoke` | 无 | 28 | 远端目录行图标 CSS 规则生成：`:has()` 主规则含 `:not([data-unavailable])` 的宿主 svg 隐藏与 mask 双箭头；不支持时降级为标题 `::before` 且不隐藏宿主 svg；不含 `UPSTREAM-` id 与 env 开关 |
 
 **安全与围栏**
