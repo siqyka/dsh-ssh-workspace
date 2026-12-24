@@ -37,14 +37,18 @@ import {
   PANEL_TABPANEL_ID,
   PANEL_TABS,
   PANEL_TAB_KEYS,
+  PreferenceControls,
   SHOW_SELF_CHECK_SECTION,
   SelfCheckList,
   TipMark,
+  connectionRowsOf,
   findingToneOf,
   missingHostOf,
   panelTabIdOf,
   selfCheckSummary,
+  selfCheckRowsOf,
   workspaceAliasOf,
+  workspaceTitleFor,
 } from './helpers.js'
 import {
   HostCard,
@@ -117,8 +121,9 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // runs in the panel, so its busy/error state lives beside the card test.
   const [testKeyBusyAlias, setTestKeyBusyAlias] = React.useState(null)
   const [testKeyErrors, setTestKeyErrors] = React.useState({})
-  // First-trust refusals from dialing actions without their own card surface
-  // (reconnect / self-check / enable): the matching section renders the card.
+  // First-trust refusals from actions without their own card surface (enable):
+  // the workspaces section renders the card. A reconnect refusal lives on the
+  // host card through `testStates[alias].retryKind`.
   const [pendingTrust, setPendingTrust] = React.useState(null)
   const [pendingTrustBusy, setPendingTrustBusy] = React.useState(false)
   const [pendingTrustError, setPendingTrustError] = React.useState(null)
@@ -223,7 +228,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       // made in another tab reach this page without reloading.
       applyPreferences(statusData?.preferences)
       setRestartNeeded(noteServerCompatibility(statusData) === true)
-      syncRemoteWorkspaceMarks(statusData.workspaces, statusData.disabled, statusData.disabledHosts)
+      syncRemoteWorkspaceMarks(statusData.workspaces, statusData.disabled, statusData.disabledHosts, statusData.unconfirmedHosts)
       setRefreshError(undefined)
     } catch (err) {
       setRefreshError(err instanceof Error ? err.message : String(err))
@@ -231,6 +236,19 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   }, [])
 
   React.useEffect(() => { refresh() }, [refresh])
+
+  // Re-read `/status` after an action changed runtime state. Best-effort: a
+  // failed refresh must not turn the action's own outcome into a failure.
+  const refreshStatus = async () => {
+    try {
+      const data = await fetchJson(API.status)
+      setStatus(data)
+      // Keep the sidebar's dim marks in step with the panel's own rows:
+      // forgetting or confirming a host key changes which workspaces are
+      // usable, and that must show at once, not on the next 10 s poll.
+      syncRemoteWorkspaceMarks(data.workspaces, data.disabled, data.disabledHosts, data.unconfirmedHosts)
+    } catch { /* best-effort refresh */ }
+  }
 
   // Audit rows load on open, not on the status poll: reading is one request
   // per visit to the tab.
@@ -352,10 +370,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       }))
       // The probe releases its connection, so re-read status; a failed
       // refresh must not turn a successful probe into a failure.
-      try {
-        const s = await fetchJson(API.status)
-        setStatus(s)
-      } catch { /* best-effort refresh */ }
+      await refreshStatus()
       if (!result.ok) {
         return toastError(t('hosts.testFail'), result.error, 'SSHWSP-E-HOST-TEST', () => testAction(alias))
       }
@@ -376,7 +391,12 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   /** Open the fingerprint confirmation dialog for a host awaiting trust. */
   const showTrustDialog = (alias) => {
     const row = (status.unpinnedHostKeys ?? []).find(entry => entry?.alias === alias)
-    if (row === undefined) return
+    if (row === undefined) {
+      // A stale 「待确认指纹」 link, or a key just confirmed elsewhere: say
+      // there is nothing left to confirm instead of doing nothing on click.
+      reportToast({ kind: 'muted', text: t('diagnosis.noPendingKey') })
+      return
+    }
     setTrustDialog({
       alias,
       unpinned: { alias, presented: { keyType: row.keyType, fingerprint: row.fingerprint } },
@@ -464,8 +484,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         reportToast({ kind: 'ok', text: t('hosts.forgetKeyOk') })
         // The pooled connection was dropped server-side; refresh so rows
         // stop claiming it is still up.
-        const s = await fetchJson(API.status)
-        setStatus(s)
+        await refreshStatus()
       }
     } catch (err) {
       reportToast(toastError(t('hosts.forgetKeyFail'), err, 'SSHWSP-E-HOST-KEY-FORGET'))
@@ -486,10 +505,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       // a connection failure.
       const closedForwards = Number(result.closedForwards ?? 0)
       // The connection is gone server-side; refresh so the indicator follows.
-      try {
-        const s = await fetchJson(API.status)
-        setStatus(s)
-      } catch { /* best-effort refresh */ }
+      await refreshStatus()
       return {
         kind: 'ok',
         text: closedForwards > 0
@@ -530,15 +546,15 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           ...prev,
           [alias]: { status: 'failed', error: undefined, mismatch: null, unpinned, retryKind: 'reconnect' },
         }))
+        // The refusal is reflected in /status (awaiting trust on the host row),
+        // so refresh now instead of leaving the prompt to the next poll.
+        await refreshStatus()
         return null
       }
       if (!result.ok) {
         return toastError(t('connections.retryFail'), result.error, 'SSHWSP-E-HOST-RECONNECT', () => reconnectAction(alias))
       }
-      try {
-        const s = await fetchJson(API.status)
-        setStatus(s)
-      } catch { /* best-effort refresh */ }
+      await refreshStatus()
       return { kind: 'ok', text: t('connections.retryOk') }
     } catch (err) {
       const unpinned = unpinnedOf(err)
@@ -547,6 +563,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           ...prev,
           [alias]: { status: 'failed', error: undefined, mismatch: null, unpinned, retryKind: 'reconnect' },
         }))
+        await refreshStatus()
         return null
       }
       return toastError(t('connections.retryFail'), err, 'SSHWSP-E-HOST-RECONNECT', () => reconnectAction(alias))
@@ -572,10 +589,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       if (!result.ok) {
         return toastError(t('hosts.autoConnectFail'), result.error, 'SSHWSP-E-HOST-INTENT', () => intentAction(alias, enabled))
       }
-      try {
-        const s = await fetchJson(API.status)
-        setStatus(s)
-      } catch { /* best-effort refresh */ }
+      await refreshStatus()
       return { kind: 'ok', text: enabled ? t('hosts.autoConnectOkOn') : t('hosts.autoConnectOkOff') }
     } catch (err) {
       return toastError(t('hosts.autoConnectFail'), err, 'SSHWSP-E-HOST-INTENT', () => intentAction(alias, enabled))
@@ -701,9 +715,8 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   }
 
   /**
-   * Pin the shown key after a reconnect / self-check / enable card's
-   * confirmation, then replay the failed action. A trust failure stays on the
-   * card.
+   * Pin the shown key after the enable card's confirmation, then replay the
+   * failed action. A trust failure stays on the card.
    */
   const handlePendingTrustConfirm = async () => {
     const current = pendingTrust
@@ -713,8 +726,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     try {
       await trustHostKeyFor(current.alias, current.unpinned?.presented)
       setPendingTrust(null)
-      if (current.kind === 'reconnect') reportToast(await reconnectAction(current.alias))
-      else if (current.kind === 'enable') reportToast(await enableAction(current.workspacePath))
+      if (current.kind === 'enable') reportToast(await enableAction(current.workspacePath))
     } catch (err) {
       setPendingTrustError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -722,7 +734,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     }
   }
 
-  /** The pending trust card for one section, or null for the others. */
+  /** The pending trust card for the workspaces section, or null. */
   const trustCardFor = (kind) => pendingTrust?.kind === kind
     ? jsx(HostKeyFirstTrustCard, {
         alias: pendingTrust.alias,
@@ -1206,42 +1218,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     await savePassthrough({ remoteMissFallback: next }, 'passthrough.fallbackFail', 'SSHWSP-E-PASSTHROUGH-FALLBACK')
   }
 
-  // Merge retry rows onto connection rows: a host dropped from the pool can
-  // still have a retry entry.
-  const connMap = new Map()
-  for (const c of status.connections ?? []) connMap.set(c.alias, { ...c })
-  // Intent, boot-dial and failure decorate the same `conn` object (no new
-  // prop), including hosts that have no pool record yet.
-  const autoConnectSet = new Set(status.autoConnect ?? [])
-  const connectingSet = new Set(status.connecting ?? [])
-  const failureMap = new Map()
-  for (const row of status.failures ?? []) {
-    if (typeof row?.alias === 'string' && typeof row.error === 'string') failureMap.set(row.alias, row.error)
-  }
-  const ensureRow = (alias) => {
-    if (!connMap.has(alias)) connMap.set(alias, { alias, state: 'broken', inFlight: 0 })
-    return connMap.get(alias)
-  }
-  // A host waiting for its first-connection confirmation is not broken: mark
-  // (or create) its row, carry the presented key for the trust dialog, and
-  // keep the refusal out of the failure text.
-  const unpinnedSet = new Set()
-  for (const row of status.unpinnedHostKeys ?? []) {
-    if (typeof row?.alias !== 'string') continue
-    unpinnedSet.add(row.alias)
-    const conn = ensureRow(row.alias)
-    conn.hostKeyUnpinned = true
-    conn.unpinned = { alias: row.alias, presented: { keyType: row.keyType, fingerprint: row.fingerprint } }
-  }
-  for (const alias of failureMap.keys()) {
-    if (unpinnedSet.has(alias)) continue
-    ensureRow(alias).failure = failureMap.get(alias)
-  }
-  for (const alias of connectingSet) ensureRow(alias).connecting = true
-  for (const alias of autoConnectSet) ensureRow(alias).autoConnect = true
-  for (const retry of status.reconnecting ?? []) {
-    connMap.set(retry.alias, { ...ensureRow(retry.alias), retry })
-  }
+  const connMap = connectionRowsOf(status)
 
   // Hosts missing from the list are gone (not merely disconnected), but only
   // trust that from a complete listing — see missingHostOf.
@@ -1252,6 +1229,11 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // Switched-off hosts: workspaces stay mounted (not our call to unmount),
   // but nothing under them is reachable until switched back on.
   const offHosts = new Set(hosts.filter(host => host.enabled === false).map(host => host.alias))
+  // Hosts whose host key is not confirmed (forgotten, or only pending): their
+  // workspaces cannot connect until the fingerprint is confirmed, so the rows
+  // are dimmed like a switched-off host's — a hint, never a lock; confirming
+  // the fingerprint brings them back.
+  const unconfirmedHosts = new Set(status.unconfirmedHosts ?? [])
   const hostListingComplete = hostListingLoaded && listingGaps.storeError === undefined && (listingGaps.skipped ?? []).length === 0
 
   // Poll while the panel is visible: every 10 s, or 5 s while a retry
@@ -1270,21 +1252,9 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // so the dot and the pasted report cannot disagree.
   const diagnosis = status.diagnosis ?? { version: 0, state: 'unknown', warn: 0, unknown: 0, findings: [] }
 
-  // Self-check rows: `/status` rows first, overlaid per alias by reports
-  // fetched here. The server cache survives panel unmounts; a local report
-  // wins because it may be newer. Empty while the section is gated off.
-  const selfCheckRows = !SHOW_SELF_CHECK_SECTION ? []
-    : ((status.selfCheck ?? []).length > 0
-    ? (status.selfCheck ?? []).map((check) => ({
-        alias: check.alias,
-        missing: check.missing ?? [],
-        rows: checkReports[check.alias]?.rows ?? check.rows ?? [],
-      }))
-    : Object.entries(checkReports).map(([alias, report]) => ({
-        alias,
-        missing: report.missing ?? [],
-        rows: report.rows ?? [],
-      })))
+  // Self-check rows come from `/status` overlaid by local reports; empty while
+  // the section is gated off.
+  const selfCheckRows = !SHOW_SELF_CHECK_SECTION ? [] : selfCheckRowsOf(status, checkReports)
 
   // One array per tab; a tab owns several sections and only the active pane
   // renders.
@@ -1346,19 +1316,11 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           listingGaps.skipped.length > 0 &&
             jsx('div', { className: 'sshwsp-empty-detail', children: t('panel.skipped').replace('{n}', String(listingGaps.skipped.length)) }),
         ]}),
-    trustCardFor('reconnect'),
   ]
 
   // Workspace rows show the stored title alongside the path, falling back
   // to the last path segment when unregistered or untitled.
-  const workspaceTitleOf = (wsPath) => {
-    const record = (status.workspaces ?? []).find(workspace => workspace.path === wsPath)
-    const title = typeof record?.title === 'string' ? record.title.trim() : ''
-    if (title !== '') return title
-    const trimmed = wsPath.replace(/[\\/]+$/u, '')
-    const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
-    return cut >= 0 ? trimmed.slice(cut + 1) : trimmed
-  }
+  const workspaceTitleOf = (wsPath) => workspaceTitleFor(status.workspaces, wsPath)
 
   const paneWorkspaces = [
     // ---- Mounted workspaces
@@ -1372,11 +1334,14 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           const armedUnmount = unmountConfirm === wsPath
           const armedDiscard = discardConfirm === wsPath
           const goneHost = missingHostOf(wsPath, knownAliases, hostListingComplete)
-          const offHost = offHosts.has(workspaceAliasOf(wsPath) ?? '')
+          const wsAlias = workspaceAliasOf(wsPath) ?? ''
+          const offHost = offHosts.has(wsAlias)
+          const keyUnconfirmed = unconfirmedHosts.has(wsAlias)
+          const unusableHost = offHost || keyUnconfirmed
           return jsxs('div', {
             key: wsPath,
-            className: offHost ? 'sshwsp-mount sshwsp-mount-hostoff' : 'sshwsp-mount',
-            'data-sshwsp-hostoff': offHost ? '1' : undefined,
+            className: unusableHost ? 'sshwsp-mount sshwsp-mount-hostoff' : 'sshwsp-mount',
+            'data-sshwsp-hostoff': unusableHost ? '1' : undefined,
             children: [
             // Name and path on two lines: the name is what the sidebar uses,
             // the path is what every dialog asks for.
@@ -1386,6 +1351,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
                 React.createElement(RemoteMarkIcon, { size: 16, className: 'sshwsp-entry-icon' }),
                 jsx('span', { className: 'sshwsp-mount-title', children: workspaceTitleOf(wsPath) }),
                 offHost && jsx('span', { className: 'sshwsp-badge', children: t('hosts.powerOffBadge') }),
+                !offHost && keyUnconfirmed && jsx('span', { className: 'sshwsp-badge', children: t('connections.awaitingTrust') }),
               ]}),
               jsx('span', { className: 'sshwsp-mount-path', children: wsPath }),
             ]}),
@@ -1671,151 +1637,8 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         }) }),
       ],
     }),
-    // ---- SSH tools in local sessions
-    // Grouped opt-in for non-ssh:// sessions only. The entry group is
-    // always on, so local work keeps host discovery, mounting, remote exec
-    // and status; ssh:// sessions always load every tool. The five groups
-    // sit in one row on a normal-width settings pane; each label's `?`
-    // carries its own hint instead of putting five sub-lines under them.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsxs('h3', {
-        className: 'sshwsp-field-label-row',
-        children: [
-          jsx('span', { children: t('localtools.group') }),
-          jsx(TipMark, { label: t('localtools.group'), text: t('localtools.hint') }),
-        ],
-      }),
-    ]}),
-    jsx('div', { className: 'sshwsp-toolgroups', children: LOCAL_TOOL_GROUPS.map((id) => {
-      const selected = Array.isArray(status.preferences?.localToolGroups) ? status.preferences.localToolGroups : []
-      const on = selected.includes(id)
-      return jsxs('label', {
-        key: id,
-        className: 'sshwsp-check sshwsp-toolgroup',
-        children: [
-          jsx('input', {
-            type: 'checkbox',
-            className: 'sshwsp-switch',
-            checked: on,
-            disabled: fileViewBusy,
-            onChange: (event) => {
-              const next = LOCAL_TOOL_GROUPS.filter(group => group === id ? event.target.checked : selected.includes(group))
-              saveFileViewPreference({ localToolGroups: next })
-            },
-          }),
-          jsx('span', { className: 'sshwsp-check-text', children: jsxs('span', {
-            className: 'sshwsp-field-label-row',
-            children: [
-              jsx('span', { className: 'sshwsp-toolgroup-name', children: t(`localtools.${id}`) }),
-              jsx(TipMark, { label: t(`localtools.${id}`), text: t(`localtools.${id}Hint`) }),
-            ],
-          }) }),
-        ],
-      })
-    }) }),
-    // ---- Browse dialogs
-    // Where files may appear in the two directory pickers.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsx('h3', { children: t('fileview.browserGroup') }),
-    ]}),
-    // Files as context rows, never pickable: off by default so a file does
-    // not get in the way of choosing a directory.
-    jsx('label', {
-      className: 'sshwsp-check sshwsp-check-stacked',
-      children: [
-        jsx('input', {
-          type: 'checkbox',
-          className: 'sshwsp-switch',
-          checked: status.preferences?.showFiles === true,
-          disabled: fileViewBusy,
-          onChange: (event) => saveFileViewPreference({ showFiles: event.target.checked }),
-        }),
-        jsxs('span', { className: 'sshwsp-check-text', children: [
-          jsxs('span', { className: 'sshwsp-field-label-row', children: [
-            jsx('span', { className: 'sshwsp-field-label', children: t('fileview.showFiles') }),
-            jsx(TipMark, { label: t('fileview.showFiles'), text: t('fileview.showFilesHint') }),
-          ]}),
-        ]}),
-      ],
-    }),
-    // ---- Transfers (name collision policy)
-    // Between browser and viewer settings because it governs both.
-    // A two-state control: "ask" is a real behaviour, not the negation of
-    // overwrite.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsx('h3', { children: t('transfer.group') }),
-    ]}),
-    jsxs('div', { className: 'sshwsp-seg-row', children: [
-      jsxs('span', { className: 'sshwsp-field-label-row', children: [
-        jsx('span', { className: 'sshwsp-field-label', children: t('transfer.policy') }),
-        jsx(TipMark, { label: t('transfer.policy'), text: t('transfer.policyHint') }),
-      ]}),
-      jsx('div', {
-        className: 'sshwsp-seg',
-        role: 'radiogroup',
-        'aria-label': t('transfer.policy'),
-        children: ['overwrite', 'ask'].map((mode) => {
-          const on = (status.preferences?.transferPolicy ?? 'ask') === mode
-          return jsx('button', {
-            key: mode,
-            type: 'button',
-            role: 'radio',
-            'aria-checked': on,
-            className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
-            disabled: fileViewBusy,
-            onClick: () => { if (!on) saveFileViewPreference({ transferPolicy: mode }) },
-            children: t(mode === 'overwrite' ? 'transfer.policyOverwrite' : 'transfer.policyAsk'),
-          })
-        }),
-      }),
-    ]}),
-    // ---- File viewing (where a clicked tree file opens)
-    // Two-state switch ("sidebar" vs "conversation"): a checkbox could only
-    // say on/off.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsx('h3', { children: t('fileview.group') }),
-    ]}),
-    // Visible question label beside the segmented control, so the buttons
-    // do not read as a section filter.
-    jsxs('div', { className: 'sshwsp-seg-row', children: [
-      jsx('span', { className: 'sshwsp-field-label', children: t('fileview.target') }),
-      jsx('div', {
-        className: 'sshwsp-seg',
-        role: 'radiogroup',
-        'aria-label': t('fileview.target'),
-        children: ['sidebar', 'conversation'].map((mode) => {
-          const on = (status.preferences?.fileView ?? 'sidebar') === mode
-          return jsx('button', {
-            key: mode,
-            type: 'button',
-            role: 'radio',
-            'aria-checked': on,
-            className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
-            disabled: fileViewBusy,
-            onClick: () => { if (!on) saveFileViewPreference({ fileView: mode }) },
-            children: t(mode === 'sidebar' ? 'fileview.sidebar' : 'fileview.conversation'),
-          })
-        }),
-      }),
-    ]}),
-    // Composer is a sticky seat under the view area; this switch gives a
-    // conversation file the whole column (default on). Only relevant when
-    // the target is the conversation, so hidden otherwise.
-    (status.preferences?.fileView ?? 'sidebar') === 'conversation' && jsx('label', {
-      className: 'sshwsp-check sshwsp-composer-toggle',
-      children: [
-        jsx('input', {
-          type: 'checkbox',
-          className: 'sshwsp-switch',
-          checked: status.preferences?.hideComposer !== false,
-          disabled: fileViewBusy,
-          onChange: (event) => saveFileViewPreference({ hideComposer: event.target.checked }),
-        }),
-        jsxs('span', { className: 'sshwsp-check-text', children: [
-          jsx('span', { className: 'sshwsp-field-label', children: t('fileview.hideComposer') }),
-        ]}),
-      ],
-    }),
+    // ---- Per-user preferences (tool groups, browser files, transfers, file viewing)
+    jsx(PreferenceControls, { t, status, fileViewBusy, saveFileViewPreference }),
     // ---- Remote environment self-check
     // Rendered even when empty so a missing tool is discoverable; both
     // halves are gated off by SHOW_SELF_CHECK_SECTION.
@@ -2120,7 +1943,19 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       unpinned: trustDialog.unpinned,
       t,
       onClose: () => setTrustDialog(null),
-      onConfirmed: () => { setTrustDialog(null); refresh() },
+      onConfirmed: () => {
+        const confirmedAlias = trustDialog.alias
+        setTrustDialog(null)
+        // The refusal this host recorded is settled once its key is pinned:
+        // drop its stale first-trust card without touching other hosts.
+        setTestStates((prev) => {
+          if (!(confirmedAlias in prev)) return prev
+          const next = { ...prev }
+          delete next[confirmedAlias]
+          return next
+        })
+        refresh()
+      },
     }),
 
   ]})

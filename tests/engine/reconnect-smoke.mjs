@@ -146,6 +146,67 @@ console.log('[backoff ladder]')
   scheduler.dispose()
 }
 
+{
+  // Deterministic random values: every jittered delay must stay inside
+  // [raw*(1-jitter), raw], and the raw ladder is capped at maxDelayMs.
+  const violations = []
+  for (const jitter of [0, 0.2, 1]) {
+    for (const randomValue of [0, 0.5, 0.999]) {
+      const scheduler = new ReconnectScheduler({
+        attempt: async () => ({}),
+        tuning: { baseDelayMs: 1000, maxDelayMs: 8000, jitter },
+        random: () => randomValue,
+      })
+      for (const attempt of [1, 2, 3, 4, 5, 10]) {
+        const raw = Math.min(8000, 1000 * (2 ** Math.max(0, attempt - 1)))
+        const delay = scheduler.delayFor(attempt)
+        if (!(delay >= raw * (1 - jitter) && delay <= raw && Number.isInteger(delay))) {
+          violations.push({ jitter, randomValue, attempt, raw, delay })
+        }
+      }
+      scheduler.dispose()
+    }
+  }
+  check('delayFor keeps every jittered delay within [raw*(1-jitter), raw]',
+    violations.length === 0, JSON.stringify(violations.slice(0, 3)))
+}
+
+{
+  const scheduler = new ReconnectScheduler({
+    attempt: async () => ({}),
+    tuning: { baseDelayMs: 1000, maxDelayMs: 8000, jitter: 0 },
+  })
+  const delays = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(attempt => scheduler.delayFor(attempt))
+  check('the ceiling holds for every later attempt',
+    delays.slice(3).every(delay => delay === 8000), JSON.stringify(delays))
+  check('attempt 0 is treated like attempt 1',
+    scheduler.delayFor(0) === scheduler.delayFor(1), `${scheduler.delayFor(0)} vs ${scheduler.delayFor(1)}`)
+  scheduler.dispose()
+}
+
+{
+  // A max below the base used to make the ladder wait less than its own base;
+  // the constructor raises maxDelayMs to baseDelayMs instead.
+  const scheduler = new ReconnectScheduler({
+    attempt: async () => ({}),
+    tuning: { baseDelayMs: 5000, maxDelayMs: 100, jitter: 0.2 },
+    random: () => 0.5,
+  })
+  check('a maxDelayMs below baseDelayMs is raised to baseDelayMs',
+    scheduler.tuning.maxDelayMs === 5000, String(scheduler.tuning.maxDelayMs))
+  const delay = scheduler.delayFor(1)
+  check('the first delay is within [5000*(1-jitter), 5000]',
+    delay >= 5000 * (1 - 0.2) && delay <= 5000, String(delay))
+  scheduler.dispose()
+  const fixed = new ReconnectScheduler({
+    attempt: async () => ({}),
+    tuning: { baseDelayMs: 5000, maxDelayMs: 100, jitter: 0 },
+  })
+  check('with no jitter the corrected delay is exactly baseDelayMs',
+    fixed.delayFor(1) === 5000, String(fixed.delayFor(1)))
+  fixed.dispose()
+}
+
 // ------------------------------------------------------- starts / stops
 console.log('\n[starts only while wanted]')
 
@@ -296,6 +357,36 @@ console.log('\n[manual retry and cancellation]')
   check('manual retry attempts immediately', calls.length === before + 1, `${before} → ${calls.length}`)
   check('manual retry reports its failure', result.ok === false && result.error.includes('EHOSTUNREACH'), JSON.stringify(result))
   check('a failed manual retry re-arms the loop', scheduler.stateOf('box')?.phase === 'waiting', JSON.stringify(scheduler.stateOf('box')))
+  scheduler.dispose()
+}
+
+{
+  // The route must be able to forward the structured host-key fields to the
+  // browser, but the background loop must still receive a handled rejection.
+  const unpinned = Object.assign(new Error('first connection refused'), {
+    code: 'hostKeyUnpinned',
+    fatal: true,
+    unpinned: { alias: 'box', presented: { keyType: 'ssh-ed25519', fingerprint: 'SHA256:presented' } },
+  })
+  const { scheduler, clock, calls, diagnostics } = makeScheduler({
+    outcome: () => { throw unpinned },
+    tuning: { baseDelayMs: 60_000, maxDelayMs: 60_000 },
+  })
+  const result = await scheduler.retryNow('box')
+  check('a failed manual retry keeps the original error object',
+    result.ok === false && result.failure === unpinned, JSON.stringify({ ...result, failure: typeof result.failure }))
+  check('...and exposes its code and unpinned payload',
+    result.code === 'hostKeyUnpinned' &&
+      JSON.stringify(result.unpinned) === JSON.stringify(unpinned.unpinned),
+    JSON.stringify(result))
+  check('...while the background loop is still armed',
+    scheduler.stateOf('box')?.phase === 'waiting', JSON.stringify(scheduler.stateOf('box')))
+  const before = calls.length
+  await clock.advance(60_000)
+  check('the background loop handles the fatal failure without throwing',
+    calls.length === before + 1 && scheduler.stateOf('box')?.phase === 'gave-up' &&
+      diagnostics.list().some(entry => entry.kind === KINDS.degraded && /background reconnect stopped/u.test(entry.message)),
+    JSON.stringify({ calls: calls.length - before, state: scheduler.stateOf('box'), events: diagnostics.list().slice(-2) }))
   scheduler.dispose()
 }
 

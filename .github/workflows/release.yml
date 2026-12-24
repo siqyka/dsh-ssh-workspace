@@ -28,6 +28,11 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Syntax-check every module
         run: npm run lint
+      # Same generated-artifact guard as ci.yml: the published tarball ships
+      # lib/, so a stale lib/ or a client chunk map that disagrees with its
+      # source must stop the release before npm publish.
+      - name: Check generated artifacts
+        run: npm run check:lib && npm run check:client-map
       - name: Smoke tests
         run: npm test
       # The README that ships in the tarball links into the repo by absolute URL;

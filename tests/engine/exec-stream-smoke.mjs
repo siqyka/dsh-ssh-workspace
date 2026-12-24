@@ -40,7 +40,7 @@ function check (label, ok, detail) {
   }
 }
 
-const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
+const { SshWorkspaceEngine, runRemoteCommand } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
 
 console.log('\n=== exec stream smoke ===\n')
 
@@ -239,6 +239,103 @@ await (async () => {
   for await (const chunk of stream.stdout) drained += chunk.length
   check('nothing was dropped while paused', drained === 40 * 64 * 1024, String(drained))
   await stream.result()
+})()
+
+// ---------------------------------------------------------------------------
+// [8] Output truncation at a multi-byte character boundary
+// ---------------------------------------------------------------------------
+await (async () => {
+  console.log('\n[8] the 2 MiB output cap keeps its marker even inside a multi-byte character')
+  const MAX = 2 * 1024 * 1024
+  const MARKER = '…[output truncated]'
+  const channel = fakeChannel()
+  const client = {
+    exec (command, options, callback) { callback(undefined, channel) },
+  }
+  const pending = runRemoteCommand(client, 'cat payload', {
+    budget: 0,
+    maxBytes: MAX,
+    signal: undefined,
+    started: Date.now(),
+    agentForward: false,
+  })
+  // '你' is three bytes, and 2 MiB (2097152) leaves a 2-byte remainder, so the
+  // cap lands inside a character on purpose.
+  channel.finish(0, ['你'.repeat(700_000)])
+  const { outcome } = await pending
+  const fullChars = Math.floor(MAX / 3)
+  check('the output is marked truncated', outcome.truncated === true)
+  check('...and ends with the truncation marker',
+    outcome.stdout.endsWith(MARKER), JSON.stringify(outcome.stdout.slice(-40)))
+  check('...the valid prefix before the cut is intact',
+    outcome.stdout.startsWith('你'.repeat(fullChars)), String(outcome.stdout.length))
+  // StringDecoder.end() flushes the incomplete sequence as U+FFFD, so the tail
+  // is a visible replacement character rather than silently dropped bytes.
+  check('...and the cut character is flushed as one replacement character before the marker',
+    outcome.stdout === `${'你'.repeat(fullChars)}\uFFFD${MARKER}`,
+    JSON.stringify(outcome.stdout.slice(-(MARKER.length + 4))))
+})()
+
+await (async () => {
+  console.log('\n[8b] a cap that lands on a character boundary needs no replacement')
+  const channel = fakeChannel()
+  const client = {
+    exec (command, options, callback) { callback(undefined, channel) },
+  }
+  const pending = runRemoteCommand(client, 'cat payload', {
+    budget: 0,
+    maxBytes: 6,
+    signal: undefined,
+    started: Date.now(),
+    agentForward: false,
+  })
+  channel.finish(0, ['你你你你'])
+  const { outcome } = await pending
+  check('an aligned cap keeps exactly the complete characters',
+    outcome.stdout === '你你…[output truncated]', JSON.stringify(outcome.stdout))
+})()
+
+// ---------------------------------------------------------------------------
+// [9] Connection death after partial output: unknown outcome, visible in audit
+// ---------------------------------------------------------------------------
+await (async () => {
+  console.log('\n[9] a command that dies after producing output reports an unknown outcome')
+  const channel = fakeChannel()
+  const instance = new SshWorkspaceEngine({ reconnect: false })
+  const auditRows = []
+  instance.audit = { record (entry) { auditRows.push(entry) } }
+  const record = {
+    alias: 'dev',
+    client: {
+      exec (command, options, callback) {
+        callback(undefined, channel)
+        setImmediate(() => channel.finish(undefined, ['partial output']))
+      },
+      end () {},
+    },
+    sftp: { on () {}, end () {} },
+    streamSftp: undefined,
+    idleAt: Date.now(),
+    inFlight: 0,
+    holds: 0,
+    broken: false,
+    jumpChain: { close () {} },
+  }
+  instance.acquire = async () => {
+    instance.pool.set('dev', record)
+    return record
+  }
+  const outcome = await instance.exec('dev', 'make build')
+  check('the command result is marked unknown', outcome?.outcome === 'unknown', JSON.stringify(outcome))
+  check('...it does not claim success', outcome?.success === false, String(outcome?.success))
+  check('...the partial output is kept for diagnosis',
+    outcome?.stdout === 'partial output', JSON.stringify(outcome?.stdout))
+  check('...the audit row carries outcomeUnknown', auditRows.length === 1 && auditRows[0].outcomeUnknown === true,
+    JSON.stringify(auditRows))
+  check('...and the transport death reaches the diagnostics ring',
+    instance.diagnostics.list().some(entry => entry.kind === 'disconnect'),
+    JSON.stringify(instance.diagnostics.list().map(entry => entry.kind)))
+  instance.dispose()
 })()
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

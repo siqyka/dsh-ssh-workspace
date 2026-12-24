@@ -19,7 +19,7 @@ import { routeSource } from '../support/route-source.mjs'
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const load = file => import(pathToFileURL(path.join(pluginRoot, 'src', ...file.split('/'))).href)
 
-const { canonicalSpelling, emptyOwnershipSnapshot, makeIndexRebuilder, makeWorkspaceRepublisher, ownershipSnapshotCopy, reclaimCandidates, reclaimOwnership, makeSessionHeaderReader, failureReason } = await load('surface/ownership.js')
+const { canonicalSpelling, emptyOwnershipSnapshot, makeIndexRebuilder, makeWorkspaceRepublisher, ownershipSnapshotCopy, reclaimCandidates, reclaimOwnership, makeSessionHeaderReader, failureReason, workspaceViewOf } = await load('surface/ownership.js')
 const { diagnose, STATE } = await load('report/report.js')
 const { KINDS } = await load('core/diagnostics.js')
 
@@ -671,6 +671,85 @@ console.log('\n[the repaired membership is announced, not left for a reload]')
   check(
     'a registry that refuses to list is reported, not thrown',
     makeWorkspaceRepublisher({ emit () {} }, { list () { throw new Error('not started yet') } })().state.includes('not started'),
+  )
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n[the projection speaks both Host record shapes]')
+
+{
+  const base = {
+    id: 'w-1',
+    title: 'proj',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:01.000Z',
+  }
+  const v2 = { ...base, path: WORKSPACE, sessionIds: ['s-1'] }
+  const view2 = workspaceViewOf(v2)
+  check(
+    'a v2 entity projects its path and no defaultEnvironmentId',
+    JSON.stringify(view2) === JSON.stringify({ path: WORKSPACE, title: 'proj', sessionIds: ['s-1'], createdAt: base.createdAt, updatedAt: base.updatedAt }) &&
+      !('defaultEnvironmentId' in view2),
+    JSON.stringify(view2),
+  )
+  const v3 = { ...base, defaultEnvironmentId: 'env-1', sessionIds: ['s-1', 's-2'] }
+  const view3 = workspaceViewOf(v3, { environments: { mainDirectory: () => WORKSPACE } })
+  check(
+    'a v3 entity projects its defaultEnvironmentId and never a v2 path',
+    JSON.stringify(view3) === JSON.stringify({ defaultEnvironmentId: 'env-1', title: 'proj', sessionIds: ['s-1', 's-2'], createdAt: base.createdAt, updatedAt: base.updatedAt }) &&
+      !('path' in view3),
+    JSON.stringify(view3),
+  )
+  check(
+    'a v3 projection needs no registry because it names ids, not paths',
+    JSON.stringify(workspaceViewOf(v3)) === JSON.stringify(view3),
+    JSON.stringify(workspaceViewOf(v3)),
+  )
+  check(
+    'an unreadable entity projects to null, not a throw',
+    workspaceViewOf(null) === null && workspaceViewOf({ get title () { throw new Error('dead') } }) === null,
+  )
+}
+
+{
+  const events = []
+  const entity = {
+    id: 'w-3',
+    defaultEnvironmentId: 'env-1',
+    title: 'remote',
+    sessionIds: ['s-1'],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:01.000Z',
+  }
+  const registry = { list: () => [entity], environments: { mainDirectory: () => WORKSPACE } }
+  const announced = makeWorkspaceRepublisher({ emit: (name, payload) => events.push({ name, payload }) }, registry)()
+  check('a v3 workspace is announced through the same event', announced.state === 'published' && announced.published === 1, JSON.stringify(announced))
+  const value = events[0]?.payload?.value
+  check(
+    '...carrying defaultEnvironmentId and no v2 path',
+    value?.defaultEnvironmentId === 'env-1' && !('path' in value),
+    JSON.stringify(value),
+  )
+  check(
+    '...with the filtered membership and all v3 record fields',
+    JSON.stringify(value) === JSON.stringify({ defaultEnvironmentId: 'env-1', title: 'remote', sessionIds: ['s-1'], createdAt: entity.createdAt, updatedAt: entity.updatedAt }),
+    JSON.stringify(value),
+  )
+}
+
+{
+  const entity = fakeEntity({ sessionIds: [] })
+  delete entity.path
+  entity.defaultEnvironmentId = 'env-1'
+  const registry = {
+    list: () => [entity],
+    environments: { mainDirectory: id => (id === 'env-1' ? WORKSPACE : undefined) },
+  }
+  const snapshot = await reclaimOwnership({ registry, readHeaders: async () => ({ headers: SESSIONS }) })
+  check(
+    'a v3 workspace is scanned through its environment path',
+    snapshot.scanned === 1 && snapshot.reclaimed === 4,
+    JSON.stringify({ scanned: snapshot.scanned, reclaimed: snapshot.reclaimed }),
   )
 }
 

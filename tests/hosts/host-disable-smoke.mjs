@@ -246,15 +246,21 @@ console.log('[client]')
   check('the dialog lists the live counts', /hosts\.resources\.connections/u.test(dialogs))
   check('the dialog says the sessions stay', /powerOffStays/u.test(dialogs))
   check('the panel posts to the toggle route', /API\.hostToggle/u.test(panel) && /hostToggle:\s*'\/api\/dsh-ssh-workspace\/hosts\/toggle'/u.test(kernel))
-  check('the status poll feeds the host-off marks', /syncRemoteWorkspaceMarks\(statusData\.workspaces, statusData\.disabled, statusData\.disabledHosts\)/u.test(panel))
+  check('the status poll feeds the host-off marks', /syncRemoteWorkspaceMarks\(statusData\.workspaces, statusData\.disabled, statusData\.disabledHosts, statusData\.unconfirmedHosts\)/u.test(panel))
 check('a switched-off host also dims the panel workspace row, not only the sidebar', [
   /hosts\.filter\(host => host\.enabled === false\)\.map\(host => host\.alias\)/u,
   /sshwsp-mount-hostoff/u,
   /hosts\.powerOffBadge/u,
 ].every(pattern => pattern.test(panel)) && /\.sshwsp-mount-hostoff \{ opacity: 0\.55; \}/u.test(readSource('lib/client/client.styles.js')), 'the panel row kept its full colour')
+check('a host whose key is not confirmed dims its workspaces with the same hint',
+  /const unconfirmedHosts = new Set\(status\.unconfirmedHosts \?\? \[\]\)/u.test(panel) &&
+    /const keyUnconfirmed = unconfirmedHosts\.has\(wsAlias\)/u.test(panel) &&
+    /remoteMarks\.unconfirmedHostAliases = new Set\(unconfirmedHosts\.map\(String\)\)/u.test(marks) &&
+    /remoteMarks\.unconfirmedHostAliases \?\? \[\]/u.test(marks),
+  'workspaces under a forgotten-key host would stay bright')
 check('the aliases survive the live re-read, instead of being wiped a frame later',
   /remoteMarks\.disabledHostAliases = new Set\(disabledHosts\.map\(String\)\)/u.test(marks) &&
-    /const offHosts = new Set\(remoteMarks\.disabledHostAliases \?\? \[\]\)/u.test(marks) &&
+    /const offHosts = new Set\(\[[\s\S]*?remoteMarks\.disabledHostAliases \?\? \[\]/u.test(marks) &&
     /collectRemoteWorkspaces\(items, currentDisabledPaths\(\), true\)/u.test(marks) &&
     /remoteMarks\.hostOffSessionIds = new Set\(\)/u.test(marks) &&
     /const hostOffSessions = new Set\(remoteMarks\.hostOffSessionIds \?\? \[\]\)/u.test(marks),

@@ -13,6 +13,72 @@
 
 import { hostKeyMismatchFields, hostKeyUnpinnedFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, writeJson } from './kit.js'
 import { ROUTES } from './routes.js'
+import { isValidHostKeyType } from '../core/shared.js'
+import { KINDS } from '../core/diagnostics.js'
+
+/**
+ * How long `/hosts/save` waits for the optional fingerprint capture before
+ * answering. A dead host can hold the SSH handshake for connectTimeoutMs (15s);
+ * the save has already succeeded, so the response must not inherit that wait.
+ * The common local/fast capture still returns inline; a slow one keeps running
+ * and records its pending row for the next status refresh.
+ */
+const SAVE_CAPTURE_WAIT_MS = 1_000
+
+/** Wait at most `ms` for `promise`, returning whether it settled. */
+function waitAtMost (promise, ms) {
+  return new Promise((resolve) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolve({ settled: false })
+    }, ms)
+    promise.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve({ settled: true, value })
+      },
+      (error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve({ settled: true, value: { unreachable: error instanceof Error ? error.message : String(error) } })
+      },
+    )
+  })
+}
+
+/** Put a completed capture's outcome into the diagnostics ring. */
+function reportHostKeyCapture (engine, alias, result) {
+  const diagnostics = engine?.diagnostics
+  if (diagnostics === undefined || typeof diagnostics.record !== 'function') return
+  if (result?.pending !== undefined) {
+    diagnostics.record(
+      KINDS.hostKey,
+      `captured the pending host key for ${alias} (${result.pending.keyType} ${result.pending.fingerprint})`,
+      { alias },
+    )
+    return
+  }
+  if (result?.recorded !== undefined) {
+    diagnostics.record(KINDS.hostKey, `host key capture for ${alias} skipped: a host key is already recorded`, { alias })
+    return
+  }
+  if (result?.mismatch !== undefined) {
+    diagnostics.record(
+      KINDS.degraded,
+      `host key capture for ${alias} failed: the server presented a key that differs from the recorded one`,
+      { alias },
+    )
+    return
+  }
+  if (result?.unreachable !== undefined) {
+    diagnostics.record(KINDS.degraded, `host key capture for ${alias} failed: ${result.unreachable}`, { alias })
+  }
+}
 
 /**
  * Build the host route descriptors.
@@ -156,11 +222,36 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           // The save already succeeded: an unreachable host is not an error here.
           let hostKey
           if (typeof engine.captureHostKey === 'function') {
+            let resolved
             try {
-              const resolved = engine.store.resolve(entry.alias)
-              hostKey = await engine.captureHostKey(resolved)
+              resolved = engine.store.resolve(entry.alias)
             } catch (error) {
               hostKey = { unreachable: error instanceof Error ? error.message : String(error) }
+              reportHostKeyCapture(engine, entry.alias, hostKey)
+            }
+            if (resolved !== undefined) {
+              const capture = Promise.resolve()
+                .then(() => engine.captureHostKey(resolved))
+                .then(result => {
+                  reportHostKeyCapture(engine, entry.alias, result)
+                  return result
+                }, error => {
+                  const result = { unreachable: error instanceof Error ? error.message : String(error) }
+                  reportHostKeyCapture(engine, entry.alias, result)
+                  return result
+                })
+              const waited = await waitAtMost(capture, SAVE_CAPTURE_WAIT_MS)
+              if (waited.settled) {
+                hostKey = waited.value
+              } else {
+                // The capture keeps running after the response; its guard
+                // prevents a stale pending row if the host changes meanwhile.
+                engine.diagnostics?.record?.(
+                  KINDS.hostKey,
+                  `host key capture for ${entry.alias} is still running after ${SAVE_CAPTURE_WAIT_MS} ms; the pending fingerprint will appear when it finishes`,
+                  { alias: entry.alias },
+                )
+              }
             }
           }
           writeJson(res, 200, {
@@ -267,7 +358,7 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           writeJson(res, 400, { ok: false, error: 'alias is required' })
           return
         }
-        if (!/^[a-z0-9-]+$/u.test(keyType) || !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(fingerprint)) {
+        if (!isValidHostKeyType(keyType) || !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(fingerprint)) {
           writeJson(res, 400, { ok: false, error: 'keyType and fingerprint must name a valid host key' })
           return
         }
@@ -463,6 +554,20 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           // the background loop to keep healing.
           try { engine.store.entryStore.setAutoConnect?.(alias, true) } catch { /* bookkeeping */ }
           const result = await engine.reconnector.retryNow(alias)
+          if (result?.ok === false) {
+            // The scheduler reports failures as a value so the background loop
+            // does not throw; the route must still restore the original error's
+            // host-key fields (code/unpinned/mismatch) for the browser card.
+            const error = result.failure ?? Object.assign(new Error(result.error ?? 'reconnect failed'), { code: result.code })
+            writeJson(res, statusForActionError(error, 502), {
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+              ...hostKeyMismatchFields(error),
+              ...hostKeyUnpinnedFields(error),
+              durationMs: Date.now() - started,
+            })
+            return
+          }
           writeJson(res, 200, { ...result, durationMs: Date.now() - started })
         } catch (error) {
           writeJson(res, statusForActionError(error, 502), {

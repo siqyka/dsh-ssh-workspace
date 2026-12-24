@@ -1261,6 +1261,34 @@ async function postChunk (route, body, chunks = []) {
           row?.alias === 'alpha' && row?.keyType === 'ssh-ed25519' && row?.fingerprint === 'SHA256:abc',
         JSON.stringify(body.unpinnedHostKeys))
     }
+    {
+      // Hosts without a confirmed key on record (forgotten or only pending)
+      // travel to the browser so their workspaces dim until confirmation.
+      const { res, state } = fakeRes()
+      const statusRoutes = makeRoutes({
+        engine: {
+          ...engine,
+          pool: new Map(),
+          store: {
+            listing: () => ({ rows: [{ alias: 'confirmed' }, { alias: 'forgotten' }, { alias: 'pending' }] }),
+            knownHostKey: alias => alias === 'confirmed'
+              ? { alias, keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' }
+              : undefined,
+          },
+        },
+        router: { roots: new Set(), listRoots: () => [], listDisabled: () => [], assertEnabled () {} },
+        forwards,
+        savedForwards: saved,
+        shells,
+        ctx: { get: () => undefined },
+      })
+      await statusRoutes.find(route => route.path === ROUTES.status).handler(
+        fakeReq({ url: ROUTES.status, headers: { host: 'localhost:4074' } }), res)
+      const body = JSON.parse(state.body)
+      check('status names hosts without a confirmed host key so their workspaces can dim',
+        JSON.stringify([...(body.unconfirmedHosts ?? [])].sort()) === JSON.stringify(['forgotten', 'pending']),
+        JSON.stringify(body.unconfirmedHosts))
+    }
 
     // A session row carries only its id, so /status must ship membership; without it
     // the group header greys while every session under it stays live.
@@ -2248,8 +2276,10 @@ async function postChunk (route, body, chunks = []) {
         captured.length === 1 && captured[0].alias === 'delta' && captured[0].host === '10.0.0.9',
         JSON.stringify(captured))
 
+      const captureDiagnostics = []
       const failingEngine = {
         ...captureEngine,
+        diagnostics: { record: (kind, message, detail) => captureDiagnostics.push({ kind, message, detail }) },
         captureHostKey: async () => ({ unreachable: 'connect refused' }),
       }
       const failingRoutes = makeRoutes({
@@ -2270,6 +2300,118 @@ async function postChunk (route, body, chunks = []) {
         failState.status === 200 && failBody.ok === true && !('hostKey' in failBody) &&
           contractEngine.store.entryStore.load().some(row => row.alias === 'epsilon'),
         `${failState.status} ${failState.body}`)
+      check('...and the capture failure reason is recorded in diagnostics',
+        captureDiagnostics.some(entry => entry.kind === 'degraded' &&
+          entry.detail?.alias === 'epsilon' && /connect refused/u.test(entry.message)),
+        JSON.stringify(captureDiagnostics))
+
+      const slowDiagnostics = []
+      const slowEngine = {
+        ...captureEngine,
+        diagnostics: { record: (kind, message, detail) => slowDiagnostics.push({ kind, message, detail }) },
+        // Never settles: the save must return once its short wait is over.
+        captureHostKey: () => new Promise(() => {}),
+      }
+      const slowRoutes = makeRoutes({
+        engine: slowEngine,
+        router: { assertEnabled () {}, roots: new Set(['ssh://a/srv']) },
+        forwards: { list: () => [], open: async () => { throw new Error('cannot bind') }, close: () => false },
+        shells,
+        ctx: { get: () => undefined },
+      })
+      const saveStarted = Date.now()
+      const { res: slowRes, state: slowState } = fakeRes()
+      await slowRoutes.find(route => route.path === ROUTES.hostSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { alias: 'zeta', host: '10.0.0.11', user: 'dev', auth: { kind: 'agent' } },
+      }), slowRes)
+      const saveElapsed = Date.now() - saveStarted
+      const slowBody = JSON.parse(slowState.body)
+      check('a slow fingerprint capture does not block the save response',
+        slowState.status === 200 && slowBody.ok === true && saveElapsed < 5_000,
+        `${slowState.status} ${saveElapsed}ms ${slowState.body}`)
+      check('...and the still-running capture is recorded in diagnostics',
+        slowDiagnostics.some(entry => entry.kind === 'host-key' &&
+          entry.detail?.alias === 'zeta' && /still running/u.test(entry.message)),
+        JSON.stringify(slowDiagnostics))
+    }
+
+    // A key the engine refuses (no matching pending row / different key) is a
+    // 4xx, not a 200: the browser must not believe the pin succeeded.
+    {
+      const rejections = [
+        ['HOST_KEY_NOT_PENDING', 'no pending host key for this host', 409],
+        ['HOST_KEY_PENDING_MISMATCH', 'the presented host key differs from the pending one', 409],
+      ]
+      for (const [code, message, expectedStatus] of rejections) {
+        const refusingEngine = {
+          ...contractEngine,
+          trustHostKey: () => { throw Object.assign(new Error(message), { code }) },
+        }
+        const refusingRoutes = makeRoutes({
+          engine: refusingEngine,
+          router: { assertEnabled () {}, roots: new Set(['ssh://a/srv']) },
+          forwards: { list: () => [], open: async () => { throw new Error('cannot bind') }, close: () => false },
+          shells,
+          ctx: { get: () => undefined },
+        })
+        const { res, state } = fakeRes()
+        await refusingRoutes.find(route => route.path === ROUTES.hostTrustKey).handler(fakeReq({
+          method: 'POST',
+          headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+          body: { alias: 'alpha-store', keyType: 'ssh-ed25519', fingerprint: 'SHA256:EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE' },
+        }), res)
+        const body = JSON.parse(state.body)
+        check(`trust-key maps ${code} to ${expectedStatus}, not 200`,
+          state.status === expectedStatus && body.ok === false && body.error === message,
+          `${state.status} ${state.body}`)
+      }
+    }
+
+    // The scheduler returns background failures as values; the route must still
+    // carry the original host-key fields so the browser can show its error card.
+    {
+      const unpinned = {
+        alias: 'alpha-store',
+        keyType: 'ssh-ed25519',
+        fingerprint: 'SHA256:FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF',
+      }
+      const engineError = Object.assign(new Error('host key is not confirmed yet'), {
+        code: 'hostKeyUnpinned',
+        unpinned,
+      })
+      const reconnectEngine = {
+        ...contractEngine,
+        reconnector: {
+          retryNow: async () => ({
+            ok: false,
+            error: engineError.message,
+            failure: engineError,
+            code: engineError.code,
+            unpinned: engineError.unpinned,
+          }),
+        },
+      }
+      const reconnectRoutes = makeRoutes({
+        engine: reconnectEngine,
+        router: { assertEnabled () {}, roots: new Set(['ssh://a/srv']) },
+        forwards: { list: () => [], open: async () => { throw new Error('cannot bind') }, close: () => false },
+        shells,
+        ctx: { get: () => undefined },
+      })
+      const { res, state } = fakeRes()
+      await reconnectRoutes.find(route => route.path === ROUTES.hostReconnect).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { alias: 'alpha-store' },
+      }), res)
+      const body = JSON.parse(state.body)
+      check('reconnect forwards an unconfirmed host key as code and unpinned',
+        state.status === 502 && body.ok === false && body.code === 'hostKeyUnpinned' &&
+          JSON.stringify(body.unpinned) === JSON.stringify(unpinned) &&
+          typeof body.durationMs === 'number',
+        `${state.status} ${state.body}`)
     }
 
     // A host shadowed by a ~/.ssh/config Host block is not the store's to remove or edit:

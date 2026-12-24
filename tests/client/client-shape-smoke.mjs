@@ -442,11 +442,18 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   // A switched-off host dims rows in the panel's workspace tab too, where the switch was flipped.
   check('the panel dims the workspaces of a switched-off host', [
     /hosts\.filter\(host => host\.enabled === false\)\.map\(host => host\.alias\)/,
-    /const offHost = offHosts\.has\(workspaceAliasOf\(wsPath\) \?\? ''\)/,
+    /const wsAlias = workspaceAliasOf\(wsPath\) \?\? ''/,
+    /const offHost = offHosts\.has\(wsAlias\)/,
+    /const unusableHost = offHost \|\| keyUnconfirmed/,
     /'sshwsp-mount sshwsp-mount-hostoff' : 'sshwsp-mount'/,
     /data-sshwsp-hostoff/,
     /t\('hosts\.powerOffBadge'\)/,
   ].every(pattern => pattern.test(client)), 'the mounted row never learned about the switch')
+  check('...and dims a host whose key is unconfirmed with the awaiting-trust badge', [
+    /const unconfirmedHosts = new Set\(status\.unconfirmedHosts \?\? \[\]\)/,
+    /const keyUnconfirmed = unconfirmedHosts\.has\(wsAlias\)/,
+    /!offHost && keyUnconfirmed.*t\('connections\.awaitingTrust'\)/,
+  ].every(pattern => pattern.test(client)), 'forgetting a host key must dim its workspaces too')
   check('the mark is rendered in the mounted list and the detached one', marks === 2, `${marks} use(s)`)
   check('the mark is an accessible image with a tooltip, not a bare glyph',
     /role: 'img'/.test(client) && /'aria-label': label/.test(client) && /title: label/.test(client),
@@ -2306,8 +2313,9 @@ console.log('\n[the scheme rules are published, not duplicated]')
     .replace(/\.git$/u, '')
     .replace(/[#?].*$/u, '')
     .replace(/\/$/u, '')
-  const start = panel.indexOf('const REPOSITORY_URL = ')
-  const about = start >= 0 ? panel.slice(start, panel.indexOf('How many rows a section shows', start)) : ''
+  // Bound the slice by the constants themselves: the old end marker was an
+  // unrelated LIST_CAP comment, so editing that comment broke the footer check.
+  const about = /const REPOSITORY_URL = '[\s\S]*?const ABOUT_LINKS = Object\.freeze\(\{[\s\S]*?\n\s*\}\)/u.exec(panel)?.[0] ?? ''
   check('the footer names the repository once', /const REPOSITORY_URL = 'https:\/\/[^']+'/u.test(about))
   const declared = /const REPOSITORY_URL = '([^']+)'/u.exec(about)?.[1] ?? ''
   check('...and it is the repository package.json names',
@@ -2316,7 +2324,7 @@ console.log('\n[the scheme rules are published, not duplicated]')
     about.includes('${REPOSITORY_URL}/tree/main/docs') && about.includes('${REPOSITORY_URL}/blob/main/CHANGELOG.md'))
 
   const strip = panel.indexOf('className: \'sshwsp-about\'')
-  const stripEnd = strip >= 0 ? panel.indexOf('const panes = {', strip) : -1
+  const stripEnd = strip >= 0 ? panel.indexOf('const paneAudit = ', strip) : -1
   const markup = strip >= 0 && stripEnd > strip ? panel.slice(strip, stripEnd) : ''
   check('the footer renders an ask and a link row', strip > 0 && markup.length > 0, 'about strip missing')
   check('...as anchors the Host can open, never window.open',
@@ -2330,6 +2338,43 @@ console.log('\n[the scheme rules are published, not duplicated]')
     'the star without the GitHub mark, or a link without the outward arrow')
   check('...and the hrefs come from the constants, not from string literals in the markup',
     !/href: 'https?:/u.test(markup) && /href: ABOUT_LINKS\.star/u.test(markup) && /href: item\.href/u.test(markup))
+}
+
+// ---------------------------------------------------------------------------
+// First-trust state and no-op moves report what happened
+// ---------------------------------------------------------------------------
+{
+  const panel = clientPartSource(packageRoot, 'client.panel.js')
+  const localePart = clientPartSource(packageRoot, 'client.locale.js')
+  const selection = readFileSync(path.join(packageRoot, 'src', 'client', 'entry', 'selection.js'), 'utf8')
+  check('confirming the trust dialog clears that host\'s test state before refreshing',
+    /const confirmedAlias = trustDialog\.alias/u.test(panel) &&
+      /delete next\[confirmedAlias\]/u.test(panel) &&
+      /onConfirmed: \(\) => \{[\s\S]{0,600}?setTrustDialog\(null\)[\s\S]{0,500}?refresh\(\)/u.test(panel),
+    'the stale first-trust card would stay on the host card after the key is pinned')
+  check('...and only that host, so other hosts keep their test state',
+    /if \(!\(confirmedAlias in prev\)\) return prev/u.test(panel))
+  check('a trust link with no pending key says so instead of doing nothing',
+    /const showTrustDialog = \(alias\) => \{[\s\S]{0,500}?reportToast\(\{ kind: 'muted', text: t\('diagnosis\.noPendingKey'\) \}\)/u.test(panel) &&
+      !/const showTrustDialog = \(alias\) => \{[\s\S]{0,200}?if \(row === undefined\) return\b/u.test(panel))
+  check('every reconnect refusal refreshes /status so the prompt does not wait for a poll',
+    (panel.match(/unpinned, retryKind: 'reconnect' \},/gu) ?? []).length === 2 &&
+      (panel.match(/unpinned, retryKind: 'reconnect' \},[\s\S]{0,300}?await refreshStatus\(\)/gu) ?? []).length === 2)
+  check('the dead reconnect pending-trust branch is gone',
+    !/trustCardFor\('reconnect'\)/u.test(panel) &&
+      !/current\.kind === 'reconnect'/u.test(panel) &&
+      /trustCardFor\('enable'\)/u.test(panel))
+  check('the connection row no longer builds an unread unpinned payload',
+    !/conn\.unpinned = \{/u.test(panel) && /conn\.hostKeyUnpinned = true/u.test(panel))
+  check('both locales name the two new notices',
+    (localePart.match(/'diagnosis\.noPendingKey': '/gu) ?? []).length === 2 &&
+      (localePart.match(/'rowmenu\.moveNoop': '/gu) ?? []).length === 2)
+  check('the mount trust hint points at connecting or mounting, not at a test-only step',
+    !/测试该主机并确认指纹/u.test(localePart) &&
+      !/test it in the remote-workspace panel/u.test(localePart) &&
+      /连接或挂载该主机并确认指纹/u.test(localePart))
+  check('a tree drag that lands where the rows already are says so once',
+    /notifyUser\(translate\('rowmenu\.moveNoop'\), 'muted'\)/u.test(selection))
 }
 
 // A numeric summary in the shared === N passed, M failed === shape; without it a

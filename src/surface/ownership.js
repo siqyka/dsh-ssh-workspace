@@ -19,7 +19,7 @@
  */
 
 import { KINDS } from '../core/diagnostics.js'
-import { formatRemotePath, isRemotePath, parseRemotePath, unfoldRemoteSpelling } from '../core/protocol.js'
+import { formatRemotePath, isRemotePath, parseRemotePath, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
 
 /** Longest readable failure reason; everything longer is cut, not dumped. */
 const MAX_REASON = 160
@@ -302,7 +302,7 @@ export function makeWorkspaceRepublisher (context, registry) {
     if (!Array.isArray(entities)) return { state: 'unsupported', published: 0 }
     let published = 0
     for (const entity of entities) {
-      const value = workspaceViewOf(entity)
+      const value = workspaceViewOf(entity, registry)
       if (value === null) return { state: 'failed: a workspace could not be projected', published }
       try {
         context.emit('domain/changed', {
@@ -327,10 +327,22 @@ export function makeWorkspaceRepublisher (context, registry) {
  * Reads only the entity's public getters, so it cannot leak a raw record: the
  * filtered `sessionIds` is exactly what a feed baseline publishes.
  *
+ * @param {object} entity - the workspace entity.
+ * @param {object} [registry] - the workspace registry, for the v3 shape.
  * @returns {object|null} the projection, or null when it cannot be read.
  */
-function workspaceViewOf (entity) {
+export function workspaceViewOf (entity, registry) {
   try {
+    const environmentId = entity.defaultEnvironmentId
+    if (typeof environmentId === 'string') {
+      return {
+        defaultEnvironmentId: environmentId,
+        title: String(entity.title),
+        sessionIds: Array.isArray(entity.sessionIds) ? entity.sessionIds.map(String) : [],
+        createdAt: String(entity.createdAt),
+        updatedAt: String(entity.updatedAt),
+      }
+    }
     return {
       path: String(entity.path),
       title: String(entity.title),
@@ -452,7 +464,7 @@ export async function reclaimOwnership (options = {}) {
   const detached = new Set((Array.isArray(options.detached) ? options.detached : []).map(String))
   const targets = []
   for (const entity of entities) {
-    const path = String(entity?.path ?? '')
+    const path = workspaceEntityPath(entity, options.registry) ?? ''
     if (path === '' || !isRemotePath(path)) continue
     if (detached.has(path)) {
       snapshot.skipped.push(path)

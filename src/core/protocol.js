@@ -194,3 +194,43 @@ export function isDetachedTarget (disabledPaths, servedRoots, alias, remotePath)
   if (!isInsideAnyRemoteWorkspace(disabledPaths, alias, target)) return false
   return !isInsideAnyRemoteWorkspace(servedRoots, alias, target)
 }
+
+/**
+ * Resolve the directory one workspace record names, across the Host's two
+ * record shapes: domain v2 carries the path directly (`entity.path`), while
+ * domain v3 names a default environment whose main directory is the path
+ * (`entity.defaultEnvironmentId` → `registry.environments`). Never throws:
+ * a record whose environment cannot be read is simply unresolved.
+ *
+ * @param {object} entity - a workspace entity (or plain record).
+ * @param {object} [registry] - the workspace registry, for the v3 shape.
+ * @returns {string|undefined} the workspace path, or `undefined` when it
+ *   cannot be resolved.
+ */
+export function workspaceEntityPath (entity, registry) {
+  if (entity === null || typeof entity !== 'object') return undefined
+  try {
+    if (typeof entity.path === 'string') return entity.path
+  } catch { /* an unreadable v2 getter means the path is unavailable */ }
+  let environmentId
+  try {
+    environmentId = entity.defaultEnvironmentId
+  } catch {
+    return undefined
+  }
+  if (typeof environmentId !== 'string') return undefined
+  try {
+    const environments = registry?.environments
+    const mainDirectory = environments?.mainDirectory
+    if (typeof mainDirectory === 'function') {
+      const resolved = mainDirectory.call(environments, environmentId)
+      if (typeof resolved === 'string') return resolved
+    }
+  } catch { /* fall through to the environment's resource tuple */ }
+  try {
+    const environment = registry?.environments?.get?.(environmentId)
+    const resourcePath = environment?.resources?.[0]?.path
+    if (typeof resourcePath === 'string') return resourcePath
+  } catch { /* an unreadable environment is unresolved, not fatal */ }
+  return undefined
+}

@@ -521,12 +521,42 @@ try {
       engine.unpinnedHostKeyRows().some(row => row.alias === 'fake' && row.fingerprint === server.fingerprint),
       JSON.stringify(engine.unpinnedHostKeyRows()))
 
+    const authBeforeUnpinnedProbe = server.authAttempts
     const unpinnedProbe = await engine.probeDescriptor(engine.store.resolve('fake'))
     check('probing an unpinned host succeeds without a fingerprint confirmation',
       Number.isFinite(unpinnedProbe?.durationMs), JSON.stringify(unpinnedProbe))
     check('...and pins nothing',
       engine.store.knownHostKey('fake') === undefined,
       JSON.stringify(engine.store.knownHostKey('fake')))
+    check('...and sends no password: no authentication attempt reached the host',
+      server.authAttempts === authBeforeUnpinnedProbe, `${authBeforeUnpinnedProbe} → ${server.authAttempts}`)
+    check('...and keeps the presented key pending with its type and fingerprint',
+      engine.store.entryStore.pendingHostKey('fake')?.keyType === 'ssh-ed25519' &&
+        engine.store.entryStore.pendingHostKey('fake')?.fingerprint === server.fingerprint,
+      JSON.stringify(engine.store.entryStore.pendingHostKey('fake')))
+    {
+      // A host configured with a private key (and passphrase) is probed the
+      // same way: the handshake ends before any key or passphrase is offered.
+      const keyDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-hostkey-probe-key-'))
+      track(() => rmSync(keyDir, { recursive: true, force: true }))
+      const keyFile = path.join(keyDir, 'id_ed25519')
+      writeFileSync(keyFile, freshHostKey(pluginRoot).private, { mode: 0o600 })
+      const keyEngine = engineWith([{
+        alias: 'keyed', host: '127.0.0.1', port: server.port, user: 'tester',
+        auth: { kind: 'key', keyPath: keyFile, passphrase: 'keypassphrase' },
+      }])
+      const authBeforeKeyProbe = server.authAttempts
+      const keyProbe = await keyEngine.probeDescriptor(keyEngine.store.resolve('keyed'))
+      check('probing an unpinned key-configured host succeeds',
+        Number.isFinite(keyProbe?.durationMs), JSON.stringify(keyProbe))
+      check('...without sending the private key or its passphrase',
+        server.authAttempts === authBeforeKeyProbe, `${authBeforeKeyProbe} → ${server.authAttempts}`)
+      check('...and without pinning, while recording the presented key as pending',
+        keyEngine.store.knownHostKey('keyed') === undefined &&
+          keyEngine.store.entryStore.pendingHostKey('keyed')?.fingerprint === server.fingerprint &&
+          keyEngine.unpinnedHostKeyRows().some(row => row.alias === 'keyed' && row.fingerprint === server.fingerprint),
+        JSON.stringify({ pending: keyEngine.store.entryStore.pendingHostKey('keyed'), rows: keyEngine.unpinnedHostKeyRows() }))
+    }
 
     // The pending fingerprint is persisted so 「待确认指纹」 survives a restart.
     check('a first-contact refusal persists the pending fingerprint',
@@ -575,6 +605,38 @@ try {
     check('the connection succeeds after the explicit trust', record?.broken === false)
     check('...and the stored record keeps the pinned fingerprint',
       engine.store.knownHostKey('fake')?.fingerprint === server.fingerprint)
+    const authBeforeConfirmedProbe = server.authAttempts
+    const confirmedProbe = await engine.probeDescriptor(engine.store.resolve('fake'))
+    check('probing a confirmed host succeeds and still sends no credentials',
+      Number.isFinite(confirmedProbe?.durationMs) && server.authAttempts === authBeforeConfirmedProbe,
+      JSON.stringify({ durationMs: confirmedProbe?.durationMs, before: authBeforeConfirmedProbe, after: server.authAttempts }))
+    {
+      // "Forgot the key" then "Test": the probe must put the presented key
+      // back as pending so 「待确认指纹」 shows on the saved host's card, while
+      // still neither pinning it nor sending credentials.
+      const forgetEngine = engineWith([{
+        alias: 'forgot', host: '127.0.0.1', port: server.port, user: 'tester',
+        auth: { kind: 'password', password: 'sekret' },
+      }])
+      await refused(forgetEngine.acquire('forgot'))
+      forgetEngine.trustHostKey('forgot', { keyType: 'ssh-ed25519', fingerprint: server.fingerprint })
+      forgetEngine.forgetHostKey('forgot')
+      check('forgetting a key clears its pending row',
+        forgetEngine.store.entryStore.pendingHostKey('forgot') === undefined &&
+          !forgetEngine.unpinnedHostKeyRows().some(row => row.alias === 'forgot'),
+        JSON.stringify({ pending: forgetEngine.store.entryStore.pendingHostKey('forgot'), rows: forgetEngine.unpinnedHostKeyRows() }))
+      const authBeforeForgottenProbe = server.authAttempts
+      const forgottenProbe = await forgetEngine.probeDescriptor(forgetEngine.store.resolve('forgot'))
+      check('testing a saved host after its key was forgotten succeeds without credentials',
+        Number.isFinite(forgottenProbe?.durationMs) && server.authAttempts === authBeforeForgottenProbe,
+        JSON.stringify({ durationMs: forgottenProbe?.durationMs, before: authBeforeForgottenProbe, after: server.authAttempts }))
+      check('...and records the presented key as pending so 「待确认指纹」 shows',
+        forgetEngine.store.entryStore.pendingHostKey('forgot')?.fingerprint === server.fingerprint &&
+          forgetEngine.unpinnedHostKeyRows().some(row => row.alias === 'forgot' && row.fingerprint === server.fingerprint),
+        JSON.stringify({ pending: forgetEngine.store.entryStore.pendingHostKey('forgot'), rows: forgetEngine.unpinnedHostKeyRows() }))
+      check('...without pinning it',
+        forgetEngine.store.knownHostKey('forgot') === undefined)
+    }
     const recorded = engine.store.knownHostKey('fake')
     const impostor = freshHostKey(pluginRoot)
     server.setHostKey(impostor.private, impostor.public)
@@ -585,8 +647,11 @@ try {
     const connectError = await refused(engine.acquire('fake'))
     evaluateRefusal('connection pool', connectError, 'fake', recorded.fingerprint, impostor.fingerprint)
 
+    const authBeforeMismatchProbe = server.authAttempts
     const probeError = await refused(engine.probeDescriptor(engine.store.resolve('fake')))
     evaluateRefusal('probeDescriptor draft test', probeError, 'fake', recorded.fingerprint, impostor.fingerprint)
+    check('a mismatching probe sends no credentials either',
+      server.authAttempts === authBeforeMismatchProbe, `${authBeforeMismatchProbe} → ${server.authAttempts}`)
 
     // ---- jump-host path ----------------------------------------------------
     const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
@@ -608,8 +673,54 @@ try {
     check('...without recording either the hop or the target key',
       jumpEngine.store.knownHostKey('bastion') === undefined &&
         jumpEngine.store.knownHostKey('inner') === undefined)
+    {
+      // Forget the hop's pending row first so the probe itself has to record it.
+      jumpEngine.forgetHostKey('bastion')
+      const hopAuthBefore = bastion.authAttempts
+      const targetAuthBefore = target.authAttempts
+      const hopProbeRefusal = await refused(jumpEngine.probeDescriptor(jumpEngine.store.resolve('inner')))
+      check('probing through an unconfirmed jump hop is refused with hostKeyUnpinned naming the hop',
+        hopProbeRefusal?.code === 'hostKeyUnpinned' && hopProbeRefusal?.unpinned?.alias === 'bastion' &&
+          hopProbeRefusal?.unpinned?.presented?.fingerprint === bastion.fingerprint,
+        JSON.stringify({ code: hopProbeRefusal?.code, unpinned: hopProbeRefusal?.unpinned }))
+      check('...before any hop or target credential is sent',
+        bastion.authAttempts === hopAuthBefore && target.authAttempts === targetAuthBefore,
+        JSON.stringify({ bastion: bastion.authAttempts - hopAuthBefore, target: target.authAttempts - targetAuthBefore }))
+      check('...and records the unconfirmed hop as pending for the panel',
+        jumpEngine.store.entryStore.pendingHostKey('bastion')?.fingerprint === bastion.fingerprint &&
+          jumpEngine.unpinnedHostKeyRows().some(row => row.alias === 'bastion' && row.fingerprint === bastion.fingerprint),
+        JSON.stringify({ pending: jumpEngine.store.entryStore.pendingHostKey('bastion'), rows: jumpEngine.unpinnedHostKeyRows() }))
+    }
     jumpEngine.trustHostKey('bastion', { keyType: 'ssh-ed25519', fingerprint: bastion.fingerprint })
-    jumpEngine.trustHostKey('inner', { keyType: 'ssh-ed25519', fingerprint: target.fingerprint })
+    // The target key is only presented after its hop is confirmed; trust must
+    // match a pending row the engine actually saw.
+    const innerUnpinned = await refused(jumpEngine.acquire('inner'))
+    check('the target key is refused as pending once the hop is confirmed',
+      innerUnpinned?.code === 'hostKeyUnpinned' && innerUnpinned?.unpinned?.alias === 'inner' &&
+        innerUnpinned?.unpinned?.presented?.fingerprint === target.fingerprint,
+      JSON.stringify({ code: innerUnpinned?.code, unpinned: innerUnpinned?.unpinned }))
+    let innerMismatchError
+    try {
+      jumpEngine.trustHostKey('inner', {
+        keyType: 'ssh-ed25519',
+        fingerprint: 'SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      })
+    } catch (error) { innerMismatchError = error }
+    check('trustHostKey refuses a key that disagrees with the pending fingerprint',
+      innerMismatchError?.code === 'HOST_KEY_PENDING_MISMATCH' &&
+        jumpEngine.store.knownHostKey('inner') === undefined,
+      String(innerMismatchError))
+    jumpEngine.trustHostKey('inner', innerUnpinned.unpinned.presented)
+    {
+      const hopAuthBefore = bastion.authAttempts
+      const targetAuthBefore = target.authAttempts
+      const hopProbe = await jumpEngine.probeDescriptor(jumpEngine.store.resolve('inner'))
+      check('probing through a confirmed jump hop succeeds',
+        Number.isFinite(hopProbe?.durationMs), JSON.stringify(hopProbe))
+      check('...authenticating the confirmed hop but never the target',
+        bastion.authAttempts > hopAuthBefore && target.authAttempts === targetAuthBefore,
+        JSON.stringify({ bastion: bastion.authAttempts - hopAuthBefore, target: target.authAttempts - targetAuthBefore }))
+    }
     await jumpEngine.acquire('inner')
     const bastionRecorded = jumpEngine.store.knownHostKey('bastion')
     check('the jump hop pins its own key', bastionRecorded?.fingerprint === bastion.fingerprint,
@@ -661,6 +772,78 @@ try {
         new HostConfigStore(storeFile).pendingHostKey('cap') === undefined)
       check('...and records the confirmed key',
         new HostConfigStore(storeFile).knownHostKey('cap')?.fingerprint === captureServer.fingerprint)
+    }
+
+    // ---- certificate and FIDO key types ------------------------------------
+    {
+      const keyBlob = (algorithm, body = 'key-material') => {
+        const name = Buffer.from(algorithm, 'utf8')
+        const data = Buffer.from(body, 'utf8')
+        return Buffer.concat([
+          Buffer.from([0, 0, 0, name.length]), name,
+          Buffer.from([0, 0, 0, data.length]), data,
+        ])
+      }
+      const typeEngine = engineWith([
+        { alias: 'certkey', host: 'cert.example', port: 22, user: 'tester', auth: { kind: 'agent' } },
+        { alias: 'fidokey', host: 'fido.example', port: 22, user: 'tester', auth: { kind: 'agent' } },
+      ])
+      for (const [alias, algorithm] of [
+        ['certkey', 'ssh-ed25519-cert-v01@openssh.com'],
+        ['fidokey', 'sk-ssh-ed25519@openssh.com'],
+      ]) {
+        const blob = keyBlob(algorithm)
+        const firstState = { mismatch: undefined, unpinned: undefined }
+        const firstVerify = typeEngine.verifierForTest(alias, { state: firstState })
+        check(`${algorithm} is refused on first contact and reported as pending`,
+          firstVerify(blob) === false && firstState.unpinned?.keyType === algorithm)
+        const trustedType = typeEngine.trustHostKey(alias, firstState.unpinned)
+        check(`${algorithm} can be pinned after the user confirms it`,
+          trustedType?.keyType === algorithm &&
+            typeEngine.store.knownHostKey(alias)?.keyType === algorithm &&
+            typeEngine.store.entryStore.pendingHostKey(alias) === undefined,
+          JSON.stringify(typeEngine.store.knownHostKey(alias)))
+        const secondState = { mismatch: undefined, unpinned: undefined }
+        const secondVerify = typeEngine.verifierForTest(alias, { state: secondState })
+        check(`${algorithm} passes the verifier again once recorded`, secondVerify(blob) === true)
+      }
+    }
+
+    // ---- a capture that races trust, deletion or switch-off must not write ---
+    {
+      const raceServer = await startFakeSshServer({ pluginRoot, password: 'racepw' })
+      track(() => raceServer.close())
+      const raceEngine = engineWith([
+        { alias: 'race-trust', host: '127.0.0.1', port: raceServer.port, user: 'tester', auth: { kind: 'password', password: 'racepw' } },
+        { alias: 'race-delete', host: '127.0.0.1', port: raceServer.port, user: 'tester', auth: { kind: 'password', password: 'racepw' } },
+      ])
+      const racePending = { keyType: 'ssh-ed25519', fingerprint: raceServer.fingerprint }
+      raceEngine.unpinnedHostKeys.set('race-trust', { ...racePending, at: Date.now() })
+      raceEngine.store.rememberPendingHostKey('race-trust', racePending)
+      const inFlightTrust = raceEngine.captureHostKey(raceEngine.store.resolve('race-trust'))
+      raceEngine.trustHostKey('race-trust', racePending)
+      const racedTrust = await inFlightTrust
+      check('a capture finishing after the user confirmed the key is discarded',
+        typeof racedTrust?.discarded === 'string' &&
+          raceEngine.store.knownHostKey('race-trust')?.fingerprint === raceServer.fingerprint,
+        JSON.stringify(racedTrust))
+      check('...and it does not resurrect a pending row',
+        raceEngine.store.entryStore.pendingHostKey('race-trust') === undefined &&
+          !raceEngine.unpinnedHostKeyRows().some(row => row.alias === 'race-trust'),
+        JSON.stringify({ pending: raceEngine.store.entryStore.pendingHostKey('race-trust'), rows: raceEngine.unpinnedHostKeyRows() }))
+      check('...and the discard is recorded in diagnostics',
+        raceEngine.diagnostics.list().some(entry => entry.kind === 'degraded' && /discarded the captured host key/u.test(entry.message)),
+        JSON.stringify(raceEngine.diagnostics.list().slice(-3)))
+
+      const inFlightDelete = raceEngine.captureHostKey(raceEngine.store.resolve('race-delete'))
+      raceEngine.store.entryStore.delete('race-delete')
+      raceEngine.forget('race-delete')
+      const racedDelete = await inFlightDelete
+      check('a capture finishing after the host was deleted is discarded',
+        typeof racedDelete?.discarded === 'string' &&
+          raceEngine.store.entryStore.pendingHostKey('race-delete') === undefined &&
+          !raceEngine.unpinnedHostKeyRows().some(row => row.alias === 'race-delete'),
+        JSON.stringify({ racedDelete, pending: raceEngine.store.entryStore.pendingHostKey('race-delete') }))
     }
   } finally {
     for (const cleanup of cleanups.reverse()) {
@@ -715,6 +898,27 @@ console.log('\n[3b] pending host keys: store contract')
     store.update('alpha', { alias: 'beta' })
     check('renaming the host drops the old alias pending fingerprint',
       store.pendingHostKey('alpha') === undefined && store.pendingHostKey('beta') === undefined)
+
+    for (const [label, keyType] of [
+      ['certificate', 'ssh-ed25519-cert-v01@openssh.com'],
+      ['FIDO', 'sk-ssh-ed25519@openssh.com'],
+    ]) {
+      const written = store.rememberPendingHostKey('beta', { keyType, fingerprint: fp })
+      check(`a ${label} key type is accepted for a pending row`,
+        written?.keyType === keyType &&
+          new HostConfigStore(file).pendingHostKey('beta')?.keyType === keyType,
+        JSON.stringify(new HostConfigStore(file).pendingHostKey('beta')))
+    }
+    for (const [label, keyType] of [
+      ['a space', 'ssh ed25519'],
+      ['an empty string', ''],
+      ['a slash', 'ssh/ed25519'],
+      ['a dot-dot', 'ssh..ed25519'],
+      ['an overlong name', `ssh-${'a'.repeat(130)}`],
+    ]) {
+      check(`a pending key type with ${label} is rejected`,
+        store.rememberPendingHostKey('beta', { keyType, fingerprint: fp }) === undefined)
+    }
 
     const badFile = path.join(dir, 'bad.json')
     writeFileSync(badFile, JSON.stringify({
@@ -985,9 +1189,32 @@ if (!coreRoot) {
           { trust: { alias: 'alpha', presented: { keyType: 'ssh-ed25519', fingerprint: trustFingerprint } } },
           { forget: 'alpha' },
         ]), JSON.stringify({ body, calls }))
+    for (const certKeyType of [
+      'ssh-ed25519-cert-v01@openssh.com',
+      'sk-ssh-ed25519@openssh.com',
+      'sk-ecdsa-sha2-nistp256@openssh.com',
+      'ecdsa-sha2-nistp256-cert-v01@openssh.com',
+      'rsa-sha2-512-cert-v01@openssh.com',
+    ]) {
+      const certRes = fakeRes()
+      await routesFor(trustEngine)(ROUTES.hostTrustKey).handler(fakeReq({
+        method: 'POST',
+        url: ROUTES.hostTrustKey,
+        headers: postHeaders,
+        body: { alias: 'alpha', keyType: certKeyType, fingerprint: trustFingerprint },
+      }), certRes.res)
+      const certBody = JSON.parse(certRes.state.body)
+      check(`trust-key accepts certificate/FIDO key type ${certKeyType}`,
+        certRes.state.status === 200 && certBody.ok === true && certBody.keyType === certKeyType,
+        certRes.state.body)
+    }
     for (const [label, payload] of [
       ['missing alias', { keyType: 'ssh-ed25519', fingerprint: trustFingerprint }],
       ['bad key type', { alias: 'alpha', keyType: 'SSH KEY', fingerprint: trustFingerprint }],
+      ['empty key type', { alias: 'alpha', keyType: '', fingerprint: trustFingerprint }],
+      ['slash in key type', { alias: 'alpha', keyType: 'ssh/ed25519', fingerprint: trustFingerprint }],
+      ['dot-dot in key type', { alias: 'alpha', keyType: 'ssh..ed25519', fingerprint: trustFingerprint }],
+      ['overlong key type', { alias: 'alpha', keyType: `ssh-${'a'.repeat(130)}`, fingerprint: trustFingerprint }],
       ['bad fingerprint', { alias: 'alpha', keyType: 'ssh-ed25519', fingerprint: 'SHA256:short' }],
     ]) {
       const badRes = fakeRes()
@@ -1272,8 +1499,10 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /onShowTrust: showTrustDialog/u.test(panel) &&
       /onShowTrust: showTrustDialog,/u.test(panel) &&
       /component: HostKeyTrustDialog,/u.test(panel) &&
-      /onConfirmed: \(\) => \{ setTrustDialog\(null\); refresh\(\) \}/u.test(panel) &&
-      /conn\.unpinned = \{ alias: row\.alias, presented: \{ keyType: row\.keyType, fingerprint: row\.fingerprint \} \}/u.test(panel))
+      /diagnosis\.noPendingKey/u.test(panel) &&
+      /const confirmedAlias = trustDialog\.alias/u.test(panel) &&
+      /delete next\[confirmedAlias\]/u.test(panel) &&
+      !/conn\.unpinned = \{/u.test(panel))
   check('HostKeyTrustDialog pins exactly the shown key after the dialog confirms',
     /function HostKeyTrustDialog/u.test(dialogs) &&
       /await trustHostKeyFor\(alias, unpinned\?\.presented\)/u.test(dialogs) &&
@@ -1289,9 +1518,9 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /if \(kind === 'reconnect'\) reportToast\(await reconnectAction\(alias\)\)/u.test(panel))
   check('panel enable captures first-trust refusals and replays enable',
     /kind: 'enable', workspacePath/u.test(panel) &&
-      /else if \(current\.kind === 'enable'\) reportToast\(await enableAction\(current\.workspacePath\)\)/u.test(panel) &&
+      /if \(current\.kind === 'enable'\) reportToast\(await enableAction\(current\.workspacePath\)\)/u.test(panel) &&
       /trustCardFor\('enable'\)/u.test(panel) &&
-      /trustCardFor\('reconnect'\)/u.test(panel) &&
+      !/trustCardFor\('reconnect'\)/u.test(panel) &&
       /onConfirm: \(\) => \{ void handlePendingTrustConfirm\(\) \}/u.test(panel) &&
       !/setPendingTrust\(\{ alias, unpinned, kind: 'selfCheck' \}\)/u.test(panel))
   check('tree row mount points at the panel trust card when the key is unconfirmed',
@@ -1311,7 +1540,7 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
     /if \(recorded === undefined\) \{[\s\S]{0,900}?state\.unpinned = \{ keyType, fingerprint \}[\s\S]{0,500}?return false/u.test(engineSource) &&
       !/if \(recorded === undefined\) \{[\s\S]{0,300}?rememberHostKey/u.test(engineSource))
   check('the probe accepts a first-contact key for the test alone and never pins it',
-    /#makeProbeHostKeyVerifier[\s\S]{0,1200}?if \(recorded === undefined\) \{[\s\S]{0,200}?return true/u.test(engineSource) &&
+    /#makeProbeHostKeyVerifier[\s\S]{0,1500}?if \(recorded === undefined\) \{[\s\S]{0,600}?return true/u.test(engineSource) &&
       !/#makeProbeHostKeyVerifier[\s\S]{0,1200}?rememberHostKey/u.test(engineSource))
 }
 

@@ -34,6 +34,18 @@ const MUTATIONS = [
     find: '    this.store.rememberHostKey(name, {\n      ...(host === undefined ? {} : { host }),\n      ...(port === undefined ? {} : { port }),\n      keyType,\n      fingerprint,\n    })',
     replace: '    void host\n    void port\n    void keyType\n    void fingerprint',
   },
+  {
+    name: 'trustHostKey accepts a key with no pending record',
+    file: ENGINE,
+    find: '    if (pending === undefined) {\n      const error = new Error(',
+    replace: '    if (false) {\n      const error = new Error(',
+  },
+  {
+    name: 'trustHostKey accepts a fingerprint that is not the pending one',
+    file: ENGINE,
+    find: '    if (pending.keyType !== keyType || pending.fingerprint !== fingerprint) {',
+    replace: '    if (false) {',
+  },
 ]
 
 function runSuites () {

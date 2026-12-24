@@ -7,7 +7,7 @@
  */
 
 import { ownershipSnapshotCopy } from '../surface/ownership.js'
-import { parseRemotePath, unfoldRemoteSpelling } from '../core/protocol.js'
+import { parseRemotePath, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
 import { preferencesPatchOf } from '../hosts/preferences.js'
 import { AUDIT_DISK_BYTES_DEFAULT, auditSettingsPatchOf } from '../engine/audit-limits.js'
 import { publicAuditRow } from '../engine/command-log.js'
@@ -97,6 +97,25 @@ export function workspaceRoutes (deps) {
           keyType: entry.keyType,
           fingerprint: entry.fingerprint,
         }))
+        // Hosts with no confirmed host key on record (never confirmed, key
+        // forgotten, or only pending): their workspaces cannot connect until
+        // 「待确认指纹」 is confirmed, so the browser dims them — in the panel's
+        // workspace list and in the sidebar rows — the same way as a
+        // switched-off host's. Derived from the host listing so only real
+        // hosts (not arbitrary strings) appear.
+        const unconfirmedHosts = []
+        try {
+          const listing = engine.store?.listing?.() ?? { rows: engine.store?.rows?.() ?? [] }
+          for (const row of listing.rows ?? []) {
+            const alias = typeof row?.alias === 'string' ? row.alias : ''
+            if (alias === '') continue
+            let known
+            try {
+              known = engine.store.knownHostKey(alias)
+            } catch { continue } // an unreadable record must not claim a reason to dim
+            if (known === undefined) unconfirmedHosts.push(alias)
+          }
+        } catch { /* host listing unavailable — nothing to dim */ }
         // One sentence per host that has ever connected, so the panel can say
         // "generation 3, anything started before the reconnect may still be
         // running" instead of a bare "connected". Derived from the same
@@ -113,10 +132,11 @@ export function workspaceRoutes (deps) {
         try {
           const registry = ctx.get('workspaceRegistry')
           workspaces = (registry?.list?.() ?? [])
-            .filter(entity => typeof entity?.path === 'string' && entity.path.startsWith('ssh://'))
-            .map(entity => ({
-              id: String(entity.id ?? entity.path),
-              path: entity.path,
+            .map(entity => ({ entity, path: workspaceEntityPath(entity, registry) }))
+            .filter(entry => typeof entry.path === 'string' && entry.path.startsWith('ssh://'))
+            .map(({ entity, path }) => ({
+              id: String(entity.id ?? path),
+              path,
               title: typeof entity.title === 'string' ? entity.title : '',
               // The browser half greys a detached workspace's own sessions, and
               // a session row carries only its id — so the membership has to
@@ -138,6 +158,10 @@ export function workspaceRoutes (deps) {
           // records and sessions are intact) but unusable until switched back
           // on. The mark pass dims their rows and names the switch as the reason.
           disabledHosts: [...(engine.disabledHosts ?? [])],
+          // Hosts whose host key is not confirmed yet (or was forgotten): the
+          // marks pass and the panel workspace list dim their workspaces and
+          // sessions rows as a hint — never a lock; confirming clears it.
+          unconfirmedHosts,
           connections,
           reconnecting,
           // Connection intent + "what is dialing now" + last failures. All three
@@ -353,13 +377,13 @@ export function workspaceRoutes (deps) {
           if (register) {
             try {
               const registry = ctx.get('workspaceRegistry')
-              const existing = registry.list().find(entity => entity.path === workspacePath)
+              const existing = registry.list().find(entity => workspaceEntityPath(entity, registry) === workspacePath)
               if (existing !== undefined) {
-                workspaceId = String(existing.id ?? existing.path)
+                workspaceId = String(existing.id ?? workspacePath)
                 registered = true
               } else if (typeof registry.createCanonical === 'function') {
                 const entity = await registry.createCanonical(workspacePath, title || remotePath.split('/').pop())
-                workspaceId = String(entity.id ?? workspacePath)
+                workspaceId = String(entity.id ?? workspaceEntityPath(entity, registry) ?? workspacePath)
                 registered = true
               }
             } catch (regError) {
@@ -426,7 +450,7 @@ export function workspaceRoutes (deps) {
           engine.store.entryStore.disableWorkspace(workspacePath)
 
           const registry = ctx.get('workspaceRegistry')
-          const entity = registry?.list?.().find(candidate => candidate.path === workspacePath)
+          const entity = registry?.list?.().find(candidate => workspaceEntityPath(candidate, registry) === workspacePath)
 
           // Archiving is the recoverable alternative to deleting: the session
           // files stay on disk and the accounting slot is kept, so unarchiving
@@ -507,7 +531,7 @@ export function workspaceRoutes (deps) {
           // enabling still lifts the fence and starts serving; the workspace
           // appears when something actually needs it.
           const registry = ctx.get('workspaceRegistry')
-          const entity = registry?.list?.().find(candidate => candidate.path === workspacePath)
+          const entity = registry?.list?.().find(candidate => workspaceEntityPath(candidate, registry) === workspacePath)
           const registered = entity !== undefined
           const unarchived = unarchiveSessions && entity !== undefined
             ? await unarchiveWorkspaceSessions(registry, entity)

@@ -1140,6 +1140,7 @@ const pluginRoot = path.resolve(here, '../..')
 // `Match` evaluation and the `Host` pattern matcher it calls are one module
 // now — they imported each other, which was the only functional cycle in `lib/`.
 const { parseMatchConditions, matchSelects, patternMatches,
+  sectionsOf, selects,
   EVALUABLE_CRITERIA, REFUSED_CRITERIA, DEFERRED_CRITERIA } =
   await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'ssh-config.js')).href)
 
@@ -1268,6 +1269,52 @@ console.log('\n[8] several conditions all have to hold')
   check('both match', matchSelects(['host', 'web', 'originalhost', 'web'], 'web').selects === true)
   check('one fails', matchSelects(['host', 'web', 'originalhost', 'db'], 'web').selects === false)
   check('all plus host', matchSelects(['all', 'host', 'web'], 'web').selects === true)
+}
+
+// ---------------------------------------------------------------------------
+// 9. Table-driven combinations: comma shorthand, whitespace values, and
+//    refused exec conditions. The individual cases in [2] and [4] stay; this
+//    fills the combinations they do not cover without restating them.
+// ---------------------------------------------------------------------------
+console.log('\n[9] table-driven Match combinations')
+{
+  const hostRows = [
+    ['whitespace-separated values select each one', ['host', 'a', 'b', 'c'], 'b', true],
+    ['whitespace-separated values still reject an unlisted alias', ['host', 'a', 'b'], 'd', false],
+    ['comma shorthand with a negated member: positive side selects', ['host', 'a,!b'], 'a', true],
+    ['comma shorthand with a negated member: negated side does not', ['host', 'a,!b'], 'b', false],
+    ['comma shorthand with a leading negation: other side selects', ['host', '!a,b'], 'b', true],
+    ['comma shorthand with a leading negation: excluded side does not', ['host', '!a,b'], 'a', false],
+    ['comma shorthand works for originalhost too', ['originalhost', 'web,db'], 'db', true],
+    ['comma shorthand rejects an unlisted alias', ['originalhost', 'web,db'], 'other', false]
+  ]
+  for (const [label, tokens, alias, expected] of hostRows) {
+    const verdict = matchSelects(tokens, alias)
+    check(`${label} [${alias}]`, verdict.selects === expected, JSON.stringify(verdict))
+  }
+
+  const refusedRows = [
+    ['exec alone', ['exec', 'true']],
+    ['host plus exec', ['host', 'web', 'exec', '/bin/true']],
+    ['exec before host', ['exec', 'true', 'host', 'web']],
+    ['all plus exec', ['all', 'exec', 'true']],
+    ['originalhost plus exec', ['originalhost', 'web', 'exec', 'test -f /tmp/x']]
+  ]
+  for (const [label, tokens] of refusedRows) {
+    const verdict = matchSelects(tokens, 'web')
+    check(`${label} selects nobody`, verdict.selects === false, JSON.stringify(verdict))
+    check(`${label} is refused with an exec reason`,
+      /exec/u.test(verdict.refused ?? '') && verdict.undecidable === undefined, JSON.stringify(verdict))
+  }
+
+  // OpenSSH splits `Host` arguments on whitespace only; the comma shorthand
+  // belongs to the `Match host` criterion. Pin the current sectionsOf/selects
+  // behaviour rather than silently adopting OpenSSH's Host-side extension.
+  const hostSection = sectionsOf('Host a,b\n  HostName literal.example\n').find(item => item.kind === 'host')
+  check('Host a,b stays one whitespace-delimited pattern',
+    hostSection?.patterns.length === 1 && hostSection.patterns[0] === 'a,b', JSON.stringify(hostSection?.patterns ?? null))
+  check('...so it does not select host a', selects(hostSection, 'a') === false)
+  check('...nor host b', selects(hostSection, 'b') === false)
 }
 
 

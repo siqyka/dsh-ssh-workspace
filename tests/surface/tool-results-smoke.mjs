@@ -183,6 +183,12 @@ shells.shells.set('bastion\u0000scratch', { alive: false })
 const ctx = createHost({ config: {} }).ctx
 const tools = workspaceTools(ctx, engine, router, forwards, shells, reverseForwards)
 
+check(
+  'all 11 ssh_workspace_* tools declare host: independent',
+  tools.length === 11 && tools.every(tool => tool.name.startsWith('ssh_workspace_') && tool.host === 'independent'),
+  JSON.stringify(tools.map(tool => [tool.name, tool.host])),
+)
+
 // ---------------------------------------------------------------------------
 // Run every tool that can be executed here, and check its result.
 // ---------------------------------------------------------------------------

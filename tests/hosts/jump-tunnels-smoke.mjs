@@ -486,6 +486,17 @@ try {
       engine.store.knownHostKey('bastion') === undefined &&
         engine.store.knownHostKey('inner') === undefined)
     engine.trustHostKey('bastion', { keyType: 'ssh-ed25519', fingerprint: bastion.fingerprint })
+    // Trusting the hop lets the chain reach the target, whose own first
+    // contact is refused and recorded as pending before it can be confirmed.
+    let targetRefusal
+    try {
+      await engine.acquire('inner')
+    } catch (failure) {
+      targetRefusal = failure
+    }
+    check('the target behind a trusted hop is refused as a first contact',
+      targetRefusal?.code === 'hostKeyUnpinned' && targetRefusal?.unpinned?.alias === 'inner',
+      JSON.stringify({ code: targetRefusal?.code, unpinned: targetRefusal?.unpinned }))
     engine.trustHostKey('inner', { keyType: 'ssh-ed25519', fingerprint: target.fingerprint })
     await engine.acquire('inner')
 

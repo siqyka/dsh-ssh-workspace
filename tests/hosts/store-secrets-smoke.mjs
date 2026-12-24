@@ -265,6 +265,13 @@ try {
   if (process.platform !== 'win32') {
     check('key file is owner-only (0600)', (statSync(keyPath()).mode & 0o777) === 0o600, `mode=${(statSync(keyPath()).mode & 0o777).toString(8)}`)
   }
+  // chmod is best-effort on win32, so these mode assertions are skipped there
+  // just like the key-file check above.
+  const fileMode = (file) => statSync(file).mode & 0o777
+  if (process.platform !== 'win32') {
+    check('store file is owner-only (0600) after create',
+      fileMode(storeFile) === 0o600, `mode=${fileMode(storeFile).toString(8)}`)
+  }
 
   // -- blank field keeps the stored secret ---------------------------------
   store.update('alpha', entry('alpha', { kind: 'password', password: '' }))
@@ -272,6 +279,10 @@ try {
   store.update('alpha', entry('alpha', { kind: 'password', password: 'hunter3' }))
   check('a new password replaces the stored secret', store.secretFor('alpha')?.password === 'hunter3')
   check('the replaced value is never written in plaintext', !read().includes('hunter3'))
+  if (process.platform !== 'win32') {
+    check('store file stays owner-only (0600) after an update',
+      fileMode(storeFile) === 0o600, `mode=${fileMode(storeFile).toString(8)}`)
+  }
 
   // -- create without a password is still rejected -------------------------
   let refused = false
@@ -290,8 +301,18 @@ try {
   // -- rename moves the secret, delete drops it ----------------------------
   store.update('alpha', entry('beta', { kind: 'password', password: '' }))
   check('rename moves the secret to the new alias', parsed().secrets?.alpha === undefined && store.secretFor('beta')?.password === 'hunter3')
+  if (process.platform !== 'win32') {
+    check('store file stays owner-only (0600) after a rename write',
+      fileMode(storeFile) === 0o600, `mode=${fileMode(storeFile).toString(8)}`)
+  }
   store.delete('beta')
   check('delete drops the stored secret', parsed().secrets?.beta === undefined && parsed().hosts.every(item => item.alias !== 'beta'))
+  if (process.platform !== 'win32') {
+    check('store file stays owner-only (0600) after a delete write',
+      fileMode(storeFile) === 0o600, `mode=${fileMode(storeFile).toString(8)}`)
+    check('key file stays owner-only (0600) after later store writes',
+      fileMode(keyPath()) === 0o600, `mode=${fileMode(keyPath()).toString(8)}`)
+  }
 
   // -- the engine-facing descriptor gets the decrypted value ---------------
   const hosts = new HostStore(sshConfig, store)

@@ -12,14 +12,18 @@ export {
   PANEL_TABPANEL_ID,
   PANEL_TABS,
   PANEL_TAB_KEYS,
+  PreferenceControls,
   SHOW_SELF_CHECK_SECTION,
   SelfCheckList,
   TipMark,
+  connectionRowsOf,
   findingToneOf,
   missingHostOf,
   panelTabIdOf,
   selfCheckSummary,
+  selfCheckRowsOf,
   workspaceAliasOf,
+  workspaceTitleFor,
 }
 
 // Loaded after boot: the sidebar row and file-tree bridges are all boot
@@ -296,6 +300,241 @@ function SelfCheckList ({ rows, t }) {
         row.install !== undefined && jsx('span', { className: 'sshwsp-entry-meta', children: `${t('check.install')}${row.install}` }),
       ],
     })),
+  ]})
+}
+
+/**
+ * Connection rows the panel renders, with the `/status` decorations merged in:
+ * intent, boot-dial, failure and retry all decorate the same `conn` object (no
+ * new prop), including hosts that have no pool record yet. A host waiting for
+ * its first-connection confirmation is not broken: its row is created on
+ * demand, marked for the trust prompt, and keeps the refusal out of the
+ * failure text.
+ *
+ * @param {object} status - the `/status` payload.
+ * @returns {Map<string, object>} alias to connection row.
+ */
+function connectionRowsOf (status) {
+  // Merge retry rows onto connection rows: a host dropped from the pool can
+  // still have a retry entry.
+  const connMap = new Map()
+  for (const c of status.connections ?? []) connMap.set(c.alias, { ...c })
+  const autoConnectSet = new Set(status.autoConnect ?? [])
+  const connectingSet = new Set(status.connecting ?? [])
+  const failureMap = new Map()
+  for (const row of status.failures ?? []) {
+    if (typeof row?.alias === 'string' && typeof row.error === 'string') failureMap.set(row.alias, row.error)
+  }
+  const ensureRow = (alias) => {
+    if (!connMap.has(alias)) connMap.set(alias, { alias, state: 'broken', inFlight: 0 })
+    return connMap.get(alias)
+  }
+  const unpinnedSet = new Set()
+  for (const row of status.unpinnedHostKeys ?? []) {
+    if (typeof row?.alias !== 'string') continue
+    unpinnedSet.add(row.alias)
+    const conn = ensureRow(row.alias)
+    conn.hostKeyUnpinned = true
+  }
+  for (const alias of failureMap.keys()) {
+    if (unpinnedSet.has(alias)) continue
+    ensureRow(alias).failure = failureMap.get(alias)
+  }
+  for (const alias of connectingSet) ensureRow(alias).connecting = true
+  for (const alias of autoConnectSet) ensureRow(alias).autoConnect = true
+  for (const retry of status.reconnecting ?? []) {
+    connMap.set(retry.alias, { ...ensureRow(retry.alias), retry })
+  }
+  return connMap
+}
+
+/**
+ * A workspace's stored title, falling back to the last path segment when the
+ * record is unregistered or untitled.
+ *
+ * @param {Array<{path: string, title?: string}>} workspaces - the stored records.
+ * @param {string} wsPath - the stored `ssh://` workspace path.
+ */
+function workspaceTitleFor (workspaces, wsPath) {
+  const record = (workspaces ?? []).find(workspace => workspace.path === wsPath)
+  const title = typeof record?.title === 'string' ? record.title.trim() : ''
+  if (title !== '') return title
+  const trimmed = wsPath.replace(/[\\/]+$/u, '')
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  return cut >= 0 ? trimmed.slice(cut + 1) : trimmed
+}
+
+/**
+ * Self-check rows: `/status` rows first, overlaid per alias by reports fetched
+ * in the panel. The server cache survives panel unmounts; a local report wins
+ * because it may be newer.
+ */
+function selfCheckRowsOf (status, checkReports) {
+  return (status.selfCheck ?? []).length > 0
+    ? (status.selfCheck ?? []).map((check) => ({
+        alias: check.alias,
+        missing: check.missing ?? [],
+        rows: checkReports[check.alias]?.rows ?? check.rows ?? [],
+      }))
+    : Object.entries(checkReports).map(([alias, report]) => ({
+        alias,
+        missing: report.missing ?? [],
+        rows: report.rows ?? [],
+      }))
+}
+
+/**
+ * Per-user preference rows: local-session SSH tool groups, browser file rows,
+ * the transfer collision policy and where a clicked file opens. Each control
+ * only saves its setting; the panel owns the request and the busy state.
+ */
+function PreferenceControls ({ t, status, fileViewBusy, saveFileViewPreference }) {
+  return jsxs(Fragment, { children: [
+    // ---- SSH tools in local sessions
+    // Grouped opt-in for non-ssh:// sessions only. The entry group is
+    // always on, so local work keeps host discovery, mounting, remote exec
+    // and status; ssh:// sessions always load every tool. The five groups
+    // sit in one row on a normal-width settings pane; each label's `?`
+    // carries its own hint instead of putting five sub-lines under them.
+    jsx('div', { className: 'sshwsp-section-head', children: [
+      jsxs('h3', {
+        className: 'sshwsp-field-label-row',
+        children: [
+          jsx('span', { children: t('localtools.group') }),
+          jsx(TipMark, { label: t('localtools.group'), text: t('localtools.hint') }),
+        ],
+      }),
+    ]}),
+    jsx('div', { className: 'sshwsp-toolgroups', children: LOCAL_TOOL_GROUPS.map((id) => {
+      const selected = Array.isArray(status.preferences?.localToolGroups) ? status.preferences.localToolGroups : []
+      const on = selected.includes(id)
+      return jsxs('label', {
+        key: id,
+        className: 'sshwsp-check sshwsp-toolgroup',
+        children: [
+          jsx('input', {
+            type: 'checkbox',
+            className: 'sshwsp-switch',
+            checked: on,
+            disabled: fileViewBusy,
+            onChange: (event) => {
+              const next = LOCAL_TOOL_GROUPS.filter(group => group === id ? event.target.checked : selected.includes(group))
+              saveFileViewPreference({ localToolGroups: next })
+            },
+          }),
+          jsx('span', { className: 'sshwsp-check-text', children: jsxs('span', {
+            className: 'sshwsp-field-label-row',
+            children: [
+              jsx('span', { className: 'sshwsp-toolgroup-name', children: t(`localtools.${id}`) }),
+              jsx(TipMark, { label: t(`localtools.${id}`), text: t(`localtools.${id}Hint`) }),
+            ],
+          }) }),
+        ],
+      })
+    }) }),
+    // ---- Browse dialogs
+    // Where files may appear in the two directory pickers.
+    jsx('div', { className: 'sshwsp-section-head', children: [
+      jsx('h3', { children: t('fileview.browserGroup') }),
+    ]}),
+    // Files as context rows, never pickable: off by default so a file does
+    // not get in the way of choosing a directory.
+    jsx('label', {
+      className: 'sshwsp-check sshwsp-check-stacked',
+      children: [
+        jsx('input', {
+          type: 'checkbox',
+          className: 'sshwsp-switch',
+          checked: status.preferences?.showFiles === true,
+          disabled: fileViewBusy,
+          onChange: (event) => saveFileViewPreference({ showFiles: event.target.checked }),
+        }),
+        jsxs('span', { className: 'sshwsp-check-text', children: [
+          jsxs('span', { className: 'sshwsp-field-label-row', children: [
+            jsx('span', { className: 'sshwsp-field-label', children: t('fileview.showFiles') }),
+            jsx(TipMark, { label: t('fileview.showFiles'), text: t('fileview.showFilesHint') }),
+          ]}),
+        ]}),
+      ],
+    }),
+    // ---- Transfers (name collision policy)
+    // Between browser and viewer settings because it governs both.
+    // A two-state control: "ask" is a real behaviour, not the negation of
+    // overwrite.
+    jsx('div', { className: 'sshwsp-section-head', children: [
+      jsx('h3', { children: t('transfer.group') }),
+    ]}),
+    jsxs('div', { className: 'sshwsp-seg-row', children: [
+      jsxs('span', { className: 'sshwsp-field-label-row', children: [
+        jsx('span', { className: 'sshwsp-field-label', children: t('transfer.policy') }),
+        jsx(TipMark, { label: t('transfer.policy'), text: t('transfer.policyHint') }),
+      ]}),
+      jsx('div', {
+        className: 'sshwsp-seg',
+        role: 'radiogroup',
+        'aria-label': t('transfer.policy'),
+        children: ['overwrite', 'ask'].map((mode) => {
+          const on = (status.preferences?.transferPolicy ?? 'ask') === mode
+          return jsx('button', {
+            key: mode,
+            type: 'button',
+            role: 'radio',
+            'aria-checked': on,
+            className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
+            disabled: fileViewBusy,
+            onClick: () => { if (!on) saveFileViewPreference({ transferPolicy: mode }) },
+            children: t(mode === 'overwrite' ? 'transfer.policyOverwrite' : 'transfer.policyAsk'),
+          })
+        }),
+      }),
+    ]}),
+    // ---- File viewing (where a clicked tree file opens)
+    // Two-state switch ("sidebar" vs "conversation"): a checkbox could only
+    // say on/off.
+    jsx('div', { className: 'sshwsp-section-head', children: [
+      jsx('h3', { children: t('fileview.group') }),
+    ]}),
+    // Visible question label beside the segmented control, so the buttons
+    // do not read as a section filter.
+    jsxs('div', { className: 'sshwsp-seg-row', children: [
+      jsx('span', { className: 'sshwsp-field-label', children: t('fileview.target') }),
+      jsx('div', {
+        className: 'sshwsp-seg',
+        role: 'radiogroup',
+        'aria-label': t('fileview.target'),
+        children: ['sidebar', 'conversation'].map((mode) => {
+          const on = (status.preferences?.fileView ?? 'sidebar') === mode
+          return jsx('button', {
+            key: mode,
+            type: 'button',
+            role: 'radio',
+            'aria-checked': on,
+            className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
+            disabled: fileViewBusy,
+            onClick: () => { if (!on) saveFileViewPreference({ fileView: mode }) },
+            children: t(mode === 'sidebar' ? 'fileview.sidebar' : 'fileview.conversation'),
+          })
+        }),
+      }),
+    ]}),
+    // Composer is a sticky seat under the view area; this switch gives a
+    // conversation file the whole column (default on). Only relevant when
+    // the target is the conversation, so hidden otherwise.
+    (status.preferences?.fileView ?? 'sidebar') === 'conversation' && jsx('label', {
+      className: 'sshwsp-check sshwsp-composer-toggle',
+      children: [
+        jsx('input', {
+          type: 'checkbox',
+          className: 'sshwsp-switch',
+          checked: status.preferences?.hideComposer !== false,
+          disabled: fileViewBusy,
+          onChange: (event) => saveFileViewPreference({ hideComposer: event.target.checked }),
+        }),
+        jsxs('span', { className: 'sshwsp-check-text', children: [
+          jsx('span', { className: 'sshwsp-field-label', children: t('fileview.hideComposer') }),
+        ]}),
+      ],
+    }),
   ]})
 }
 

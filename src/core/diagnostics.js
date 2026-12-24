@@ -116,6 +116,13 @@ export const KINDS = Object.freeze({
    * support bundle.
    */
   write: 'write',
+  /**
+   * One host-key trust decision: a pending fingerprint captured, a key pinned
+   * or forgotten, or a trust refused because no matching pending row exists.
+   * Normal decisions stay out of `degraded` so the warning vocabulary keeps
+   * meaning "something is wrong".
+   */
+  hostKey: 'host-key',
 })
 
 /**

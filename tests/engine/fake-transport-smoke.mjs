@@ -541,7 +541,8 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   const storeFile = engine.store.entryStore.path
   const storeBefore = readFileSync(storeFile, 'utf8')
   // "Test" only tests: a first-contact key is accepted for this probe alone and
-  // never pinned. The test still authenticates with the credentials on screen.
+  // never pinned. The probe stops at the SSH handshake, so it never sends the
+  // credentials on screen (not even a wrong one).
   const authBefore = server.authAttempts
   let probeError = null
   let probeResult = null
@@ -554,8 +555,8 @@ console.log('[probe] an unsaved form is dialed and then hung up')
     probeError === null && Number.isFinite(probeResult?.durationMs), String(probeError?.message))
   check('...after a real handshake on a real socket',
     server.connections > before, `${before} → ${server.connections}`)
-  check('...and authenticates with the credentials on screen',
-    server.authAttempts > authBefore, `${authBefore} → ${server.authAttempts}`)
+  check('...and sends no credentials: no authentication request reached the server',
+    server.authAttempts === authBefore, `${authBefore} → ${server.authAttempts}`)
   check('...and pools nothing: a probe is not a connection',
     engine.pool.size === 0, String(engine.pool.size))
   check('...and arms no reconnect loop', engine.reconnector?.stateOf?.('fake') === undefined,
@@ -573,6 +574,12 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   // and check the store does not move again. Pinning is not a verifier's only
   // duty either — a probe that skipped the comparison would call a
   // MITM-presented host "reachable".
+  // The key must be presented (and refused as a first contact) before the
+  // user can confirm it: trust only accepts the pending fingerprint.
+  let firstRefusal = null
+  try { await engine.acquire('fake') } catch (error) { firstRefusal = error }
+  check('...the first contact is refused before a key can be confirmed',
+    firstRefusal?.code === 'hostKeyUnpinned', String(firstRefusal?.code))
   engine.trustHostKey('fake', { keyType: 'ssh-ed25519', fingerprint: server.fingerprint })
   await engine.acquire('fake')
   check('a real connection still pins the host key', engine.store.knownHostKey('fake') !== undefined,
@@ -584,8 +591,8 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   check('...and writes nothing either', readFileSync(storeFile, 'utf8') === pinnedStore,
     'the probe rewrote the store')
 
-  // The refusal is the whole point of the button: a wrong password must come
-  // back as the server's answer, not as a green tick.
+  // A test proves reachability and host-key state, not that the password is
+  // valid: a wrong password still answers "reachable" without being sent.
   const wrong = engine.store.descriptorForForm({
     alias: 'fake',
     host: '127.0.0.1',
@@ -593,15 +600,18 @@ console.log('[probe] an unsaved form is dialed and then hung up')
     user: 'tester',
     auth: { kind: 'password', password: 'not-the-password' },
   })
+  const authBeforeWrong = server.authAttempts
   let refusal = null
+  let wrongResult = null
   try {
-    await engine.probeDescriptor(wrong)
+    wrongResult = await engine.probeDescriptor(wrong)
   } catch (error) {
     refusal = error
   }
-  check('a refused password fails the probe', refusal !== null, 'the probe reported success')
-  check('...with the transport\'s own words',
-    /authentication|All configured|Permission denied/iu.test(refusal?.message ?? ''), String(refusal?.message))
+  check('a wrong password still probes as reachable', refusal === null && Number.isFinite(wrongResult?.durationMs),
+    String(refusal?.message))
+  check('...and that wrong password is never sent',
+    server.authAttempts === authBeforeWrong, `${authBeforeWrong} → ${server.authAttempts}`)
 }
 
 // ==================================================================== cleanup

@@ -1,5 +1,5 @@
 /**
- * The three leaf helpers every other module can reach for.
+ * The leaf helpers every other module can reach for.
  *
  * Each was extracted because three or four modules had its own copy, so a bug
  * could only be fixed once. They share a file because they are the same kind of
@@ -78,4 +78,24 @@ export function positive (value, fallback) {
  */
 export function shellQuote (value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`
+}
+
+/**
+ * Whether a string is a safe SSH host-key algorithm name.
+ *
+ * OpenSSH presents more than the classic `ssh-ed25519` / `ssh-rsa` names:
+ * certificates end in `-cert-v01@openssh.com` and FIDO keys are
+ * `sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`, so an
+ * alphabet without `@`, `.` or `+` refuses the very keys servers use today.
+ * The characters here are the ones algorithm names use, while whitespace,
+ * control characters, `/` and `..` are rejected so the value can be used in
+ * diagnostics and stored safely without becoming a path or a format string.
+ *
+ * @param {unknown} value - the key type as presented by the server.
+ * @returns {boolean} true when it is a safe, bounded algorithm name.
+ */
+export function isValidHostKeyType (value) {
+  return typeof value === 'string' &&
+    /^[A-Za-z0-9][A-Za-z0-9@._+-]{0,127}$/u.test(value) &&
+    !value.includes('..')
 }

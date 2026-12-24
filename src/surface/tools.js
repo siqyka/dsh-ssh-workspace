@@ -13,7 +13,7 @@ import { buildSupportBundle, diagnose, DIAGNOSIS_VERSION, renderDiagnosis } from
 import { ownershipSnapshotCopy } from './ownership.js'
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isRemotePath, parseRemotePath, remoteBasename, unfoldRemoteSpelling } from '../core/protocol.js'
+import { isRemotePath, parseRemotePath, remoteBasename, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
 import { transferTree } from '../transfer/packed.js'
 import { withSftpTimeout } from '../fs/sftp-timeout.js'
 import { transferFile } from '../transfer/transfer.js'
@@ -25,6 +25,12 @@ import { classifyTransferVerification, transferVerificationFields } from '../cor
 import { oldestProbe, renderStatus, STATUS_OUTPUT_SCHEMA, statusProvenance, text } from './status.js'
 
 const hostDefineTool = requirePeer('@deepseek-ai/dsh-tools').defineTool
+
+// Every ssh_workspace_* tool operates on the plugin's SSH hosts and forwards;
+// none of them runs against the Host execution target. Omitting `host`
+// declares "local only", which an exec-host session refuses with
+// HOST_UNSUPPORTED before policy or execute runs — so every definition
+// states `independent`.
 
 /**
  * Declare a tool, projecting the RESULT onto its own output schema.
@@ -188,13 +194,13 @@ function registryOf (ctx) {
  * resolve an ssh:// URI.
  */
 async function registerWorkspace (registry, workspacePath, title) {
-  const existing = registry.list().find(entity => entity.path === workspacePath)
-  if (existing !== undefined) return { id: String(existing.id ?? existing.path), created: false }
+  const existing = registry.list().find(entity => workspaceEntityPath(entity, registry) === workspacePath)
+  if (existing !== undefined) return { id: String(existing.id ?? workspacePath), created: false }
   if (typeof registry.createCanonical !== 'function') {
     throw new Error('this deployment\'s workspace registry cannot register a remote path; start a session with cwd set to the ssh:// path instead')
   }
   const entity = await registry.createCanonical(workspacePath, title)
-  return { id: String(entity.id ?? workspacePath), created: true }
+  return { id: String(entity.id ?? workspaceEntityPath(entity, registry) ?? workspacePath), created: true }
 }
 
 /**
@@ -242,6 +248,7 @@ export function workspaceTools (ctx, engine, router, forwards, shells, reverseFo
 function hostsTool (engine) {
   return defineTool({
     name: 'ssh_workspace_hosts',
+    host: 'independent',
     description: 'List SSH hosts for remote workspaces (plugin store + concrete Host blocks from ~/.ssh/config). Use an alias with ssh_workspace_mount or ssh_workspace_exec. ' +
       'Triggers: remote host, server list, ssh alias.',
     parameters: {
@@ -352,6 +359,7 @@ async function assertRemoteDirectory (engine, alias, remotePath) {
 function mountTool (ctx, engine, router) {
   return defineTool({
     name: 'ssh_workspace_mount',
+    host: 'independent',
     description: 'Mount a remote SSH directory as a DSH workspace and return its ssh:// path. Inside it, read/write/edit and pwsh/bash operate on the remote host. Verify the directory exists first (ssh_workspace_exec ls). ' +
       'Triggers: open remote folder, work on server, mount remote directory.',
     parameters: {
@@ -459,6 +467,7 @@ function mountTool (ctx, engine, router) {
 function unmountTool (ctx, engine, router) {
   return defineTool({
     name: 'ssh_workspace_unmount',
+    host: 'independent',
     description: 'Stop serving a mounted remote workspace. detach (default) keeps the record and sessions (ssh_workspace_enable restores it). deregister also drops the record and archives its sessions (files kept, never deleted). ' +
       'Triggers: close remote folder, unmount/disconnect/detach workspace.',
     parameters: {
@@ -512,7 +521,7 @@ function unmountTool (ctx, engine, router) {
         const wasMounted = router.disableRoot(workspacePath)
         engine.store.entryStore.disableWorkspace(workspacePath)
         const registry = registryOf(ctx)
-        const entity = registry?.list?.().find(candidate => candidate.path === workspacePath)
+        const entity = registry?.list?.().find(candidate => workspaceEntityPath(candidate, registry) === workspacePath)
         const archived = archiveSessions && entity !== undefined && typeof registry?.archiveSession === 'function'
           ? await archiveSessionIds(registry, entity.sessionIds ?? [])
           : { ok: [], failed: [] }
@@ -564,6 +573,7 @@ async function archiveSessionIds (registry, sessionIds) {
 function enableTool (ctx, engine, router) {
   return defineTool({
     name: 'ssh_workspace_enable',
+    host: 'independent',
     description: 'Re-enable a detached remote workspace and unarchive its sessions. The remote directory must still exist. ' +
       'Triggers: re-enable remote workspace, mount again, restore detach.',
     parameters: {
@@ -616,7 +626,7 @@ function enableTool (ctx, engine, router) {
         // Same rule as the route: enabling serves the path again, it does not
         // create a workspace record the user never asked for.
         const registry = registryOf(ctx)
-        const entity = registry?.list?.().find(candidate => candidate.path === workspacePath)
+        const entity = registry?.list?.().find(candidate => workspaceEntityPath(candidate, registry) === workspacePath)
         const registered = entity !== undefined
         const unarchived = unarchiveSessions && entity !== undefined && typeof registry?.unarchiveSession === 'function'
           ? await unarchiveSessionIds(registry, entity.sessionIds ?? [])
@@ -705,6 +715,7 @@ function statusBundleInput (engine, router, forwards, remoteSkills) {
 function statusTool (engine, router, forwards, shells, reverseForwards, remoteSkills) {
   return defineTool({
     name: 'ssh_workspace_status',
+    host: 'independent',
     description: 'Report mounted remote workspaces, live SSH connections, open port forwards, and whether the filesystem seam is serving remote paths. ' +
       'Triggers: remote workspace status, ssh connection up, mounted folders, port forwarding status.',
     parameters: {},
@@ -830,6 +841,7 @@ function statusTool (engine, router, forwards, shells, reverseForwards, remoteSk
 function execTool (ctx, engine, approvalOf) {
   return defineTool({
     name: 'ssh_workspace_exec',
+    host: 'independent',
     description: 'Run a shell command on a remote SSH host without mounting (discovery, outside mounted roots, setup/build/test). Inside a mounted ssh:// workspace prefer pwsh/bash. run_in_background returns a job id. ' +
       'Never replayed after connection loss; outcome "unknown" means check before re-running. Remote commands have the login user\'s full rights and bypass the local sandbox: read-only refuses; workspace-write still runs remotely. ' +
       'Triggers: run on server, remote command, build on server.',
@@ -1116,6 +1128,7 @@ function ownerIdOf (exec) {
 function transferTool (engine, ctx, router) {
   return defineTool({
     name: 'ssh_workspace_transfer',
+    host: 'independent',
     description: 'Copy files or trees between this machine and a remote SSH host over SFTP (bytes never enter the conversation). Uploads are atomic and may land only in a mounted ssh:// workspace or that host\'s /tmp. ' +
       'Session sandbox applies: read-only refuses; workspace-write confines local downloads to the local workspace or temp dir (remote sessions use temp); danger-full-access is unrestricted. ' +
       'Use for artifacts/logs, not editing mounted files. Triggers: upload/download server, scp, copy file to/from remote.',
@@ -1346,6 +1359,7 @@ function transferTool (engine, ctx, router) {
 function shellTool (ctx, shells, approvalOf) {
   return defineTool({
     name: 'ssh_workspace_shell',
+    host: 'independent',
     description: 'Run commands in a persistent POSIX sh on a remote SSH host: working directory, exported variables and background jobs survive between calls. Use ssh_workspace_exec for one-off commands. ' +
       'Pass close: true to end the session, or session: "name" for independent shells. Triggers: persistent remote shell, cd then run, keep state on server.',
     parameters: {
@@ -1454,6 +1468,7 @@ function shellTool (ctx, shells, approvalOf) {
 function reverseForwardTool (reverseForwards) {
   return defineTool({
     name: 'ssh_workspace_reverse_forward',
+    host: 'independent',
     description: 'Forward a remote SSH port back to a port on this machine (like `ssh -R`). remotePort: 0 lets the remote host pick a free port (returned in remotePort). ' +
       'remoteHost defaults to 127.0.0.1; any other address exposes the tunnel beyond the host. It closes if the SSH connection drops; close with ssh_workspace_unforward. ' +
       'Triggers: reverse forward, ssh -R, expose local service to remote.',
@@ -1538,6 +1553,7 @@ function forwardUrl (forward) {
 function forwardTool (forwards) {
   return defineTool({
     name: 'ssh_workspace_forward',
+    host: 'independent',
     description: 'Map a remote SSH port to this machine (like `ssh -L`) and return a local http://localhost:<port> URL, e.g. after starting a remote dev server. ' +
       'Re-opening the same target reuses the existing forward. It closes if the SSH connection drops; close with ssh_workspace_unforward. ' +
       'Triggers: preview remote dev server, forward port, port mapping.',
@@ -1615,6 +1631,7 @@ function forwardTool (forwards) {
 function unforwardTool (forwards, reverseForwards) {
   return defineTool({
     name: 'ssh_workspace_unforward',
+    host: 'independent',
     description: 'Close a forward (local or reverse) by its id from ssh_workspace_forward, ssh_workspace_reverse_forward or ssh_workspace_status, releasing its listener. ' +
       'Triggers: stop port forward, close port mapping, release local port.',
     parameters: {

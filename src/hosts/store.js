@@ -21,6 +21,7 @@ import { writeFileAtomic } from '../core/atomic-write.js'
 import { LockError, withFileLock as withCoreFileLock } from '../core/file-lock.js'
 import { DEFAULT_PREFERENCES, DEFAULT_TRANSFER_POLICY, EDITOR_FONT_MAX, EDITOR_FONT_MIN, FILE_VIEW_MODES, TRANSFER_POLICIES, clampFontSize, preferencesOf } from './preferences.js'
 import { normalizeLocalToolGroups } from '../core/tool-groups.js'
+import { isValidHostKeyType } from '../core/shared.js'
 import {
   AUDIT_CAPACITY,
   AUDIT_DISK_BYTES_DEFAULT,
@@ -390,7 +391,7 @@ function pendingHostKeysOf (document) {
 function normalizePendingHostKey (alias, record) {
   if (typeof alias !== 'string' || alias === '') return undefined
   if (record === null || typeof record !== 'object' || Array.isArray(record)) return undefined
-  const keyType = typeof record.keyType === 'string' && /^[a-z0-9-]+$/u.test(record.keyType) ? record.keyType : ''
+  const keyType = isValidHostKeyType(record.keyType) ? record.keyType : ''
   const fingerprint = typeof record.fingerprint === 'string' && /^SHA256:[A-Za-z0-9+/]{43}$/u.test(record.fingerprint)
     ? record.fingerprint
     : ''
@@ -982,7 +983,7 @@ export class HostConfigStore {
     const entry = {
       ...(typeof record?.host === 'string' && record.host !== '' ? { host: record.host } : {}),
       ...(Number.isInteger(record?.port) ? { port: record.port } : {}),
-      keyType: typeof record?.keyType === 'string' && record.keyType !== '' ? record.keyType : 'unknown',
+      keyType: isValidHostKeyType(record?.keyType) ? record.keyType : 'unknown',
       fingerprint: String(record?.fingerprint ?? ''),
       recordedAt: Date.now(),
     }

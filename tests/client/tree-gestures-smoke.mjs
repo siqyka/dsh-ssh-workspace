@@ -863,7 +863,21 @@ await (async () => {
     const api = makeMove()
     await api.requestRowMove({ items: [{ path: '/a/dir/b.txt' }], toDir: '/a/dir' })
     check('a row already in the destination is skipped', api.calls.fetches.length === 0, JSON.stringify(api.calls.fetches))
-    check('...and stays silent', api.calls.notices.length === 0, JSON.stringify(api.calls.notices))
+    check('...and says there is nothing to move instead of going silent',
+      api.calls.notices.length === 1 &&
+        api.calls.notices[0]?.text === 'rowmenu.moveNoop' &&
+        api.calls.notices[0]?.kind === 'muted',
+      JSON.stringify(api.calls.notices))
+  }
+
+  {
+    const api = makeMove()
+    await api.requestRowMove({ items: [{ path: '/a/dir' }], toDir: '/a/dir' })
+    check('a directory dragged onto itself is a no-op with the same notice',
+      api.calls.fetches.length === 0 &&
+        api.calls.notices.length === 1 &&
+        api.calls.notices[0]?.text === 'rowmenu.moveNoop',
+      JSON.stringify(api.calls))
   }
 
   {

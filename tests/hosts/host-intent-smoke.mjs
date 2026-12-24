@@ -145,6 +145,13 @@ console.log('\n[2] trustHostKey validates its input and survives an unresolvable
     check(`trustHostKey rejects ${label}`, error instanceof Error, String(error))
   }
   check('...and invalid input writes nothing', writes.length === 0)
+  let noPendingError
+  try { engine.trustHostKey('h', { keyType: 'ssh-ed25519', fingerprint }) } catch (caught) { noPendingError = caught }
+  check('trustHostKey refuses a key the host never showed as pending',
+    noPendingError?.code === 'HOST_KEY_NOT_PENDING' && writes.length === 0,
+    String(noPendingError))
+  // The pending row is what proves the server actually presented this key.
+  engine.unpinnedHostKeys.set('h', { keyType: 'ssh-ed25519', fingerprint, at: Date.now() })
   const trusted = engine.trustHostKey('h', { keyType: 'ssh-ed25519', fingerprint })
   check('an unresolvable alias still records the key identity',
     trusted?.fingerprint === fingerprint && writes.length === 1 &&

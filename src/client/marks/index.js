@@ -91,6 +91,12 @@ const remoteMarks = {
   // above are derived from one pass and one workspace list; these outlive
   // the re-read that has no opinion about the switch.
   disabledHostAliases: new Set(),
+  // Hosts whose host key is not confirmed yet (forgotten or pending): their
+  // workspaces are unusable until 「待确认指纹」 is confirmed, so they get the
+  // same dim treatment as a switched-off host's rows. Kept apart from
+  // `disabledHostAliases` because the reason differs, and remembered across
+  // the live store re-read that carries no host-key data.
+  unconfirmedHostAliases: new Set(),
 }
 let marksCtx = null
 /**
@@ -123,7 +129,7 @@ function aliasOfSession (sessionId) {
   return sessionAliases.get(String(sessionId ?? '')) ?? ''
 }
 
-function collectRemoteWorkspaces (items, disabledPaths, complete = false, disabledHosts = undefined) {
+function collectRemoteWorkspaces (items, disabledPaths, complete = false, disabledHosts = undefined, unconfirmedHosts = undefined) {
   const disabled = new Set(Array.isArray(disabledPaths) ? disabledPaths : [])
   // A caller with fresh /status data replaces the remembered aliases (an
   // empty array is meaningful: everything was switched back on). A caller
@@ -139,7 +145,15 @@ function collectRemoteWorkspaces (items, disabledPaths, complete = false, disabl
     // session rows while leaving their workspace dimmed.
     remoteMarks.hostOffSessionIds = new Set()
   }
-  const offHosts = new Set(remoteMarks.disabledHostAliases ?? [])
+  if (Array.isArray(unconfirmedHosts)) {
+    remoteMarks.unconfirmedHostAliases = new Set(unconfirmedHosts.map(String))
+  }
+  // A switched-off host and a host whose key is not confirmed both make every
+  // workspace under them unusable: the same dim attribute, two reasons.
+  const offHosts = new Set([
+    ...(remoteMarks.disabledHostAliases ?? []),
+    ...(remoteMarks.unconfirmedHostAliases ?? []),
+  ])
   const hostOffSessions = new Set(remoteMarks.hostOffSessionIds ?? [])
   knownDisabledPaths.clear()
   for (const path of disabled) knownDisabledPaths.add(path)
@@ -256,8 +270,8 @@ function hostOffTitleMatch (text) {
   return text !== '' && remoteMarks.hostOffTitles.has(text) && !remoteMarks.localTitles.has(text)
 }
 /** Update the mark source from a /status reply (panel fetch, flow completion). */
-function syncRemoteWorkspaceMarks (entries, disabledPaths, disabledHosts = undefined) {
-  collectRemoteWorkspaces(entries, disabledPaths, false, disabledHosts)
+function syncRemoteWorkspaceMarks (entries, disabledPaths, disabledHosts = undefined, unconfirmedHosts = undefined) {
+  collectRemoteWorkspaces(entries, disabledPaths, false, disabledHosts, unconfirmedHosts)
   scheduleRemoteMarks()
 }
 
@@ -266,7 +280,7 @@ async function refreshRemoteWorkspaceMarks () {
   try {
     const live = bundle()
     const data = await live.fetchJson(live.API.status)
-    syncRemoteWorkspaceMarks(data.workspaces, data.disabled, data.disabledHosts)
+    syncRemoteWorkspaceMarks(data.workspaces, data.disabled, data.disabledHosts, data.unconfirmedHosts)
   } catch { /* status unavailable — keep the last known set */ }
 }
 

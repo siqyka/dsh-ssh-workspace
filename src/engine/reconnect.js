@@ -254,7 +254,17 @@ export class ReconnectScheduler {
         this.entries.set(target, entry)
         if (entry.phase === 'waiting') this.#arm(entry)
       }
-      return { ok: false, error: entry.lastError }
+      // Background loops keep their non-throwing contract, but a manual retry
+      // must hand the ORIGINAL error back so the route can forward the
+      // structured host-key fields (code/unpinned/mismatch) to the browser.
+      return {
+        ok: false,
+        error: entry.lastError,
+        failure: error,
+        ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+        ...(error?.unpinned !== undefined ? { unpinned: error.unpinned } : {}),
+        ...(error?.mismatch !== undefined ? { mismatch: error.mismatch } : {}),
+      }
     } finally {
       this.inflight.delete(controller)
     }

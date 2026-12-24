@@ -386,6 +386,49 @@ console.log('\n[P36] readJsonBody settles when the client disconnects mid-body')
   const hugePromise = readJsonBody(hugeReq)
   hugeReq.emit('data', Buffer.alloc(4 * 1024 * 1024 + 1))
   check('oversized body still yields BODY_TOO_LARGE', await hugePromise === BODY_TOO_LARGE)
+
+  // The limit is "more than 4 MiB", so exactly 4 MiB is still accepted. The
+  // fixture is valid JSON whose byte length is exact (no relying on a charset).
+  const exactSize = 4 * 1024 * 1024
+  const exactOverhead = Buffer.byteLength('{"pad":""}')
+  const exactJson = `{"pad":"${'x'.repeat(exactSize - exactOverhead)}"}`
+  check('the exact-cap fixture is exactly 4 MiB',
+    Buffer.byteLength(exactJson) === exactSize, String(Buffer.byteLength(exactJson)))
+  const exactReq = makeReq()
+  const exactPromise = readJsonBody(exactReq)
+  exactReq.emit('data', Buffer.from(exactJson))
+  exactReq.emit('end')
+  const exactBody = await exactPromise
+  check('a body of exactly 4 MiB is accepted',
+    exactBody?.pad?.length === exactSize - exactOverhead, String(exactBody?.pad?.length))
+
+  // readJsonBody counts the actual bytes it receives and never reads the
+  // Content-Length header: a header that lies short cannot admit an over-cap
+  // stream, and a header that lies long neither rejects nor stalls a valid body.
+  const shortDeclared = makeReq()
+  shortDeclared.headers = { 'content-length': '4' }
+  const shortDeclaredPromise = readJsonBody(shortDeclared)
+  shortDeclared.emit('data', Buffer.alloc(exactSize + 1))
+  check('an under-declared Content-Length does not bypass the byte cap',
+    await shortDeclaredPromise === BODY_TOO_LARGE)
+
+  const longDeclared = makeReq()
+  longDeclared.headers = { 'content-length': String(8 * 1024 * 1024) }
+  const longDeclaredPromise = readJsonBody(longDeclared)
+  longDeclared.emit('data', Buffer.from('{"ok":true}'))
+  longDeclared.emit('end')
+  const longDeclaredBody = await longDeclaredPromise
+  check('an over-cap Content-Length does not reject a small valid body early',
+    longDeclaredBody?.ok === true, JSON.stringify(longDeclaredBody))
+
+  const truncated = makeReq()
+  truncated.headers = { 'content-length': '100' }
+  const truncatedPromise = readJsonBody(truncated)
+  truncated.emit('data', Buffer.from('{"ok":true}'))
+  truncated.emit('end')
+  const truncatedBody = await truncatedPromise
+  check('a body shorter than its declared Content-Length is parsed by its actual bytes',
+    truncatedBody?.ok === true, JSON.stringify(truncatedBody))
 }
 
 for (const cleanup of cleanups.reverse()) {

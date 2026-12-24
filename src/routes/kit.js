@@ -383,6 +383,12 @@ export function statusForActionError (error, fallback = 500) {
     case 'STORE_INVALID': return 400
     case 'STORE_CONFLICT': return 409
     case 'STORE_UNREADABLE': return 500
+    // ---- host-key trust: the caller asked to pin something the server never
+    // presented (no pending row) or a key that differs from the pending one.
+    // Both are conflicts with the current trust state, not server faults.
+    case 'HOST_KEY_INVALID': return 400
+    case 'HOST_KEY_NOT_PENDING':
+    case 'HOST_KEY_PENDING_MISMATCH': return 409
     // ---- transport / host-side
     case 'ECONNRESET':
     case 'ETIMEDOUT':
