@@ -756,6 +756,15 @@ console.log('\n[the shipped wiring]')
     /EditProjectDirectoryFlow,/u.test(flowSource) && flowSource.includes('EditProjectDirectoryFlow.sshwspFlowSlot = true'))
   check('the occupant compiles as a named function declaration (renderable by tests)',
     /    function EditProjectDirectoryFlow \(props\) \{/u.test(flowSource))
+  check('add-folder portals its backdrop above the host Edit dialog (z-index 1000)',
+    flowSource.includes("const backdropClass = isAddFolder ? 'sshwsp-backdrop sshwsp-backdrop-nested' : 'sshwsp-backdrop'") &&
+      flowSource.includes('className: backdropClass, ...backdropDismiss(dismissBackdrop)'))
+  const stylesPart = clientPartSource(pluginRoot, 'client.styles.js')
+  check('the nested backdrop layer is defined above the host modal and menu tiers',
+    stylesPart.includes('--sshwsp-z-nested: 1300;') &&
+      /\.sshwsp-backdrop-nested\s*\{\s*z-index:\s*var\(--sshwsp-z-nested\)\s*;?\s*\}/u.test(stylesPart))
+  check('Escape is stopped on the capture path even while the dialog is busy',
+    /event\.key === 'Escape'\)\s*\{[^}]*event\.stopPropagation\(\)\s*\n\s*if \(busyRef\.current\) return/u.test(bundleSource))
 }
 
 // ---------------------------------------------------------------------------

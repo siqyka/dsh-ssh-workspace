@@ -188,7 +188,7 @@ console.log('\n[wiring]')
 // The window reaches past the end of the line on purpose: a backdrop whose
 // props are spread over several lines is still one backdrop, and matching only
 // to the newline would quietly stop checking it.
-const backdrops = [...source.matchAll(/className: 'sshwsp-backdrop'[\s\S]{0,120}?children:/gu)].map(match => match[0])
+const backdrops = [...source.matchAll(/className: (?:'sshwsp-backdrop'|backdropClass)[\s\S]{0,120}?children:/gu)].map(match => match[0])
 // Five: the host editor, the directory browser, the report, the add-workspace
 // flow, and the host power-off confirmation. The count is asserted so a new
 // dialog cannot be added without wiring the helper — the number is the

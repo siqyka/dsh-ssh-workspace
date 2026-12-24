@@ -655,7 +655,8 @@ function RemoteWorkspaceDialog ({
     busy: creating || busy,
     label: t(isAddFolder ? 'editFolder.remoteTitle' : 'remote.title'),
   })
-  return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(dismissBackdrop), children: [
+  const backdropClass = isAddFolder ? 'sshwsp-backdrop sshwsp-backdrop-nested' : 'sshwsp-backdrop'
+  return modalLayer(jsxs('div', { className: backdropClass, ...backdropDismiss(dismissBackdrop), children: [
     jsxs('div', { className: 'sshwsp-dialog sshwsp-dialog-fill', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (e) => e.stopPropagation(), children: [
       jsxs('div', { className: 'sshwsp-dlg-head', children: [
         jsx('h2', { id: dialog.titleId, children: t(isAddFolder ? 'editFolder.remoteTitle' : 'remote.title') }),

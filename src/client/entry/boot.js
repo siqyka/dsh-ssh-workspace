@@ -76,10 +76,10 @@ function useDialogA11y (options) {
   React.useEffect(() => {
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
-        // A dialog that is mid-request must not be dismissed by Esc: the
-        // POST would continue with nothing on screen to explain it.
-        if (busyRef.current) return
+        // Stop the event on the way down so an enclosing host Modal's own
+        // document listener never sees Escape — not even while we are busy.
         event.stopPropagation()
+        if (busyRef.current) return
         closeRef.current()
         return
       }

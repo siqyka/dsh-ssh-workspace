@@ -166,6 +166,7 @@ export default `
   --sshwsp-z-mask: 100;
   --sshwsp-z-dialog: 200;
   --sshwsp-z-menu: 300;
+  --sshwsp-z-nested: 1300;
 }
 
 /* The light layer overrides ONLY what the Host's own light palette cannot
@@ -837,6 +838,10 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-dot-off { background: var(--sshwsp-muted); }
 .sshwsp-error { color: var(--sshwsp-danger); font-size: var(--sshwsp-font-xs); margin-top: 4px; }
 .sshwsp-backdrop { position: fixed; inset: 0; background: var(--sshwsp-mask); display: flex; align-items: center; justify-content: center; z-index: var(--sshwsp-z-mask); animation: sshwsp-fade-in 120ms ease-out; }
+/* Opened from inside a host Modal (host modal root layer is 1000) and
+   portalled to body alongside it: without this layer the host backdrop and
+   dialog paint over our dialog. Above host menus, below host alert tiers. */
+.sshwsp-backdrop-nested { z-index: var(--sshwsp-z-nested); }
 .sshwsp-dialog { background: var(--sshwsp-surface-3); border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-md); width: 620px; max-width: 90vw; max-height: min(86vh, 720px); display: flex; flex-direction: column; box-shadow: var(--sshwsp-shadow); animation: sshwsp-dialog-in 140ms ease-out; }
 .sshwsp-dialog-narrow { width: 480px; }
 /* Dialogs whose body holds a scrolling list need a HEIGHT, not just a cap: with
