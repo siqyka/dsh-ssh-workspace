@@ -734,6 +734,139 @@ function mountBodies (deps) {
     deps.calls.picked.length === 1 && deps.calls.picked[0] === 'ssh://box/home')
 }
 
+// Real host lifecycle: the lazy slot wrapper returns null on every picker close
+// (`open: false`), unmounting the inner flow BEFORE the outer Edit dialog saves
+// its pending rows. Lease tokens must survive that inner unmount and only be
+// released when the outer dialog itself closes (after save, or on cancel).
+// ---------------------------------------------------------------------------
+console.log('\n[the outer slot wrapper owns lease tokens across picker closes]')
+{
+  const StubLazyFlow = function StubLazyFlow () { return null }
+  const SlotComponentFor = (page) => {
+    page.react.Suspense = function Suspense () {}
+    return compile(bundleSource, 'EditProjectFlowSlot', {
+      react: page.react,
+      inject: { LazyEditProjectDirectoryFlow: StubLazyFlow },
+    })
+  }
+  const MAIN = 'ssh://qiyk/home/qiyk/proj'
+  const EXTRA_A = 'ssh://qiyk/home/sw'
+  const EXTRA_B = 'ssh://qiyk/home/docs'
+  const EXTRA_C = 'ssh://qiyk/home/cancelled'
+
+  // In-memory stand-in for the server's lease table + router.roots semantics:
+  // a root in tokensByRoot is kept while committed OR holding >=1 live token,
+  // and syncEnvironmentRoots re-mounts anything committed.
+  const makeLeaseServer = () => {
+    const routerRoots = new Set([MAIN])
+    const tokensByRoot = new Map()
+    const committed = new Set()
+    const calls = []
+    const reconcile = (options) => {
+      const release = Array.isArray(options?.release) ? options.release.filter(Boolean) : []
+      calls.push({ release })
+      for (const set of tokensByRoot.values()) {
+        for (const token of release) set.delete(token)
+      }
+      for (const [root, set] of [...tokensByRoot.entries()]) {
+        if (committed.has(root) || set.size > 0) continue
+        routerRoots.delete(root)
+        tokensByRoot.delete(root)
+      }
+      for (const root of committed) routerRoots.add(root)
+      return Promise.resolve({})
+    }
+    return {
+      routerRoots,
+      committed,
+      reconcile,
+      releases: () => calls.filter(call => call.release.length > 0).map(call => call.release),
+      mountUnder (root, token) {
+        routerRoots.add(root)
+        if (!tokensByRoot.has(root)) tokensByRoot.set(root, new Set())
+        tokensByRoot.get(root).add(token)
+      },
+    }
+  }
+
+  const mountInner = async (outerPage, slotComp, ownerProps, server) => {
+    const tree = await outerPage.mount(slotComp, { ...ownerProps, open: true })
+    const innerProps = tree?.props?.children?.props ?? {}
+    const innerPage = createPage()
+    const innerComp = directoryFlowComponent(innerPage, { RemoteWorkspaceDialog: stubRemoteDialog })
+    const innerTree = await innerPage.mount(innerComp, {
+      ...innerProps,
+      reconcileLeases: server.reconcile,
+      readFolderTitles: () => [MAIN],
+      onPicked: () => {},
+      onCancel: () => {},
+      onError: () => {},
+    })
+    return {
+      innerPage,
+      registeredBySlot: typeof innerProps.registerLeaseToken === 'function',
+      token: innerTree?.props?.leaseToken,
+      async closeFromHost () {
+        await innerPage.unmount()
+        await outerPage.mount(slotComp, { ...ownerProps, open: false })
+      },
+    }
+  }
+
+  // Save path: two folders picked in two separate picker openings, inner
+  // unmounts on each pick, then outer closes AFTER resources committed.
+  {
+    const server = makeLeaseServer()
+    const outerPage = createPage()
+    const slotComp = SlotComponentFor(outerPage)
+    const ownerProps = { open: false, busy: false, reconcileLeases: server.reconcile }
+    const closedTree = await outerPage.mount(slotComp, ownerProps)
+    const first = await mountInner(outerPage, slotComp, ownerProps, server)
+    check('slot wrapper renders nothing when closed, and gives the open inner flow token registration',
+      closedTree === null && first.registeredBySlot && typeof first.token === 'string')
+
+    server.mountUnder(EXTRA_A, first.token)
+    await first.closeFromHost()
+    check('picking a folder and closing the inner flow does NOT release its lease before save',
+      server.routerRoots.has(EXTRA_A) && server.releases().length === 0)
+
+    const second = await mountInner(outerPage, slotComp, ownerProps, server)
+    server.mountUnder(EXTRA_B, second.token)
+    await second.closeFromHost()
+    check('picking a second folder in the same dialog keeps both folders mounted and mints distinct tokens',
+      second.token !== first.token && server.routerRoots.has(EXTRA_A) && server.routerRoots.has(EXTRA_B) &&
+        server.releases().length === 0)
+
+    server.committed.add(EXTRA_A)
+    server.committed.add(EXTRA_B)
+    await outerPage.unmount()
+    check('closing the outer dialog after save releases every collected token once and keeps saved roots',
+      server.releases().length === 1 &&
+        server.releases()[0].includes(first.token) &&
+        server.releases()[0].includes(second.token) &&
+        server.routerRoots.has(EXTRA_A) && server.routerRoots.has(EXTRA_B),
+      JSON.stringify(server.releases()))
+  }
+
+  // Cancel path: picked folder is held while the dialog is open, then reclaimed
+  // promptly when the outer dialog closes without committing it.
+  {
+    const server = makeLeaseServer()
+    const outerPage = createPage()
+    const slotComp = SlotComponentFor(outerPage)
+    const ownerProps = { open: false, busy: false, reconcileLeases: server.reconcile }
+    await outerPage.mount(slotComp, ownerProps)
+    const picked = await mountInner(outerPage, slotComp, ownerProps, server)
+    server.mountUnder(EXTRA_C, picked.token)
+    await picked.closeFromHost()
+    check('an unsaved folder stays mounted while the outer dialog is still open',
+      server.routerRoots.has(EXTRA_C))
+    await outerPage.unmount()
+    check('closing the outer dialog without saving releases its tokens and reclaims the unsaved root',
+      server.releases().length === 1 && !server.routerRoots.has(EXTRA_C))
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Shipped wiring: apply registers the hole, boot lazy-loads the occupant
 // ---------------------------------------------------------------------------
@@ -751,7 +884,8 @@ console.log('\n[the shipped wiring]')
   check('the lazy slot wrapper keeps the standard flow-hole contract',
     bundleSource.includes('function EditProjectFlowSlot (props)') &&
       bundleSource.includes("if (props.open !== true) return null") &&
-      bundleSource.includes('EditProjectFlowSlot.sshwspFlowSlot = true'))
+      bundleSource.includes('EditProjectFlowSlot.sshwspFlowSlot = true') &&
+      bundleSource.includes('registerLeaseToken'))
   check('the edit-workspace occupant is exported from the add-workspace chunk and marked',
     /EditProjectDirectoryFlow,/u.test(flowSource) && flowSource.includes('EditProjectDirectoryFlow.sshwspFlowSlot = true'))
   check('the occupant compiles as a named function declaration (renderable by tests)',

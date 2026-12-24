@@ -42,6 +42,7 @@ process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean
 const {
   EXTRA_DIR_LEASE_TTL_MS,
   LEASE_TOKEN_RE,
+  makeWorkspaceDomainLeaseReconciler,
   recordExtraDirLease,
   reconcileExtraDirLeases,
   resetExtraDirLeasesForTest,
@@ -627,6 +628,68 @@ console.log('[13] startup restore via syncEnvironmentRoots is what index.js uses
     /reconcileExtraDirLeases\(\{[\s\S]*?probeEnvironmentBridge\(\{/.test(indexSource))
   check('...and installs a periodic lease sweep that is cleared on unload',
     /EXTRA_DIR_LEASE_SWEEP_MS[\s\S]*?unref\?\.\(\)[\s\S]*?clearInterval\(timer\)/.test(indexSource))
+}
+
+// ---------------------------------------------------------------------------
+console.log('[13b] workspace domain commits reconcile environment roots immediately')
+// ---------------------------------------------------------------------------
+{
+  resetExtraDirLeasesForTest()
+  const main = 'ssh://qiyk/home/main'
+  const extra = 'ssh://qiyk/home/sw'
+  const pending = 'ssh://qiyk/home/pending'
+  const router = fakeRouter([main])
+  const registry = fakeRegistry([{ id: 'ws1', main }])
+  const failures = []
+  const reconcileDomains = makeWorkspaceDomainLeaseReconciler({
+    router, registry, onFailure: message => failures.push(message),
+  })
+
+  // Regression state: a picked folder was mounted under a lease token, its
+  // inner flow unmounted before save and released it, removing the root; the
+  // user then saves it into resources and no browser reconcile follows.
+  recordExtraDirLease(extra, 'domain-token-0001')
+  router.addRoot('qiyk', '/home/sw')
+  await reconcileExtraDirLeases({ router, registry, release: ['domain-token-0001'] })
+  check('precondition: premature release before save unmounted the extra root', !router.roots.has(extra))
+  registry.save('ws1', [main, extra])
+
+  reconcileDomains({ domain: 'session', table: 'sessions', key: 's1', operation: 'put' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  check('domain/changed for another domain is ignored (root not remounted yet)', !router.roots.has(extra))
+
+  reconcileDomains({ domain: 'workspace', table: 'environments', key: 'ws1-env', operation: 'put' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  check('domain/changed for workspace mounts the newly committed extra root without a browser reconcile',
+    router.roots.has(extra) && router.calls.add.includes(extra) && failures.length === 0)
+
+  // A folder picked afterwards (not yet saved into resources) holds a live
+  // token and must survive workspace-domain reconciles too.
+  recordExtraDirLease(pending, 'domain-token-0002')
+  router.addRoot('qiyk', '/home/pending')
+  reconcileDomains({ domain: 'workspace', table: 'environments', key: 'ws1-env', operation: 'put' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  check('a not-yet-saved pick with a live lease token survives domain/changed reconciles',
+    router.roots.has(pending))
+
+  // Failures must never be swallowed silently (hard rule 11).
+  const failingRouter = fakeRouter([main])
+  failingRouter.addRoot = () => { throw new Error('boom addRoot') }
+  const reported = []
+  const failingHandler = makeWorkspaceDomainLeaseReconciler({
+    router: failingRouter, registry: fakeRegistry([{ id: 'ws2', main, extras: [extra] }]),
+    onFailure: message => reported.push(message),
+  })
+  failingHandler({ domain: 'workspace', table: 'environments', key: 'x', operation: 'put' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  check('add failures during a domain/changed pass are reported via onFailure',
+    reported.some(message => message.includes('boom addRoot')), JSON.stringify(reported))
+
+  const { readFileSync } = await import('node:fs')
+  const indexSource = readFileSync(path.join(pluginRoot, 'src', 'index.js'), 'utf8')
+  check('src/index.js subscribes domain/changed to makeWorkspaceDomainLeaseReconciler',
+    /scoped\.on\('domain\/changed', makeWorkspaceDomainLeaseReconciler\(\{[\s\S]*?router: activeRouter[\s\S]*?recordDiagnostic\(engine, message\)/.test(indexSource))
+  resetExtraDirLeasesForTest()
 }
 
 // ---------------------------------------------------------------------------

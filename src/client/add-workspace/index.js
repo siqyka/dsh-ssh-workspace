@@ -978,7 +978,7 @@ function AddWorkspaceFlow ({ open, busy, onPicked, onCancel, onError, pick, loca
 function EditProjectDirectoryFlow (props) {
   const {
     open, busy, onPicked, onCancel, onError, renderFactorySlot,
-    pick, localFlow, t, reconcileLeases, readFolderTitles,
+    pick, localFlow, t, reconcileLeases, readFolderTitles, registerLeaseToken,
   } = props
   const [identity, setIdentity] = React.useState(null)
   const [fallbackLocal, setLocalFallback] = React.useState(false)
@@ -988,6 +988,11 @@ function EditProjectDirectoryFlow (props) {
   const wasOpenRef = React.useRef(false)
   const factoryEmptyRef = React.useRef(false)
   const leaseTokenRef = React.useRef(null)
+  // When an outer slot wrapper (EditProjectFlowSlot) holds and releases lease
+  // tokens, this component's unmount is NOT the end of the outer dialog: it
+  // unmounts on every picker close, including the close right after a pick.
+  const releaseLocallyRef = React.useRef(typeof registerLeaseToken !== 'function')
+  releaseLocallyRef.current = typeof registerLeaseToken !== 'function'
   if (leaseTokenRef.current === null) leaseTokenRef.current = newLeaseToken()
 
   // Lease reconciliation is best-effort everywhere it is triggered: it only
@@ -1028,7 +1033,7 @@ function EditProjectDirectoryFlow (props) {
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('pagehide', onPageHide)
       }
-      reconcile(true)
+      if (releaseLocallyRef.current) reconcile(true)
     }
   }, [])
 
@@ -1041,12 +1046,13 @@ function EditProjectDirectoryFlow (props) {
       setBrowseFlow(null)
       if (wasOpenRef.current) {
         wasOpenRef.current = false
-        reconcile(true)
+        if (releaseLocallyRef.current) reconcile(true)
         leaseTokenRef.current = newLeaseToken()
       }
       return
     }
     wasOpenRef.current = true
+    if (typeof registerLeaseToken === 'function') registerLeaseToken(leaseTokenRef.current)
     reconcile()
     const titles = typeof readFolderTitles === 'function' ? readFolderTitles() : readEditingFolderTitles()
     folderTitlesRef.current = Array.isArray(titles) ? titles.filter(title => typeof title === 'string' && title !== '') : []

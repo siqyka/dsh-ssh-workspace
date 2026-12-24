@@ -275,8 +275,11 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 同样要挂载才可达。启动恢复与对账收尾按未 detached 的工作区枚举环境全部 `ssh://` `resources`，
 当前挂载根里没有自身或祖先覆盖时补 `addRoot`；已停用（detach）工作区的附加目录不复活，停用主机
 （`disabledHosts`）的目录跳过。在「编辑工作区」中添加目录时先以 `register: false` 挂进内存并登记
-30 分钟 TTL 的租约；对账（`POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile`、周期清理、
-弹层关闭与进程重启后的首次对账）只调用 `router.removeRoot` 摘掉未保存且无有效租约的挂载根，
+30 分钟 TTL 的租约；租约 token 由与外层编辑弹窗同生命周期的 slot 包装组件（`EditProjectFlowSlot`）统一
+持有并在外层弹窗关闭时释放一次（目录选择子流程每次关闭弹层会被卸载，不在此时释放，避免选完尚未保存就
+提前撤挂）。对账（`POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile`、外层弹窗关闭释放租约、打开弹层、
+服务端 `domain/changed`（仅 `domain === 'workspace'`）在 `resources` 落盘后立即补挂、周期清理、启动与页面
+卸载 beacon）只调用 `router.removeRoot` 摘掉未保存且无有效租约的挂载根，
 不写停用标记、不调用 `disableRoot` / `disableWorkspace`，也不触碰登记主根与其它入口挂载的根。
 
 ## 远端技能发现（src/surface/remote-skills.js）

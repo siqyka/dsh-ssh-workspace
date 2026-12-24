@@ -76,6 +76,8 @@
        ① slot 占用方卸载 cleanup 触发的异步对账（覆盖「取消关闭」与「保存成功后关闭」两种卸载）
        ② 每次打开目录添加弹窗时、启动恢复完成后
        ③ 租约 TTL（如 30 分钟）周期清理 + 页面卸载 sendBeacon 尽力触发对账
+       ④ 服务端 `domain/changed`（仅 `domain === 'workspace'`）在环境 `resources` 持久化提交后立即执行一次
+          对账 + `syncEnvironmentRoots`（不依赖浏览器卸载对账的到达时序，保存后立即可写）
      对账保留判据（对租约表中每一条 canonical 路径）：满足任一即保留并转为非 pending，否则 router.removeRoot 并删租约：
        a) 仍被未过期租约 token 持有；或
        b) 出现在任一「未 detached 工作区」环境的 resources 中（视为 committed）。

@@ -298,6 +298,15 @@ FlowSlot.sshwspFlowSlot = true
  * hole. The dialog renders that hole unconditionally, so this wrapper returns
  * null while the flow is closed and only fetches the add-workspace chunk when
  * `open` is true — same contract and same chunk as {@link FlowSlot}.
+ *
+ * Lease tokens are held here, not inside the inner flow: returning null above
+ * unmounts the inner flow on EVERY picker close (`open` -> false), which right
+ * after a pick happens seconds before the outer edit dialog's save RPC commits
+ * the folder into `resources`. Releasing tokens on inner unmount unmounted a
+ * folder still sitting unsaved in the dialog, and no reconcile ran again until
+ * the periodic sweep after save committed. This wrapper's lifetime IS the outer
+ * dialog's: save closes it after the RPC settles, cancel closes it without
+ * committing, so releasing every collected token here is right for both.
  */
 const LazyEditProjectDirectoryFlow = React.lazy(async () => {
   const loaded = await addWorkspaceModule()
@@ -305,8 +314,31 @@ const LazyEditProjectDirectoryFlow = React.lazy(async () => {
 })
 
 function EditProjectFlowSlot (props) {
+  const tokensRef = React.useRef(null)
+  if (tokensRef.current === null) tokensRef.current = new Set()
+  const reconcileRef = React.useRef(props.reconcileLeases)
+  reconcileRef.current = props.reconcileLeases
+
+  const registerLeaseToken = (token) => {
+    if (typeof token === 'string' && token !== '') tokensRef.current.add(token)
+  }
+
+  React.useEffect(() => () => {
+    const release = [...tokensRef.current]
+    tokensRef.current.clear()
+    if (release.length === 0 || typeof reconcileRef.current !== 'function') return
+    try {
+      const pending = reconcileRef.current({ release })
+      if (pending != null && typeof pending.catch === 'function') {
+        pending.catch((err) => console.warn('ssh-workspace: lease release failed', err))
+      }
+    } catch (err) {
+      console.warn('ssh-workspace: lease release failed', err)
+    }
+  }, [])
+
   if (props.open !== true) return null
-  return jsx(React.Suspense, { fallback: null, children: jsx(LazyEditProjectDirectoryFlow, props) })
+  return jsx(React.Suspense, { fallback: null, children: jsx(LazyEditProjectDirectoryFlow, { ...props, registerLeaseToken }) })
 }
 // Same marker as FlowSlot: this plugin's own occupant, never a shipped forwarder.
 EditProjectFlowSlot.sshwspFlowSlot = true

@@ -384,6 +384,34 @@ export async function sweepExpiredExtraDirLeases (options = {}) {
 }
 
 /**
+ * `domain/changed` listener keeping leased/committed remote roots converged.
+ *
+ * Saving the edit dialog commits `resources` into the workspace domain first;
+ * the browser's dialog-close reconcile is a separate request that may arrive
+ * later or never (closed tab, failed fetch). Re-running the serialized reconcile
+ * on every workspace-domain commit mounts newly committed roots immediately
+ * while live lease tokens still protect folders picked but not yet saved.
+ *
+ * @param {object} options - router, registry, detached, disabledHosts, onFailure.
+ * @returns {(change: object) => void} handler to pass to `ctx.on`.
+ */
+export function makeWorkspaceDomainLeaseReconciler ({ router, registry, detached, disabledHosts, onFailure } = {}) {
+  const report = (message) => {
+    if (typeof onFailure === 'function') onFailure(message)
+  }
+  return (change) => {
+    if (change?.domain !== 'workspace') return
+    reconcileExtraDirLeases({ router, registry, detached, disabledHosts })
+      .then((result) => {
+        for (const failure of result?.errors ?? []) {
+          report(`could not reconcile extra directory root "${failure.path}": ${failure.error}`)
+        }
+      })
+      .catch((error) => report(`workspace domain lease reconcile failed: ${errorMessageOf(error)}`))
+  }
+}
+
+/**
  * The store-backed viewing preferences, or `undefined` when this composition
  * has no store. One accessor for read and write; an unparsable store already
  * degrades to defaults inside the store.

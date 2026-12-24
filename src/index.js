@@ -43,7 +43,7 @@ import { shapesOf } from './core/host-shapes.js'
 import { emptyOwnershipSnapshot, failureReason, makeIndexRebuilder, makeSessionHeaderReader, makeWorkspaceRepublisher, reclaimOwnership } from './surface/ownership.js'
 import { workspaceTools } from './surface/tools.js'
 import { makeRoutes } from './routes/routes.js'
-import { reconcileExtraDirLeases, syncEnvironmentRoots } from './routes/workspaces.js'
+import { makeWorkspaceDomainLeaseReconciler, reconcileExtraDirLeases, syncEnvironmentRoots } from './routes/workspaces.js'
 import { KINDS } from './core/diagnostics.js'
 import { DEFAULT_LOCAL_TOOL_GROUPS, localToolEnabled } from './core/tool-groups.js'
 import { resolveAllowLan } from './routes/kit.js'
@@ -1136,6 +1136,21 @@ export function apply (ctx, config = {}) {
       timer.unref?.()
       return () => clearInterval(timer)
     }, 'ssh-workspace: extra directory lease sweep')
+
+    // Saving an environment's `resources` commits to the workspace domain on the
+    // server, before (or without, if the tab closed) the browser's dialog-close
+    // reconcile arrives. Reconcile on that commit so a saved directory is in
+    // `router.roots` before the session's next turn tries to write to it.
+    scoped.on('domain/changed', makeWorkspaceDomainLeaseReconciler({
+      router: activeRouter,
+      registry,
+      detached: detachedSet,
+      disabledHosts: engine.disabledHosts,
+      onFailure: (message) => {
+        scoped.logger?.warn?.(`ssh-workspace: ${message}`)
+        recordDiagnostic(engine, message)
+      },
+    }))
 
     // Phase two. Once per activation, off the injection's synchronous path:
     // the callback is not awaited, so the scan runs as a detached promise whose
