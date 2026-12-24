@@ -16,6 +16,7 @@
  */
 
 import { homedir } from 'node:os'
+import { realpath as realpathOf } from 'node:fs/promises'
 
 import { SshWorkspaceEngine, CommandAudit } from './engine/engine.js'
 import { CommandLog, commandLogPath } from './engine/command-log.js'
@@ -36,12 +37,14 @@ import { HostDisabler } from './hosts/disable.js'
 import { installBuiltinBridge, uninstallBuiltinBridge } from './fs/fs-shim.js'
 import { installProjectionRelaxation, uninstallProjectionRelaxation } from './patch/patch-projection.js'
 import { RemoteSkillsProvider } from './surface/remote-skills.js'
-import { isRemotePath, parseRemotePath, workspaceEntityPath } from './core/protocol.js'
+import { formatRemotePath, isRemotePath, parseRemotePath } from './core/protocol.js'
 import { installSeam as installSeamOn } from './core/seams.js'
 import { shapesOf } from './core/host-shapes.js'
 import { emptyOwnershipSnapshot, failureReason, makeIndexRebuilder, makeSessionHeaderReader, makeWorkspaceRepublisher, reclaimOwnership } from './surface/ownership.js'
 import { workspaceTools } from './surface/tools.js'
 import { makeRoutes } from './routes/routes.js'
+import { reconcileExtraDirLeases, syncEnvironmentRoots } from './routes/workspaces.js'
+import { KINDS } from './core/diagnostics.js'
 import { DEFAULT_LOCAL_TOOL_GROUPS, localToolEnabled } from './core/tool-groups.js'
 import { resolveAllowLan } from './routes/kit.js'
 
@@ -188,6 +191,97 @@ function readWebServerBindHost (webServer) {
   } catch {
     // The compatibility field failed too: leave the bind host unknown.
     return undefined
+  }
+}
+
+/** How often the periodic extra-directory lease sweep runs. */
+const EXTRA_DIR_LEASE_SWEEP_MS = 5 * 60 * 1000
+
+/**
+ * Record one diagnostic event without ever letting the ring fail the caller.
+ *
+ * @param {object} engine - the engine holding the diagnostics ring.
+ * @param {string} message - the sentence to keep.
+ * @param {string} [kind] - one of the ring's kinds.
+ */
+function recordDiagnostic (engine, message, kind = KINDS.degraded) {
+  try {
+    engine.diagnostics?.record?.(kind, message)
+  } catch {
+    // The ring is a diagnostic; a ring that throws must not become the failure
+    // it was describing.
+  }
+}
+
+/**
+ * Read-only proof that the builtin `node:fs` / `node:path` bridge the Host's
+ * workspace environments depend on is live in this process.
+ *
+ * The Host validates an environment's `ssh://` directories through
+ * `physicalDirectory` (a named `realpath` import plus `stat`), which only works
+ * because `fs-shim.js` replaced those bindings. Two read-only probes cover the
+ * same two dependencies: `environments.unavailable([...])` must answer `[]` for
+ * a mounted root, and `realpath(root)` must answer the canonical `ssh://`
+ * spelling. Nothing is written and no method is replaced: a failure is
+ * REPORTED, never patched around (wrapping `setResources` could not repair it
+ * anyway — the Host's own method re-runs the same failing call inside).
+ *
+ * @param {object} [options] - injected collaborators.
+ * @param {object} [options.router] - the remote filesystem (`listRoots()`).
+ * @param {object} [options.environments] - `workspaceRegistry.environments`.
+ * @param {(path: string) => Promise<string>} [options.realpath] - defaults to `node:fs/promises.realpath`.
+ * @returns {Promise<{verify: 'ok'|'skip'|'failed', reason?: string}>} the verdict; never throws.
+ */
+export async function probeEnvironmentBridge ({ router, environments, realpath } = {}) {
+  let roots = []
+  try { roots = (router?.listRoots?.() ?? []).filter(path => isRemotePath(path)) } catch {
+    // An unreadable root list says nothing about the bridge; it is a skip.
+    roots = []
+  }
+  if (roots.length === 0) return { verify: 'skip', reason: 'no mounted remote root to probe' }
+  const root = roots[0]
+  const readlink = typeof realpath === 'function' ? realpath : realpathOf
+  try {
+    if (typeof environments?.unavailable !== 'function') {
+      return { verify: 'failed', reason: 'the workspace registry exposes no environments.unavailable to probe' }
+    }
+    const unavailable = await environments.unavailable([{ kind: 'dir', path: root }])
+    if (!Array.isArray(unavailable)) {
+      return { verify: 'failed', reason: 'environments.unavailable did not answer an array' }
+    }
+    if (unavailable.length !== 0) {
+      return {
+        verify: 'failed',
+        reason: `environments.unavailable reported ${unavailable.length} unusable path(s) for the mounted root ${root}`,
+      }
+    }
+    const resolved = await readlink(root)
+    if (typeof resolved !== 'string' || !resolved.startsWith('ssh://')) {
+      return {
+        verify: 'failed',
+        reason: `realpath(${root}) answered ${JSON.stringify(resolved)} instead of a canonical ssh:// spelling — the node:fs bridge is not live`,
+      }
+    }
+    let resolvedCanonical
+    let rootCanonical
+    try {
+      const resolvedParts = parseRemotePath(resolved)
+      const rootParts = parseRemotePath(root)
+      resolvedCanonical = resolvedParts === undefined ? undefined : formatRemotePath(resolvedParts.alias, resolvedParts.remotePath)
+      rootCanonical = rootParts === undefined ? undefined : formatRemotePath(rootParts.alias, rootParts.remotePath)
+    } catch {
+      resolvedCanonical = undefined
+      rootCanonical = undefined
+    }
+    if (resolvedCanonical === undefined || rootCanonical === undefined || resolvedCanonical !== rootCanonical) {
+      return {
+        verify: 'failed',
+        reason: `realpath(${root}) answered ${resolved}, which does not name the mounted root`,
+      }
+    }
+    return { verify: 'ok' }
+  } catch (error) {
+    return { verify: 'failed', reason: error instanceof Error ? error.message : String(error) }
   }
 }
 
@@ -952,21 +1046,96 @@ export function apply (ctx, config = {}) {
     // that would make "off" last only until the next restart.
     const detached = detachedWorkspaces
     const detachedSet = new Set(detached)
-    let restored = 0
-    for (const entity of registry.list()) {
-      const path = workspaceEntityPath(entity, registry) ?? ''
-      if (!isRemotePath(path)) continue
-      if (detachedSet.has(path)) continue
-      try {
-        const parts = parseRemotePath(path)
-        activeRouter.addRoot(parts.alias, parts.remotePath)
-        restored += 1
-      } catch (error) {
-        scoped.logger?.warn?.(`ssh-workspace: could not re-mount "${path}": ${error instanceof Error ? error.message : String(error)}`)
-      }
+    // Restore every remote root the registered environments name: each
+    // workspace's main root plus the extra directories saved into its
+    // environment. A detached workspace is skipped as a whole — its extra
+    // directories are not resurrected either — and so is a switched-off host.
+    const restored = syncEnvironmentRoots({
+      router: activeRouter,
+      registry,
+      detached: detachedSet,
+      disabledHosts: engine.disabledHosts,
+    })
+    for (const failure of restored.errors) {
+      const message = `could not re-mount "${failure.path}": ${failure.error}`
+      scoped.logger?.warn?.(`ssh-workspace: ${message}`)
+      recordDiagnostic(engine, message)
     }
-    if (restored > 0) scoped.logger?.info?.(`ssh-workspace: re-mounted ${restored} remote workspace(s) from the registry`)
+    if (restored.restored.length > 0) {
+      scoped.logger?.info?.(`ssh-workspace: re-mounted ${restored.restored.length} remote root(s) from the workspace registry`)
+    }
     if (detachedSet.size > 0) scoped.logger?.info?.(`ssh-workspace: ${detachedSet.size} detached remote workspace(s) left unserved`)
+
+    // Convergence, off the injection's synchronous path (the callback is not
+    // awaited): reconcile the (empty on a fresh process) lease table, then run
+    // the read-only bridge self-check. Every failure is caught here — a
+    // diagnostic must never fail activation.
+    void (async () => {
+      try {
+        const reconciled = await reconcileExtraDirLeases({
+          router: activeRouter,
+          registry,
+          detached: detachedSet,
+          disabledHosts: engine.disabledHosts,
+        })
+        if (reconciled.removed.length > 0) {
+          scoped.logger?.info?.(`ssh-workspace: reconciled ${reconciled.removed.length} stale extra directory root(s)`)
+        }
+        for (const failure of reconciled.errors) {
+          const message = `could not reconcile extra directory root "${failure.path}": ${failure.error}`
+          scoped.logger?.warn?.(`ssh-workspace: ${message}`)
+          recordDiagnostic(engine, message)
+        }
+      } catch (error) {
+        const message = `extra directory lease reconcile failed: ${failureReason(error)}`
+        scoped.logger?.warn?.(`ssh-workspace: ${message}`)
+        recordDiagnostic(engine, message)
+      }
+      try {
+        const bridge = await probeEnvironmentBridge({
+          router: activeRouter,
+          environments: registry.environments,
+        })
+        engine.environmentBridge = bridge
+        if (bridge.verify === 'failed') {
+          const message = `the node:fs/node:path bridge self-check failed: ${String(bridge.reason ?? 'unknown reason')} — remote directory environment validation is unavailable; check the plugin load order or restart`
+          scoped.logger?.warn?.(`ssh-workspace: ${message}`)
+          recordDiagnostic(engine, message)
+        } else if (bridge.verify === 'skip') {
+          // A skip is not a pass: record why nothing was verified so a later
+          // "the dialog cannot save" report can be read against it.
+          const message = `the node:fs/node:path bridge self-check skipped: ${String(bridge.reason ?? 'no reason given')}`
+          scoped.logger?.info?.(`ssh-workspace: ${message}`)
+          recordDiagnostic(engine, message)
+        }
+      } catch (error) {
+        engine.environmentBridge = { verify: 'failed', reason: failureReason(error) }
+        const message = `the node:fs/node:path bridge self-check threw: ${failureReason(error)}`
+        scoped.logger?.warn?.(`ssh-workspace: ${message}`)
+        recordDiagnostic(engine, message)
+      }
+    })().catch(() => {
+      // The chain above catches each step; this only satisfies the promise.
+    })
+
+    // Periodic lease sweep: a token orphaned by a closed tab whose unload
+    // beacon never arrived is dropped at most one TTL after it was minted.
+    // `unref` so the timer never keeps the process alive; the effect clears it
+    // when this fiber unloads.
+    scoped.effect(() => {
+      const timer = setInterval(() => {
+        void reconcileExtraDirLeases({
+          router: activeRouter,
+          registry,
+          detached: detachedSet,
+          disabledHosts: engine.disabledHosts,
+        }).catch(error => {
+          scoped.logger?.warn?.(`ssh-workspace: extra directory lease sweep failed: ${failureReason(error)}`)
+        })
+      }, EXTRA_DIR_LEASE_SWEEP_MS)
+      timer.unref?.()
+      return () => clearInterval(timer)
+    }, 'ssh-workspace: extra directory lease sweep')
 
     // Phase two. Once per activation, off the injection's synchronous path:
     // the callback is not awaited, so the scan runs as a detached promise whose

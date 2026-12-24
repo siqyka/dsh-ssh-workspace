@@ -46,6 +46,9 @@ const API = {
   status: '/api/dsh-ssh-workspace/status',
   mount: '/api/dsh-ssh-workspace/mount',
   unmount: '/api/dsh-ssh-workspace/unmount',
+  // Idempotent sweep of the server-side lease table for unregistered extra
+  // directories: called when the add-folder flow opens and when it tears down.
+  extraDirLeasesReconcile: '/api/dsh-ssh-workspace/extra-dir-leases/reconcile',
   enable: '/api/dsh-ssh-workspace/enable',
   unforward: '/api/dsh-ssh-workspace/unforward',
   forwardSave: '/api/dsh-ssh-workspace/forward/save',

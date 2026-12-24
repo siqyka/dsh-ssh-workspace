@@ -186,13 +186,131 @@ function listingWritable (data) {
   return null
 }
 
+// -------------------------------------------------------------------------
+// Add-folder helpers (edit-workspace dialog's remote directory branch)
+// -------------------------------------------------------------------------
+// The host's `EditProjectDialog` renders each folder row as
+// `li[data-project-folder]` whose FIRST direct child is the icon span and whose
+// SECOND direct child is `<span title={path}>` carrying the raw resource path.
+// The unavailable badge inside the row brings its own `title` (an explanation,
+// not a path), so the query must stay this narrow: any wider selector would
+// classify a local workspace as remote on the badge text alone.
+const EDIT_PROJECT_FOLDER_SELECTOR = 'li[data-project-folder] > span:nth-child(2)[title]'
+
+/** Original folder paths of the workspace being edited, read from the dialog DOM. */
+function readEditingFolderTitles () {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return []
+  return Array.from(document.querySelectorAll(EDIT_PROJECT_FOLDER_SELECTOR), element => element.getAttribute('title'))
+}
+
+/**
+ * Which world the folder rows name. Fail-closed: no rows at all is `unknown`,
+ * never "local" — guessing local would open the local picker for a workspace
+ * whose identity could not be read and hand the owner a path from the wrong
+ * world.
+ */
+function classifyEditingFolderPaths (titles) {
+  if (!Array.isArray(titles) || titles.length === 0) return 'unknown'
+  const paths = titles.filter(title => typeof title === 'string' && title !== '')
+  if (paths.length === 0) return 'unknown'
+  return paths.some(title => title.startsWith('ssh://')) ? 'remote' : 'local'
+}
+
+/**
+ * Canonical picked spelling: no trailing slash (root excepted), no doubled
+ * slash inside the path, scheme preserved. `ssh://box/a/` and `ssh://box/a`
+ * name the same folder, so `onPicked` must never receive them as two paths.
+ */
+function normalizePickedFolderPath (value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (trimmed === '') return ''
+  const remote = trimmed.startsWith('ssh://')
+  const body = (remote ? trimmed.slice('ssh://'.length) : trimmed).replace(/\/{2,}/gu, '/')
+  const stripped = body.replace(/\/+$/u, '')
+  const rest = stripped === '' && body.startsWith('/') ? '/' : stripped
+  return remote ? `ssh://${rest}` : rest
+}
+
+/** Split a picked path into its world key (host-scoped for remote) and path. */
+function splitFolderPath (value) {
+  const normalized = normalizePickedFolderPath(value)
+  if (normalized.startsWith('ssh://')) {
+    const rest = normalized.slice('ssh://'.length)
+    const slash = rest.indexOf('/')
+    return {
+      world: `ssh:${slash < 0 ? rest : rest.slice(0, slash)}`,
+      path: slash < 0 ? '/' : rest.slice(slash),
+    }
+  }
+  return { world: 'local', path: normalized === '' ? '/' : normalized }
+}
+
+/** Whether `ancestor` is `candidate` or one of its parents. Root covers all. */
+function folderPathContains (ancestor, candidate) {
+  if (ancestor === '/') return true
+  return candidate === ancestor || candidate.startsWith(`${ancestor}/`)
+}
+
+/**
+ * Whether adding `target` hands the session write scope over a directory the
+ * edited workspace already lists (an ancestor or a descendant on the same
+ * host). An exact repeat is not "broad" — the outer dialog's `addPicked` dedups
+ * by exact path. A root target is refused outright, never confirmed here.
+ */
+function needsFolderScopeConfirm (target, existingFolderPaths) {
+  const next = splitFolderPath(target)
+  if (next.path === '/' || normalizePickedFolderPath(target) === '') return false
+  if (!Array.isArray(existingFolderPaths)) return false
+  return existingFolderPaths.some((existing) => {
+    const current = splitFolderPath(existing)
+    if (current.world !== next.world) return false
+    if (current.path === next.path) return false
+    return folderPathContains(next.path, current.path) || folderPathContains(current.path, next.path)
+  })
+}
+
+/**
+ * The remote picker works on a bare POSIX path plus a selected host; spell it
+ * as the `ssh://<alias>/<path>` identity the dialog's folder rows carry so the
+ * overlap check compares like with like (including the host).
+ */
+function scopeFolderTarget (alias, target) {
+  if (typeof target !== 'string' || target === '') return ''
+  if (target.startsWith('ssh://')) return target
+  const withSlash = target.startsWith('/') ? target : `/${target}`
+  return typeof alias === 'string' && alias !== '' ? `ssh://${alias}${withSlash}` : withSlash
+}
+
+/**
+ * Mount payload for the add-folder mode: an unregistered root (`register:
+ * false`) held by this dialog's lease token, and NO `title` — the operation
+ * adds a directory to the workspace being edited, it registers no new one.
+ */
+function buildAddFolderMountBody ({ alias, target, leaseToken }) {
+  const body = { alias, remotePath: target, register: false }
+  if (typeof leaseToken === 'string' && leaseToken !== '') body.leaseToken = leaseToken
+  return body
+}
+
+/** Random lease token: URL/JSON safe, 8–80 chars, stable for one dialog instance. */
+function newLeaseToken () {
+  const cryptoApi = globalThis.crypto
+  if (cryptoApi != null && typeof cryptoApi.randomUUID === 'function') return cryptoApi.randomUUID()
+  return `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+}
+
 /**
  * Remote branch: name + host + directory picker, then mount. The mount
  * route registers the workspace under the typed name *before* the owner
  * adopts the path, so adoption resolves the existing record instead of
  * creating a duplicate under a derived title.
  */
-function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
+function RemoteWorkspaceDialog ({
+  t, busy, onCancel, onCreated,
+  mode = 'new-workspace', leaseToken, existingFolderPaths = [], onPicked,
+}) {
+  const isAddFolder = mode === 'add-folder'
   const [hosts, setHosts] = React.useState(null)
   const [hostsError, setHostsError] = React.useState(null)
   const [alias, setAlias] = React.useState('')
@@ -226,6 +344,9 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
   const [createUnpinned, setCreateUnpinned] = React.useState(null)
   const [createKeyBusy, setCreateKeyBusy] = React.useState(false)
   const [createKeyError, setCreateKeyError] = React.useState(null)
+  // Inline second confirmation for a directory whose scope overlaps (or
+  // contains) folders the edited workspace already lists.
+  const [confirmBroad, setConfirmBroad] = React.useState(false)
   // Read the structured comparison inline rather than through a module
   // helper: tests lift this component out of its chunk with a fixed stub
   // set, so only names the component itself defines may sit on plain paths.
@@ -392,6 +513,15 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
   // survive a refresh that removed the row it named.
   const target = picked ?? path
 
+  // A confirmation names one target; moving the pick invalidates it, or the
+  // second click would mount a directory the user never confirmed.
+  React.useEffect(() => { setConfirmBroad(false) }, [target])
+
+  // Root is never addable as an additional directory: `workspace-write` would
+  // hand the session the whole host. The server enforces the same rule; the
+  // dialog refuses to even submit it.
+  const forbiddenTarget = isAddFolder && normalizePickedFolderPath(target ?? '') === '/'
+
   const handleUp = () => {
     if (path == null) return
     // Same normalization as the browser dialog: a typed trailing slash is
@@ -402,7 +532,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
     loadDir(idx <= 0 ? '/' : dir.slice(0, idx))
   }
 
-  const handleCreate = async () => {
+  const mountRemote = async () => {
     setCreating(true)
     setCreateError(null)
     setCreateMismatch(null)
@@ -412,20 +542,47 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
       const result = await fetchJson(API.mount, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ alias, remotePath: target, title: name.trim(), register: true }),
+        body: JSON.stringify(isAddFolder
+          ? buildAddFolderMountBody({ alias, target, leaseToken })
+          : { alias, remotePath: target, title: name.trim(), register: true }),
       })
       if (!result.ok) throw new Error(result.error ?? 'unknown')
+      if (isAddFolder) {
+        // Adding a folder registers nothing, so there is no new mark to fold
+        // in: hand the canonical spelling to the owner, which closes the flow.
+        const added = normalizePickedFolderPath(result.workspacePath)
+        const accept = typeof onPicked === 'function' ? onPicked : onCreated
+        if (typeof accept === 'function') accept(added)
+        return
+      }
       // Fold the fresh registration into the mark source so the row DSH is
       // about to render already wears the remote mark.
       refreshRemoteWorkspaceMarks()
       // Stays disabled while the owner adopts the workspace.
       onCreated(result.workspacePath)
     } catch (err) {
-      setCreateError(t('remote.createFail', { msg: err.message }))
+      setCreateError(t(isAddFolder ? 'editFolder.remoteAddFail' : 'remote.createFail', { msg: err.message }))
       setCreateMismatch(mismatchFrom(err))
       setCreateUnpinned(unpinnedFrom(err))
       setCreating(false)
     }
+  }
+
+  const handleCreate = async () => {
+    if (isAddFolder) {
+      // A root target is refused above, so it never reaches the confirmation.
+      if (forbiddenTarget) return
+      if (!confirmBroad && needsFolderScopeConfirm(scopeFolderTarget(alias, target), existingFolderPaths)) {
+        setConfirmBroad(true)
+        return
+      }
+    }
+    await mountRemote()
+  }
+
+  const confirmBroadAdd = async () => {
+    setConfirmBroad(false)
+    await mountRemote()
   }
 
   /**
@@ -448,7 +605,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
         await loadDir(last.target, { preview: last.preview })
       } else {
         setCreateMismatch(null)
-        await handleCreate()
+        await mountRemote()
       }
     } catch (err) {
       setFailure(err instanceof Error ? err.message : String(err))
@@ -476,7 +633,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
         await loadDir(last.target, { preview: last.preview })
       } else {
         setCreateUnpinned(null)
-        await handleCreate()
+        await mountRemote()
       }
     } catch (err) {
       setFailure(err instanceof Error ? err.message : String(err))
@@ -487,17 +644,21 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
 
   // `writable !== true`: an unjudged directory must block creation just like
   // an unwritable one, so a workspace never mounts on a guess.
-  const createDisabled = creating || busy || alias === '' || path == null || loading || loadError != null || writable !== true
+  const createDisabled = creating || busy || alias === '' || path == null || loading || loadError != null || writable !== true || forbiddenTarget
 
   // The create POST must not be abandoned mid-flight; `busy` belongs to the
   // owner and covers the workspace it is adopting.
   const dismissBackdrop = () => { if (!creating && !busy) onCancel() }
 
-  const dialog = useDialogA11y({ onClose: onCancel, busy: creating || busy, label: t('remote.title') })
+  const dialog = useDialogA11y({
+    onClose: onCancel,
+    busy: creating || busy,
+    label: t(isAddFolder ? 'editFolder.remoteTitle' : 'remote.title'),
+  })
   return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(dismissBackdrop), children: [
     jsxs('div', { className: 'sshwsp-dialog sshwsp-dialog-fill', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (e) => e.stopPropagation(), children: [
       jsxs('div', { className: 'sshwsp-dlg-head', children: [
-        jsx('h2', { id: dialog.titleId, children: t('remote.title') }),
+        jsx('h2', { id: dialog.titleId, children: t(isAddFolder ? 'editFolder.remoteTitle' : 'remote.title') }),
         jsx('button', {
           className: 'sshwsp-icon-btn',
           'aria-label': t('dialog.close'),
@@ -507,7 +668,8 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
       ]}),
       jsxs('div', { className: 'sshwsp-dialog-body', children: [
         jsxs('div', { className: 'sshwsp-form', children: [
-          jsxs('div', { className: 'sshwsp-field', children: [
+          isAddFolder && jsx('div', { className: 'sshwsp-field-hint', children: t('editFolder.remoteDesc') }),
+          !isAddFolder && jsxs('div', { className: 'sshwsp-field', children: [
             jsx('span', { className: 'sshwsp-field-label', children: t('remote.name') }),
             jsx('input', {
               className: 'sshwsp-input',
@@ -675,7 +837,15 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
         // silently is how a workspace lands somewhere the user did not mean.
         // It sits UNDER the list, next to the button it names — above the
         // rows it was a caption the eye skipped on the way to the listing.
-        target != null && jsx('div', { className: 'sshwsp-picked', children: t('remote.picked', { path: target }) }),
+        isAddFolder && forbiddenTarget && jsx('div', { className: 'sshwsp-warn', children: t('editFolder.rootForbidden') }),
+        isAddFolder && confirmBroad && jsxs('div', { className: 'sshwsp-warn', role: 'alert', children: [
+          jsx('div', { children: t('editFolder.scopeConfirm', { path: target ?? '' }) }),
+          jsxs('div', { className: 'sshwsp-form-row', children: [
+            jsx('button', { className: 'sshwsp-btn', disabled: creating, onClick: () => setConfirmBroad(false), children: t('editFolder.scopeCancel') }),
+            jsx('button', { className: 'sshwsp-btn sshwsp-btn-primary', disabled: creating, onClick: () => { void confirmBroadAdd() }, children: t('editFolder.scopeConfirmOk') }),
+          ]}),
+        ]}),
+        target != null && jsx('div', { className: 'sshwsp-picked', children: isAddFolder ? t('editFolder.remotePicked', { path: target }) : t('remote.picked', { path: target }) }),
       ]}),
       jsxs('div', { className: 'sshwsp-dialog-footer', children: [
         jsx('button', { className: 'sshwsp-btn', disabled: creating, onClick: onCancel, children: t('remote.cancel') }),
@@ -686,7 +856,9 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
           // Names the directory this click will actually register — the
           // picked row if there is one, otherwise the listed directory.
           title: target ?? undefined,
-          children: creating ? t('remote.creating') : t('remote.create'),
+          children: creating
+            ? (isAddFolder ? t('editFolder.remoteAdding') : t('remote.creating'))
+            : (isAddFolder ? t('editFolder.remoteAdd') : t('remote.create')),
         }),
       ]}),
     ]}),
@@ -789,9 +961,199 @@ function AddWorkspaceFlow ({ open, busy, onPicked, onCancel, onError, pick, loca
   })
 }
 
+/**
+ * Occupant of `workspace.dialogs.directoryFlow` — the "+ add folder" flow of
+ * the edit-workspace dialog. The flow owner props carry no workspace identity,
+ * so the dialog's folder rows are the single piece of evidence: their second
+ * direct span carries the raw path and any `ssh://` row means the workspace is
+ * remote. An unreadable or empty list is fail-closed (`onError` once), never a
+ * guess: an unknown workspace must not open the local picker.
+ *
+ * Remote: straight to {@link RemoteWorkspaceDialog} in `add-folder` mode (no
+ * chooser, no workspace name). Local: the composed `directory.browser` factory
+ * exactly as the shipped outlet renders it, falling back to the installed
+ * browse flow or the native picker bridge on hosts without a factory.
+ */
+function EditProjectDirectoryFlow (props) {
+  const {
+    open, busy, onPicked, onCancel, onError, renderFactorySlot,
+    pick, localFlow, t, reconcileLeases, readFolderTitles,
+  } = props
+  const [identity, setIdentity] = React.useState(null)
+  const [fallbackLocal, setLocalFallback] = React.useState(false)
+  const [browseFlow, setBrowseFlow] = React.useState(null)
+  const folderTitlesRef = React.useRef([])
+  const reportedRef = React.useRef(false)
+  const wasOpenRef = React.useRef(false)
+  const factoryEmptyRef = React.useRef(false)
+  const leaseTokenRef = React.useRef(null)
+  if (leaseTokenRef.current === null) leaseTokenRef.current = newLeaseToken()
+
+  // Lease reconciliation is best-effort everywhere it is triggered: it only
+  // reclaims mounts nobody kept, so a failed request must never block a picker.
+  // Releasing this flow's own token on close is what makes a cancelled folder
+  // leave on that reconcile instead of lingering for the full TTL.
+  const reconcile = (releaseToken = false) => {
+    try {
+      if (typeof reconcileLeases !== 'function') return
+      const options = releaseToken ? { release: [leaseTokenRef.current] } : undefined
+      const pending = reconcileLeases(options)
+      if (pending != null && typeof pending.catch === 'function') {
+        pending.catch((err) => { console.warn('ssh-workspace: lease reconcile failed', err) })
+      }
+    } catch (err) {
+      console.warn('ssh-workspace: lease reconcile failed', err)
+    }
+  }
+
+  // Teardown is the one signal both "save" and "cancel" leave behind: the
+  // edit dialog unmounts this occupant either way, and an unsaved pending
+  // mount must not outlive the dialog. Saved folders live in environment
+  // resources, so dropping this token cannot unmount them.
+  React.useEffect(() => {
+    const onPageHide = () => {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' && typeof Blob !== 'undefined') {
+          navigator.sendBeacon(API.extraDirLeasesReconcile, new Blob(['{}'], { type: 'application/json' }))
+        }
+      } catch (err) {
+        console.warn('ssh-workspace: pagehide lease reconcile failed', err)
+      }
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', onPageHide)
+    }
+    return () => {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('pagehide', onPageHide)
+      }
+      reconcile(true)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    if (open !== true) {
+      reportedRef.current = false
+      folderTitlesRef.current = []
+      setIdentity(null)
+      setLocalFallback(false)
+      setBrowseFlow(null)
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false
+        reconcile(true)
+        leaseTokenRef.current = newLeaseToken()
+      }
+      return
+    }
+    wasOpenRef.current = true
+    reconcile()
+    const titles = typeof readFolderTitles === 'function' ? readFolderTitles() : readEditingFolderTitles()
+    folderTitlesRef.current = Array.isArray(titles) ? titles.filter(title => typeof title === 'string' && title !== '') : []
+    const next = classifyEditingFolderPaths(folderTitlesRef.current)
+    setIdentity(next)
+    if (next === 'unknown' && reportedRef.current !== true) {
+      // Once per open: the owner closes the flow on onError, and a second
+      // report would fight the first one's error row.
+      reportedRef.current = true
+      if (typeof onError === 'function') onError('无法识别工作区类型')
+    }
+  }, [open])
+
+  const handlePickedLocal = (value) => {
+    const path = normalizePickedFolderPath(value)
+    if (path.startsWith('ssh://')) {
+      if (typeof onError === 'function') onError('Local workspace only accepts local folders')
+      return
+    }
+    if (path !== '' && typeof onPicked === 'function') onPicked(path)
+  }
+
+  const handlePickedRemote = (value) => {
+    const path = normalizePickedFolderPath(value)
+    if (!path.startsWith('ssh://')) {
+      if (typeof onError === 'function') onError('Remote folder pick must be an ssh:// path')
+      return
+    }
+    if (typeof onPicked === 'function') onPicked(path)
+  }
+
+  // Local fallback when the composed factory is absent (an older host) or
+  // came back empty: the installed in-app browse flow first, then the native
+  // picker bridge — the same order `AddWorkspaceFlow` uses.
+  React.useEffect(() => {
+    if (open !== true || identity !== 'local') return
+    if (typeof renderFactorySlot === 'function' && !fallbackLocal) return
+    const resolved = typeof localFlow === 'function' ? localFlow() : null
+    if (resolved !== null && resolved !== undefined) {
+      setBrowseFlow(resolved)
+      return
+    }
+    let active = true
+    setBrowseFlow(null)
+    Promise.resolve()
+      .then(() => (typeof pick === 'function' ? pick() : null))
+      .then((picked) => {
+        if (!active) return
+        if (typeof picked === 'string' && picked !== '') handlePickedLocal(picked)
+        else if (typeof onCancel === 'function') onCancel()
+      })
+      .catch((err) => {
+        if (active && typeof onError === 'function') onError(err instanceof Error ? err.message : String(err))
+      })
+    return () => { active = false }
+  }, [open, identity, fallbackLocal])
+
+  // A factory that renders nothing means this host has no local picker to
+  // show: drop to the fallback next frame instead of leaving an empty flow.
+  React.useEffect(() => {
+    if (open === true && identity === 'local' && !fallbackLocal && factoryEmptyRef.current) setLocalFallback(true)
+  }, [open, identity, fallbackLocal])
+
+  if (open !== true || identity === null || identity === 'unknown') return null
+  if (identity === 'local') {
+    if (typeof renderFactorySlot === 'function' && !fallbackLocal) {
+      const factory = renderFactorySlot(
+        'directory.browser',
+        { open: true, busy: Boolean(busy), onPicked: handlePickedLocal, onCancel, onError },
+        { fallback: null },
+      )
+      factoryEmptyRef.current = factory == null
+      if (factory != null) return factory
+    }
+    if (browseFlow !== null) {
+      return React.createElement(browseFlow.component, {
+        ...browseFlow.props,
+        open: true,
+        busy,
+        onPicked: handlePickedLocal,
+        onCancel,
+        onError,
+      })
+    }
+    return null
+  }
+  return React.createElement(RemoteWorkspaceDialog, {
+    mode: 'add-folder',
+    t,
+    busy,
+    leaseToken: leaseTokenRef.current,
+    existingFolderPaths: folderTitlesRef.current,
+    onCancel,
+    onPicked: handlePickedRemote,
+  })
+}
+EditProjectDirectoryFlow.sshwspFlowSlot = true
+
 export {
   CHUNK,
   AddChooser,
   RemoteWorkspaceDialog,
   AddWorkspaceFlow,
+  EditProjectDirectoryFlow,
+  EDIT_PROJECT_FOLDER_SELECTOR,
+  readEditingFolderTitles,
+  classifyEditingFolderPaths,
+  normalizePickedFolderPath,
+  needsFolderScopeConfirm,
+  buildAddFolderMountBody,
 }

@@ -7,7 +7,7 @@
  */
 
 import { ownershipSnapshotCopy } from '../surface/ownership.js'
-import { parseRemotePath, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
+import { formatRemotePath, isRemotePath, parseRemotePath, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
 import { preferencesPatchOf } from '../hosts/preferences.js'
 import { AUDIT_DISK_BYTES_DEFAULT, auditSettingsPatchOf } from '../engine/audit-limits.js'
 import { publicAuditRow } from '../engine/command-log.js'
@@ -18,6 +18,370 @@ import { schemeRules } from '../fs/passthrough.js'
 import { withSftpTimeout } from '../fs/sftp-timeout.js'
 import { hostKeyMismatchFields, hostKeyUnpinnedFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
 import { ROUTES, SERVER_FEATURES } from './routes.js'
+
+// ---------------------------------------------------------------------------
+// Extra (unregistered) directory leases
+// ---------------------------------------------------------------------------
+//
+// A directory added from the edit-workspace dialog is mounted with
+// `register: false`: it has to be served while the dialog is open, but it is
+// not a workspace record of its own. The browser holds it by an opaque lease
+// token and this in-memory table remembers which canonical root each token
+// holds, so a reconcile can drop roots that nobody holds and no environment
+// commits to anymore. Only roots named HERE are ever removed: a root mounted by
+// the `ssh_workspace_mount` tool carries no lease and is not ours to touch, and
+// a registered workspace's main root is never removed by this path at all
+// (reclaiming a root is `router.removeRoot`, never `disableRoot` / detach).
+
+/** How long an uncommitted lease token keeps its extra directory root alive. */
+export const EXTRA_DIR_LEASE_TTL_MS = 30 * 60 * 1000
+
+/** The shape of a lease token the dialog mints: URL-safe, 8-80 characters. */
+export const LEASE_TOKEN_RE = /^[A-Za-z0-9_-]{8,80}$/u
+
+/**
+ * canonical `ssh://` root -> (lease token -> creation time, epoch ms).
+ * @type {Map<string, Map<string, number>>}
+ */
+const extraDirLeases = new Map()
+
+/**
+ * Tail of the reconcile chain. Two overlapping requests (the dialog closing
+ * while the picker opens) would otherwise interleave `removeRoot` calls with a
+ * fresh `addRoot`; chaining them keeps every reconcile a complete pass.
+ */
+let reconcileTail = Promise.resolve()
+
+/** One error's message, whatever the caller threw. */
+function errorMessageOf (error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * The canonical `ssh://` spelling of one workspace path, or `undefined` when
+ * the value is not a usable remote path.
+ *
+ * @param {unknown} path - candidate spelling.
+ * @returns {string|undefined} canonical spelling.
+ */
+function canonicalRemoteWorkspace (path) {
+  if (typeof path !== 'string' || path === '') return undefined
+  const spelling = unfoldRemoteSpelling(path)
+  if (!isRemotePath(spelling)) return undefined
+  try {
+    const parsed = parseRemotePath(spelling)
+    if (parsed === undefined) return undefined
+    return formatRemotePath(parsed.alias, parsed.remotePath)
+  } catch {
+    // A malformed `ssh://` spelling names no root. Restore and reconcile report
+    // such a value through their own error lists instead of throwing here.
+    return undefined
+  }
+}
+
+/**
+ * Every detached workspace path, canonical: the router's live marks plus any
+ * snapshot the caller carries (the two disagree only inside a boot race).
+ *
+ * @param {{router?: object, detached?: Iterable<string>}} [options] - sources.
+ * @returns {Set<string>} canonical detached paths.
+ */
+function detachedWorkspaceSet ({ router, detached } = {}) {
+  const set = new Set()
+  const add = (paths) => {
+    for (const path of paths ?? []) {
+      const canonical = canonicalRemoteWorkspace(path)
+      if (canonical !== undefined) set.add(canonical)
+    }
+  }
+  try { add(router?.listDisabled?.()) } catch { /* a router without marks has none detached */ }
+  add(detached)
+  return set
+}
+
+/**
+ * A predicate over switched-off host aliases. Accepts a callback, a Set, any
+ * iterable of aliases, or an engine exposing `isHostDisabled`.
+ *
+ * @param {Iterable<string>|((alias: string) => boolean)|object|undefined} disabledHosts - source.
+ * @returns {(alias: string) => boolean} the predicate.
+ */
+function hostDisabledPredicate (disabledHosts) {
+  if (typeof disabledHosts === 'function') return alias => disabledHosts(alias) === true
+  if (disabledHosts === undefined || disabledHosts === null) return () => false
+  if (typeof disabledHosts.isHostDisabled === 'function') return alias => disabledHosts.isHostDisabled(alias) === true
+  const set = disabledHosts instanceof Set
+    ? disabledHosts
+    : new Set(typeof disabledHosts[Symbol.iterator] === 'function' ? disabledHosts : [])
+  return alias => set.has(alias)
+}
+
+/**
+ * One workspace's default environment, when the registry exposes it.
+ *
+ * @param {object} [registry] - the workspace registry.
+ * @param {object} entity - one workspace entity.
+ * @returns {object|undefined} the environment record.
+ */
+function defaultEnvironmentOf (registry, entity) {
+  let id
+  try { id = entity?.defaultEnvironmentId } catch { return undefined }
+  if (typeof id !== 'string' || id === '') return undefined
+  try { return registry?.environments?.get?.(id) } catch { return undefined }
+}
+
+/**
+ * Whether a remote target is already served by one of the mounted roots (itself
+ * or an ancestor on the same host). Mirrors `isWithinRemoteRoots` without
+ * importing the filesystem module: the route layer must stay free of the
+ * `@deepseek-ai/dsh-fs` peer that `remote-fs.js` requires at load.
+ *
+ * @param {object} router - the remote filesystem.
+ * @param {{alias: string, remotePath: string}} parts - parsed target.
+ * @returns {boolean} true when a root covers the target.
+ */
+function isCoveredByRoots (router, parts) {
+  let roots
+  try { roots = router?.listRoots?.() ?? [] } catch { return false }
+  for (const root of roots) {
+    let parsed
+    try { parsed = parseRemotePath(unfoldRemoteSpelling(root)) } catch { continue }
+    if (parsed === undefined || parsed.alias !== parts.alias) continue
+    if (parts.remotePath === parsed.remotePath) return true
+    if (parts.remotePath.startsWith(parsed.remotePath === '/' ? '/' : `${parsed.remotePath}/`)) return true
+  }
+  return false
+}
+
+/**
+ * Register one lease token for an extra directory root.
+ *
+ * The root itself is mounted by the caller (`POST /mount` calls `router.addRoot`
+ * first and passes the canonical spelling it returned); this only records who
+ * holds it, which is what entitles the reconcile to reclaim it later. A token
+ * that is already recorded refreshes its creation time, so a dialog that stays
+ * open keeps its directory.
+ *
+ * @param {string} workspacePath - the mounted root's `ssh://` spelling.
+ * @param {string} leaseToken - the browser's opaque token.
+ * @param {number} [now] - creation time in epoch ms.
+ * @returns {string|undefined} the canonical root the token now holds, or
+ *   `undefined` when the path is not remote or the token is malformed.
+ */
+export function recordExtraDirLease (workspacePath, leaseToken, now = Date.now()) {
+  if (typeof leaseToken !== 'string' || !LEASE_TOKEN_RE.test(leaseToken)) return undefined
+  const canonical = canonicalRemoteWorkspace(workspacePath)
+  if (canonical === undefined) return undefined
+  let tokens = extraDirLeases.get(canonical)
+  if (tokens === undefined) {
+    tokens = new Map()
+    extraDirLeases.set(canonical, tokens)
+  }
+  tokens.set(leaseToken, now)
+  return canonical
+}
+
+/** Drop every recorded lease. Test-only: the plugin process owns this table. */
+export function resetExtraDirLeasesForTest () {
+  extraDirLeases.clear()
+  reconcileTail = Promise.resolve()
+}
+
+/**
+ * Mount every remote directory the registered workspaces' environments name.
+ *
+ * Pure memory work — `router.addRoot` does not dial. A target that a mounted
+ * root already covers (itself or an ancestor on the same host) is left alone so
+ * a covered child never gains a second entry. A detached workspace is skipped as
+ * a WHOLE: its environment's extra directories must not be resurrected by a
+ * restore pass, and neither may the resources of a host the user switched off.
+ *
+ * @param {object} options.router - the remote filesystem (`addRoot`/`listRoots`).
+ * @param {object} [options.registry] - the workspace registry.
+ * @param {Iterable<string>} [options.detached] - extra detached paths to honour.
+ * @param {Iterable<string>|((alias: string) => boolean)|object} [options.disabledHosts] - switched-off hosts.
+ * @returns {{restored: string[], errors: Array<{path: string, error: string}>}} what was mounted, and what could not be.
+ */
+export function syncEnvironmentRoots ({ router, registry, detached, disabledHosts } = {}) {
+  const restored = []
+  const errors = []
+  if (typeof router?.addRoot !== 'function') return { restored, errors }
+  const detachedSet = detachedWorkspaceSet({ router, detached })
+  const isHostDisabled = hostDisabledPredicate(disabledHosts)
+  let entities
+  try { entities = registry?.list?.() ?? [] } catch (error) {
+    errors.push({ path: '', error: errorMessageOf(error) })
+    return { restored, errors }
+  }
+  for (const entity of entities) {
+    let mainPath
+    try { mainPath = workspaceEntityPath(entity, registry) } catch { continue }
+    if (typeof mainPath !== 'string' || !isRemotePath(mainPath)) continue // a local workspace is not ours
+    let mainParts
+    try { mainParts = parseRemotePath(unfoldRemoteSpelling(mainPath)) } catch (error) {
+      errors.push({ path: mainPath, error: errorMessageOf(error) })
+      continue
+    }
+    if (mainParts === undefined) continue
+    const main = formatRemotePath(mainParts.alias, mainParts.remotePath)
+    if (detachedSet.has(main)) continue
+    const candidates = [main]
+    for (const resource of defaultEnvironmentOf(registry, entity)?.resources ?? []) {
+      const path = typeof resource?.path === 'string' ? resource.path : undefined
+      if (path === undefined || !isRemotePath(path)) continue
+      candidates.push(path)
+    }
+    for (const candidate of candidates) {
+      let parts
+      try { parts = parseRemotePath(unfoldRemoteSpelling(candidate)) } catch (error) {
+        // One unparsable resource must not stop the rest of the restore.
+        errors.push({ path: candidate, error: errorMessageOf(error) })
+        continue
+      }
+      if (parts === undefined) continue
+      if (isHostDisabled(parts.alias)) continue
+      if (isCoveredByRoots(router, parts)) continue
+      const canonical = formatRemotePath(parts.alias, parts.remotePath)
+      try {
+        router.addRoot(parts.alias, parts.remotePath)
+        restored.push(canonical)
+      } catch (error) {
+        errors.push({ path: canonical, error: errorMessageOf(error) })
+      }
+    }
+  }
+  return { restored, errors }
+}
+
+/**
+ * What the environments commit to: every un-detached workspace's environment
+ * resources, plus every registered main root (detached ones included — a main
+ * root is never reclaimed by the lease path).
+ *
+ * @param {{router?: object, registry?: object, detached?: Iterable<string>}} options - sources.
+ * @returns {{committedPaths: Set<string>, mainRoots: Set<string>}} the reference sets.
+ */
+function collectCommitted ({ router, registry, detached }) {
+  const committedPaths = new Set()
+  const mainRoots = new Set()
+  const detachedSet = detachedWorkspaceSet({ router, detached })
+  let entities
+  try { entities = registry?.list?.() ?? [] } catch { entities = [] }
+  for (const entity of entities) {
+    let mainPath
+    try { mainPath = workspaceEntityPath(entity, registry) } catch { continue }
+    const main = canonicalRemoteWorkspace(mainPath)
+    if (main === undefined) continue
+    mainRoots.add(main)
+    if (detachedSet.has(main)) continue
+    for (const resource of defaultEnvironmentOf(registry, entity)?.resources ?? []) {
+      const canonical = canonicalRemoteWorkspace(resource?.path)
+      if (canonical !== undefined) committedPaths.add(canonical)
+    }
+  }
+  return { committedPaths, mainRoots }
+}
+
+/**
+ * One reconcile pass, serialized by {@link reconcileExtraDirLeases}.
+ *
+ * @param {object} options - router, registry, clock and TTL.
+ * @returns {{removed: string[], kept: string[], protectedSkipped: number, restored: string[], errors: Array<{path: string, error: string}>}} the pass.
+ */
+function reconcileLeasesOnce ({ router, registry, now, ttlMs, detached, disabledHosts, release }) {
+  const { committedPaths, mainRoots } = collectCommitted({ router, registry, detached })
+  const removed = []
+  const kept = []
+  const errors = []
+  let protectedSkipped = 0
+  // Tokens the caller says it no longer holds (its dialog closed): drop them
+  // first so a cancelled add is reclaimed by THIS pass instead of only after
+  // the TTL. An unknown token is ignored, which keeps the pass idempotent.
+  for (const token of release ?? []) {
+    if (typeof token !== 'string' || token === '') continue
+    for (const tokens of extraDirLeases.values()) tokens.delete(token)
+  }
+  // Only the lease table is walked — never `router.roots`: a root mounted by
+  // `ssh_workspace_mount` (or any other caller) carries no lease and must
+  // survive every reconcile.
+  for (const [canonical, tokens] of [...extraDirLeases.entries()]) {
+    // An expired token stops holding a path no environment commits to. A
+    // committed path keeps its tokens: the dialog may still be open on a
+    // directory the user already saved.
+    if (!committedPaths.has(canonical)) {
+      for (const [token, createdAt] of [...tokens.entries()]) {
+        if (now - createdAt > ttlMs) tokens.delete(token)
+      }
+    }
+    if (mainRoots.has(canonical)) {
+      // A registered workspace's main root is never removed, whatever the lease
+      // table says; drop the record so it cannot be mistaken for an extra.
+      extraDirLeases.delete(canonical)
+      protectedSkipped += 1
+      continue
+    }
+    if (committedPaths.has(canonical) || tokens.size > 0) {
+      kept.push(canonical)
+      continue
+    }
+    try {
+      if (typeof router?.removeRoot === 'function') router.removeRoot(canonical)
+      extraDirLeases.delete(canonical)
+      removed.push(canonical)
+    } catch (error) {
+      // Keep the record: the root is still mounted, so the next pass must try
+      // again instead of forgetting a root it never reclaimed.
+      errors.push({ path: canonical, error: errorMessageOf(error) })
+    }
+  }
+  // Re-mount what the environments commit to and the roots no longer cover:
+  // reclaiming a parent root must not orphan a committed child, and a restart
+  // (empty lease table) must still end with every committed root served.
+  const sync = syncEnvironmentRoots({ router, registry, detached, disabledHosts })
+  return { removed, kept, protectedSkipped, restored: sync.restored, errors: [...errors, ...sync.errors] }
+}
+
+/**
+ * Reclaim the extra directory roots nobody holds or commits to anymore.
+ *
+ * The only removal path is `router.removeRoot` (lexical, no store write, no
+ * detached mark): reclaiming a root is not detaching a workspace.
+ *
+ * @param {object} options.router - the remote filesystem.
+ * @param {object} [options.registry] - the workspace registry.
+ * @param {number} [options.now] - clock, epoch ms (tests inject it).
+ * @param {number} [options.ttlMs] - lease lifetime for uncommitted tokens.
+ * @param {Iterable<string>} [options.detached] - extra detached paths to honour.
+ * @param {Iterable<string>|((alias: string) => boolean)|object} [options.disabledHosts] - switched-off hosts.
+ * @param {Iterable<string>} [options.release] - lease tokens the caller no longer holds.
+ * @returns {Promise<{removed: string[], kept: string[], protectedSkipped: number, restored: string[], errors: Array<{path: string, error: string}>}>} the pass.
+ */
+export async function reconcileExtraDirLeases ({
+  router,
+  registry,
+  now = Date.now(),
+  ttlMs = EXTRA_DIR_LEASE_TTL_MS,
+  detached,
+  disabledHosts,
+  release,
+} = {}) {
+  const run = () => reconcileLeasesOnce({ router, registry, now, ttlMs, detached, disabledHosts, release })
+  const pending = reconcileTail.then(run, run)
+  reconcileTail = pending.then(() => undefined, () => undefined)
+  return pending
+}
+
+/**
+ * Drop the tokens that outlived their TTL and reclaim their roots. Same pass as
+ * {@link reconcileExtraDirLeases} — the TTL is evaluated there — named for the
+ * periodic sweep so the caller's intent is readable.
+ *
+ * @param {object} options - see {@link reconcileExtraDirLeases}.
+ * @returns {Promise<object>} the pass.
+ */
+export async function sweepExpiredExtraDirLeases (options = {}) {
+  return reconcileExtraDirLeases(options)
+}
 
 /**
  * The store-backed viewing preferences, or `undefined` when this composition
@@ -280,6 +644,10 @@ export function workspaceRoutes (deps) {
             const report = diagnose(diagnosisInput())
             return { version: DIAGNOSIS_VERSION, state: report.state, warn: report.warn, unknown: report.unknown, findings: report.findings, notes: report.notes }
           })(),
+          // The startup read-only self-check of the node:fs/node:path bridge the
+          // Host's workspace environments depend on. `skip` carries its reason:
+          // "not probed" must never be read as "healthy".
+          environmentBridge: engine.environmentBridge ?? { verify: 'skip', reason: 'not probed yet' },
         })
       },
     },
@@ -355,8 +723,18 @@ export function workspaceRoutes (deps) {
         const remotePath = typeof body?.remotePath === 'string' ? body.remotePath.trim() : ''
         const title = typeof body?.title === 'string' ? body.title.trim() : ''
         const register = body?.register !== false
+        // A lease token only means something for an UNREGISTERED mount: a
+        // registered workspace owns its root through the registry and must
+        // never be reclaimable by the lease reconcile. An unregistered mount
+        // without a token (the ssh_workspace_mount tool, a manual call) is
+        // deliberately not leased either, so no reconcile ever touches it.
+        const leaseRequested = register === false && body?.leaseToken !== undefined
         if (alias === '' || remotePath === '' || !remotePath.startsWith('/')) {
           writeJson(res, 400, { error: 'alias and an absolute remotePath are required' })
+          return
+        }
+        if (leaseRequested && (typeof body.leaseToken !== 'string' || !LEASE_TOKEN_RE.test(body.leaseToken))) {
+          writeJson(res, 400, { error: 'invalid leaseToken' })
           return
         }
         try {
@@ -366,6 +744,9 @@ export function workspaceRoutes (deps) {
             if (!stats.isDirectory()) throw new Error(`not a directory: ${remotePath}`)
           })
           const workspacePath = router.addRoot(alias, remotePath)
+          // The lease is recorded only AFTER the root is served: a token that
+          // names a root the router refused would protect nothing.
+          if (leaseRequested) recordExtraDirLease(workspacePath, body.leaseToken)
           // Advisory capability probe; never let it fail the mount.
           let capabilities
           try {
@@ -405,6 +786,41 @@ export function workspaceRoutes (deps) {
           })
         } catch (error) {
           writeJson(res, 400, { error: error instanceof Error ? error.message : String(error), ...hostKeyMismatchFields(error), ...hostKeyUnpinnedFields(error) })
+        }
+      },
+    },
+    // ---- extra directory lease reconcile
+    //
+    // Idempotent and stateless from the caller's side: the dialog fires it when
+    // it closes, before opening the directory picker, on page unload, and the
+    // periodic sweep reuses the same pass. It only ever drops roots a lease
+    // named and no environment commits to — never a registered main root, never
+    // a root mounted without a lease — and it reclaims them with
+    // `router.removeRoot`, never with detach.
+    {
+      kind: 'exact',
+      path: ROUTES.extraDirLeasesReconcile,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        if (refuseJsonBody(res, body)) return
+        try {
+          const registry = ctx.get('workspaceRegistry')
+          // A dialog that closed says which token it no longer holds, so a
+          // cancelled add is reclaimed now rather than one TTL later. The field
+          // is optional: an empty body still runs a plain reconcile.
+          const release = Array.isArray(body?.release)
+            ? body.release.filter(token => typeof token === 'string' && token !== '')
+            : undefined
+          const result = await reconcileExtraDirLeases({
+            router,
+            registry,
+            disabledHosts: engine?.disabledHosts,
+            ...(release === undefined ? {} : { release }),
+          })
+          writeJson(res, 200, { ok: true, ...result })
+        } catch (error) {
+          writeJson(res, 500, { ok: false, error: errorMessageOf(error) })
         }
       },
     },
@@ -533,6 +949,10 @@ export function workspaceRoutes (deps) {
           const registry = ctx.get('workspaceRegistry')
           const entity = registry?.list?.().find(candidate => workspaceEntityPath(candidate, registry) === workspacePath)
           const registered = entity !== undefined
+          // Serving the workspace again means serving its whole environment:
+          // the extra directories saved into it are not workspace records of
+          // their own, so nothing else would bring them back after a detach.
+          syncEnvironmentRoots({ router, registry, disabledHosts: engine?.disabledHosts })
           const unarchived = unarchiveSessions && entity !== undefined
             ? await unarchiveWorkspaceSessions(registry, entity)
             : { ok: [], failed: [] }

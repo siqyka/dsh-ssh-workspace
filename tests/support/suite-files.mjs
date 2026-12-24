@@ -31,6 +31,7 @@ export const SUITE_GROUPS = Object.freeze({
     'operation-journal',
     'operation-controller',
     'mode-gate',
+    'multi-root-write',
   ],
   engine: [
     'reconnect',
@@ -77,6 +78,7 @@ export const SUITE_GROUPS = Object.freeze({
     'projection-real',
     'status-provenance',
     'capabilities',
+    'extra-dir-lease',
   ],
   client: [
     'client-chunk',
@@ -105,6 +107,8 @@ export const SUITE_GROUPS = Object.freeze({
     'tree-transfer',
     'transfer-queue',
     'forwarding',
+    'edit-workspace-flow',
+    'edit-workspace-icons',
   ],
   surface: [
     'workspace-ownership',

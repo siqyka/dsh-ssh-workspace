@@ -293,6 +293,24 @@ function FlowSlot (props) {
 // forwarders, so only the shipped occupant is counted.
 FlowSlot.sshwspFlowSlot = true
 
+/**
+ * Lazy occupant of the edit-workspace dialog's `workspace.dialogs.directoryFlow`
+ * hole. The dialog renders that hole unconditionally, so this wrapper returns
+ * null while the flow is closed and only fetches the add-workspace chunk when
+ * `open` is true — same contract and same chunk as {@link FlowSlot}.
+ */
+const LazyEditProjectDirectoryFlow = React.lazy(async () => {
+  const loaded = await addWorkspaceModule()
+  return { default: loaded.EditProjectDirectoryFlow }
+})
+
+function EditProjectFlowSlot (props) {
+  if (props.open !== true) return null
+  return jsx(React.Suspense, { fallback: null, children: jsx(LazyEditProjectDirectoryFlow, props) })
+}
+// Same marker as FlowSlot: this plugin's own occupant, never a shipped forwarder.
+EditProjectFlowSlot.sshwspFlowSlot = true
+
 // =========================================================================
 // Panel icon (sidebar row glyph)
 // =========================================================================
@@ -336,6 +354,7 @@ export {
   ReportDialog,
   usePathDraftPreview,
   FlowSlot,
+  EditProjectFlowSlot,
   flowMenuPosition,
   trackTriggerRects,
   RemoteWorkspaceIcon,

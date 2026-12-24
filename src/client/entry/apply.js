@@ -5,6 +5,7 @@ import {
   stylesModule,
   iconsModule,
   FlowSlot,
+  EditProjectFlowSlot,
   trackTriggerRects,
   RemoteWorkspaceIcon,
   RemoteWorkspacePage,
@@ -266,6 +267,30 @@ async function apply (ctx) {
       inject: flowInject('sidebar.workspaces.directoryFlow'),
     }, FlowSlot)
   }))
+
+  // The edit-workspace dialog's own directory hole. Same -100 priority as the
+  // two above so this occupant beats the shipped forwarder, and the same
+  // lazy slot: the dialog renders the hole unconditionally and the occupant
+  // returns null while `open` is false. It reads the folder rows itself to
+  // decide whether the edited workspace is remote (straight to the remote
+  // folder picker) or local (the composed factory). `reconcileLeases` is the
+  // only extra prop: a pending mount that is never saved is reclaimed by the
+  // server-side lease reconcile this occupant calls on open and on teardown.
+  slots.inject('workspace.dialogs.directoryFlow', () => slots.register({
+    name: 'workspace.dialogs.directoryFlow',
+    priority: FLOW_PRIORITY,
+    inject: () => ({
+      ...flowInject('workspace.dialogs.directoryFlow')(),
+      reconcileLeases: (options = {}) => {
+        const release = Array.isArray(options?.release) ? options.release.filter(Boolean) : []
+        return Promise.resolve(fetchJson(API.extraDirLeasesReconcile, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(release.length > 0 ? { release } : {}),
+        })).catch((err) => { console.warn('ssh-workspace: lease reconcile failed', err) })
+      },
+    }),
+  }, EditProjectFlowSlot))
 
   // File views are installed in apply because the first click can beat a
   // lazy fetch; the chunk receives `slots` and the bound translator.

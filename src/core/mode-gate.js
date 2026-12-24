@@ -194,7 +194,7 @@ function resolvePolicyService (ctx) {
  * every remote session throws here — a wiring bug that must read as one.
  *
  * @param {object} [session] - the calling agent's session, when there is one.
- * @returns {{mode: string, workspaceRoot?: string, unresolved?: true, reason?: string} | undefined}
+ * @returns {{mode: string, workspaceRoot?: string, additionalWritableRoots?: string[], unresolved?: true, reason?: string} | undefined}
  *   `undefined` when the composition has no sandbox policy at all.
  */
 export function sessionPolicyOf (ctx, session) {
@@ -204,7 +204,20 @@ export function sessionPolicyOf (ctx, session) {
     const resolved = policy.resolve(session === undefined || session === null ? {} : { session })
     const mode = typeof resolved?.mode === 'string' ? resolved.mode : READ_ONLY
     const root = typeof resolved?.workspaceRoot === 'string' && resolved.workspaceRoot !== '' ? resolved.workspaceRoot : undefined
-    return root === undefined ? { mode } : { mode, workspaceRoot: root }
+    // Session-granted extra directories travel with the policy: the write fence
+    // (`workspaceWriteScopeRefusal`) honours them under `workspace-write`. Only
+    // string entries are kept, in a fresh array (never the resolver's own), and
+    // an empty declaration is omitted so a policy without grants keeps its
+    // previous shape. The failure branch below deliberately carries none.
+    const declaredExtras = resolved?.additionalWritableRoots
+    const extras = Array.isArray(declaredExtras)
+      ? declaredExtras.filter(entry => typeof entry === 'string')
+      : undefined
+    return {
+      mode,
+      ...(root === undefined ? {} : { workspaceRoot: root }),
+      ...(extras === undefined || extras.length === 0 ? {} : { additionalWritableRoots: extras }),
+    }
   } catch (error) {
     return {
       mode: READ_ONLY,
@@ -289,9 +302,18 @@ export function remoteReadOnlyMessage (action, target, trouble) {
  * it would refuse every write. {@link writeScopeRootOf} returns undefined there
  * and the caller falls back to the mounted-root fence alone.
  *
+ * `extraRoots` are the session's additional writable directories (already
+ * normalised ssh:// spellings, typically from {@link extraRemoteRootsOf}).
+ * They are parsed AGAIN here and every entry whose normalised remote path is
+ * `/` is dropped: `/` must never become a workspace-write grant, no matter
+ * which caller bypassed the filtering helper. A grant applies on the target's
+ * own host, so it can authorise a write on a second host without widening the
+ * session's first host.
+ *
+ * @param {string[]} [extraRoots] - additional authorised remote roots.
  * @returns {string | undefined} the refusal text, or undefined when in scope.
  */
-export function workspaceWriteScopeRefusal (mode, scopeRoot, parts) {
+export function workspaceWriteScopeRefusal (mode, scopeRoot, parts, extraRoots = []) {
   if (mode !== 'workspace-write') return undefined
   if (scopeRoot === undefined || scopeRoot === null || scopeRoot === '') return undefined
   const root = remotePartsOfSpelling(scopeRoot)
@@ -302,7 +324,14 @@ export function workspaceWriteScopeRefusal (mode, scopeRoot, parts) {
   // tool with a caller-supplied spelling, and `/ws/../elsewhere/x` must not read
   // as inside `/ws` because of how it was typed.
   const target = normalizeRemoteSpelling(parts.remotePath)
+  const granted = normalizedExtraRemoteRoots(extraRoots)
   if (root.alias !== parts.alias) {
+    // A grant on the TARGET's host can cover the target; the session root is on
+    // another host and says nothing about this one. Without such a grant the
+    // cross-host refusal stands (a mount on that host is not a write permit).
+    if (granted.some(extra => extra.alias === parts.alias && isUnderRemoteRoot(extra.remotePath, target))) {
+      return undefined
+    }
     return `cannot write "${parts.displayPath}": file access denied under workspace-write mode — ` +
       `this session's workspace is on host "${root.alias}", not on "${parts.alias}". ` +
       'Switch this session to danger-full-access to write on another host.'
@@ -315,14 +344,16 @@ export function workspaceWriteScopeRefusal (mode, scopeRoot, parts) {
   // staging belongs on the machine being worked on, not on every reachable host.
   // The mount fence and the realpath fence still bound where the bytes land.
   if (isRemoteTempPath(target)) return undefined
-  if (!isUnderRemoteRoot(root.remotePath, target)) {
-    return `cannot write "${parts.displayPath}": file access denied under workspace-write mode — ` +
-      `the session workspace is "${scopeRoot}", and workspace-write only permits writing inside it. ` +
-      'Switch this session to danger-full-access for paths elsewhere on the host — but only a path that is also ' +
-      'inside a MOUNTED workspace becomes writable then; if this one is not mounted, switching will not help ' +
-      '(mount it with ssh_workspace_mount).'
+  if (isUnderRemoteRoot(root.remotePath, target)) return undefined
+  if (granted.some(extra => extra.alias === root.alias && isUnderRemoteRoot(extra.remotePath, target))) {
+    return undefined
   }
-  return undefined
+  return `cannot write "${parts.displayPath}": file access denied under workspace-write mode — ` +
+    `the session workspace is "${scopeRoot}", and workspace-write only permits writing inside it. ` +
+    'Switch this session to danger-full-access for paths elsewhere on the host — but only a path that is also ' +
+    'inside a MOUNTED workspace becomes writable then; if this one is not mounted, switching will not help ' +
+    '(mount it with ssh_workspace_mount). ' +
+    'If you just added this directory in Edit workspace, model tools can write it on the next turn after session authorization refreshes.'
 }
 
 /**
@@ -336,6 +367,51 @@ export function writeScopeRootOf (policy) {
   const root = policy?.workspaceRoot
   if (typeof root !== 'string' || root === '') return undefined
   return remotePartsOfSpelling(root) === undefined ? undefined : root
+}
+
+/**
+ * The session's additional writable directories that can act as remote grants.
+ *
+ * Read from a resolved policy's `additionalWritableRoots` (the host's
+ * `registerWritableRoot` / session-environment list). Only string entries that
+ * parse as `ssh://<alias>/<path>` survive, and the normalised remote path must
+ * not be `/`: `ssh://box`, `ssh://box/` and `ssh://box//` all collapse to `/`
+ * and are dropped — `/` is a hard server-side rule, independent of any UI
+ * confirmation. Entries are deduplicated by alias + normalised path and
+ * returned as canonical `ssh://<alias><path>` spellings, in input order.
+ *
+ * @param {{additionalWritableRoots?: unknown} | undefined} policy - a resolved policy.
+ * @returns {string[]} canonical ssh:// grants, never `/`.
+ */
+export function extraRemoteRootsOf (policy) {
+  const declared = policy?.additionalWritableRoots
+  const roots = normalizedExtraRemoteRoots(Array.isArray(declared) ? declared : [])
+  return roots.map(parts => `ssh://${parts.alias}${parts.remotePath}`)
+}
+
+/**
+ * Parse and filter a list of candidate extra roots.
+ *
+ * Shared by the policy reader and the scope fence so both apply the same rule:
+ * a parseable `ssh://` spelling whose normalised remote path is not `/`,
+ * deduplicated by alias + path.
+ *
+ * @param {unknown[]} extraRoots - candidate spellings.
+ * @returns {Array<{alias: string, remotePath: string}>} the valid roots.
+ */
+function normalizedExtraRemoteRoots (extraRoots) {
+  if (!Array.isArray(extraRoots)) return []
+  const seen = new Set()
+  const roots = []
+  for (const entry of extraRoots) {
+    const parts = remotePartsOfSpelling(entry)
+    if (parts === undefined || parts.remotePath === '/') continue
+    const key = `${parts.alias}\0${parts.remotePath}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    roots.push(parts)
+  }
+  return roots
 }
 
 /**

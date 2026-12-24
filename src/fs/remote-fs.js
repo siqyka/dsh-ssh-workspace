@@ -22,7 +22,7 @@ import { requirePeer } from '../core/peers.js'
 import { KINDS } from '../core/diagnostics.js'
 import { operationOutcomeFor } from '../engine/operation-journal.js'
 import { capturePathCount } from './capture-paths.js'
-import { writeModeRefusal, workspaceWriteScopeRefusal } from '../core/mode-gate.js'
+import { extraRemoteRootsOf, writeModeRefusal, workspaceWriteScopeRefusal } from '../core/mode-gate.js'
 import { RemoteWatchRegistry } from './remote-watch.js'
 import { readHandle } from './read-window.js'
 import { withSftpTimeout } from './sftp-timeout.js'
@@ -779,15 +779,20 @@ export class RemoteFileSystem {
    * The mode the router enforces for one mutation: the per-call policy when
    * present (the only carrier of a session override), else the deployment default
    * the backend advertises.
-   * @param {{mode?: string, workspaceRoot?: string} | undefined} sandboxPolicy - the per-call policy.
-   * @returns {{mode: string, workspaceRoot: string} | undefined} the effective policy.
+   * @param {{mode?: string, workspaceRoot?: string, additionalWritableRoots?: string[]} | undefined} sandboxPolicy - the per-call policy.
+   * @returns {{mode: string, workspaceRoot?: string, additionalWritableRoots?: string[]} | undefined} the effective policy.
    */
   #writeModeOf (sandboxPolicy) {
     const fromCall = sandboxPolicy?.mode
     if (typeof fromCall === 'string' && fromCall !== '') {
+      // Session-granted extra directories ride along with the per-call policy;
+      // `#assertWritable` reads them through `extraRemoteRootsOf`. The backend
+      // fallback below has no session, so it carries no extra roots.
+      const extras = sandboxPolicy?.additionalWritableRoots
       return {
         mode: fromCall,
         workspaceRoot: typeof sandboxPolicy?.workspaceRoot === 'string' ? sandboxPolicy.workspaceRoot : undefined,
+        ...(Array.isArray(extras) ? { additionalWritableRoots: [...extras] } : {}),
       }
     }
     const fromBackend = this.base?.sandboxMode
@@ -797,9 +802,10 @@ export class RemoteFileSystem {
   /**
    * The remote write fence in three halves: mode (`FS_SANDBOX_DENIED`, unknown
    * modes refuse), scope (`workspace-write` confines to the session workspace
-   * root plus host `/tmp`, also `FS_SANDBOX_DENIED`), and reachability
+   * root, host `/tmp` and the session's granted extra directories, also
+   * `FS_SANDBOX_DENIED`), and reachability
    * (`FS_OUTSIDE_WORKSPACE` when no served root covers the target).
-   * @param {{mode?: string, workspaceRoot?: string} | undefined} sandboxPolicy - the per-call policy.
+   * @param {{mode?: string, workspaceRoot?: string, additionalWritableRoots?: string[]} | undefined} sandboxPolicy - the per-call policy.
    * @throws {FsError} `FS_SANDBOX_DENIED` or `FS_OUTSIDE_WORKSPACE`.
    */
   #assertWritable (parts, sandboxPolicy) {
@@ -811,7 +817,7 @@ export class RemoteFileSystem {
     // `workspace-write` is a containment promise: the local backend enforces it
     // through `workspaceRoot` (the session's `ssh://` cwd), so the same scope
     // comparison must happen here or a session could write a sibling root.
-    const scopeRefusal = workspaceWriteScopeRefusal(mode, policy?.workspaceRoot, parts)
+    const scopeRefusal = workspaceWriteScopeRefusal(mode, policy?.workspaceRoot, parts, extraRemoteRootsOf(policy))
     if (scopeRefusal !== undefined) throw new FsError(scopeRefusal, 'FS_SANDBOX_DENIED')
     assertWithinRemoteRoots(writeFenceRoots(this.roots, parts), parts)
   }

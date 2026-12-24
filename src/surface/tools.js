@@ -18,7 +18,7 @@ import { transferTree } from '../transfer/packed.js'
 import { withSftpTimeout } from '../fs/sftp-timeout.js'
 import { transferFile } from '../transfer/transfer.js'
 import { isWithinLocalRoot } from '../transfer/transfer-rules.js'
-import { assertRemoteCommandAllowed, sessionPolicyOf, workspaceWriteScopeRefusal, writeModeRefusal, writeScopeRootOf } from '../core/mode-gate.js'
+import { assertRemoteCommandAllowed, extraRemoteRootsOf, sessionPolicyOf, workspaceWriteScopeRefusal, writeModeRefusal, writeScopeRootOf } from '../core/mode-gate.js'
 import { requirePeer } from '../core/peers.js'
 import { projectValue } from '../core/tool-schema.js'
 import { classifyTransferVerification, transferVerificationFields } from '../core/transfer-verification.js'
@@ -1095,7 +1095,7 @@ async function startBackgroundExec (ctx, engine, alias, command, options, exec) 
  * Returns the whole policy because upload/download also need `workspaceRoot`
  * and the `unresolved` mark.
  *
- * @returns {{mode: string, workspaceRoot?: string, unresolved?: true, reason?: string} | undefined}
+ * @returns {{mode: string, workspaceRoot?: string, additionalWritableRoots?: string[], unresolved?: true, reason?: string} | undefined}
  *   the policy, `undefined` when the composition confines nothing.
  */
 function sessionSandboxPolicy (ctx, exec) {
@@ -1239,7 +1239,7 @@ function transferTool (engine, ctx, router) {
             alias,
             remotePath,
             displayPath: `ssh://${alias}${remotePath.startsWith('/') ? '' : '/'}${remotePath}`,
-          })
+          }, extraRemoteRootsOf(policy))
           if (scoped !== undefined) return { ok: false, error: scoped }
         }
         // Download writes THIS machine through `node:fs`, outside `ctx.fs`, so

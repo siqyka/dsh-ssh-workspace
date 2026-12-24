@@ -148,6 +148,10 @@ const SUITES = [
   'operation-journal',
   'operation-controller',
   'acceptance',
+  'multi-root-write',
+  'extra-dir-lease',
+  'edit-workspace-flow',
+  'edit-workspace-icons',
 ]
 
 const requested = process.argv.slice(2)
