@@ -4,6 +4,10 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
    down. On a short window it is the form's own PADDING that gives way (the
    height queries at the end of this dialog section), never its content. */
 .sshwsp-form { flex: 0 0 auto; box-sizing: border-box; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+/* The host editor form can outgrow the dialog once a host-key card joins it;
+   the scroll lives in a wrapper so the shared dialog body stays a flex column
+   and the directory browser's form stays fixed above its own scrolling list. */
+.sshwsp-dialog-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--sshwsp-track) transparent; }
 .sshwsp-rename-list { display: flex; flex-direction: column; gap: 10px; max-height: min(42vh, 320px); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--sshwsp-track) transparent; }
 .sshwsp-form-row { display: flex; gap: 12px; }
 .sshwsp-field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }

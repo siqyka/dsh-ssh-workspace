@@ -1086,6 +1086,15 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
   check('panel status merge marks unpinned hosts and keeps their failure hidden',
     /unpinnedSet\.has\(alias\)\) continue/u.test(panel) &&
       /row\.hostKeyUnpinned = true/u.test(panel))
+  check('...creating an awaiting-trust row even when the host has no pool record',
+    /for \(const alias of unpinnedSet\) \{\s*\n\s*const row = ensureRow\(alias\)\s*\n\s*row\.hostKeyUnpinned = true/u.test(panel),
+    'a refused first connect leaves no pool row, so the card never learns to show awaiting trust')
+  const dialogStyles = readFileSync(path.join(pluginRoot, 'src', 'client', 'styles', 'dialogs.css.js'), 'utf8')
+  check('HostEditor scrolls its own form so the first-trust card stays reachable',
+    /className: 'sshwsp-dialog-scroll'/u.test(dialogs) &&
+      /\.sshwsp-dialog-scroll \{[^}]*overflow-y: auto/u.test(dialogStyles) &&
+      /\.sshwsp-dialog-scroll \{[^}]*scrollbar-color: var\(--sshwsp-track\) transparent/u.test(dialogStyles),
+    'the host editor body clips its form when the dialog hits max-height; the first-trust card is cut off')
   check('HostEditor hides probe and save error lines on first-trust refusal',
     /probeLive && \(probe\.ok \|\| probe\.unpinned == null\) && jsx\('div'/u.test(dialogs) &&
       /setError\(unpinnedFrom\(result\) == null \? \(result\.error \?\? t\('editor\.saveFail'\)\) : null\)/u.test(dialogs) &&

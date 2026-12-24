@@ -320,7 +320,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
           children: React.createElement(CloseIcon, { size: 14 }),
         }),
       ]}),
-      jsx('div', { className: 'sshwsp-dialog-body', children: jsxs('div', { className: 'sshwsp-form', children: [
+      jsx('div', { className: 'sshwsp-dialog-body', children: jsx('div', { className: 'sshwsp-dialog-scroll', children: jsxs('div', { className: 'sshwsp-form', children: [
         field(t('editor.alias'), editing ? t('editor.aliasHintEdit') : t('editor.aliasHint'), input(alias, setAlias)),
         jsxs('div', { className: 'sshwsp-form-row', children: [
           field(t('editor.host'), null, input(hostName, setHostName)),
@@ -387,7 +387,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
           error: saveKeyError,
           onConfirm: () => { void recoverFirstTrust('save') },
         }),
-      ]}) }),
+      ]}) }) }),
       jsxs('div', { className: 'sshwsp-dialog-footer', children: [
         jsx('button', { className: 'sshwsp-btn', onClick: onClose, disabled: busy, children: t('editor.cancel') }),
         // Between the two verbs, where the question it answers sits: "is

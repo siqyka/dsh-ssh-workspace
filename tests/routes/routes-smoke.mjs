@@ -1238,6 +1238,29 @@ async function postChunk (route, body, chunks = []) {
       check('status reports the saved forward rows', Array.isArray(body.forwardRows), JSON.stringify(Object.keys(body)))
       check('status reports the auto-start preference', body.forwardSettings?.autoStart === false, JSON.stringify(body.forwardSettings))
     }
+    {
+      const { res, state } = fakeRes()
+      const statusRoutes = makeRoutes({
+        engine: {
+          ...engine,
+          pool: new Map(),
+          unpinnedHostKeyRows: () => [{ alias: 'alpha', keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' }],
+        },
+        router: { roots: new Set(['ssh://a/srv']), listRoots: () => [], listDisabled: () => [], assertEnabled () {} },
+        forwards,
+        savedForwards: saved,
+        shells,
+        ctx: { get: () => undefined },
+      })
+      await statusRoutes.find(route => route.path === ROUTES.status).handler(
+        fakeReq({ url: ROUTES.status, headers: { host: 'localhost:4074' } }), res)
+      const body = JSON.parse(state.body)
+      const row = (body.unpinnedHostKeys ?? [])[0]
+      check('status ships hosts whose first-contact key awaits confirmation',
+        Array.isArray(body.unpinnedHostKeys) && body.unpinnedHostKeys.length === 1 &&
+          row?.alias === 'alpha' && row?.keyType === 'ssh-ed25519' && row?.fingerprint === 'SHA256:abc',
+        JSON.stringify(body.unpinnedHostKeys))
+    }
 
     // A session row carries only its id, so /status must ship membership; without it
     // the group header greys while every session under it stays live.

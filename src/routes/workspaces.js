@@ -88,6 +88,15 @@ export function workspaceRoutes (deps) {
         // Last connect failure per host — the only channel that can say
         // "connection failed" for a fatal error, which arms no retry row.
         const failures = engine.failureRows?.() ?? []
+        // Hosts whose first-contact key was presented but not confirmed yet.
+        // The panel marks these rows "awaiting trust" and keeps the refusal
+        // text hidden; without this the browser never learns the host is
+        // waiting for confirmation and shows the raw failure instead.
+        const unpinnedHostKeys = (engine.unpinnedHostKeyRows?.() ?? []).map(entry => ({
+          alias: entry.alias,
+          keyType: entry.keyType,
+          fingerprint: entry.fingerprint,
+        }))
         // One sentence per host that has ever connected, so the panel can say
         // "generation 3, anything started before the reconnect may still be
         // running" instead of a bare "connected". Derived from the same
@@ -138,6 +147,7 @@ export function workspaceRoutes (deps) {
           autoConnect,
           connecting,
           failures,
+          unpinnedHostKeys,
           generations,
           workspaces,
           forwards: forwards.list(),

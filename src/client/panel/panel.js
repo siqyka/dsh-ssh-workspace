@@ -1212,18 +1212,18 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     if (typeof row?.alias === 'string' && typeof row.error === 'string') failureMap.set(row.alias, row.error)
   }
   // A host waiting for its first-connection confirmation is not broken: mark
-  // the rows that already exist and keep the refusal out of the failure text.
+  // (or create) its row and keep the refusal out of the failure text.
   const unpinnedSet = new Set()
   for (const row of status.unpinnedHostKeys ?? []) {
     if (typeof row?.alias === 'string') unpinnedSet.add(row.alias)
   }
-  for (const alias of unpinnedSet) {
-    const row = connMap.get(alias)
-    if (row !== undefined) row.hostKeyUnpinned = true
-  }
   const ensureRow = (alias) => {
     if (!connMap.has(alias)) connMap.set(alias, { alias, state: 'broken', inFlight: 0 })
     return connMap.get(alias)
+  }
+  for (const alias of unpinnedSet) {
+    const row = ensureRow(alias)
+    row.hostKeyUnpinned = true
   }
   for (const alias of failureMap.keys()) {
     if (unpinnedSet.has(alias)) continue

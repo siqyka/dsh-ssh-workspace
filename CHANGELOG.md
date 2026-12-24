@@ -17,6 +17,7 @@
 
 ### 修复
 
+- **首连确认卡片不再被弹窗裁掉，面板「待确认指纹」真正生效**：`HostEditor` 的表单放进独立的 `.sshwsp-dialog-scroll` 滚动容器，首次连接主机密钥确认卡片在窗口高度不足时可滚动到达；`/status` 补发 `unpinnedHostKeys`，面板对尚无连接记录的主机也建行并标记「待确认指纹」，从而隐藏红色拒绝原文（此前字段缺失，卡片仍显示英文失败文本）。补 `routes-smoke` 与 `hostkey-recovery-smoke` 断言。
 - **首连主机密钥未确认只显示指纹确认卡片**：测试连接、保存、目录浏览 / 挂载、新建远程工作区、已存端口转发的保存与开启、主机卡片立即重连、启用已停用工作区遇 `hostKeyUnpinned` 时只显示 `HostKeyFirstTrustCard`，不再并列显示红色失败文本或错误 toast；面板主机卡片与转发行显示「待确认指纹」并隐藏拒绝原文，确认后 pin 并重放原操作。文件树行菜单「挂载为工作区」只给出去面板确认指纹的指引（保留重试）；指纹不匹配仍保留原错误文案与错误提示。`/hosts/reconnect`、`/forward`、`/forward/save`、`/forward/toggle` 及数据面路由的失败响应同步透传 `code` 与 `unpinned` / `mismatch` 字段（状态码与错误消息不变）。
 - **诊断 WARN 不再显示为红色**：诊断圆点改为 `ok` 绿、`warn` 黄、`unknown` 灰；报告里 `NOT PINNED` 行与面板 findings 徽章随 WARN 变黄，`host-key` 告警文案改为「首连被拒，请到远程工作区面板测试主机并确认指纹」，面板 findings 行新增「去确认」按钮（跳转主机页并触发测试以展示指纹确认卡片），`ssh_workspace_status` 的告警文本同步；指纹不匹配（`failed`）仍为红色。
 - **SFTP 错误分类以错误 `code` 为准**：`fsCodeOf` 先按 SFTP 状态码（2 / 3）与 errno 字符串（ENOENT / ENOTDIR / EACCES / EPERM / EROFS）查表映射，消息文本正则仅作未识别 code 时的末级回退；非英文 locale 的 sshd 下不再把「不存在 / 权限不足」退化为 `FS_IO_ERROR`。
