@@ -14,6 +14,7 @@
 | [implemented-notes.md](./implemented-notes.md) | 各工作流实施记录：取舍、反向验证、未验证清单 | 完成 |
 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) | FF/21 任务书（本地文件夹拖入远端文件树） | 待实施 |
 | [24-open-items.md](./24-open-items.md) | 未做清单：21、FF/22 阶段 3 Future 项、候选功能 | 清单页 |
+| [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) | 路线 B 细化方案（未立项）：仅远端工作区可并列多个远端目录（本地不干涉、不做混用与二选一），含三层桥接复核、改名后的远程文件夹弹层与挂载前置、远端图标、授权根集合、按需兜底与反向验证 | 待拍板 |
 
 ## 已完成的工作流
 
@@ -47,6 +48,8 @@
 
 路线图口径：**近期** 21（13、20、22、25 已完成；问题侧 FX/12 已完成，当前无活跃任务书）；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
 
+修改计划 [FF/26](./26-multi-remote-workspace-directories.md) 于 2026-12-24 落盘，尚未立项排期，也不改变上一段的近期口径。
+
 ## 客户端 chunk 的宿主事实（04 的方案摘要）
 
 宿主 `@deepseek-ai/dsh-client-modules`（`app.asar` 内）的真实能力：
@@ -77,7 +80,7 @@
 | 容器化发布证据 | 假 SSH 服务器只证明协议；真机证据已建立 | CI 需要可重复真机环境时 |
 | CI 差异矩阵 | 并入 O-14 关闭，避免用矩阵掩盖假绿 | 出现只在特定平台复现的 bug |
 | 全量性能基线 | 测量工具未校准；`ls` 上限已作为正确性修复独立落地 | 有明确回归需要判定时 |
-| 系统钥匙串凭据后端 | 只换密钥位置，挡不住整目录拷贝，还多平台依赖 | 宿主提供统一凭据服务 |
+| 系统钥匙串凭据后端 | 只换密钥位置，挡不住整目录拷贝，还多平台依赖 | 2026-12-24 重开为候选 C10（用户确认会分发给不可信网络用户，见 [24-open-items.md](./24-open-items.md) §三）；原触发条件「宿主提供统一凭据服务」仍有效 |
 | SOCKS / 动态转发 | 需求未出现；ProxyJump 与反向转发已做 | 真实需求 + 测试夹具 |
 | 照抄「无围栏 fs 写路由」 | 三道写围栏是测试钉住的边界 | 不重开 |
 | `working-directory/access` 短路 `resolve`/`stat` | 复核 `0.2.2-rc.5`：`set()` 的 `commit()` 在默认 `next()` 内，短路会丢提交；`ensure()` 短路会丢「恢复原目录」；`resolve` 对 `ssh://` 本来就是本地解析，唯一往返 `stat` 省不掉 | 宿主把 `commit` 移出 `next`，或提供不牺牲恢复语义的校验入口 |

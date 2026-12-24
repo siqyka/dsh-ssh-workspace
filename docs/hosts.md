@@ -169,7 +169,7 @@
 | 情形 | 行为 |
 | --- | --- |
 | 首次连接（无记录） | **拒绝连接**，不写入 `knownHosts`，但把出示的指纹记为待确认（`pendingHostKeys` + 内存 `unpinnedHostKeys`，重启后恢复）；错误带 `code: 'hostKeyUnpinned'` 与出示的 `presented: { keyType, fingerprint(SHA256) }`，诊断环各留一条 |
-| 用户确认后 | 面板把用户核对过的指纹经 `POST /hosts/trust-key` 写入 `knownHosts[别名]`（`{host, port, keyType, fingerprint, recordedAt}`），丢弃池化连接并重放刚才的操作；pin 的只是**用户看到的那个指纹**，之后每次握手仍比对该指纹，不一致走下一行 |
+| 用户确认后 | 面板把用户核对过的指纹经 `POST /hosts/trust-key` 写入 `knownHosts[别名]`（`{host, port, keyType, fingerprint, recordedAt}`），丢弃池化连接并重放刚才的操作；只接受该别名当前待确认的那一个指纹（不存在待确认记录返回 `409 HOST_KEY_NOT_PENDING`，与记录不一致返回 `409 HOST_KEY_PENDING_MISMATCH`，均记 `host-key` 诊断）；`keyType` 允许证书与 FIDO 算法名（如 `ssh-ed25519-cert-v01@openssh.com`、`sk-ssh-ed25519@openssh.com`）；pin 的只是**用户看到的那个指纹**，之后每次握手仍比对该指纹，不一致走下一行 |
 | 指纹一致 | 放行 |
 | 指纹不一致 | **拒绝连接**，消息同时给出已记录与本次出示的指纹（含记录时间）和下一步怎么办；标记为 fatal，**不武装后台重连** |
 | 已记录但读不出来 | **拒绝**——读不出来不等于没记录，重跑 TOFU 等于把信任丢掉 |
@@ -180,10 +180,10 @@
 
 **待确认指纹的来源与展示**：
 
-- **保存主机**（`POST /hosts/save`）：保存成功后插件对该主机做一次只到握手为止的拨号——`hostVerifier` 记下出示的指纹后立刻拒绝，不发送任何凭据、不认证、不池化；得到的指纹写入 `pendingHostKeys` 与 `unpinnedHostKeys`，响应带 `hostKey: { state: 'pending', keyType, fingerprint }`。保存前已有已记录密钥的主机不拨号（响应不带 `hostKey`）。主机不可达或握手失败不阻止保存，只是不产生待确认指纹。
+- **保存主机**（`POST /hosts/save`）：保存成功后插件对该主机做一次只到握手为止的拨号——`hostVerifier` 记下出示的指纹后立刻拒绝，不发送任何凭据、不认证、不池化；得到的指纹写入 `pendingHostKeys` 与 `unpinnedHostKeys`。响应最多等这次捕获 1 秒：期间完成则带 `hostKey: { state: 'pending', keyType, fingerprint }`，否则先返回、捕获在后台继续，完成后再写入待确认（下一次状态刷新可见）。保存前已有已记录密钥的主机不拨号（响应不带 `hostKey`）。主机不可达、握手失败或指纹与记录不一致不阻止保存，只是不产生待确认指纹，原因记入诊断环（`host-key` / `degraded`）；捕获完成前该别名已被确认、忘记、删除或改地址时，过期结果按代际丢弃。
 - **后续的实际连接**（浏览、挂载、测试之外的连接路径）见到未记录密钥时同样会拒绝并记下待确认指纹，与保存路径一致。
 - 面板主机卡片与端口转发行据此显示「待确认指纹」（可点击，打开 `HostKeyTrustDialog`），不必先点「测试连接」；DSH 重启后从 `pendingHostKeys` 恢复，仍无需测试即可看到。
-- 确认指纹（`POST /hosts/trust-key`）写入 `knownHosts` 并清掉待确认；「忘记主机密钥」、删除主机、改名、改地址（host/port）也会清掉对应待确认记录。
+- 确认指纹（`POST /hosts/trust-key`）写入 `knownHosts` 并清掉待确认；该路由只确认该别名当前待确认的那一个指纹（不存在或与记录不一致返回 `409` 并记 `host-key` 诊断）；「忘记主机密钥」、删除主机、改名、改地址（host/port）也会清掉对应待确认记录。
 
 面板每张卡片都有「忘记主机密钥」（就地确认，次级操作）：清掉该别名的记录并丢弃既有连接，下次连接重新走首连确认。
 它只清密钥记录，不动主机条目。
@@ -192,15 +192,14 @@
 
 - 首连拒绝：`code: 'hostKeyUnpinned'` 与 `unpinned: { alias, presented: { keyType, fingerprint } }`，不含密钥材料。
 - 不匹配拒绝：`code: 'hostKeyMismatch'` 与 `mismatch: { alias, recorded: { keyType, fingerprint, recordedAt? }, presented: { keyType, fingerprint } }`，不含密钥材料，原错误消息、`fatal`、`kind` 不变。
-- `GET /ls`、`POST /mount`、`POST /hosts/reconnect`、`POST /forward`、`POST /forward/save`、`POST /forward/toggle` 以及读写 / 查看 / 传输等数据面路由的失败响应，只在收到对应标记时把 `code` 与 `unpinned` / `mismatch` 并入原有错误体（状态码与其它字段不变；已存转发保存的 `ok: true` 行错误同样带该字段）。`POST /test` 只做探测，正常情况下不再以 `hostKeyUnpinned` 拒绝未确认指纹（未记录密钥仅在本次探测接受、不 pin），仍会透传已记录指纹不匹配的 `hostKeyMismatch`。
+- `GET /ls`、`POST /mount`、`POST /hosts/reconnect`、`POST /forward`、`POST /forward/save`、`POST /forward/toggle` 以及读写 / 查看 / 传输等数据面路由的失败响应，只在收到对应标记时把 `code` 与 `unpinned` / `mismatch` 并入原有错误体（状态码与其它字段不变；已存转发保存的 `ok: true` 行错误同样带该字段）。`POST /test` 只做握手级探测（完成 TCP + SSH 握手与主机密钥校验后立刻断开，不做认证、不发送凭据）：正常情况下不再以 `hostKeyUnpinned` 拒绝未确认指纹（未记录密钥仅在本次探测接受、不 pin、不产生待确认记录），已记录指纹不匹配仍返回 `hostKeyMismatch`。
 - 面板在目录列举 / 挂载、主机表单保存、主机卡片立即重连、新建工作区、已存端口转发保存 / 开启、启用已停用工作区处显示 `HostKeyFirstTrustCard`：给出 alias、keyType 与出示指纹，提示先用 `ssh-keygen -lf` 等方式与服务器核对；初始只有「核对并确认此指纹」，点开才出现二次确认与取消，确认后调用 `POST /hosts/trust-key` 并重放刚才的失败操作，失败原因留在卡片上。该卡出现时不再并列显示红色失败文本或错误 toast；面板主机卡片与转发行显示「待确认指纹」，该文字是带下划线的可点击文本，点击后弹出 `HostKeyTrustDialog` 确认指纹（确认后 pin 并刷新面板）。文件树行菜单「挂载为工作区」只提示去面板确认指纹并保留重试。
 - `HostKeyMismatchCard`：并排给出已记录指纹（带记录时间）与本次出示指纹，初始只提供「忘记此主机密钥并重试」；点开后显示中间人警告与确认 / 取消，只有确认才调用 `POST /hosts/forget-key` 并重放刚才失败的操作，忘记失败的原因留在卡片上。
-- 诊断与状态文本：`host-key` finding 是 WARN（面板圆点与 findings 徽章为黄，不是红），文案说明首连被拒并指引到远程工作区面板点击「待确认指纹」确认指纹；面板该行有「去确认」按钮（切到主机 tab 并打开指纹确认对话框）；`ssh_workspace_status` 的告警行与支持包 `## host keys` 的 `NOT PINNED` 行同步使用「首连被拒 / 等待确认」措辞。
+- 诊断与状态文本：`host-key` finding 是 WARN（面板圆点与 findings 徽章为黄，不是红），文案说明首连被拒并指引到远程工作区面板点击「待确认指纹」确认指纹；面板该行有「去确认」按钮（切到主机 tab 并打开指纹确认对话框）；`ssh_workspace_status` 的告警行与支持包 `## host keys` 的 `NOT PINNED` 行同步使用「首连被拒 / 等待确认」措辞；信任决策（捕获、确认、确认被拒、忘记）记入诊断环的 `host-key` 种类，不进入 `degraded`，不影响诊断 verdict 颜色，待确认记录写失败仍记 `degraded`。
 
-**「测试」按钮只测试，不参与信任建立**：探测用临时连接，不池化、不写记录、**不 pin**，也不产生待确认指纹；尚未固定指纹的主机（无论密码还是密钥认证）
-在测试时接受本次出示的密钥以完成连通性与凭据测试，但不会记录或固定它；已记录指纹不匹配仍会失败并给出 `hostKeyMismatch`。
+**「测试」按钮只做握手级探测，不参与信任建立，也不验证凭据**：探测用临时连接只完成 TCP + SSH 协议握手与主机密钥校验，随即断开；不池化、不写 `knownHosts`、**不 pin**；**不发送任何凭据**（密码、私钥及其口令、agent 不参与，也不回答 keyboard-interactive），所以**测试成功只证明目标可达且主机密钥状态正常（已记录匹配或未记录），不证明密码或私钥有效**；密码或私钥写错 / 凭据缺失时测试仍然成功，实际连接才会报告认证失败。尚未固定指纹的主机在测试时接受本次出示的密钥；若是已保存的主机，探测成功后把出示的 `{ keyType, fingerprint }` 记为待确认（`pendingHostKeys` / `unpinnedHostKeys`，代际或地址变化则丢弃并记诊断），面板随状态刷新显示「待确认指纹」——例如「忘记密钥」后再点「测试连接」会重新出现「待确认指纹」；未保存的表单草稿没有可挂的别名，不建待确认记录。已记录指纹不匹配仍会失败并返回 `hostKeyMismatch`；已记录指纹读不出同样拒绝。
 确认指纹改走面板「待确认指纹」点击弹出的对话框，或保存 / 挂载 / 重连等实际连接路径上的确认卡；保存本身就会记下待确认指纹供展示。
-跳板机链上**每一跳**各自认证，测试探测同样不固定每跳密钥，已记录指纹不匹配的跳仍会拒绝。
+跳板机链上目标只能经跳板到达，因此**测试时跳板仍要用跳板自己的凭据登录认证**：跳板指纹未确认时在握手阶段拒绝并返回 `hostKeyUnpinned`（错误里的 `alias` 与 `presented` 是跳板），不发送跳板凭据，同时把跳板出示的指纹记为待确认（面板在跳板卡片上显示「待确认指纹」）；跳板已记录且匹配才建立隧道，并继续探测目标——目标本身仍是握手级探测、不发送目标凭据。已记录指纹不匹配的跳仍返回 `hostKeyMismatch`。
 
 ## 六、面板上的动作与它们的真实语义
 
@@ -214,8 +213,8 @@
 ### 测试（`POST /test`）
 
 两个分支：带 `form` 时用**屏幕上未保存的表单**真拨一次（不新增/修改记录、不固定主机密钥），回答的是
-「现在这一屏填的东西连得上吗」；带 `alias` 时探测已保存的那台。探测成功后**只在自己开的连接上**收工：
-本来就池化的、或者上面挂着端口转发（`holds`）的，会保留并回 `heldBy` 说明原因。探测失败也是 **200**，
+「现在这一屏填的东西连得上吗」；带 `alias` 时探测已保存的那台。探测只完成 TCP + SSH 握手与主机密钥校验后立刻断开：**不做 SSH 认证、不发送任何凭据**，也不触碰连接池（已池化的连接及其上的端口转发不受影响），响应是 `{ ok: true, durationMs, released: true }`。
+因此探测成功只证明可达与主机密钥状态，不证明密码或私钥有效；密码/私钥写错、凭据缺失都不会让测试失败，实际连接才会。探测失败也是 **200**，
 带 `ok: false` 与服务端原话——「连不上」是答案，不是服务器故障。
 
 ### 断开（`POST /hosts/disconnect`）
@@ -254,6 +253,8 @@ DSH 下次启动在稍后的 tick 上**串行**连回这些主机，单个失败
 `/hosts` 的每行带 `resources`（连接 / 在途命令 / shell / 转发 / 已存转发 / 反向 / 监视 / 终端），
 确认框展示的是点击那一刻的实时数字，不是缓存。会话与工作区属于宿主，插件不关它们：
 `/status.disabledHosts` 让客户端把该主机的行置灰，真去用时由路由报原因——这是有意留下的边界。
+`/status.unconfirmedHosts` 列出没有已确认 `knownHostKeys` 的主机（待确认的与忘记密钥的都算），客户端同样把
+名下工作区与会话行置灰，确认指纹后自动恢复。
 
 ### 路由
 

@@ -29,9 +29,9 @@
 
 来源：原 FF/22 路线图（文档已删除；完成记录见 [implemented-notes.md](./implemented-notes.md)）。
 
-## 三、候选功能（2026-12-21 对照，未立项）
+## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap，未立项）
 
-来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；只是候选，不代表排期，是否立项由用户拍板。立项后按 FF 约定另写任务书。
+来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。立项后按 FF 约定另写任务书。
 
 | # | 候选功能 | 现状与依据 | 建议形态与成本 |
 | --- | --- | --- | --- |
@@ -44,8 +44,15 @@
 | C7 | 每主机备注（小形态） | 只有 hosts 的 `description` / `tags` 与默认关闭的远端技能，没有按主机的经验备注 | 只做本机按主机一份 Markdown 备注，面板可编辑，默认关闭，只注入 cwd 属于该主机已挂载工作区的会话，写前用现有脱敏规则拦密钥形状；不做跨机同步。成本低到中，需产品拍板 |
 | C8 | 每主机显式选择系统 OpenSSH 后端 | 仅 ssh2；支持直连与 ProxyJump，ProxyCommand 明确拒绝；认证仅 key / password / agent | 每主机显式启用、默认 ssh2，绝不因 `~/.ssh/config` 有 ProxyCommand 自动切系统 ssh（守住「配置是数据」）；先覆盖 exec / shell / terminal，SFTP 与转发二期。需求出现前不做；工程大 |
 | C9 | 面板与工作区小项 | 新建对话框总是从登录目录开始；未归属主机工作区兜底、名称自动跟随目录、主机默认目录可浏览选择、主机别名标签均未做 | 按需逐项评估，每项成本低到中。Windows 远端方向见第二节 3.1 |
+| C10 | 凭据存储升级到 OS 级保险箱 | 凭据密钥与密文同目录（`dsh-ssh.key` 挨着 store），文件加密防「翻文件」不防「读目录」；原 v0.4.6 审查 §2 列为 Medium 设计权衡（Roadmap 1） | Windows DPAPI / macOS Keychain / libsecret 作为可选依赖，失败回退当前文件加密；首次启用时透明迁移现有密文，配 `keychain` / `migrate` 入口。2026-12-24 因确认「会分发给不可信网络用户」由「判定不做」重开为候选（原触发条件「宿主提供统一凭据服务」不再是唯一路径，见 [docs/FF/README.md](./README.md)「判定不做」表）；成本中到高 |
+| C11 | 补丁层的上游化 | `lib/patch/patch-*.js` 六个补丁模块说明宿主缺少这些 seam；已有 [docs/upstream-workarounds.md](../upstream-workarounds.md) 与 `seams.js` 登记；宿主升级即破坏面，是本项目最大架构风险 | 推动 `@deepseek-ai/dsh` 提供官方扩展点，每上游化一个就删一个补丁模块，并用现有 workaround 退役信号验证；成本高（跨仓库，随上游节奏） |
+| C12 | SFTP 多路复用与并发传输 | 当前单连接串行 chunk（256KB）；连接池与 `read-window` / `byte-window` 已存在 | 连接池上开第二条 SFTP 会话专供大文件传输，配合断点续传做真正并行；建议等 3.4 可重复性能基线或真实瓶颈证据出现后再谈；成本中到高 |
+| C13 | OpenSSH 配置兼容性收敛 | 顶部全局段继承已实现；`Include`、`ProxyJump` 多跳语义、与 `ssh -G` 输出对齐未做；保持「明确子集 + 显式报告」 | 实现 `Include`、`ProxyJump` 多跳语义，并用 `ssh -G` 作事实校验器做黄金测试；需求驱动，不追全量 `ssh_config` 语义（见「判定不做」）；成本中 |
+| C14 | 结构化可观测性（OpenTelemetry 风格 span） | 诊断环 40 条 + append-only 命令审计已就位；排障靠读脱敏文本 | 导出 connect / exec / transfer 的 span，让排障从文本升级为结构化检索；本机导出、默认不向外部上报；成本中到高 |
+| C15 | 传输完整性校验 | 手写 tar/zip 靠测试 fixture 钉住字节格式；分片传输依赖 TCP 与 SFTP 的完整性 | zip writer 补 data-descriptor 的签名校验路径测试，并对接系统 `unzip -t` 做反向验证的 CI 化（复用已有 `reverse-verify-*` 脚本模式）；成本中 |
+| C16 | 编辑工作区并列多远端目录 + 跨根/跨主机写授权 | 裸 DSH 的 `Environments.setResources` / `unavailable` 用本机 realpath+stat 拒绝 `ssh://`，但插件三层桥接已让它们对已挂载远端目录生效；真正缺口是 `workspace.dialogs.directoryFlow` 入口、挂载前置与 `workspaceWriteScopeRefusal` 单根限制；本地/远端混用与二选一菜单已判定先不做 | 路线 B 细化方案见 [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md)；成本中，强耦合宿主内部结构，需用户拍板立项 |
 
-不列为候选（与本仓库定位或既有判定冲突）：自建 IDE、镜像副本与 `rw_*` 工具层、工作台产品层（AI 活动视图 / 快照 / 任务与并行工作树 / LSP / DAP）、共享记忆跨机同步与常驻提示词注入、自更新、系统钥匙串、改写 `~/.ssh/config`、远端 Git 写闭环、断线恢复运行中的命令等。
+不列为候选（与本仓库定位或既有判定冲突）：自建 IDE、镜像副本与 `rw_*` 工具层、工作台产品层（AI 活动视图 / 快照 / 任务与并行工作树 / LSP / DAP）、共享记忆跨机同步与常驻提示词注入、自更新、改写 `~/.ssh/config`、远端 Git 写闭环、断线恢复运行中的命令等。原在这条里的「系统钥匙串」已因 2026-12-24 的答复移出，改为 C10。
 
 ## 四、不是待办（避免误读）
 
@@ -56,6 +63,7 @@
 
 - [docs/FF/README.md](./README.md) — 工作流索引与完成范围
 - [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) — 待实施任务书
+- [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) — 多远端目录与跨根写授权的修改计划（未立项）
 - [implemented-notes.md](./implemented-notes.md) — 各工作流实施取舍
 - [docs/FX/README.md](../FX/README.md) — 已确认的问题（P34–P36、P38 已于 2026-12-22 实施，任务书已删除；P37 不实施）
 - [docs/FX/implemented-notes.md](../FX/implemented-notes.md) — 各问题修复实施记录（含 FX/12 全量源码迁移）

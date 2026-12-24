@@ -209,3 +209,20 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 - 受影响套件：`remote-fs` 105、`host-intent` 45、`hostkey-recovery` 131（含路由段时）、`jump-tunnels` 82、`fake-transport` 60、`connection-lifecycle` 46、`routes` 392 及 `client-shape` 等均通过。
 - 反向验证：新增 `scripts/reverse/reverse-verify-hostkey-first-trust.mjs`，两条变异（verifier 恢复首连自动 pin；`trustHostKey` 不再写指纹）均让 `host-intent` / `hostkey-recovery` 变红（2 failed），还原后字节一致并通过。
 - 未验证：真实 SSH 主机上的非英文 locale 错误码路径与首连确认流程（均为桩 / 假服务器级断言）；真实 DSH 浏览器页面的卡片点击走查；`client-chunk-smoke` 因当前环境缺 `@deepseek-ai/dsh-client-modules` 仍 SKIP。
+
+---
+
+## review-v0.4.6 第 7 节测试建议补齐（2026-12-24）
+
+按 v0.4.6 审查报告（已处理完毕并删除）第 7 节补齐遗留测试；未新增套件，未改源码行为。
+
+- **protocol**：`tests/core/protocol-smoke.mjs` 新增 `normalizeRemotePath` 定种 240 条拼写的幂等、残段（无 `//` / 点段 / `..`）与 `ssh://` 展开属性断言，并补 `isDetachedTarget` 19 行嵌套矩阵。
+- **ssh-config**：`tests/hosts/ssh-config-smoke.mjs` 新增 `[9]` 表驱动块：多值空白分隔、逗号速记含否定（正向 / 负向 / `originalhost`）、5 组 `exec` REFUSED 组合；钉住 `Host a,b` 为单个空白分隔模式（不拆逗号）。
+- **reconnect**：`tests/engine/reconnect-smoke.mjs` 新增 jitter 上下界（jitter 0 / 0.2 / 1 × random 0 / 0.5 / 0.999 × attempt 1–10）、ceiling 保持与 `maxDelayMs < baseDelayMs` 修正（构造器抬到 `baseDelayMs`）。
+- **readJsonBody**：`tests/engine/connection-lifecycle-smoke.mjs` 新增恰好 4 MiB 合法 JSON 接受与三组 `Content-Length` 用例（短报不绕过上限、长报不提前拒绝、实际短于声明按实际字节解析）；实现只按实际字节计数，不读取 `Content-Length`。
+- **appendCapped**：`tests/engine/exec-stream-smoke.mjs` 经已导出的 `runRemoteCommand` 以 2 MiB 上限输出 3 字节字符：截断落在字符中间时输出完整前缀 + `U+FFFD` + `…[output truncated]`（`StringDecoder.end()` 把残片冲成替换字符，非静默丢弃），另对齐字符边界验证无替换字符。与任务书“不含 `U+FFFD`”的预期不同，按源码实际行为钉住。
+- **传输中途死亡**：`tests/engine/exec-stream-smoke.mjs` 新增 `[9]`：命令产生部分输出后通道无 exit 关闭 → `outcome: 'unknown'`、审计 `outcomeUnknown: true`、诊断 `disconnect`；SFTP 写路径的 `markOutcomeUnknown` 由 `connection-lifecycle-smoke` / `replay-smoke` 既有断言覆盖。
+- **store 权限**：`tests/hosts/store-secrets-smoke.mjs` 新增 store 文件 create / update / rename / delete 后 0600 与 key 文件复查（仅 `process.platform !== 'win32'` 断言，与既有 key 文件检查相同的平台感知跳过）。
+- **文档**：原 `docs/FX/review-v0.4.6.md`（已处理完毕并删除）第 7 节各条标注状态与落点、第 8 节写入 2026-12-24 用户答复（场景权重：分发给不可信网络用户；宿主版本策略：不变）；`CHANGELOG.md` `[未发布]` 测试节补一条。
+
+验证：6 个受影响套件单独通过（`protocol` 76、`ssh-config` 202、`reconnect` 76、`connection-lifecycle` 51、`exec-stream` 36、`store-secrets` 81）；`npm run check` 全绿：lint（294 模块）、`check:lib`（97 产物）、`check:docs`、`check:client-map`、`npm test`（106 套件：96 passed / 3 partial / 7 skipped / 0 failed）、`npm pack --dry-run`（107 个文件）。

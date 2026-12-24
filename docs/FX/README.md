@@ -13,6 +13,7 @@
 > **10 已实施**（2026-12-23）：review-v0.4.6 唯一 High（客户端手写巨型 bundle）已按任务书完成 esbuild 真模块化、入口 18 section 拆分与 panel/editor/styles 领域化；任务书已删除，取舍与验证见 [implemented-notes.md](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)。
 > **11 已作废并并入 FX/12**（2026-12-23）：手写源码行数上限放宽到 2000 行，原 ≤800 / 1000 与十文件拆分地图作废；仅剩的两个超标文件并入 FX/12，任务书已删除。
 > **12 已完成**（2026-12-23）：P44——全量手写源码迁入 `src/`、统一构建产出 `lib/`；行数上限 2000，语义化文件名 + `@source-order` 显式顺序。任务书已按约定删除，取舍与验证见 [implemented-notes.md](./implemented-notes.md#fx12-全量源码迁移到-src2026-12-23)。
+> **v0.4.6 审查报告已处理完毕并删除**（2026-12-24）：High / Medium / Low 与第 3–5、7–8 节均已修复、已补测、已回答或经用户决定不做（第 5.2 项不做；两项 Medium 为记录在案的设计限制）；第 6 节 Future Roadmap 6 项已移入 [docs/FF/24-open-items.md](../FF/24-open-items.md) 候选功能 C10–C15（未立项）。
 
 ## 文档索引
 
@@ -20,7 +21,6 @@
 | --- | --- | --- |
 | [README.md](./README.md) | 本页：问题总表 P1–P44、分组理由、依赖关系 | 完成 |
 | [implemented-notes.md](./implemented-notes.md) | 已完成任务书的实现记录（01–10、P32–P33、P39–P41、FX/12、review-v0.4.6 补充）：取舍、反向验证、未验证清单 | 完成 |
-| [review-v0.4.6.md](./review-v0.4.6.md) | v0.4.6 全量代码审查（评级 A-，10 条问题 + 重构建议 + 测试建议 + 待补信息），处理状态已逐项标注 | 完成 |
 
 ## 问题总表
 

@@ -191,7 +191,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 > 服务端改动（`src/surface/ownership.js`）；重新启用插件不必重启，只有重建 `unsupported` 或 `failed: …` 才需重启。刷新页面不会重跑补偿。每个 await 都有预算（清单 10 s、重建 45 s、认领 10 s、整趟 60 s）。
 ## 十、连接问题
 
-先看诊断历史。环容量 **40** 条（`src/core/diagnostics.js` 的 `CAPACITY`），每个导出面只取最新一段：`status` 的 `events` 是 **10** 条，面板 `/status` 路由、`diagnosticsText` 与诊断报告都是 **20** 条。`degraded` 里的 `inotifywait watcher ended; fell back to polling`＝文件树改轮询；`stream channel unavailable`＝大文件读取退回共享 SFTP 通道。
+先看诊断历史。环容量 **40** 条（`src/core/diagnostics.js` 的 `CAPACITY`），每个导出面只取最新一段：`status` 的 `events` 是 **10** 条，面板 `/status` 路由、`diagnosticsText` 与诊断报告都是 **20** 条。`degraded` 里的 `inotifywait watcher ended; fell back to polling`＝文件树改轮询；`stream channel unavailable`＝大文件读取退回共享 SFTP 通道；`host-key` 种类记录指纹捕获、确认、确认被拒与忘记等正常决策（不进 `degraded`，不改变诊断 verdict 颜色）。
 
 连接失败会富化为 `host "别名" (user@host:port): 摘要` + 建议，原始错误在 `cause`、分类在 `kind`，并写入诊断历史（`connect-failed`）：
 
@@ -223,7 +223,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 
 | 现象 | 判据 | 处置 |
 | --- | --- | --- |
-| 不确定哪一环 | — | 面板「测试连接」实测一次，成功 / 失败以 toast 明示 |
+| 不确定哪一环 | — | 面板「测试连接」实测一次，成功 / 失败以 toast 明示（测试只做握手级探测：可达 + 主机密钥状态，不验证凭据） |
 | unknown SSH host | 别名不在 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json`（旧版 `$DSH_HOME/dsh-ssh.json` 仍可读并自动迁移），也无具体 `Host` 块；`Include` 跟随、`Match` 求值，通配符 `Host` 块不贡献身份字段 | 补主机条目或写具体 `Host` |
 | 认证失败 | `key` 列「就绪」/「密钥缺失」（`check-key`）只做 `existsSync(keyPath)`，通过只说明路径存在 | 核对 `600`、私钥不带口令、`ssh -i <keyPath> user@host` 对照；密码认证看存储密码；agent 认证看 `SSH_AUTH_SOCK`（或 `agentPath`）。`cannot read the stored secret for host …`＝`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key` 缺失或被更换 || 主机密钥不匹配 | `the server presented a different host key than the one recorded on first connect` + `recorded` / `presented` 指纹，或响应体 `code: 'hostKeyMismatch'` + `mismatch` | 可能重装或轮换，也可能中间人——先与管理员核对；可信后在恢复卡上确认「忘记并重试」（只清该别名密钥记录并重放原操作），未确认不会忘记记录 |
 | `ProxyJump` 链建不起来 | 报错点名哪一跳哪条链（`ProxyJump hop "bastion" (via bastion → target): …`） | 别名没解析、某跳凭据 / 主机密钥不匹配、跳板机拒 `direct-tcpip`（`AllowTcpForwarding`）、链里自引用或重复跳 |

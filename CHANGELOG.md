@@ -8,6 +8,7 @@
 
 - **保存主机即取出示指纹并跨重启保留待确认记录**：`POST /hosts/save` 成功后对尚未固定指纹的主机做一次只到 `hostVerifier` 为止的拨号（不认证、不发凭据、不池化），把出示的 `{ keyType, fingerprint }` 写入 `pendingHostKeys`（`dsh-ssh.json`）与 `unpinnedHostKeys`，响应带 `hostKey: { state: 'pending', keyType, fingerprint }`；面板无需点「测试连接」即可显示可点击的「待确认指纹」，DSH 重启后从 `pendingHostKeys` 恢复。确认指纹（`/hosts/trust-key`）、忘记主机密钥、删除、改名、改 host/port 都会清理待确认记录；主机不可达或握手失败不阻止保存。
 - **首次连接主机密钥改为人工确认**：未记录的主机密钥不再自动 pin，引擎拒绝握手并返回 `code: 'hostKeyUnpinned'` 与出示的 `{ keyType, fingerprint }`（不写存储、不发已保存密码、不武装重连）；用户在面板核对指纹后经 `POST /api/dsh-ssh-workspace/hosts/trust-key` 固定用户看到的指纹并重放原操作，之后指纹变化仍走 `hostKeyMismatch`；测试（probe）同样不 pin。`/ls`、`/mount` 等路由的错误体透传 `code` 与 `unpinned`，`unpinnedHostKeys` 表示已尝试连接但指纹尚未确认的主机。
+- **主机密钥未确认时名下工作区置灰**：`/status.unconfirmedHosts` 列出没有已确认 `knownHosts` 记录的主机（尚未确认的与已「忘记主机密钥」的都算）；面板的已挂载工作区行与 DSH 侧栏的工作区 / 会话行随之变暗（`data-sshwsp-hostoff`，与已停用主机同一通道），主机卡与工作区行显示「待确认指纹」小标，只置灰不拦点击；确认指纹后自动恢复，忘记或确认后立即刷新、不等下一次轮询。
 
 ### 变更
 
@@ -16,18 +17,31 @@
 - **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统；`package.json` / `package-lock.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，两份 README 的许可证标识与徽章同步。该许可为 source-available，非 OSI 开源许可。
 - **`allowLan` 主机候选的接口地址列表缓存 30 秒**：`serverHostCandidates` 不再每个请求调用一次 `os.networkInterfaces()`；TTL 内复用采样，过期或时钟回拨时刷新，Host 头校验行为与放行范围不变。
 
+- **面板源码瘦身**：`src/client/panel/panel.js` 把连接行合并、设置区子组件等纯搬运到 `panel/helpers.js`（不新增 chunk，文件降到 2000 行以内）。
 ### 修复
 
 - **主机编辑弹窗的测试结果改为 toast**：表单底部的内联测试状态行改为通过 `reportToast` 弹出（成功绿色「可连通（N ms）」/ 失败红色带服务端原话，校验失败同样以 toast 提示），长表单无需滚动即可看到结果；已记录主机密钥不匹配仍保留表单内的 `HostKeyMismatchCard`，并移除不再使用的 `.sshwsp-probe-*` 样式。端口转发行「待确认指纹」链接改用状态标签的小字号（`--sshwsp-font-2xs`），不再被 `.sshwsp-linktext` 的 `font: inherit` 放大。
-- **测试连接只做测试，不再拦指纹确认；「待确认指纹」可点击弹窗确认**：主机卡片「测试连接」与主机表单「测试」不再因首次主机密钥未确认而拒绝或显示确认卡——`probeDescriptor` 对未记录密钥仅在本次探测接受且不 pin，已记录指纹不匹配仍拒绝；`/test` 的已存主机分支改用探测（不池化、不 acquire/forget）。面板主机卡片与端口转发行把「待确认指纹」渲染为下划线可点击文本，点击弹出 `HostKeyTrustDialog` 确认指纹（确认后 pin 并刷新）；诊断 findings「去确认」改为打开该弹窗。
+- **测试连接只做测试，不再拦指纹确认；「待确认指纹」可点击弹窗确认**：主机卡片「测试连接」与主机表单「测试」不再因首次主机密钥未确认而拒绝或显示确认卡——`probeDescriptor` 对未记录密钥仅在本次探测接受且不 pin，并把已存主机出示的指纹记为待确认（`pendingHostKeys` / `unpinnedHostKeys`，面板随状态刷新显示「待确认指纹」；忘记密钥后再测试会重新出现），已记录指纹不匹配仍拒绝；`/test` 的已存主机分支改用探测（不池化、不 acquire/forget）。面板主机卡片与端口转发行把「待确认指纹」渲染为下划线可点击文本，点击弹出 `HostKeyTrustDialog` 确认指纹（确认后 pin 并刷新）；诊断 findings「去确认」改为打开该弹窗。
 - **首连确认卡片不再被弹窗裁掉，面板「待确认指纹」真正生效**：`HostEditor` 的表单放进独立的 `.sshwsp-dialog-scroll` 滚动容器，首次连接主机密钥确认卡片在窗口高度不足时可滚动到达；`/status` 补发 `unpinnedHostKeys`，面板对尚无连接记录的主机也建行并标记「待确认指纹」，从而隐藏红色拒绝原文（此前字段缺失，卡片仍显示英文失败文本）。补 `routes-smoke` 与 `hostkey-recovery-smoke` 断言。
 - **首连主机密钥未确认只显示指纹确认卡片**：测试连接、保存、目录浏览 / 挂载、新建远程工作区、已存端口转发的保存与开启、主机卡片立即重连、启用已停用工作区遇 `hostKeyUnpinned` 时只显示 `HostKeyFirstTrustCard`，不再并列显示红色失败文本或错误 toast；面板主机卡片与转发行显示「待确认指纹」并隐藏拒绝原文，确认后 pin 并重放原操作。文件树行菜单「挂载为工作区」只给出去面板确认指纹的指引（保留重试）；指纹不匹配仍保留原错误文案与错误提示。`/hosts/reconnect`、`/forward`、`/forward/save`、`/forward/toggle` 及数据面路由的失败响应同步透传 `code` 与 `unpinned` / `mismatch` 字段（状态码与错误消息不变）。
 - **诊断 WARN 不再显示为红色**：诊断圆点改为 `ok` 绿、`warn` 黄、`unknown` 灰；报告里 `NOT PINNED` 行与面板 findings 徽章随 WARN 变黄，`host-key` 告警文案改为「首连被拒，请到远程工作区面板点击待确认指纹确认」，面板 findings 行新增「去确认」按钮（跳转主机页并打开指纹确认弹窗），`ssh_workspace_status` 的告警文本同步；指纹不匹配（`failed`）仍为红色。
 - **SFTP 错误分类以错误 `code` 为准**：`fsCodeOf` 先按 SFTP 状态码（2 / 3）与 errno 字符串（ENOENT / ENOTDIR / EACCES / EPERM / EROFS）查表映射，消息文本正则仅作未识别 code 时的末级回退；非英文 locale 的 sshd 下不再把「不存在 / 权限不足」退化为 `FS_IO_ERROR`。
+- **兼容 DSH 0.4.0-alpha.1 的 workspace domain v3 与执行宿主工具契约**：`workspaceEntityPath` 同时解析 v2 `entity.path` 与 v3 `defaultEnvironmentId` 指向的环境主目录，启动恢复挂载、会话归属回收、面板工作区列表与挂载/卸载/启用、工具查重及 `domain/changed` 重播不再静默失效；11 个 `ssh_workspace_*` 工具声明 `host: 'independent'`，执行宿主会话下不再被 `HOST_UNSUPPORTED` 提前拒绝。
 
+- **测试连接改为握手级探测，不再发送凭据**：`POST /test` 只完成 TCP + SSH 握手与主机密钥校验后立刻断开，不做 SSH 认证、不发送密码 / 私钥及其口令 / agent、不回答 keyboard-interactive，也不触碰连接池；未确认指纹仍接受且不 pin，已存主机把出示的指纹记为待确认（表单草稿不建记录），已记录指纹不匹配仍返回 `hostKeyMismatch`。测试成功只证明可达与主机密钥状态，不证明密码或私钥有效（凭据错误或缺失不会让测试失败，实际连接才报认证失败）。ProxyJump 跳板仍需用跳板凭据认证：未确认跳板指纹在握手阶段拒绝并返回 `hostKeyUnpinned`、不发送跳板凭据，并把跳板出示的指纹记为待确认，已确认跳板才建立隧道，目标仍不发送凭据。
+- **主机密钥类型校验接受证书与 FIDO 名称**：`trustHostKey`、待确认记录写入与 `POST /hosts/trust-key` 共用 `isValidHostKeyType`，允许 OpenSSH 证书（如 `ssh-ed25519-cert-v01@openssh.com`）与 FIDO（如 `sk-ssh-ed25519@openssh.com`）等含 `@ . + _ -` 的算法名；空白、控制字符、`/`、`..` 与超长名称仍拒绝。
+- **确认指纹只接受当前待确认的那一个**：`POST /hosts/trust-key` / `trustHostKey` 要求该别名存在待确认记录且 `keyType`、`fingerprint` 都与记录一致，否则返回 `409`（`HOST_KEY_NOT_PENDING` / `HOST_KEY_PENDING_MISMATCH`）并记 `host-key` 诊断；不能再 pin 一个服务器从未出示过的指纹。别名解析失败仍允许 pin，但原因写入诊断。
+- **保存主机等待指纹捕获最多 1 秒**：`POST /hosts/save` 最多等 1 s 就返回，超时后捕获继续在后台完成并把指纹写入待确认（下一次状态刷新可见）；不可达、指纹与记录不一致、已有记录等原因写入诊断环（`host-key` / `degraded`）而不再静默丢弃。捕获完成前若该别名已被确认、忘记或删除/改地址，过期结果按代际丢弃并记诊断。
+- **重连失败恢复主机密钥字段**：`retryNow` 失败返回原始错误，`POST /hosts/reconnect` 的失败体重新并入 `code` 与 `unpinned` / `mismatch`，面板立即显示指纹确认卡片；`reconnectAction` 收到待确认拒绝时立即刷新状态，「待确认指纹」不再等轮询。
+- **面板指纹流程清理**：删除 `pendingTrust` 的 `reconnect` 死分支与无人读取的 `conn.unpinned`；`HostKeyTrustDialog` 确认后清掉该主机过期的首连卡片；`showTrustDialog` 查不到待确认行时提示「该主机当前没有待确认的主机指纹」而不是无反应。
+- **文件树提示对齐**：行菜单「挂载为工作区」在指纹未确认时提示「连接或挂载该主机并确认指纹」；拖动移动全部为无操作时提示「已在该位置，无需移动」。
+- **信任决策记入诊断环**：新增 `host-key` 诊断种类记录指纹捕获、确认、确认被拒与忘记等决策（不进入 `degraded`，不改变诊断 verdict 颜色）；待确认写失败仍记 `degraded`。
+- **发布工作流补齐入口检查**：`release.yml` 发布前运行 `check:lib` 与 `check:client-map`。
 ### 测试
 
 - **补边界单测与首连确认覆盖**：新增 `tests/core/shared-smoke.mjs`（`shellQuote` 经 `sh printf` 往返、`escapeRegExp` 等）；`protocol-smoke` 补 `/../..`、`/a/./b/../`、`//` 与不完整尾拼写；`ssh-config-smoke` 补 `Match all` 归属、`Host a !a` 全否定与含正则元字符 alias；`remote-fs-smoke` 补 `fsCodeOf` 表驱动；`hostkey-recovery-smoke`、`host-intent-smoke`、`jump-tunnels-smoke`、`fake-transport-smoke`、`routes-smoke` 补首连确认、trust-key 路由与缓存断言；`hostkey-recovery-smoke` 另补 `pendingHostKeys` 持久化、重启恢复、确认清理与畸形记录丢弃，`routes-smoke` 补保存时捕获待确认指纹及其响应形状。
+- **补齐审查遗留的边界 / 属性 / 故障注入测试**：`protocol-smoke` 补路径归一化定种幂等属性与 `isDetachedTarget` 嵌套矩阵；`ssh-config-smoke` 补 `Match` 表驱动组合（多值空白分隔、逗号速记含否定、`exec` 拒绝）并钉住 `Host a,b` 的空白切分现状；`reconnect-smoke` 补 jitter 上下界与 `maxDelayMs < baseDelayMs` 修正；`connection-lifecycle-smoke` 补恰好 4 MiB body 与谎报 `Content-Length`；`exec-stream-smoke` 补 2 MiB 多字节字符截断（尾字符冲成 `U+FFFD`）与传输中途死亡的 `outcomeUnknown` 传播；`store-secrets-smoke` 补 store 文件原子写入后 0600 保持（win32 跳过）。
+- **补主机密钥与探测覆盖**：断言证书/FIDO 类型可确认并重连、`trust-key` 仅在待确认指纹匹配时成功（`409`）、重连失败体带主机密钥字段、保存捕获超时与过期捕获竞态、忘记密钥后测试重新记录待确认指纹（跳板未确认时测试拒绝并记录跳板待确认），以及测试连接对未确认/已确认/密码错/私钥口令/跳板各场景的认证尝试数均为 0；`client-shape` 两处易碎源码切片加固。
 
 ## [0.4.7] - 2026-12-22
 

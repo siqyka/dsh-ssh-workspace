@@ -38,7 +38,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 
 | 控件 | 调用 | 语义与边界 |
 | --- | --- | --- |
-| 测试连接 | `POST /test` | 实连一次**然后释放**；结果走顶部 toast（成功带往返毫秒）；连接指示点不会被一次探测点亮 |
+| 测试连接 | `POST /test` | 只做握手级探测（TCP + SSH 握手与主机密钥校验，不认证、不发凭据）后释放；已存主机未确认的指纹仅本次接受并把出示指纹记为待确认（面板随状态刷新显示「待确认指纹」，忘记密钥后再测会重新出现）；结果走顶部 toast（成功带往返毫秒），成功不证明密码/私钥有效；连接指示点不会被一次探测点亮 |
 | 开机自动连接 | `POST /hosts/intent` | 每卡一个勾选框，**只写意图**（`autoConnect`）；勾上不拨号、取消不断开；勾选态只读意图不读 socket；别名未定义回 404 |
 | 断开 | `POST /hosts/disconnect` | 仅 `connected` 时出现；关闭池化连接**并连带拆除该主机全部端口转发**（`closedForwards` 数进 toast）；结果与端口行「断开」完全一致：映射保留、意图置断、**不记错误** |
 | 立即重连 | `POST /hosts/reconnect` | 仅在后台重连状态（等待 / 已停止）出现，跳过退避试一次 |
@@ -52,8 +52,9 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 否则每 10 秒（点亮没通知的绿点）；只在浏览器可见时跑。
 
 表单：密码与密钥口令**从不回传浏览器**，编辑时留空表示保留原值，切换认证方式必须重填。底栏「取消 / 测试 /
-保存」——中间的测试把**还没保存的表单**交给服务端真拨一次、成功后断开：它回答「屏幕上这台现在连得上吗」，
-**什么都不写**（不建记录、不 pin 主机密钥）。保存与测试共用 `buildPayload()` 与 `validate()`。测试结果以
+保存」——中间的测试把**还没保存的表单**交给服务端只做一次握手级探测（不认证、不发凭据）、随后断开：它回答
+「屏幕上这台现在连得上吗」，**什么都不写**（不建记录、不 pin 主机密钥；表单草稿不建待确认记录）；测试成功只证明可达与主机密钥状态，
+不验证密码/私钥。保存与测试共用 `buildPayload()` 与 `validate()`。测试结果以
 toast 提示（绿色「可连通（N ms）」/ 红色「连不上：…」带服务端原话），不再在表单底部占一行，长表单无需
 滚动即可看到；已记录主机密钥不匹配仍在表单内显示 `HostKeyMismatchCard`。
 
@@ -191,10 +192,11 @@ toast 提示（绿色「可连通（N ms）」/ 红色「连不上：…」带�
 
 **关是「立刻」，不是「下次」**：一次 `POST /hosts/toggle`，服务端先持久化、再关闸、再拆（在途命令、池化
 连接、持久 shell、正反向转发、变更监视、远端终端），成功即 toast 并把开关拨到关。**关要确认、开不要**：
-关会打断工作，开不打断任何东西也不主动拨号。**置灰不是锁定**：`/status.disabledHosts` 让名下工作区与会话行
-变暗（`data-sshwsp-hostoff`，与「已停用」的 `data-sshwsp-disabled` 是两个属性），但不禁止点击——真用不了时
-路由回 409 说明「先打开主机开关」。**失败留在原地**：开关失败时卡片不翻转，错误留在确认框里；开开关失败走
-顶部 toast（`SSHWSP-E-HOST-POWER`）。
+关会打断工作，开不打断任何东西也不主动拨号。**置灰不是锁定**：`/status.disabledHosts` 与
+`/status.unconfirmedHosts` 让名下工作区与会话行变暗（`data-sshwsp-hostoff`，与「已停用」的
+`data-sshwsp-disabled` 是两个属性），但不禁止点击——真用不了时路由回 409 说明「先打开主机开关」或返回
+`hostKeyUnpinned`。**失败留在原地**：开关失败时卡片不翻转，错误留在确认框里；开开关失败走顶部 toast
+（`SSHWSP-E-HOST-POWER`）。
 
 ## 九、远端标记与停用置灰
 
@@ -206,6 +208,7 @@ toast 提示（绿色「可连通（N ms）」/ 红色「连不上：…」带�
 | --- | --- |
 | 盒子当场取 | `REMOTE_MARK_VIEWBOX` 来自 chunk，factory 期解构会冻结 `''`，空 viewBox 的 svg 不缩放；四个借名经 `bundle()` 调用时读，viewBox 另挂字面量兜底 |
 | 置灰选择器 | `[data-sshwsp-disabled="1"] { opacity: .5 }` + `::after` 电源 mask（不用 `⏻`：U+23FB 缺字形） |
+| 主机密钥未确认 | `/status.unconfirmedHosts`（无已确认 `knownHostKey`，含待确认与已忘记）并入同一 `hostoff` 置灰集合：侧栏行、会话行与面板工作区行变暗，面板不挂「主机关机」徽标而挂「待确认指纹」小标；确认指纹或恢复后自动变亮，忘记后立即变暗（`refreshStatus` 同步 marks） |
 | 会话行 | `session:<id>` 不带工作区信息，成员关系由 `/status` 的 `workspaces[].sessionIds` 下发；同规则置灰、留在原分组——删行等于替用户藏会话 |
 | 不拦点击 | 不用 `pointer-events: none` / `inert` / `aria-disabled`：点开会话、展开分组、行内按钮照常，真用不了由宿主报错；重新启用走面板「启用」或 `ssh_workspace_enable` |
 | 回收 | 扫描只在 DOM 变化或调用方递来新数据时触发：`client.chunks.js` 声明借名与顺序，`unmetBorrows()` 检查后 `Object.assign` 发布；`installMarkWakeups()` 在重获焦点 / 可见时重拉 `/status`（`MARKS_WAKE_INTERVAL_MS` 节流）；`knownDisabledPaths` 每次重新收集都传回 |
@@ -224,6 +227,7 @@ toast 提示（绿色「可连通（N ms）」/ 红色「连不上：…」带�
 | --- | --- |
 | 主机被删 | 两段都带红色感叹号 `.sshwsp-hostgone`（`role="img"` + `aria-label` / `title`）；判据是 `/hosts` **完整读过**后仍无该 alias——拉取失败（`hostListingLoaded` false）、`storeError`、`skipped` 都不算「它没了」，否则一次失败会把每行盖红 |
 | 主机被电源关闭 | 行变暗 `opacity: .55` + 「主机关机」小标；判据是 `enabled === false`，与「主机被删」是两件事 |
+| 主机密钥未确认 / 被忘记 | 行变暗（`sshwsp-mount-hostoff` / `data-sshwsp-hostoff`）+ 「待确认指纹」小标；判据是 `/status.unconfirmedHosts` 含该主机（无已确认 `knownHostKeys`），确认指纹后恢复，不是开关也不是删除 |
 
 **卸载固定 `detach`**：记录与会话都保留，侧栏那行仍在（置灰）、随时可启用；`mounted.detachHint` 只说这一件事并指向同一行的「删除」。仍是两步：第一次点击只展开确认行。
 
@@ -244,7 +248,7 @@ toast 提示（绿色「可连通（N ms）」/ 红色「连不上：…」带�
 | 认证 | `key`（`keyPath` + 口令）/ `password` / `agent`（`agentPath`）；密码与口令从不回传浏览器，留空表示保留 |
 | 标签 / 备注 | `editor.tags`（逗号分隔，搜索框会匹配）、`editor.description` |
 
-存储三档：`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` 是唯一写入口（原子写入、保留不认识的字段）；`$DSH_HOME/dsh-ssh.json` 旧路径仍可读，首次写盘迁到新路径后旧位置不再被写；`~/.ssh/config` 是**只读回退**——存储没有该别名时列出，同名时以存储为准、编辑与删除都拒绝（`hosts.configShadow`）。测试连接 `POST /test` 实连一次**然后释放**，结果走 toast（成功带往返毫秒），不建记录、不 pin 主机密钥。
+存储三档：`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` 是唯一写入口（原子写入、保留不认识的字段）；`$DSH_HOME/dsh-ssh.json` 旧路径仍可读，首次写盘迁到新路径后旧位置不再被写；`~/.ssh/config` 是**只读回退**——存储没有该别名时列出，同名时以存储为准、编辑与删除都拒绝（`hosts.configShadow`）。测试连接 `POST /test` 只做握手级探测（不认证、不发凭据）**然后释放**，结果走 toast（成功带往返毫秒），不建记录、不 pin 主机密钥，但会把已存主机出示的未确认指纹记为待确认（`pendingHostKeys`），成功也不证明凭据有效。
 
 ### 两条「断开」在面板上不可区分
 
