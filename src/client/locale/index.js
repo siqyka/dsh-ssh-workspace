@@ -486,13 +486,13 @@ const zh = {
   'remote.hostsFail': '无法获取主机列表：{msg}',
   // ---- edit workspace: add a remote folder to the edited workspace
   'editFolder.remoteTitle': '添加远程文件夹',
-  'editFolder.remoteDesc': '选择要加入此工作区的远程目录（需可写）。保存后，模型工具与面板文本编辑将在会话下一轮获得写入权限。',
+  'editFolder.remoteDesc': '选择要加入此工作区的远程目录（需可写）。保存后即向会话开放写入权限，并在会话附加目录（Other directories）中列出；访问时须用完整 ssh:// 路径。',
   'editFolder.remoteAdd': '添加文件夹',
   'editFolder.remoteAdding': '添加中…',
   'editFolder.remoteAddFail': '添加远程文件夹失败：{msg}',
   'editFolder.remotePicked': '将添加：{path}',
   'editFolder.rootForbidden': '不能添加根目录 /：请选择一个具体的子目录。',
-  'editFolder.scopeConfirm': '所选目录 {path} 与工作区已有目录重叠（或为其上级目录）。确认后会为会话授予该范围及子目录的写权限，并在会话下一轮生效。',
+  'editFolder.scopeConfirm': '所选目录 {path} 与工作区已有目录重叠（或为其上级目录）。确认并保存后，会话即可对该范围及子目录获得写权限。',
   'editFolder.scopeConfirmOk': '确认添加',
   'editFolder.scopeCancel': '取消',
   // ---- composer file bridge
@@ -1207,13 +1207,13 @@ const en = {
   'remote.hostsFail': 'Could not load hosts: {msg}',
   // ---- edit workspace: add a remote folder to the edited workspace
   'editFolder.remoteTitle': 'Add remote folder',
-  'editFolder.remoteDesc': 'Choose a remote directory to add to this workspace (it must be writable). After saving, model tools and panel text edits get write access on the next turn of a session.',
+  'editFolder.remoteDesc': 'Choose a remote directory to add to this workspace (it must be writable). Once saved, sessions can write to it right away and see it under Other directories; use the full ssh:// path to reach it.',
   'editFolder.remoteAdd': 'Add folder',
   'editFolder.remoteAdding': 'Adding…',
   'editFolder.remoteAddFail': 'Could not add remote folder: {msg}',
   'editFolder.remotePicked': 'Adding: {path}',
   'editFolder.rootForbidden': 'The root directory / cannot be added: choose a specific subdirectory.',
-  'editFolder.scopeConfirm': 'The selected directory {path} overlaps the folders this workspace already lists (or contains them). Confirming grants the session write access to that scope and its subdirectories from the next turn on.',
+  'editFolder.scopeConfirm': 'The selected directory {path} overlaps the folders this workspace already lists (or contains them). Once confirmed and saved, the session can write to that scope and its subdirectories.',
   'editFolder.scopeConfirmOk': 'Add anyway',
   'editFolder.scopeCancel': 'Cancel',
   // ---- composer file bridge

@@ -37,7 +37,8 @@ import { HostDisabler } from './hosts/disable.js'
 import { installBuiltinBridge, uninstallBuiltinBridge } from './fs/fs-shim.js'
 import { installProjectionRelaxation, uninstallProjectionRelaxation } from './patch/patch-projection.js'
 import { RemoteSkillsProvider } from './surface/remote-skills.js'
-import { formatRemotePath, isRemotePath, parseRemotePath } from './core/protocol.js'
+import { formatRemotePath, isInsideAnyRemoteWorkspace, isRemotePath, parseRemotePath } from './core/protocol.js'
+import { extraRemoteRootsOf, installRemoteSessionDirectories, makeRemoteSessionDirectories, otherDirectoriesPromptText } from './core/mode-gate.js'
 import { installSeam as installSeamOn } from './core/seams.js'
 import { shapesOf } from './core/host-shapes.js'
 import { emptyOwnershipSnapshot, failureReason, makeIndexRebuilder, makeSessionHeaderReader, makeWorkspaceRepublisher, reclaimOwnership } from './surface/ownership.js'
@@ -85,7 +86,8 @@ export const SSH_WORKSPACE_GUIDANCE = [
   '- 远端命令不受本机文件沙箱约束，以远端登录用户权限运行；`sandbox_permissions` 不适用。',
   '- `read-only` 会话会拒绝所有远端写入与命令执行（write/edit、transfer 上传、exec、shell、远端 workdir 的 bash/pwsh、远端终端等均返回说明；已开的远端终端切换后也会停止接受输入，仅控制字节（SIGINT、关闭）例外）。读取仍可用（read / glob / grep 走 SFTP）。要执行命令，请切到 `workspace-write` 或 `danger-full-access`。',
   '- 文件写入须落在已挂载工作区根或该主机 `/tmp` 内，否则 `FS_OUTSIDE_WORKSPACE`；工作区被停用时返回 `FS_PERMISSION_DENIED`（`the remote workspace is detached`），需先 `ssh_workspace_enable`。这些围栏不受扩展权限影响。',
-  '- `workspace-write` 下写入还须落在本会话自己的工作区内：写兄弟目录或其他主机的挂载根返回 `FS_SANDBOX_DENIED`（该主机 `/tmp` 除外）；远端命令仍以远端登录用户权限运行。',
+  '- `workspace-write` 下写入还须落在本会话自己的工作区或会话附加目录（Other directories of this session）内：写未授权的兄弟目录或其他未授权的目录返回 `FS_SANDBOX_DENIED`（该主机 `/tmp` 除外）；远端命令仍以远端登录用户权限运行。',
+  '- 会话附加目录只在上下文里列出完整 `ssh://` 路径，不改变会话 cwd：裸相对路径只相对会话 cwd 解析，读写附加目录请使用完整的 `ssh://<别名>/<远端绝对路径>`。',
   '- 被停用的工作区拒绝除 SSH 连接外的一切操作（读写、列目录、变更监视、执行、终端、glob/grep/git、传输）；这不是文件不存在，用 `ssh_workspace_enable` 恢复。',
 ].join('\n')
 
@@ -1151,6 +1153,58 @@ export function apply (ctx, config = {}) {
         recordDiagnostic(engine, message)
       },
     }))
+
+    // Session "other directories" parity with native session-environment:
+    // remote environments name their extra roots in `ssh://` spellings, which
+    // native `session-environment` drops (it requires host `path.isAbsolute`).
+    // Plugin fences read these roots on demand (saved changes apply at once
+    // once the directory is mounted, no turn boundary needed), and a dedicated
+    // prompt context lists them in the exact native sentence at
+    // `OTHER_DIRECTORIES + 1` (106), skipping any roots the host already lists.
+    const remoteSessionDirectories = makeRemoteSessionDirectories({
+      sessions: optionalService(scoped, 'sessions'),
+      registry,
+      projections: optionalService(scoped, 'sessionProjections'),
+      workingDirectory: optionalService(scoped, 'workingDirectory'),
+      agents: optionalService(scoped, 'agents'),
+      isUsable: (parts) => {
+        if (engine.disabledHosts?.has?.(parts.alias) === true) return false
+        if (engine.isDisabledTarget?.(parts.alias, parts.remotePath) === true) return false
+        return isInsideAnyRemoteWorkspace(activeRouter.listRoots(), parts.alias, parts.remotePath)
+      },
+    })
+    scoped.effect(
+      () => installRemoteSessionDirectories(remoteSessionDirectories),
+      'ssh-workspace: session extra directories',
+    )
+    const systemPrompt = optionalService(scoped, 'systemPrompt')
+    if (systemPrompt && typeof systemPrompt.context === 'function') {
+      const baseOrder = typeof systemPrompt.getContextOrder === 'function'
+        ? systemPrompt.getContextOrder('OTHER_DIRECTORIES')
+        : undefined
+      scoped.effect(() => {
+        try {
+          return systemPrompt.context({
+            name: 'dsh-ssh-workspace:other-directories',
+            order: Number.isFinite(baseOrder) ? baseOrder + 1 : 106,
+            required: true,
+            interpolate: false,
+            text: ({ session, agent }) => {
+              const target = session ?? agent?.session
+              if (target === undefined || target === null) return ''
+              let hostPolicy
+              try { hostPolicy = optionalService(scoped, 'sandboxPolicy')?.resolve?.({ session: target }) } catch { hostPolicy = undefined }
+              return otherDirectoriesPromptText(remoteSessionDirectories.forSession(target), extraRemoteRootsOf(hostPolicy))
+            },
+          })
+        } catch (error) {
+          const message = `could not register other-directories context: ${failureReason(error)}`
+          scoped.logger?.warn?.(`ssh-workspace: ${message}`)
+          recordDiagnostic(engine, message)
+          return () => {}
+        }
+      }, 'ssh-workspace: other directories context')
+    }
 
     // Phase two. Once per activation, off the injection's synchronous path:
     // the callback is not awaited, so the scan runs as a detached promise whose

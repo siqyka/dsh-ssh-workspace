@@ -22,7 +22,7 @@
 
 `isRemotePathUnder()` 词法前缀比较（根 `/` 特判）。挂载根围栏：写入限已挂载根或该主机 `/tmp`，否则 `FS_OUTSIDE_WORKSPACE`；读取不过此围栏，面板 `read-text` 另走 `assertRemoteTextFence`+`assertRemoteReadRealpath`。条目路由 `rename`/`delete`/`mkdir`/`create-file` 与文本路由 `read-text`/`write-text`/`edit-text` 共用围栏，按拼写分派；`rename` 带可选 `toDir` 时按移动处理，源与目标都必须同主机、在各自写入围栏内，目标父目录另做 `realpath` 校验。
 
-`workspace-write` 的沙箱模式范围是「会话工作区根（cwd）+ 会话环境的 `additionalWritableRoots` + 同主机 `/tmp`」。`extraRemoteRootsOf()`（`src/core/mode-gate.js`）只接受能解析的 `ssh://` 项，并剔除规范化后 `remotePath === '/'` 的根（含 `ssh://box`、`ssh://box/`）；`workspaceWriteScopeRefusal()` 据此判定：跨主机目标只有命中规范化后的 `additionalWritableRoots` 才允许，否则仍按会话主机拒绝。附加目录保存进环境 `resources` 后，须等会话下一轮（`agent/pre-step` 刷新 `sandboxPolicy.resolve()`）才进入 `additionalWritableRoots`；模型 `write` / `edit` 与面板文本写 / 改（`saveText` / `editText`）走同一来源。落盘前 `realpath` 围栏（`assertFencedRealpath`）仍只查「挂载根 + 同机 `/tmp`」，不因附加根或跨主机授权额外放宽——词法范围按授权根，realpath 围栏防的是逃出挂载根集合。
+`workspace-write` 的沙箱模式范围是「会话工作区根（cwd）+ 会话远端附加目录（other directories）+ 同主机 `/tmp`」。会话附加目录由插件的 `makeRemoteSessionDirectories()` 按会话跟随的环境（先读 `environment` 投影 / `environment/change`，回落 `workspaceRegistry.resolveBySession(session.id).defaultEnvironmentId`，子代理再回落存活 creator 的已记录环境）现读 `environments.get(id).resources`，经 `otherRemoteDirectoriesOf()` 按原生 `usableDirectories` 的纯词法规则筛选（仅 `ssh://`、剔除 `/`、剔除主根及其子树、剔除被其它已选目录包含的冗余子目录、保持顺序、去重），再由 `isUsable` 核对「未被停用主机 / 未落入已停用目标 / 当前仍被挂载根覆盖」。同时仍兼容 `extraRemoteRootsOf()` 读取宿主 `policy.additionalWritableRoots` 的 `ssh://` 项（同样剔除 `/`）；`workspaceWriteScopeRefusal()` 据此判定，跨主机目标须显式命中该集合才允许。插件**不把 `ssh://` 写进宿主 `sandboxPolicy.resolve()` 的返回值**（宿主默认挂载的 `dsh-fs-sandbox` 会对每个额外根跑 `realpathSync`，塞入 `ssh://` 会炸掉同 policy 的本机写入），而是把会话附加根分别并入 `sessionPolicyOf()` 返回的 `additionalWritableRoots`（供面板文本写 / 改与 `ssh_workspace_transfer` 上传读取）和 `RemoteFileSystem.#assertWritable` 按 per-call policy 的 `sessionId` 现算（供模型 `write` / `edit` 读取）。附加目录在保存进环境 `resources` 且挂载根在位时**立即可写**，不等 `agent/pre-step`。模型上下文另由 `dsh-ssh-workspace:other-directories`（`order = OTHER_DIRECTORIES + 1 = 106`、`required: true`、`interpolate: false`）按原生同款 `Other directories of this session: [...]` 文案列出，宿主 policy 已列出的项自动去重；会话 cwd 不变，裸相对路径仍只相对 cwd 解析。落盘前 `realpath` 围栏（`assertFencedRealpath`）仍只查「挂载根 + 同机 `/tmp`」，不因附加根或跨主机授权额外放宽。
 
 | 分支 | 判定 | 边界 | 额外检查 |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@
 
 | 围栏 | 判据 | 拒绝码 |
 | --- | --- | --- |
-| 沙箱模式 | `read-only` 拒写；模式取 `sandboxPolicy`，缺席回落后端 `sandboxMode`，未知即拒（同本地）；`workspace-write` 比 `session.header.cwd`，并核对会话 `additionalWritableRoots`（剔除 `/`）与同主机 `/tmp` | `FS_SANDBOX_DENIED` |
+| 沙箱模式 | `read-only` 拒写；模式取 `sandboxPolicy`，缺席回落后端 `sandboxMode`，未知即拒（同本地）；`workspace-write` 比 `session.header.cwd`，并核对会话远端附加目录与 policy 的 `additionalWritableRoots`（剔除 `/`）及同主机 `/tmp` | `FS_SANDBOX_DENIED` |
 | 工作区停用 | 读写皆拒 | `FS_PERMISSION_DENIED`，文案 `the remote workspace is detached` |
 
 命令面走 `src/core/mode-gate.js`，终端在开 PTY 与每次写入时判定；命令不收窄（内核边界跨不过 SSH）。停用用权限码而非沙箱码：宿主会把 `FS_SANDBOX_DENIED` 改写为可升权重试。

@@ -84,9 +84,13 @@
      永不触碰：不在租约表中的根（如 ssh_workspace_mount 工具根）、任何登记工作区主根。
   → 补挂收敛（syncEnvironmentRoots）：启动恢复、工作区启用后、对账收尾时，对未 detached 工作区的
      环境 ssh:// resources，若当前 roots 中无自身或祖先覆盖则补 addRoot（跳过 disabledHosts 主机）
-  → 会话下一轮：dsh-session-environment 读 environment.resources 排除 cwd
-       → usableDirectories（去重、physical===root、排除 main 子目录与嵌套子根）
-       → registerWritableRoot(session, 'ssh://...') → policy.additionalWritableRoots
+  → 会话跟随的环境附加根（修订后实现，取代「等宿主 pre-step 注册」设想）：
+       插件 makeRemoteSessionDirectories 直接读会话 environment 投影（回落工作区 defaultEnvironmentId、
+       子代理再回落存活 creator 环境）→ otherRemoteDirectoriesOf 词法过滤（同 usableDirectories 规则，仅 ssh://）
+       → isUsable 核对未停用主机 / 未落入停用目标 / 仍被 router.listRoots 覆盖
+       → sessionPolicyOf 并入 additionalWritableRoots（面板文本写、上传）+ #assertWritable 按 sessionId 现查（模型 write/edit）
+       → systemPrompt.context('dsh-ssh-workspace:other-directories', order=OTHER_DIRECTORIES+1=106) 以原生同款文案注入
+       （注意：不往宿主 sandboxPolicy.resolve() 里塞 ssh://，否则默认挂载的 dsh-fs-sandbox 对 extra 跑 realpathSync 会误伤本机写）
   → 写入（模型 write/edit 与面板文本写、ssh_workspace_transfer 上传各自入口）：
        → #assertWritable / 上传门禁 → workspaceWriteScopeRefusal 读取 extraRemoteRootsOf(policy)
        → 命中会话 cwd 根 / 非 / 的授权 extraRoots / 同机 /tmp ⇒ 词法范围放行，否则 FS_SANDBOX_DENIED
@@ -171,7 +175,7 @@
   - 上传工具 `ssh_workspace_transfer` 的 `sessionSandboxPolicy`（`src/surface/tools.js:1101-1103`）就是 `sessionPolicyOf`，在 `:1238` 调 `workspaceWriteScopeRefusal` 前同样拿不到额外根。上传后段另有 `fenceUploadTarget`（`src/transfer/transfer.js:227-234`）查挂载根与 realpath。
 - **取值链修复（宿主第 5 参已静态确证带完整 policy）**：
   1. `sessionPolicyOf` 在成功分支保留 `additionalWritableRoots`（`Array.isArray` 且过滤字符串，否则不带该字段；解析失败分支保持 `{mode: READ_ONLY, unresolved: true, reason}` 不带额外根）。调用方 `sessionPolicyOf` 的 `mutationContextOf`（`src/routes/entries.js:281`）也会自动拿到它——注意这正是面板文本写会走到 `router.writeText` 范围判定的通道（见 4.6）。
-  2. `#writeModeOf` 在 `sandboxPolicy?.mode` 有效时原样透传 `additionalWritableRoots`（非数组归一为 `undefined`），`#assertWritable` 用 `extraRemoteRootsOf(policy)` 算 `extraRoots` 传给 `workspaceWriteScopeRefusal`；`writeTextBytes` 若走同一 `#assertWritable` 自动覆盖。fallback 到 `base.sandboxMode` 的分支没有额外根。
+  2. `#writeModeOf` 在 `sandboxPolicy?.mode` 有效时原样透传 `additionalWritableRoots`（非数组归一为 `undefined`）；**修订后** `#assertWritable` 还把 `extraRemoteRootsOf(policy)` 与 `sessionExtraRemoteRootsOf(undefined, sandboxPolicy?.sessionId, ...)`（插件按会话环境 `resources` 现算的远端附加根）合并成 `mergedExtras` 传给 `workspaceWriteScopeRefusal`，因此不依赖宿主是否把 `ssh://` 放进 `policy.resolve()`；`writeTextBytes` 走同一 `#assertWritable` 自动覆盖。fallback 到 `base.sandboxMode` 的分支没有额外根。
   3. 上传工具（`tools.js:1238-1242`）从 `sessionSandboxPolicy` 的结果取 `extraRemoteRootsOf(policy)` 传入 `workspaceWriteScopeRefusal`；`fenceUploadTarget` 挂载根围栏保持不动。
 - `workspaceWriteScopeRefusal(mode, scopeRoot, parts, extraRoots = [])`（`src/core/mode-gate.js:294-326`）增加可选第 4 参（默认 `[]`，旧调用方兼容；`src/core/mode-gate.js` 不 import `protocol.js` 以保持无 peer 依赖，`remotePartsOfSpelling` / `isUnderRemoteRoot` 在模块内部使用即可）：
   - `root = remotePartsOfSpelling(scopeRoot)`（:350-355）决定会话主机；`scopeRoot` 为本地路径或空时维持现有放行语义（交给后面的挂载根围栏），不借 `extraRoots` 改变无会话/agentless 行为。
@@ -227,11 +231,11 @@
 - **行内显示的真实机制（修正旧稿错误归因）**：`EditProjectDialog` 的 `<span title={path}>` 用的是**原始 `path`**（`EditProjectDialog.tsx:110`），所以 `title` 就是 `ssh://<alias>/<path>` 实际拼写，4.5 的 `[title^="ssh://"]` 选择器稳定。行内文字由 `folderParts`（`:56-59`）调 `abbreviateHomePath`/`pathPartsOf` 拆出 `name` 与 `parent`——对 `ssh://` 不做 cwd 相对路径拼接（`dsh-util-workspace-path` 的 `resolveWorkspacePath` 才会拼接，但 `EditProjectDialog` 没有调用它）。`unfoldRemoteSpelling`（`src/core/protocol.js:53-73`）仍用于解析/路由侧修复别处已被拼接的输入，不承担 `title` 的转换。由于行内 `parent` 可能显示为 `ssh://box/...` 原始拼写而非 `@` 显示拼写，远端选择器确认按钮旁仍标注「保存与调用使用 `ssh://别名/路径`（不带 `@`）」，避免用户复制界面文本去调用工具。
 - **读面边界（写进文案与验收）**：`ctx.fs` 读只问停用，附加目录挂载后模型可用完整 `ssh://` 拼写读到；但文件树、`@` 引用补全、改动摘要、git 面板仍跟会话 cwd / 主根（已核 `dsh-api-workspace-files/src/index.ts:68-77,386-401` 只取单一 `workspaceRoot`，`dsh-workspace-changes` 以 session cwd 为准），本期不改——「添加文件夹」不是给工作区加一个可见树形根。另注：宿主的 `dsh-experimental-worktree` 在 `sourceBlocker`（`checkout.ts:148`）会读 `policy.additionalWritableRoots` 判断 worktree `commonDir` 可写性，远端 `ssh://` 根一般不命中本机路径，属已知上游副作用，本方案不接管 worktree。
 - **模型与面板各写入口的真实范围/时点（替换旧稿「面板不做范围判定、挂载后即时可写」的错误统一说法）**：
-  1. **模型 `write` / `edit`（`ctx.fs.writeText`/`editText`）与 `ssh_workspace_transfer` 上传**：在 `workspace-write` 下看 `policy.additionalWritableRoots`，须等会话 `agent/pre-step`（或新会话 `agent/created`）刷新后生效；挂载根仍须覆盖（`danger-full-access` 下也需挂载根或 `/tmp`）。
-  2. **浏览器面板文本写/改（`write-text` / `edit-text`）**：`contextFor`（`src/routes/text.js:586-598`）前置查 mode/session/挂载根后，`saveText`（`:675-743`）在 `:726`/`:736` 调 `router.writeText(..., context.owner.policy)`，进入 `#assertWritable`——**同样查 `workspaceWriteScopeRefusal`**。`owner.policy` 来自 `sessionPolicyOf(ctx, session)`（按请求带的 `sessionId` 对应会话 resolve），其 `additionalWritableRoots` 同样依赖该会话的 `agent/pre-step` 刷新。**因此模型工具和面板文本编辑遵循同一范围来源；若会话还没跑下一轮拿到新 `additionalWritableRoots`，面板文本写也会 `FS_SANDBOX_DENIED`**。面板不另开「绕过范围即时可写」的后门（避免双轨授权）。
+  1. **模型 `write` / `edit`（`ctx.fs.writeText`/`editText`）与 `ssh_workspace_transfer` 上传**：在 `workspace-write` 下看会话附加根（模型写由 `#assertWritable` 按 `sandboxPolicy.sessionId` 现查插件环境附加根；上传由 `sessionPolicyOf` 把同一批附加根并入 `additionalWritableRoots` 后取 `extraRemoteRootsOf(policy)`），**保存并挂载后立即生效，不等 `agent/pre-step`**；挂载根仍须覆盖（`danger-full-access` 下也需挂载根或 `/tmp`）。模型另收到 `dsh-ssh-workspace:other-directories` 提示（原生 `Other directories of this session: [...]` 文案），知道这些目录的完整 `ssh://` 路径。
+  2. **浏览器面板文本写/改（`write-text` / `edit-text`）**：`contextFor`（`src/routes/text.js:586-598`）前置查 mode/session/挂载根后，`saveText`（`:675-743`）在 `:726`/`:736` 调 `router.writeText(..., context.owner.policy)`，进入 `#assertWritable`——**同样查 `workspaceWriteScopeRefusal`**。`owner.policy` 来自 `sessionPolicyOf(ctx, session)`（按请求带的 `sessionId` 对应会话 resolve 并并入会话附加根），与模型读取同一批环境附加根。**因此模型工具、上传和面板文本编辑遵循同一授权来源、同一生效时点**。面板不另开「绕过范围即时可写」的后门（避免双轨授权）。
   3. **面板条目操作与浏览器 `/upload`（既存边界，本期不改但如实写进文档）**：`mkdir`/`rename`/`delete`/`create-file` 走 `assertMutationAllowed`（`src/routes/entries.js:319-340`），拒 `read-only`/未知模式并要求可识别会话，但不查 `workspaceWriteScopeRefusal`；浏览器 `/upload`（`src/routes/transfer-bytes.js:157-164`）只查挂载根与启用状态，连 `mode` 都不查（`read-only` 下也可经该路由上传）。这属于仓库既存的面板路由不一致，FF/26 不顺带收紧或放宽，但在 `docs/architecture.md`/`docs/protocol.md` 记录现状，且文案**绝不写「`read-only` 下所有面板入口都挡写」以外的过度概括**（`read-only` 文案按现有各入口行为描述）。
-  4. 以上生效时点与边界同步进 `docs/features.md`、`docs/ui.md` 与添加弹层提示（一句简明版：「目录保存后，模型与面板文本写入需等会话下一轮生效；文件夹整理类操作遵循面板既有规则」），不再使用「面板挂载后即时可写」的笼统承诺。
-- **文案（`src/client/locale/index.js` 中英两份）**：新增 `editFolder.remoteTitle`（「添加远程文件夹」/ "Add remote folder"）、`editFolder.remoteDesc`（说明选择要加入工作区的可写远端目录，模型与面板文本写下一轮生效）、`editFolder.remoteAdd`（「添加文件夹」/ "Add folder"）、`editFolder.remoteAdding`（「添加中…」/ "Adding…"）、`editFolder.remoteAddFail`（「添加远程文件夹失败：{msg}」）；**保留** `remote.title` / `remote.create` / `add.*` 不动。再补：挂载失败原因展示、根 `/` 禁止添加提示、祖先/重叠目录二次确认（含影响面与「下一轮生效」说明）、身份不可判定报错（走 `onError` 显示在外层弹窗错误行）、跨主机写被拒说明。每条「结论 + 边界」，不写实现细节。
+  4. 以上生效时点与边界同步进 `docs/features.md`、`docs/ui.md` 与添加弹层提示（修订后口径：「保存并挂载后即可写入并列入会话 Other directories；文件夹整理类操作遵循面板既有规则」）。
+  - **文案（`src/client/locale/index.js` 中英两份）**：`editFolder.remoteTitle`（「添加远程文件夹」/ "Add remote folder"）、`editFolder.remoteDesc`（修订后说明可写目录保存即开放写权限、进入 `Other directories` 提示，需用完整 `ssh://` 路径访问）、`editFolder.remoteAdd`、`editFolder.remoteAdding`、`editFolder.remoteAddFail`；`editFolder.scopeConfirm` 同步改为「确认并保存后即可写」，不再写「下一轮生效」。**保留** `remote.title` / `remote.create` / `add.*` 不动。
 
 ## 五、改造清单（按文件）
 
@@ -297,7 +301,7 @@ UI 文案、CSS 选择器字符串属于普通测试断言覆盖范围，不单�
 - **保存与重启可达**：能保存同主机多个远端目录，也能保存同工作区不同主机的远端目录（主目录不变，会话 cwd 不变）；**重启 DSH 后非 detached 工作区的附加目录仍可达**、`checkResources` 无误报；detached 工作区的附加目录不被恢复成服务根、其主根停用状态不变。
 - **租约与回收**：添加后取消编辑（或添加后未点保存直接关弹窗），对应 pending 附加根在对账后从 `roots` 移除、不写入 `entryStore` disabled 列表；保存成功后保留为可达；之后从环境移除该目录并保存，再经对账从 `roots` 撤掉（若同路径不属于任何其它未 detached 环境资源或租约）；全程不误撤 `ssh_workspace_mount` 工具挂的内存根、不动登记工作区主根；刷新/崩溃留下的孤儿租约经 TTL/下次对账最终回收。`danger-full-access` 下对已回收且未挂载非 `/tmp` 目录的写入（含 `router.writeText` 与 `fenceUploadTarget`）仍 `FS_OUTSIDE_WORKSPACE`。
 - **广度守卫**：`/` 在任何入口都无法成为 `workspace-write` 的 `additionalWritableRoots` 授权（`extraRemoteRootsOf` 与 `workspaceWriteScopeRefusal` 双层拒绝，含 `ssh://box` 归一化成 `/` 的形态）；弹层对 `/` 直接禁选，对 cwd 祖先或大范围重叠目录要求二次确认后才允许提交。
-- **`workspace-write` 范围与生效时点**：会话 cwd 根、非 `/` 的已授权 `extraRoots`（同机或跨主机）、同机 `/tmp` 可写；未授权兄弟目录与未授权另一主机目录明确 `FS_SANDBOX_DENIED`；`write`、`edit` 与 `ssh_workspace_transfer` 上传用同一授权根判定。模型工具与面板文本写都在会话 `additionalWritableRoots` 刷新后生效（未刷新前新增目录写入被拒，文案已说明）；realpath 围栏按现状校验「落在挂载根集合内」（符号链接跨已挂载根的行为已写进 `docs/protocol.md` 已知边界）。
+- **`workspace-write` 范围与生效时点**：会话 cwd 根、非 `/` 的已授权会话附加根（同机或跨主机，来自插件按环境 `resources` 现算）与 `additionalWritableRoots`、同机 `/tmp` 可写；未授权兄弟目录与未授权另一主机目录明确 `FS_SANDBOX_DENIED`；`write`、`edit` 与 `ssh_workspace_transfer` 上传、面板文本写用同一授权根来源，保存并挂载后立即生效（模型上下文同时列出 `Other directories of this session`）；realpath 围栏按现状校验「落在挂载根集合内」（符号链接跨已挂载根的行为已写进 `docs/protocol.md` 已知边界）。
 - **`danger-full-access`**：`router.writeText` 与上传在已挂载根和同机 `/tmp` 可写，未挂载非 `/tmp` 目录仍 `FS_OUTSIDE_WORKSPACE`。
 - **执行世界与读面**：命令与终端落点仍随会话 cwd，不因文件跨主机授权而漂移；文件树 / `@` 引用 / 改动摘要 / git 面板读面边界与文档一致。
 - **测试与真机闭环**：新增/扩展套件全绿，`npm run check` 全绿；手动串行执行反向验证 A–C 均「变异红、还原绿」并留记录；真机在浏览器完成「本地工作区原生添加 → 远端工作区添加远程文件夹（先挂载未保存）→ 直接取消并确认回收 → 再添加并保存多个远端目录（含跨主机）→ 图标正确 → 会话下一轮写入成功、越界拒绝 → 移除并保存后确认回收 → detached 主工作区重启不复活附加根 → 重启 DSH 复检」闭环。
@@ -305,7 +309,7 @@ UI 文案、CSS 选择器字符串属于普通测试断言覆盖范围，不单�
 ## 九、风险与明确不做
 
 - **风险 1 · 桥接命中依赖上游加载顺序与导出方式**：`installBuiltinBridge` 需在宿主缓存绑定前完成 `syncBuiltinESMExports()`，且 `paths.ts` 用 `posix`/`win32` 属性而 `environments.ts`/`paths.ts` 的 `stat`/`realpath` 用命名绑定；上游若改为启动早期按值捕获 `stat` 或改走 `BRIDGED` 未覆盖的 fs 动词，桥接会漏。4.4/§五 的启动只读自检（`unavailable` + `realpath`）负责检出并把状态写进诊断环/`ssh_workspace_status`（`failed` 明示原因），不盲目包装 `setResources`。
-- **风险 2 · 生效时点依赖会话 pre-step（含面板文本写）**：`additionalWritableRoots` 是会话级 runtime 注册，只有该会话触发 `agent/created` 或 `agent/pre-step` 才刷新。用户加完目录立刻在模型里写或在面板文本编辑器里写，若对应会话还没进入下一轮会被拒。文案已如实写明「等会话下一轮」，不用「重开工作区」或「面板必即时可写」等错误引导；若后续需要「保存即对所有会话即时生效」，应走上游环境变更事件触发 `dsh-session-environment` 重读（列入 §十上游建议），不在本插件里私维护第二份即时授权表。
+- **风险 2 · 生效时点与原生差异（已消除 pre-step 等待）**：宿主 `dsh-session-environment` 的 `usableDirectories` / `otherDirectories` 面向本机路径，不会把 `ssh://` 根注册进会话 `policy.additionalWritableRoots`。插件改为自维护只读的「按会话跟随环境现算」远端附加根（无第二份持久状态、无缓存失效窗口），模型写按 `sessionId`、面板写与上传经 `sessionPolicyOf` 读取同一来源，保存并挂载即对所有会话生效（比原生 `agent/pre-step` 重读更及时）。仍存在的边界：不往宿主 `sandboxPolicy.resolve()` 塞 `ssh://`（保护本机 `dsh-fs-sandbox`），因此宿主的 `dsh-sandbox-policy-git` / `dsh-experimental-worktree` 看不到这些远端附加根（前者与本插件无关，后者本就不支持远端 worktree）。
 - **风险 3 · 多主机语义混淆**：用户容易把「能写另一台主机目录」理解为「能在另一台主机跑命令」；拒绝文案与 UI 明确区分，跨机执行仍引导开对应主机的会话（宿主远端沙箱执行侧 `remote-policy.ts` 也不带这些文件授权根）。
 - **风险 4 · 上游 DOM 与 `Environments` 内部结构耦合**：CSS 依赖 `li[data-project-folder]` 第 2 子 span 的 `title`，DOM 判定与 CSS 共用这一结构；上游改结构时，CSS 选择器失配最坏退化为普通文件夹图标（无害），DOM 判定失配走 fail-closed 报错（不制造混用），均有诊断/测试夹具可跟进。`Environments` 只通过公开方法 `unavailable` 只读自检、启动时读 `get(id).resources`（已登记的公开接口），不碰私有 `table`。
 - **风险 5 · 租约对账与服务端重启的衔接**：进程重启后内存租约表清空，但已提交进环境 `resources` 的附加根由启动恢复重建；未提交的 pending 根随进程重启自然消失——不存在跨进程孤儿租约。唯一的进程内悬挂窗口（浏览器刷新后未关闭弹窗的 pending 根）由 TTL sweep 与下次对账兜底收敛。

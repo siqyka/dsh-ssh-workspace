@@ -89,7 +89,7 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
   拒绝、先试"，越权在它看来完全合规。
 - 模式取自 `writeText` / `editText` 的**第 5 个参数**，缺席时回落到后端默认——缺席不等于
   "不限制"。读不懂的模式字符串一律拒绝，只有 `undefined` 才不受限。
-- `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），并核对会话 `sandboxPolicy` 的 `additionalWritableRoots`：`extraRemoteRootsOf()` 只接受能解析的 `ssh://` 项，剔除规范化后 `remotePath === '/'` 的根（含 `ssh://box`、`ssh://box/`），跨主机目标只有显式命中该集合才放行（`workspaceWriteScopeRefusal()`，`src/core/mode-gate.js`）。附加目录保存进环境 `resources` 后须等会话下一轮（`agent/pre-step` 刷新 `sandboxPolicy.resolve()`）才生效；模型 `write` / `edit` 与面板文本写 / 改同源。
+- `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），并核对会话远端附加目录与 policy 的 `additionalWritableRoots`：会话附加目录由 `makeRemoteSessionDirectories()` 从会话跟随的环境 `resources` 现读（读 `environment` 投影，回落工作区 `defaultEnvironmentId`，子代理再回落存活 creator 的环境），按原生 `usableDirectories` 词法规则过滤（只留非 `/` 的 `ssh://`、剔除主根子树与冗余嵌套项），再经 `isUsable` 核对未停用主机、未落入停用目标、仍被 `router.listRoots()` 覆盖；跨主机目标只有显式命中集合才放行（`workspaceWriteScopeRefusal()`，`src/core/mode-gate.js`）。这些 `ssh://` 根**不写进宿主 `sandboxPolicy.resolve()` 的返回值**（避免宿主 `dsh-fs-sandbox` 对额外根跑 `realpathSync` 炸掉本机写）：`#assertWritable` 按第 5 参 `sessionId` 现查会话附加根，供模型 `write` / `edit` 用；`sessionPolicyOf()` 把会话附加根并入其返回值的 `additionalWritableRoots`，供面板文本写 / 改和上传用。附加目录保存进 `resources` 且挂载根在位即生效，不等下一轮；模型上下文由 `dsh-ssh-workspace:other-directories`（序位 `OTHER_DIRECTORIES + 1 = 106`，`required: true`）以原生同款 `Other directories of this session: [...]` 列出，宿主已列出的根去重跳过，cwd 不移动。
 - **词法围栏只是快路径**：写 / 删落盘前还要看目标**父目录**的服务器 `realpath`，否则围栏内
   一个指向外部的符号链接就能越界。
 - **读面窄一档**：`ctx.fs` 的读只有「停用」一道围栏，不问挂载根，因此不做 `realpath` 裁决；
@@ -105,7 +105,7 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
 插件工具**不经 `ctx.fs`**，各自解析一次策略：`ssh_workspace_transfer` 的**上传**四道围栏与
 `write` / `edit` 完全同步、**下载**不门禁；浏览器面板的上传过挂载根与 realpath、不过模式
 （那是用户自己的动作）。面板的文本写 / 改（`saveText` / `editText`）经 `router.writeText`
-进入同一个 `#assertWritable`，与模型同范围（同样依赖会话 `additionalWritableRoots` 刷新）；
+进入同一个 `#assertWritable`，与模型同范围（`sessionPolicyOf` 并入的会话附加根与按 `sessionId` 现查的结果一致）；
 面板的条目路由（`mkdir` / `rename` / `delete` / `create-file`）只查模式与挂载根，不核对
 `workspace-write` 范围；浏览器 `/upload` 只查挂载根与启用状态，不查模式（既存边界）。
 `node:fs` 桥刻意不看模式：它服务宿主的记账调用，本地同一批调用同样

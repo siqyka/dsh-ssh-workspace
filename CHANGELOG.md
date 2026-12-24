@@ -6,7 +6,7 @@
 
 ### 新增
 
-- **编辑工作区可为远端工作区添加多个远端目录**：远端工作区（目录列表任一项为 `ssh://`）的「+ 添加文件夹」直接打开「添加远程文件夹」弹层，可跨 SSH 主机选择目录；本地工作区保持宿主原生流程。添加时先以 `register: false` 挂到进程内存（不新建工作区记录、不在侧栏单列），保存后写入该工作区环境的 `resources`，重启或重新打开后仍恢复挂载；根目录 `/` 不可选，与已有目录重叠或为其祖先时需二次确认；取消保存的挂载由租约对账回收（只摘内存挂载根，不标记工作区停用）。模型 `workspace-write` 写入与面板文本写 / 改在会话下一轮（`agent/pre-step` 刷新 `sandboxPolicy.resolve()` 后）才获得该目录的写入权限。
+- **编辑工作区可为远端工作区添加多个远端目录**：远端工作区（目录列表任一项为 `ssh://`）的「+ 添加文件夹」直接打开「添加远程文件夹」弹层，可跨 SSH 主机选择目录；本地工作区保持宿主原生流程。添加时先以 `register: false` 挂到进程内存（不新建工作区记录、不在侧栏单列），保存后写入该工作区环境的 `resources` 并立即补挂，重启或重新打开后仍恢复挂载；根目录 `/` 不可选，与已有目录重叠或为其祖先时需二次确认；取消保存的挂载由租约对账回收（只摘内存挂载根，不标记工作区停用）。保存并挂载后模型 `workspace-write` 写入、`ssh_workspace_transfer` 上传与面板文本写 / 改立即允许写这些目录；会话上下文同时按原生同款 `Other directories of this session: [...]` 格式列出当前已挂载的附加目录（不移动会话 cwd，访问附加目录须用完整 `ssh://` 路径，裸相对路径仍按 cwd 解析；停用主机、停用工作区及未挂载的目录不列出也不授权）。文件树、`@` 引用与改动摘要仍只覆盖会话主根，附加目录的 `AGENTS.md` / skills 不自动加载（与原生多目录一致）。
 - **编辑工作区目录列表的远端行显示远程标记角标**：对 `ssh://` 目录行以 CSS 覆盖宿主文件夹图标为远程双箭头角标；不支持 `:has()` 的浏览器降级为在目录名前显示角标；不可用目录行保留宿主警告三角，本地目录行不变。
 - **`POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile` 对账回收未保存的附加目录挂载**：附加目录以 30 分钟 TTL 的内存租约跟踪，对账移除未保存且无有效租约的挂载根，只摘内存挂载根、不标记工作区停用；保存进环境 `resources` 的目录、登记工作区主根与其它入口挂载的根不受影响；停用工作区与停用主机的附加目录不会在启动或补挂时复活。
 - **保存主机即取出示指纹并跨重启保留待确认记录**：`POST /hosts/save` 成功后对尚未固定指纹的主机做一次只到 `hostVerifier` 为止的拨号（不认证、不发凭据、不池化），把出示的 `{ keyType, fingerprint }` 写入 `pendingHostKeys`（`dsh-ssh.json`）与 `unpinnedHostKeys`，响应带 `hostKey: { state: 'pending', keyType, fingerprint }`；面板无需点「测试连接」即可显示可点击的「待确认指纹」，DSH 重启后从 `pendingHostKeys` 恢复。确认指纹（`/hosts/trust-key`）、忘记主机密钥、删除、改名、改 host/port 都会清理待确认记录；主机不可达或握手失败不阻止保存。
@@ -15,7 +15,7 @@
 
 ### 变更
 
-- **`workspace-write` 写入围栏扩展为会话授权根集合**：从「仅会话工作区根（外加同主机 `/tmp`）」扩展为同时核对会话 `sandboxPolicy` 的 `additionalWritableRoots`（`extraRemoteRootsOf` 过滤非 `ssh://` 项、解析失败项与规范化后为 `/` 的根，如 `ssh://box`、`ssh://box/`），跨主机目标只有命中该集合才允许；模型 `write` / `edit`、`ssh_workspace_transfer` 上传与面板文本写 / 改同源，保存附加目录后需等会话下一轮授权刷新才生效。远端落盘前 `realpath` 围栏仍只校验「挂载根 + 同机 `/tmp`」，未放宽。
+- **`workspace-write` 写入围栏扩展为会话授权根集合**：从「仅会话工作区根（外加同主机 `/tmp`）」扩展为同时核对会话远端附加目录（插件直接按会话跟随环境 `resources` 现算并核对挂载覆盖，写入后立即可用、不等会话下一轮）以及会话 `sandboxPolicy` 的 `additionalWritableRoots`（`extraRemoteRootsOf` 过滤非 `ssh://` 项、解析失败项与规范化后为 `/` 的根，如 `ssh://box`、`ssh://box/`）；跨主机目标只有显式命中该集合才允许，模型 `write` / `edit`（按第 5 参 `sessionId` 现查）、`ssh_workspace_transfer` 上传与面板文本写 / 改同源。会话附加根不写入宿主 `sandboxPolicy.resolve()` 返回对象，避免触发宿主本机文件沙箱对 `ssh://` 路径做 `realpathSync` 而误伤本地写入；远端落盘前 `realpath` 围栏仍只校验「挂载根 + 同机 `/tmp`」，未放宽。
 - **文件树支持左键拖动文件或目录到其他目录**：拖到目录行后调用 `POST /rename` 的可选 `toDir` 保留原名移动；目标已存在、越界、只读、移入自身子目录与跨主机由服务端拒绝，批量中部分失败逐项汇总。已在目标目录中的项静默跳过；行菜单 / F2 的重命名仍只改名。
 - **手写源码统一迁入 `src/` 并由统一构建产出 `lib/`**：宿主模块、浏览器 part（入口模块与各 chunk 源码）和编辑器引擎源码都收进 `src/`；`npm run build` 生成并校验整个 `lib/`，`npm run check` 串入 `check:lib`。浏览器 part 改为 esbuild 构建并 minify，CSS 模板串单独压缩；启动顺序由 `@source-order` 清单声明并双向校验。`lib/` 仍是提交入库的发布产物，宿主契约、发布内容与运行时行为不变。
 - **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统；`package.json` / `package-lock.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，两份 README 的许可证标识与徽章同步。该许可为 source-available，非 OSI 开源许可。

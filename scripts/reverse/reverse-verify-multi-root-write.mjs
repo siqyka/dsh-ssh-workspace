@@ -10,6 +10,9 @@
  *   B  the `/` filter is dropped        → a bare alias / "/" grant widens scope
  *   C  the router's #assertWritable stops passing extraRoots
  *   D  the upload gate stops passing extraRoots
+ *   E  sessionExtraRemoteRootsOf answers [] (session other directories never grant)
+ *   F  the otherRemoteDirectoriesOf main-subtree filter is removed
+ *   G  the prompt context provider never emits text
  *
  * Run: node scripts/reverse/reverse-verify-multi-root-write.mjs
  */
@@ -38,7 +41,7 @@ const MUTATIONS = [
   {
     name: 'the router write fence stops passing extraRoots',
     file: 'src/fs/remote-fs.js',
-    find: 'workspaceWriteScopeRefusal(mode, policy?.workspaceRoot, parts, extraRemoteRootsOf(policy))',
+    find: 'workspaceWriteScopeRefusal(mode, policy?.workspaceRoot, parts, mergedExtras)',
     replace: 'workspaceWriteScopeRefusal(mode, policy?.workspaceRoot, parts)',
   },
   {
@@ -46,6 +49,24 @@ const MUTATIONS = [
     file: 'src/surface/tools.js',
     find: '          }, extraRemoteRootsOf(policy))',
     replace: '          })',
+  },
+  {
+    name: 'sessionExtraRemoteRootsOf answers [] (session other directories never reach any fence)',
+    file: 'src/core/mode-gate.js',
+    find: '  const active = activeRemoteSessionDirectories\n  if (active === undefined) return []',
+    replace: '  const active = activeRemoteSessionDirectories\n  if (active !== undefined) return []',
+  },
+  {
+    name: 'the otherRemoteDirectoriesOf main-subtree exclusion is dropped',
+    file: 'src/core/mode-gate.js',
+    find: "    if (scopes.some(scope => scope.alias === parts.alias && isUnderRemoteRoot(scope.remotePath, parts.remotePath))) continue",
+    replace: '    if (false) continue',
+  },
+  {
+    name: 'the other-directories prompt context never emits text',
+    file: 'src/core/mode-gate.js',
+    find: "  return missing.length === 0 ? '' : `Other directories of this session: ${JSON.stringify(missing)}.`",
+    replace: "return ''",
   },
 ]
 

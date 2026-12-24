@@ -210,13 +210,18 @@ export function sessionPolicyOf (ctx, session) {
     // an empty declaration is omitted so a policy without grants keeps its
     // previous shape. The failure branch below deliberately carries none.
     const declaredExtras = resolved?.additionalWritableRoots
-    const extras = Array.isArray(declaredExtras)
+    const declared = Array.isArray(declaredExtras)
       ? declaredExtras.filter(entry => typeof entry === 'string')
-      : undefined
+      : []
+    // The session's remote other directories ride along in the policy this
+    // plugin hands to ITS OWN write fences (router / panel text / upload). They
+    // are merged here, never written back into `policy.resolve()`'s object.
+    const sessionExtras = sessionExtraRemoteRootsOf(session, session?.id, root)
+    const extras = [...new Set([...declared, ...sessionExtras])]
     return {
       mode,
       ...(root === undefined ? {} : { workspaceRoot: root }),
-      ...(extras === undefined || extras.length === 0 ? {} : { additionalWritableRoots: extras }),
+      ...(extras.length === 0 ? {} : { additionalWritableRoots: extras }),
     }
   } catch (error) {
     return {
@@ -350,10 +355,207 @@ export function workspaceWriteScopeRefusal (mode, scopeRoot, parts, extraRoots =
   }
   return `cannot write "${parts.displayPath}": file access denied under workspace-write mode — ` +
     `the session workspace is "${scopeRoot}", and workspace-write only permits writing inside it. ` +
-    'Switch this session to danger-full-access for paths elsewhere on the host — but only a path that is also ' +
-    'inside a MOUNTED workspace becomes writable then; if this one is not mounted, switching will not help ' +
-    '(mount it with ssh_workspace_mount). ' +
-    'If you just added this directory in Edit workspace, model tools can write it on the next turn after session authorization refreshes.'
+      'Switch this session to danger-full-access for paths elsewhere on the host — but only a path that is also ' +
+      'inside a MOUNTED workspace becomes writable then; if this one is not mounted, switching will not help ' +
+      '(mount it with ssh_workspace_mount). ' +
+      'If you just added this directory in Edit workspace, save and mount it for this session to authorise it.'
+}
+
+// ---------------------------------------------------------------------------
+// Session "other directories" (FF/26 native multi-directory parity)
+// ---------------------------------------------------------------------------
+
+let activeRemoteSessionDirectories
+
+/**
+ * Select a remote session's usable "other directories" from its environment's
+ * resource spellings, mirroring native session-environment `usableDirectories`
+ * lexically: canonical `ssh://` directories only, never `/`, never the session's
+ * main root (or anything inside it), never a directory contained by another kept
+ * candidate, in environment order, and filtered by `isUsable` for live mount,
+ * host and detach checks. Pure and free of I/O.
+ *
+ * @param {unknown[]} resourcePaths - the followed environment's resource paths.
+ * @param {Array<string | undefined>} scopeRoots - the session's workspace root (and header cwd).
+ * @param {(parts: {alias: string, remotePath: string}) => boolean} [isUsable] - live usability check.
+ * @returns {string[]} canonical `ssh://<alias><path>` directories in environment order.
+ */
+export function otherRemoteDirectoriesOf (resourcePaths, scopeRoots, isUsable) {
+  const scopes = (Array.isArray(scopeRoots) ? scopeRoots : [])
+    .map(value => remotePartsOfSpelling(value))
+    .filter(parts => parts !== undefined)
+  if (scopes.length === 0 || !Array.isArray(resourcePaths)) return []
+  const seen = new Set()
+  const candidates = []
+  for (const value of resourcePaths) {
+    const parts = remotePartsOfSpelling(value)
+    if (parts === undefined || parts.remotePath === '/') continue
+    if (scopes.some(scope => scope.alias === parts.alias && isUnderRemoteRoot(scope.remotePath, parts.remotePath))) continue
+    const key = `${parts.alias}\0${parts.remotePath}`
+    if (seen.has(key)) continue
+    if (typeof isUsable === 'function' && isUsable(parts) !== true) continue
+    seen.add(key)
+    candidates.push(parts)
+  }
+  const kept = candidates.filter((candidate, index) => !candidates.some((other, otherIndex) =>
+    otherIndex !== index && other.alias === candidate.alias && isUnderRemoteRoot(other.remotePath, candidate.remotePath),
+  ))
+  return kept.map(parts => `ssh://${parts.alias}${parts.remotePath}`)
+}
+
+/** Resolve the session's effective cwd: live workingDirectory, then header cwd, then policy root. */
+function sessionCwdOf (workingDirectory, session, fallbackRoot) {
+  try {
+    const cwd = workingDirectory?.get?.(session)
+    if (typeof cwd === 'string' && cwd !== '') return cwd
+  } catch { /* projection unreadable: fall back to header cwd, then policy root */ }
+  if (typeof session?.header?.cwd === 'string' && session.header.cwd !== '') return session.header.cwd
+  return typeof fallbackRoot === 'string' && fallbackRoot !== '' ? fallbackRoot : undefined
+}
+
+/** Environment id recorded in the `environment` projection, or undefined. */
+function recordedEnvironmentIdOf (projections, session) {
+  if (projections === undefined || session === undefined) return undefined
+  try {
+    const state = projections.stateOf?.(session, 'environment')
+    const id = typeof state === 'string' ? state : state?.id
+    return typeof id === 'string' && id !== '' ? id : undefined
+  } catch { return undefined }
+}
+
+/** Owning workspace's `defaultEnvironmentId` (via `resolveBySession` or `sessionIds` scan), or undefined. */
+function defaultEnvironmentIdOf (registry, session) {
+  try {
+    const id = registry?.resolveBySession?.(session.id)?.defaultEnvironmentId
+    if (typeof id === 'string' && id !== '') return id
+  } catch { /* fall through to the sessionIds scan */ }
+  try {
+    const entity = registry?.list?.().find(item =>
+      Array.isArray(item?.sessionIds) && item.sessionIds.includes(session.id))
+    const id = entity?.defaultEnvironmentId
+    return typeof id === 'string' && id !== '' ? id : undefined
+  } catch { return undefined }
+}
+
+/** Followed environment id: recorded log, workspace default, then live subagent creator's recorded id. */
+function followedEnvironmentIdOf (options, session) {
+  const recorded = recordedEnvironmentIdOf(options.projections, session)
+  if (recorded !== undefined) return recorded
+  const own = defaultEnvironmentIdOf(options.registry, session)
+  if (own !== undefined) return own
+  // Subagent fallback, same as native `followedAtTurnStart`: follow the live
+  // creator's recorded environment when the subagent's log names none.
+  if (session.header?.origin === 'subagent' && typeof session.header.parentSession === 'string') {
+    try {
+      const creatorSession = options.agents?.get?.(session.header.parentSession)?.session
+      return recordedEnvironmentIdOf(options.projections, creatorSession)
+    } catch { return undefined }
+  }
+  return undefined
+}
+
+/**
+ * Build a synchronous per-session remote other-directory reader over the host's
+ * workspace registry. The followed environment comes from the `environment`
+ * projection (`environment/change`), falling back to the owning workspace's
+ * default environment and then to the live subagent creator's environment — the
+ * same order native `session-environment` follows. `isUsable` is injected by
+ * the wiring so this module keeps no filesystem imports. Errors fail CLOSED to
+ * no grants: a broken registry read must never widen a write grant, and the
+ * mount-root fence still bounds every write.
+ *
+ * @param {object} [options] - service and predicate sources.
+ * @param {object} [options.sessions] - `ctx.sessions` (live session lookup by id).
+ * @param {object} [options.registry] - `ctx.workspaceRegistry`.
+ * @param {object} [options.projections] - `ctx.sessionProjections`.
+ * @param {object} [options.workingDirectory] - `ctx.workingDirectory`.
+ * @param {object} [options.agents] - `ctx.agents` (subagent creator lookup).
+ * @param {(parts: {alias: string, remotePath: string}) => boolean} [options.isUsable] - mount/host/detach check.
+ */
+export function makeRemoteSessionDirectories (options = {}) {
+  const { registry, isUsable } = options
+  const sessions = options.sessions
+  const forSessionInner = (session, fallbackRoot) => {
+    if (session === undefined || session === null) return []
+    const cwd = sessionCwdOf(options.workingDirectory, session, fallbackRoot)
+    if (remotePartsOfSpelling(cwd) === undefined) return []
+    const id = followedEnvironmentIdOf(options, session)
+    if (id === undefined) return []
+    let resources
+    try {
+      const environment = registry?.environments?.get?.(id)
+      resources = Array.isArray(environment?.resources) ? environment.resources.map(r => r?.path) : []
+    } catch { return [] } // unreadable environment grants nothing
+    return otherRemoteDirectoriesOf(resources, [cwd, session.header?.cwd], isUsable)
+  }
+
+  return {
+    forSession: (session, fallbackRoot) => {
+      try { return forSessionInner(session, fallbackRoot) } catch { return [] }
+    },
+    forSessionId: (sessionId, fallbackRoot) => {
+      if (typeof sessionId !== 'string' || sessionId === '') return []
+      let session
+      try { session = sessions?.get?.(sessionId) } catch { session = undefined } // missing session grants nothing
+      try { return session === undefined ? [] : forSessionInner(session, fallbackRoot) } catch { return [] }
+    },
+  }
+}
+
+/**
+ * Install the active per-session remote other-directory reader, owned by the
+ * plugin's injection effect so hot reload swaps it and disposes on unload.
+ *
+ * @param {{forSession: Function, forSessionId: Function}} [directories] - the reader.
+ * @returns {() => void} disposer restoring the previous reader when still current.
+ */
+export function installRemoteSessionDirectories (directories) {
+  const previous = activeRemoteSessionDirectories
+  activeRemoteSessionDirectories = directories
+  return () => {
+    if (activeRemoteSessionDirectories === directories) activeRemoteSessionDirectories = previous
+  }
+}
+
+/**
+ * Extra `ssh://` roots for this session from the installed reader. Kept apart
+ * from `sandboxPolicy.resolve()`'s own object so the local `dsh-fs-sandbox`
+ * (`realpathSync` per extra root) never receives `ssh://` entries.
+ *
+ * @param {object} [session] - session object when the caller already holds it.
+ * @param {string} [sessionId] - session id when only the policy carries one.
+ * @param {string} [scopeRoot] - fallback workspace root.
+ * @returns {string[]} canonical non-root `ssh://` extra roots.
+ */
+export function sessionExtraRemoteRootsOf (session, sessionId, scopeRoot) {
+  const active = activeRemoteSessionDirectories
+  if (active === undefined) return []
+  try {
+    const roots = session !== undefined && session !== null
+      ? active.forSession(session, scopeRoot)
+      : active.forSessionId(sessionId, scopeRoot)
+    return normalizedExtraRemoteRoots(roots).map(parts => `ssh://${parts.alias}${parts.remotePath}`)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Model context text for the session's remote other directories, using the
+ * native `session-environment` sentence verbatim. Any entry the host policy
+ * already carries in `additionalWritableRoots` (and which native
+ * `session-environment` therefore already lists) is omitted so a host that
+ * learns to handle `ssh://` later never produces a duplicate line.
+ *
+ * @param {string[]} directories - session other directories from our reader.
+ * @param {string[]} [hostExtraRoots] - extra roots already on the host policy.
+ * @returns {string} the context text, or `''` when there is nothing to add.
+ */
+export function otherDirectoriesPromptText (directories, hostExtraRoots = []) {
+  if (!Array.isArray(directories) || directories.length === 0) return ''
+  const alreadyListed = new Set(Array.isArray(hostExtraRoots) ? hostExtraRoots : [])
+  const missing = directories.filter(entry => !alreadyListed.has(entry))
+  return missing.length === 0 ? '' : `Other directories of this session: ${JSON.stringify(missing)}.`
 }
 
 /**

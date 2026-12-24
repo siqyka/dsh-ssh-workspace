@@ -9,7 +9,7 @@
 | 错误码 | 判据 / 处置 |
 | --- | --- |
 | `FS_OUTSIDE_WORKSPACE` | 写入不在任何挂载根下、也不在该主机 `/tmp` 下；升权无用，先 `mount`。写前对父目录做服务器 `realpath`，符号链接越界同拒 |
-| `FS_SANDBOX_DENIED` | `read-only` 下远端 write / edit；`workspace-write` 要求目标在会话自己的工作区、会话 `additionalWritableRoots`（不含根 `/`）或该主机 `/tmp`；模式字符串不认识也回此码。策略解析失败同码（`sessionPolicyOf`）；`ctx.fs` 的 write / edit 只认 `sandboxPolicy.mode` |
+| `FS_SANDBOX_DENIED` | `read-only` 下远端 write / edit；`workspace-write` 要求目标在会话自己的工作区、会话远端附加目录（环境 `resources` 中已挂载的 `ssh://` 项）或 policy `additionalWritableRoots`（不含根 `/`）、该主机 `/tmp`；模式字符串不认识也回此码。策略解析失败同码（`sessionPolicyOf`）；`ctx.fs` 的 write / edit 只认 `sandboxPolicy.mode` |
 | `FS_NOT_FOUND` | 目标不存在 / 非法远端路径；查拼写 |
 | `FS_PERMISSION_DENIED` | 远端账号权限不足，或工作区已停用（文案带 `the remote workspace is detached`） |
 | `FS_STALE_VERSION` / `FS_NOT_OBSERVED` | 并发改 / 未读先写；重读再写 |
@@ -28,7 +28,7 @@
 | 报错 | 判据 | 处置 |
 | --- | --- | --- |
 | `FS_PERMISSION_DENIED` + `the remote workspace is detached` | 工作区被 `detach` | 面板「启用」或 `ssh_workspace_enable` |
-| `FS_SANDBOX_DENIED` | `read-only`，或 `workspace-write` 越界（含附加目录尚未在会话下一轮生效） | 切 `workspace-write` / `danger-full-access`；确认目录已在「编辑工作区」保存并等会话下一轮；越界先 `mount` |
+| `FS_SANDBOX_DENIED` | `read-only`，或 `workspace-write` 越界（目标不在会话主根、会话远端附加目录、`additionalWritableRoots` 或同机 `/tmp`） | 切 `workspace-write` / `danger-full-access`；确认目录已在「编辑工作区」保存、已挂载且未停用；越界先 `mount` |
 | `FS_OUTSIDE_WORKSPACE` + `outside every mounted remote workspace` | 不在挂载根、也不在该主机 `/tmp` 下 | 先 `mount` |
 | `EXECUTOR_UNAVAILABLE: … only git and ripgrep (rg) are supported over the remote subprocess bridge` | dsh-ops 把会话 `ssh://` cwd 交给本机 worker | 换入口：远端用 `exec` / `shell`，见第六节 |
 | `invalid workdir: must be an existing directory` | 带 `ssh://` workdir 的 `ops_bash` | 同上 |
@@ -72,9 +72,10 @@ cannot access "ssh://myserver/home/user/project/src/app.ts": the remote workspac
 
 | 可能原因 | 判据 | 怎么办 |
 | --- | --- | --- |
-| 会话还没进入下一轮 | 目录刚保存，当前会话的 `sandboxPolicy` 尚未刷新 `additionalWritableRoots`（模型与面板文本写都等 `agent/pre-step`） | 等会话下一轮，或新开会话 |
-| 附加根是根路径 `/` | `ssh://box`、`ssh://box/` 归一成 `/` 后被 `extraRemoteRootsOf` 硬剔除，不会成为授权根 | 选择具体子目录 |
-| 跨主机目录未进 `additionalWritableRoots` | 目标在另一台主机，未出现在会话的 `additionalWritableRoots` 中 | 确认已在「编辑工作区」保存，并等会话下一轮刷新 |
+| 目录未保存或挂载根已被回收 | 只选路径未点「保存」，或取消保存后被租约对账摘根；会话附加目录只授权仍被挂载根覆盖的目录 | 在「编辑工作区」点「保存」；必要时 `ssh_workspace_mount` 确认已挂载 |
+| 停用主机 / 已停用（detached）目标 / 根路径 `/` | 停用主机目录不授权；落入停用目标的目录不授权；`ssh://box` 归一成 `/` 被硬剔除 | 先启用主机或 `ssh_workspace_enable`；改选具体子目录 |
+| 模型用了裸相对路径 | 会话 cwd 不变，`Other directories` 只列完整 `ssh://` 路径；裸相对名仍解析到会话主目录 | 让模型用完整 `ssh://<别名>/<路径>` 写附加目录 |
+| 跨主机目录不在会话跟随的环境中 | 跨主机授权要求该目录出现在会话跟随环境的 `resources` 中 | 确认已为当前工作区在「编辑工作区」保存该跨主机目录（保存并挂载后立即生效） |
 | 落盘前 `realpath` 挂载根围栏 | 词法上在授权根内，但目标（或父目录）的 `realpath` 逃出挂载根集合与该主机 `/tmp` | 检查符号链接落点，或先挂载真实目录 |
 
 `workspace-write` 的授权根只是词法范围；`realpath` 围栏仍只查「挂载根 + 同机 `/tmp`」，不因附加根或跨主机授权额外放宽。另：面板条目路由（`mkdir` / `rename` / `delete` / `create-file`）与浏览器 `/upload` 不核对 `workspace-write` 范围（既存边界），它们的拒绝原因不是 `additionalWritableRoots` 未命中。

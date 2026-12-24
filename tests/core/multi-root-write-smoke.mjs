@@ -58,6 +58,12 @@ const { RemoteFileSystem } = await import(moduleUrl('fs/remote-fs.js'))
 const { workspaceTools } = await import(moduleUrl('surface/tools.js'))
 const { localizePolicy } = await import(moduleUrl('patch/patch-sandbox.js'))
 const { extraRemoteRootsOf, sessionPolicyOf, workspaceWriteScopeRefusal } = gate
+const {
+  installRemoteSessionDirectories,
+  makeRemoteSessionDirectories,
+  otherRemoteDirectoriesOf,
+  sessionExtraRemoteRootsOf,
+} = gate
 
 /** A target shape the scope helper reads. */
 const targetOf = (alias, remotePath) => ({
@@ -326,8 +332,9 @@ async function outcomeOf (operation) {
   const remoteFsSource = readFileSync(path.join(pluginRoot, MODULE_ROOT, 'fs/remote-fs.js'), 'utf8')
   check('the upload gate passes extraRemoteRootsOf(policy) into workspaceWriteScopeRefusal',
     /workspaceWriteScopeRefusal\(policy\?\.mode, writeScopeRootOf\(policy\),[\s\S]{0,400}?extraRemoteRootsOf\(policy\)/u.test(toolsSource))
-  check('the router fence passes extraRemoteRootsOf(policy) into workspaceWriteScopeRefusal',
-    /workspaceWriteScopeRefusal\(mode, policy\?\.workspaceRoot, parts, extraRemoteRootsOf\(policy\)\)/u.test(remoteFsSource))
+  check('the router fence merges session extra roots with extraRemoteRootsOf(policy)',
+    /workspaceWriteScopeRefusal\(mode, policy\?\.workspaceRoot, parts, mergedExtras\)/u.test(remoteFsSource) &&
+      /sessionExtraRemoteRootsOf\(undefined, sandboxPolicy\?\.sessionId/u.test(remoteFsSource))
   check('#writeModeOf carries additionalWritableRoots alongside mode and workspaceRoot',
     /additionalWritableRoots: \[\.\.\.extras\]/u.test(remoteFsSource))
 
@@ -425,6 +432,257 @@ async function outcomeOf (operation) {
     edited.value?.after?.includes('edited') === true, JSON.stringify(edited))
   const refused = await codeOf(() => router.writeText(t('ssh://box/srv/unauthed/panel.txt'), 'no', undefined, undefined, resolved.policy))
   check('...while an unauthorised panel write is still FS_SANDBOX_DENIED', refused === 'FS_SANDBOX_DENIED', String(refused))
+}
+
+// ---------------------------------------------------------------------------
+// 7. Remote "other directories" (session-environment parity): pure selection
+//    and followed-environment resolution without polluting policy.resolve().
+// ---------------------------------------------------------------------------
+{
+  const dirs = otherRemoteDirectoriesOf([
+    'ssh://box/srv/ws',
+    'ssh://box/srv/ws/inner',
+    'ssh://box/',
+    'ssh://other',
+    '/local/path',
+    'ssh://box/srv/shared',
+    'ssh://box/srv/shared/deep',
+    'ssh://other/grants/a',
+    'ssh://box/srv/ws',
+  ], ['ssh://box/srv/ws'], () => true)
+  check('otherRemoteDirectoriesOf keeps canonical non-root ssh:// paths in resource order, dropping the main subtree and duplicates',
+    JSON.stringify(dirs) === JSON.stringify(['ssh://box/srv/shared', 'ssh://other/grants/a']), JSON.stringify(dirs))
+
+  const nested = otherRemoteDirectoriesOf([
+    'ssh://box/srv/outer/inner',
+    'ssh://box/srv/outer',
+  ], ['ssh://box/srv/ws'], () => true)
+  check('a candidate contained by another kept candidate drops out regardless of order',
+    JSON.stringify(nested) === JSON.stringify(['ssh://box/srv/outer']), JSON.stringify(nested))
+
+  const ancestor = otherRemoteDirectoriesOf(['ssh://box/srv'], ['ssh://box/srv/ws'], () => true)
+  check('an ancestor of main is kept just like native usableDirectories (only main and its descendants are excluded)',
+    JSON.stringify(ancestor) === JSON.stringify(['ssh://box/srv']), JSON.stringify(ancestor))
+
+  const usableFiltered = otherRemoteDirectoriesOf(['ssh://box/srv/gone', 'ssh://box/srv/ok'], ['ssh://box/srv/ws'],
+    parts => parts.remotePath !== '/srv/gone')
+  check('isUsable filters out directories that are not currently served',
+    JSON.stringify(usableFiltered) === JSON.stringify(['ssh://box/srv/ok']), JSON.stringify(usableFiltered))
+
+  // Followed environment resolution: recorded log > workspace default > subagent creator.
+  const entityA = { id: 'ws-a', defaultEnvironmentId: 'env-default', sessionIds: ['child-1', 's-default'] }
+  const registry = {
+    environments: new Map([
+      ['env-default', { id: 'env-default', resources: [{ path: 'ssh://box/srv/ws' }, { path: 'ssh://box/srv/def-other' }] }],
+      ['env-recorded', { id: 'env-recorded', resources: [{ path: 'ssh://box/srv/ws' }, { path: 'ssh://box/srv/rec-other' }] }],
+    ]),
+    resolveBySession: id => (entityA.sessionIds.includes(id) ? entityA : undefined),
+    list: () => [entityA],
+  }
+  const sessionsMap = new Map([
+    ['s-default', { id: 's-default', header: { cwd: 'ssh://box/srv/ws' } }],
+    ['child-1', { id: 'child-1', header: { cwd: 'ssh://box/srv/ws', origin: 'subagent', parentSession: 'creator-1' } }],
+    ['child-orphan', { id: 'child-orphan', header: { cwd: 'ssh://box/srv/ws', origin: 'subagent', parentSession: 'creator-1' } }],
+    ['creator-1', { id: 'creator-1', header: { cwd: 'ssh://box/srv/ws' } }],
+    ['s-local', { id: 's-local', header: { cwd: 'F:\\local\\proj' } }],
+  ])
+  const recordedBySession = new Map([
+    ['s-default', { id: 'env-recorded' }],
+    ['creator-1', { id: 'env-recorded' }],
+  ])
+  const reader = makeRemoteSessionDirectories({
+    sessions: { get: id => sessionsMap.get(id) },
+    registry,
+    projections: { stateOf: (session, key) => (key === 'environment' ? recordedBySession.get(session?.id) ?? null : null) },
+    workingDirectory: { get: session => session?.header?.cwd },
+    agents: { get: id => (id === 'creator-1' ? { session: sessionsMap.get('creator-1') } : undefined) },
+  })
+  check('the environment recorded in the session log wins over the workspace default environment',
+    JSON.stringify(reader.forSession(sessionsMap.get('s-default'))) === JSON.stringify(['ssh://box/srv/rec-other']))
+
+  recordedBySession.delete('s-default')
+  check('without a recorded environment the workspace defaultEnvironmentId is used',
+    JSON.stringify(reader.forSessionId('s-default')) === JSON.stringify(['ssh://box/srv/def-other']))
+
+  check('an unrecorded subagent attached to a workspace follows the workspace default before its creator',
+    JSON.stringify(reader.forSessionId('child-1')) === JSON.stringify(['ssh://box/srv/def-other']))
+
+  check('an unrecorded subagent session falls back to its live creator environment',
+    JSON.stringify(reader.forSessionId('child-orphan')) === JSON.stringify(['ssh://box/srv/rec-other']))
+
+  check('a local-cwd session never receives remote other directories',
+    reader.forSession(sessionsMap.get('s-local')).length === 0)
+  check('an unknown sessionId yields no extra roots',
+    reader.forSessionId('missing').length === 0)
+
+  const brokenReader = makeRemoteSessionDirectories({
+    registry: { environments: { get: () => { throw new Error('registry broken') } } },
+    projections: { stateOf: () => ({ id: 'env-recorded' }) },
+  })
+  check('a throwing environment registry fails CLOSED to no extra roots',
+    brokenReader.forSession(sessionsMap.get('s-default')).length === 0)
+}
+
+// ---------------------------------------------------------------------------
+// 8. Installed session reader + real fences: model write by sessionId (host
+//    policy has NO extra roots), upload and panel via sessionPolicyOf.
+// ---------------------------------------------------------------------------
+{
+  const entity = { id: 'ws-a', path: 'ssh://box/srv/ws', defaultEnvironmentId: 'env-1', sessionIds: ['s1'] }
+  const registry = {
+    environments: new Map([['env-1', {
+      id: 'env-1',
+      resources: [
+        { path: 'ssh://box/srv/ws' },
+        { path: 'ssh://box/srv/other' },
+        { path: 'ssh://other/other/granted' },
+        { path: 'ssh://box' },
+      ],
+    }]]),
+    resolveBySession: () => entity,
+    list: () => [entity],
+  }
+  const session = { id: 's1', header: { cwd: 'ssh://box/srv/ws' } }
+  const mounted = new Set(['ssh://box/srv/ws', 'ssh://box/srv/other', 'ssh://other/other/granted'])
+  const isUsable = parts => mounted.has(`ssh://${parts.alias}${parts.remotePath}`)
+  const reader = makeRemoteSessionDirectories({
+    sessions: { get: id => (id === 's1' ? session : undefined) },
+    registry,
+    isUsable,
+  })
+  const disposeReader = installRemoteSessionDirectories(reader)
+  try {
+    // The host resolver returns a policy with NO additionalWritableRoots at all
+    // — exactly what real DSH sandboxPolicy.resolve returns for an ssh:// cwd.
+    const hostResolved = { mode: 'workspace-write', workspaceRoot: 'ssh://box/srv/ws' }
+    const hostPolicyBefore = JSON.stringify(hostResolved)
+    const { ctx } = createHost({
+      services: { sandboxPolicy: { resolve: () => hostResolved } },
+    })
+    const policyForPanel = sessionPolicyOf(ctx, session)
+    check('sessionPolicyOf merges the session other directories into additionalWritableRoots without touching host resolve()',
+      JSON.stringify(policyForPanel?.additionalWritableRoots) === JSON.stringify(['ssh://box/srv/other', 'ssh://other/other/granted']) &&
+        JSON.stringify(hostResolved) === hostPolicyBefore, JSON.stringify({ policyForPanel, hostResolved }))
+
+    const double = createFakeSftp({
+      files: {},
+      dirs: ['/srv', '/srv/ws', '/srv/other', '/srv/unauthed', '/other', '/other/granted'],
+    })
+    const engine = fakeSftpEngine(double.sftp)
+    const router = new RemoteFileSystem({ engine })
+    for (const root of mounted) router.addRoot(root.split('/')[2], `/${root.split('/').slice(3).join('/')}`)
+    router.addRoot('box', '/srv/unauthed')
+    const t = spelling => ({ targetKey: spelling, displayPath: spelling })
+    // Model write: per-call policy comes from host sandboxPolicy.resolve, so
+    // it carries ONLY sessionId and workspaceRoot (no additionalWritableRoots).
+    const modelPolicy = { mode: 'workspace-write', workspaceRoot: 'ssh://box/srv/ws', sessionId: 's1' }
+    const wrote = await outcomeOf(() => router.writeText(t('ssh://box/srv/other/model.txt'), 'ok', undefined, undefined, modelPolicy))
+    check('model-style ctx.fs write (policy has sessionId only, no additionalWritableRoots) writes into a session other directory',
+      wrote.value?.operation === 'create' && double.tree.read('/srv/other/model.txt') === 'ok', JSON.stringify(wrote))
+
+    const edited = await outcomeOf(() => router.editText(t('ssh://box/srv/other/model.txt'), { oldString: 'ok', newString: 'fine' }, undefined, undefined, modelPolicy))
+    check('...and editText succeeds there too', edited.value?.after === 'fine', JSON.stringify(edited))
+
+    const crossWrote = await outcomeOf(() => router.writeText(t('ssh://other/other/granted/model.txt'), 'cross', undefined, undefined, modelPolicy))
+    check('...and a cross-host session other directory is writable on its own host', crossWrote.value?.operation === 'create', JSON.stringify(crossWrote))
+
+    const unauthed = await codeOf(() => router.writeText(t('ssh://box/srv/unauthed/no.txt'), 'no', undefined, undefined, modelPolicy))
+    check('...while a non-granted mounted sibling root is still FS_SANDBOX_DENIED', unauthed === 'FS_SANDBOX_DENIED', String(unauthed))
+
+    mounted.delete('ssh://box/srv/other')
+    const afterUnmount = await codeOf(() => router.writeText(t('ssh://box/srv/other/model.txt'), 'no', undefined, undefined, modelPolicy))
+    check('once a directory stops being served by router roots it immediately loses the grant',
+      afterUnmount === 'FS_SANDBOX_DENIED', String(afterUnmount))
+    mounted.add('ssh://box/srv/other')
+
+    // Upload path reads sessionSandboxPolicy -> sessionPolicyOf -> extraRemoteRootsOf.
+    const scratch = mkdtempSync(path.join(tmpdir(), 'dsh-ws-session-extra-up-'))
+    try {
+      const sourceFile = path.join(scratch, 'up.txt')
+      writeFileSync(sourceFile, 'session extra upload\n')
+      const transfer = workspaceTools(ctx, engine, router, undefined, undefined)
+        .find(tool => tool.name === 'ssh_workspace_transfer')
+      const uploaded = await transfer.execute(
+        { alias: 'box', direction: 'upload', localPath: sourceFile, remotePath: '/srv/other/up.txt' },
+        { agent: { session } },
+      )
+      check('ssh_workspace_transfer upload uses session other directories through sessionPolicyOf',
+        uploaded.ok === true, JSON.stringify(uploaded))
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  } finally {
+    disposeReader()
+  }
+  check('disposing the installed reader restores no-provider behaviour',
+    sessionExtraRemoteRootsOf(undefined, 's1', 'ssh://box/srv/ws').length === 0)
+}
+
+// ---------------------------------------------------------------------------
+// 9. Full plugin apply(): registers prompt context + reader over registry,
+//    unmount drops both, and host dispose() unregisters everything cleanly.
+// ---------------------------------------------------------------------------
+{
+  const prevHome = process.env.DSH_HOME
+  const homeDir = mkdtempSync(path.join(tmpdir(), 'ssh-multi-root-apply-'))
+  process.env.DSH_HOME = homeDir
+  const entity = { id: 'ws-a', path: 'ssh://box/srv/ws', defaultEnvironmentId: 'env-1', sessionIds: ['s1'] }
+  const registry = {
+    environments: new Map([['env-1', {
+      id: 'env-1',
+      resources: [{ path: 'ssh://box/srv/ws' }, { path: 'ssh://box/srv/other' }],
+    }]]),
+    resolveBySession: () => entity,
+    list: () => [entity],
+  }
+  const session = { id: 's1', header: { cwd: 'ssh://box/srv/ws' } }
+  const contexts = new Map()
+  const hostServices = {
+    workspaceRegistry: registry,
+    sessions: { get: id => (id === 's1' ? session : undefined) },
+    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: 'ssh://box/srv/ws' }) },
+    workingDirectory: { get: s => s?.header?.cwd },
+    systemPrompt: {
+      section: () => () => {},
+      context: def => {
+        contexts.set(def.name, def)
+        return () => contexts.delete(def.name)
+      },
+      getContextOrder: name => (name === 'OTHER_DIRECTORIES' ? 105 : 110),
+    },
+  }
+  const host = createHost({ services: hostServices })
+  try {
+    host.ctx.provide('fs', host.local)
+    host.apply((await import(moduleUrl('index.js'))).apply, { announceToAgent: false })
+    const ctxDef = contexts.get('dsh-ssh-workspace:other-directories')
+    check('apply registers dsh-ssh-workspace:other-directories at OTHER_DIRECTORIES + 1 as a required literal context',
+      ctxDef?.order === 106 && ctxDef?.required === true && ctxDef?.interpolate === false, JSON.stringify(ctxDef && { ...ctxDef, text: typeof ctxDef.text }))
+    check('prompt context text matches the native Other directories sentence verbatim',
+      ctxDef?.text({ session }) === 'Other directories of this session: ["ssh://box/srv/other"].',
+      ctxDef?.text({ session }))
+    check('prompt context text is empty for a local session',
+      ctxDef?.text({ session: { id: 'local-1', header: { cwd: 'F:\\local' } } }) === '')
+    check('prompt context yields "" when the host policy already lists the same extra roots (no double listing)',
+      gate.otherDirectoriesPromptText(['ssh://box/srv/other'], ['ssh://box/srv/other']) === '')
+    check('apply also feeds sessionPolicyOf for panel/upload over the mounted session roots',
+      JSON.stringify(sessionPolicyOf(host.ctx, session)?.additionalWritableRoots) === JSON.stringify(['ssh://box/srv/other']),
+      JSON.stringify(sessionPolicyOf(host.ctx, session)))
+
+    const router = sessionExtraRemoteRootsOf(session, 's1')
+    check('the reader is active during plugin lifetime', JSON.stringify(router) === JSON.stringify(['ssh://box/srv/other']))
+
+    // The fs teardown reads ctx.get('fs') while the fiber is still live.
+    while (host.effects.length) host.effects.pop().dispose()
+    host.dispose()
+    check('plugin dispose unregisters the prompt context and the session extra-root reader',
+      !contexts.has('dsh-ssh-workspace:other-directories') &&
+        sessionExtraRemoteRootsOf(session, 's1').length === 0)
+  } finally {
+    host.dispose()
+    process.env.DSH_HOME = prevHome
+    rmSync(homeDir, { recursive: true, force: true })
+  }
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

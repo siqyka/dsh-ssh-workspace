@@ -22,7 +22,7 @@ import { requirePeer } from '../core/peers.js'
 import { KINDS } from '../core/diagnostics.js'
 import { operationOutcomeFor } from '../engine/operation-journal.js'
 import { capturePathCount } from './capture-paths.js'
-import { extraRemoteRootsOf, writeModeRefusal, workspaceWriteScopeRefusal } from '../core/mode-gate.js'
+import { extraRemoteRootsOf, sessionExtraRemoteRootsOf, writeModeRefusal, workspaceWriteScopeRefusal } from '../core/mode-gate.js'
 import { RemoteWatchRegistry } from './remote-watch.js'
 import { readHandle } from './read-window.js'
 import { withSftpTimeout } from './sftp-timeout.js'
@@ -817,7 +817,12 @@ export class RemoteFileSystem {
     // `workspace-write` is a containment promise: the local backend enforces it
     // through `workspaceRoot` (the session's `ssh://` cwd), so the same scope
     // comparison must happen here or a session could write a sibling root.
-    const scopeRefusal = workspaceWriteScopeRefusal(mode, policy?.workspaceRoot, parts, extraRemoteRootsOf(policy))
+    // Session other directories come from the plugin's environment reader by
+    // `sessionId` (model writes) as well as the per-call policy (panel writes).
+    const policyExtras = extraRemoteRootsOf(policy)
+    const sessionExtras = sessionExtraRemoteRootsOf(undefined, sandboxPolicy?.sessionId, policy?.workspaceRoot)
+    const mergedExtras = sessionExtras.length === 0 ? policyExtras : [...new Set([...policyExtras, ...sessionExtras])]
+    const scopeRefusal = workspaceWriteScopeRefusal(mode, policy?.workspaceRoot, parts, mergedExtras)
     if (scopeRefusal !== undefined) throw new FsError(scopeRefusal, 'FS_SANDBOX_DENIED')
     assertWithinRemoteRoots(writeFenceRoots(this.roots, parts), parts)
   }

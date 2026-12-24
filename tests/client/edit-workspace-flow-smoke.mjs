@@ -595,7 +595,7 @@ function mountBodies (deps) {
     heading?.props?.children === 'editFolder.remoteTitle', String(heading?.props?.children))
   check('...and its a11y label matches',
     deps.calls.a11y[deps.calls.a11y.length - 1]?.label === 'editFolder.remoteTitle')
-  check('...and it explains the writable + next-turn boundary',
+  check('...and it explains the writable + immediate-on-save boundary',
     textOf(tree).includes('editFolder.remoteDesc'))
   check('the workspace name input is hidden in add-folder mode',
     findAll(tree, element => element.type === 'input' &&
