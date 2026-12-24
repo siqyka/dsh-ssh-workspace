@@ -420,7 +420,7 @@ export function diagnose (input) {
   // ---- host keys: the security fact the report used to omit entirely
   for (const entry of arrayOf(source.unpinnedHostKeys)) {
     add('host-key', STATE.warn,
-      `the first connection was refused: host key ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} has not been confirmed yet — test the host in the remote-workspace panel and confirm this fingerprint`,
+      `the first connection was refused: host key ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} has not been confirmed yet — open the remote-workspace panel and click the awaiting-trust link to confirm this fingerprint`,
       entry.alias)
   }
 

@@ -183,6 +183,7 @@ function DialogSlot ({ component: Component, ...props }) {
 const HostEditor = lazyDialog('HostEditor')
 const DirectoryBrowser = lazyDialog('DirectoryBrowser')
 const HostPowerDialog = lazyDialog('HostPowerDialog')
+const HostKeyTrustDialog = lazyDialog('HostKeyTrustDialog')
 const ReportDialog = lazyDialog('ReportDialog')
 
 // Pure picker helpers are boot-loaded: render paths need real values before
@@ -331,6 +332,7 @@ export {
   DirectoryBrowser,
   HostEditor,
   HostPowerDialog,
+  HostKeyTrustDialog,
   ReportDialog,
   usePathDraftPreview,
   FlowSlot,

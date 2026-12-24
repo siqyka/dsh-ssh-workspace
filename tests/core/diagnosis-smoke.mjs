@@ -100,7 +100,8 @@ console.log('\n[a real problem is red, and says which one]')
   check('...while the alias is available as a field', report.findings[0].alias === 'dev-server', report.findings[0].alias)
   check('...telling the user the first connection was refused and how to confirm',
     report.findings[0].detail.includes('the first connection was refused') &&
-      report.findings[0].detail.includes('test the host in the remote-workspace panel') &&
+      report.findings[0].detail.includes('open the remote-workspace panel') &&
+      report.findings[0].detail.includes('click the awaiting-trust link') &&
       report.findings[0].detail.includes('confirm this fingerprint'),
     report.findings[0].detail)
   check('...without claiming the key was accepted',
@@ -359,7 +360,8 @@ console.log('\n[the report gained the facts it used to omit]')
   check('...saying NOT PINNED', bundle.includes('NOT PINNED'), bundle)
   check('...and telling the user to confirm the fingerprint',
     bundle.includes('awaits confirmation') &&
-      bundle.includes('test the host in the remote-workspace panel') &&
+      bundle.includes('open the remote-workspace panel') &&
+      bundle.includes('click the awaiting-trust link') &&
       bundle.includes('confirm the fingerprint'),
     bundle.split('\n').filter(line => line.includes('NOT PINNED')).join(' | '))
   check('a generation above 1 explains itself', /generation 3/u.test(bundle), bundle.split('\n').filter(line => line.includes('connected')).join(' | '))

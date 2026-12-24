@@ -715,6 +715,31 @@ export class HostStore {
   }
 
   /**
+   * The fingerprints a server presented on first contact that the user has not
+   * confirmed yet. Used to restore 「待确认指纹」 across a DSH restart.
+   *
+   * @returns {Array<{alias: string, keyType: string, fingerprint: string, at?: number}>} pending rows.
+   */
+  pendingHostKeys () {
+    return this.entryStore.pendingHostKeys()
+  }
+
+  /**
+   * Remember a first-contact fingerprint before the user confirms it.
+   */
+  rememberPendingHostKey (alias, record) {
+    return this.entryStore.rememberPendingHostKey(alias, record)
+  }
+
+  /**
+   * Drop the pending fingerprint for one alias.
+   * @returns {boolean} whether a pending entry was removed.
+   */
+  forgetPendingHostKey (alias) {
+    return this.entryStore.forgetPendingHostKey(alias)
+  }
+
+  /**
    * Drop the recorded host key for one alias.
    *
    * @returns {boolean} whether a record was removed.

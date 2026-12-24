@@ -341,6 +341,14 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
    wrong) and it is not success (nothing is known to be right). Grey is the only
    colour that says neither. */
 .sshwsp-status-off { color: var(--sshwsp-faint); background: color-mix(in srgb, var(--sshwsp-faint) 15%, transparent); }
+/* Inline text link for clickable status text (e.g. 「待确认指纹」): underline
+   only, no button chrome; the colour still comes from the state class beside it. */
+.sshwsp-linktext { background: none; border: 0; padding: 0; margin: 0; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* A status chip that doubles as a link keeps the chip's small type: the
+   font: inherit above would otherwise take the row's larger body size. */
+.sshwsp-status.sshwsp-linktext { font-size: var(--sshwsp-font-2xs); }
+.sshwsp-linktext:hover { color: var(--sshwsp-accent); }
+.sshwsp-linktext:focus-visible { outline: var(--sshwsp-focus-width) solid var(--sshwsp-accent); outline-offset: var(--sshwsp-focus-offset); border-radius: var(--sshwsp-radius-xs); }
 .sshwsp-check-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .sshwsp-check-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: var(--sshwsp-font-xs); }
 .sshwsp-check-tool { font-family: var(--sshwsp-mono); font-weight: 600; }
@@ -828,12 +836,6 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-dot-warn { background: var(--sshwsp-warn); }
 .sshwsp-dot-off { background: var(--sshwsp-muted); }
 .sshwsp-error { color: var(--sshwsp-danger); font-size: var(--sshwsp-font-xs); margin-top: 4px; }
-/* A probe answer reads as a status, not an error: the same sentence in the
-   danger colour would tell a user their host is broken when the form merely
-   has not been tested yet. Only the failure half borrows the alert colour. */
-.sshwsp-probe { font-size: var(--sshwsp-font-xs); margin-top: 4px; font-variant-numeric: tabular-nums; }
-.sshwsp-probe-ok { color: var(--sshwsp-success); }
-.sshwsp-probe-err { color: var(--sshwsp-danger); }
 .sshwsp-backdrop { position: fixed; inset: 0; background: var(--sshwsp-mask); display: flex; align-items: center; justify-content: center; z-index: var(--sshwsp-z-mask); animation: sshwsp-fade-in 120ms ease-out; }
 .sshwsp-dialog { background: var(--sshwsp-surface-3); border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-md); width: 620px; max-width: 90vw; max-height: min(86vh, 720px); display: flex; flex-direction: column; box-shadow: var(--sshwsp-shadow); animation: sshwsp-dialog-in 140ms ease-out; }
 .sshwsp-dialog-narrow { width: 480px; }

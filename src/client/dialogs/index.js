@@ -75,7 +75,7 @@ const CHUNK = Object.freeze({
 // =========================================================================
 // Host editor dialog (create / edit a store entry)
 // =========================================================================
-function HostEditor ({ host, t, onClose, onSaved }) {
+function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
   const editing = host !== null
   const [alias, setAlias] = React.useState(editing ? host.alias : '')
   const [hostName, setHostName] = React.useState(editing ? host.host : '')
@@ -159,8 +159,14 @@ function HostEditor ({ host, t, onClose, onSaved }) {
   // question you answered by saving a possibly-wrong host first.
   const test = async () => {
     const problem = validate()
-    if (problem !== null) { setError(problem); setProbe(null); return }
+    if (problem !== null) {
+      setError(problem)
+      setProbe(null)
+      onTestResult?.({ kind: 'err', text: problem })
+      return
+    }
     const payload = buildPayload()
+    const forKey = JSON.stringify(payload)
     setTesting(true)
     setError(null)
     setProbe(null)
@@ -171,11 +177,19 @@ function HostEditor ({ host, t, onClose, onSaved }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ form: payload }),
       })
-      setProbe(result.ok
-        ? { ok: true, durationMs: result.durationMs ?? 0, for: JSON.stringify(payload) }
-        : { ok: false, error: result.error ?? t('editor.testFail'), for: JSON.stringify(payload), mismatch: mismatchFrom(result), unpinned: unpinnedFrom(result) })
+      if (result.ok) {
+        onTestResult?.({ kind: 'ok', text: t('editor.testOk', { ms: result.durationMs ?? 0 }) })
+      } else {
+        const mismatch = mismatchFrom(result)
+        // Only a recorded-key mismatch needs an inline recovery card; plain
+        // outcomes go to the toast so a tall form never hides the answer.
+        setProbe(mismatch == null ? null : { ok: false, error: '', for: forKey, mismatch })
+        onTestResult?.({ kind: 'err', text: t('editor.testFail', { error: result.error ?? t('editor.testFail') }) })
+      }
     } catch (err) {
-      setProbe({ ok: false, error: err.message, for: JSON.stringify(payload), mismatch: mismatchFrom(err), unpinned: unpinnedFrom(err) })
+      const mismatch = mismatchFrom(err)
+      setProbe(mismatch == null ? null : { ok: false, error: '', for: forKey, mismatch })
+      onTestResult?.({ kind: 'err', text: t('editor.testFail', { error: err.message }) })
     } finally {
       setTesting(false)
     }
@@ -273,29 +287,21 @@ function HostEditor ({ host, t, onClose, onSaved }) {
 
   /**
    * After the user confirms the fingerprint of a first connection, pin the
-   * key they saw and replay the failed verb (test or save). A failed trust
-   * stays visible on the card instead of silently dropping the retry.
+   * key they saw and replay the failed save. A failed trust stays visible on
+   * the card instead of silently dropping the retry.
    */
-  const recoverFirstTrust = async (kind) => {
-    const setBusy = kind === 'test' ? setTestKeyBusy : setSaveKeyBusy
-    const setFailure = kind === 'test' ? setTestKeyError : setSaveKeyError
-    const current = kind === 'test' ? (probe?.unpinned ?? null) : saveUnpinned
-    const trustAlias = typeof current?.alias === 'string' && current.alias !== '' ? current.alias : alias.trim()
-    setBusy(true)
-    setFailure(null)
+  const recoverFirstTrust = async () => {
+    const trustAlias = typeof saveUnpinned?.alias === 'string' && saveUnpinned.alias !== '' ? saveUnpinned.alias : alias.trim()
+    setSaveKeyBusy(true)
+    setSaveKeyError(null)
     try {
-      await trustHostKeyFor(trustAlias, current?.presented)
-      if (kind === 'test') {
-        setProbe(null)
-        await test()
-      } else {
-        setSaveUnpinned(null)
-        await submit()
-      }
+      await trustHostKeyFor(trustAlias, saveUnpinned?.presented)
+      setSaveUnpinned(null)
+      await submit()
     } catch (err) {
-      setFailure(err instanceof Error ? err.message : String(err))
+      setSaveKeyError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      setSaveKeyBusy(false)
     }
   }
 
@@ -350,13 +356,6 @@ function HostEditor ({ host, t, onClose, onSaved }) {
         checkbox(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),
         checkbox(t('editor.compress'), t('editor.compressHint'), compress, setCompress),
         error && jsx('div', { className: 'sshwsp-error', children: error }),
-        probeLive && (probe.ok || probe.unpinned == null) && jsx('div', {
-          className: probe.ok ? 'sshwsp-probe sshwsp-probe-ok' : 'sshwsp-probe sshwsp-probe-err',
-          role: 'status',
-          children: probe.ok
-            ? t('editor.testOk', { ms: probe.durationMs })
-            : t('editor.testFail', { error: probe.error }),
-        }),
         probeLive && probe.mismatch != null && jsx(HostKeyMismatchCard, {
           mismatch: probe.mismatch,
           t,
@@ -371,21 +370,13 @@ function HostEditor ({ host, t, onClose, onSaved }) {
           error: saveKeyError,
           onConfirm: () => { void recoverKey('save') },
         }),
-        probeLive && probe.unpinned != null && jsx(HostKeyFirstTrustCard, {
-          alias: probe.unpinned.alias ?? alias.trim(),
-          unpinned: probe.unpinned,
-          t,
-          busy: testKeyBusy || testing,
-          error: testKeyError,
-          onConfirm: () => { void recoverFirstTrust('test') },
-        }),
         saveUnpinned != null && jsx(HostKeyFirstTrustCard, {
           alias: saveUnpinned.alias ?? alias.trim(),
           unpinned: saveUnpinned,
           t,
           busy: saveKeyBusy || saving,
           error: saveKeyError,
-          onConfirm: () => { void recoverFirstTrust('save') },
+          onConfirm: () => { void recoverFirstTrust() },
         }),
       ]}) }) }),
       jsxs('div', { className: 'sshwsp-dialog-footer', children: [
@@ -1061,10 +1052,65 @@ function HostPowerDialog ({ host, busy, error, onConfirm, onCancel, t }) {
   ]}))
 }
 
+/**
+ * Modal confirmation for a first-contact host key: opened from the panel's
+ * 「待确认指纹」 link on a host card or port-forward row. Confirming records
+ * exactly the key type and fingerprint shown, then lets the panel refresh.
+ */
+function HostKeyTrustDialog ({ alias, unpinned, t, onClose, onConfirmed }) {
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState(null)
+  const dialog = useDialogA11y({ onClose: busy ? () => {} : onClose, busy, label: t('hostkey.trustDialogTitle') })
+  const presented = unpinned?.presented ?? {}
+  const confirm = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await trustHostKeyFor(alias, unpinned?.presented)
+      onConfirmed?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(busy ? () => {} : onClose), children: [
+    jsxs('div', { className: 'sshwsp-dialog sshwsp-dialog-narrow', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (event) => event.stopPropagation(), children: [
+      jsxs('div', { className: 'sshwsp-dlg-head', children: [
+        jsx('h2', { id: dialog.titleId, children: t('hostkey.trustDialogTitle') }),
+        jsx('button', {
+          className: 'sshwsp-icon-btn',
+          'aria-label': t('dialog.close'),
+          disabled: busy,
+          onClick: onClose,
+          children: React.createElement(CloseIcon, { size: 14 }),
+        }),
+      ]}),
+      jsxs('div', { className: 'sshwsp-dialog-body sshwsp-dialog-body-pad', children: [
+        jsx('p', { className: 'sshwsp-power-lead', children: t('hostkey.firstTrustAlias', { alias: alias ?? unpinned?.alias ?? '' }) }),
+        jsx('p', { className: 'sshwsp-power-lead', children: t('hostkey.presented', { keyType: presented.keyType ?? '', fingerprint: presented.fingerprint ?? '' }) }),
+        jsx('p', { className: 'sshwsp-entry-meta', children: t('hostkey.trustDialogHint') }),
+        jsx('p', { className: 'sshwsp-warnnote', children: t('hostkey.trustDialogWarn') }),
+        error != null && error !== '' && jsx('div', { className: 'sshwsp-status sshwsp-status-err', children: String(error) }),
+      ]}),
+      jsxs('div', { className: 'sshwsp-dialog-footer', children: [
+        jsx('button', { className: 'sshwsp-btn', disabled: busy, onClick: onClose, children: t('remote.cancel') }),
+        jsx('button', {
+          className: 'sshwsp-btn sshwsp-btn-primary',
+          disabled: busy,
+          onClick: () => { void confirm() },
+          children: busy ? t('hostkey.trustDialogBusy') : t('hostkey.trustDialogConfirm'),
+        }),
+      ]}),
+    ]}),
+  ]}))
+}
+
 export {
   CHUNK,
   HostEditor,
   DirectoryBrowser,
   ReportDialog,
   HostPowerDialog,
+  HostKeyTrustDialog,
 }

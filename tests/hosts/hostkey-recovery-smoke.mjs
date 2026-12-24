@@ -521,14 +521,33 @@ try {
       engine.unpinnedHostKeyRows().some(row => row.alias === 'fake' && row.fingerprint === server.fingerprint),
       JSON.stringify(engine.unpinnedHostKeyRows()))
 
-    const unpinnedProbeError = await refused(engine.probeDescriptor(engine.store.resolve('fake')))
-    check('probing an unpinned host is refused with hostKeyUnpinned too',
-      unpinnedProbeError?.code === 'hostKeyUnpinned' &&
-        unpinnedProbeError?.unpinned?.presented?.fingerprint === server.fingerprint,
-      JSON.stringify({ code: unpinnedProbeError?.code, unpinned: unpinnedProbeError?.unpinned }))
-    check('...without pinning the key or sending the saved password',
-      engine.store.knownHostKey('fake') === undefined && server.authAttempts === 0,
-      `recorded=${JSON.stringify(engine.store.knownHostKey('fake'))} auth=${server.authAttempts}`)
+    const unpinnedProbe = await engine.probeDescriptor(engine.store.resolve('fake'))
+    check('probing an unpinned host succeeds without a fingerprint confirmation',
+      Number.isFinite(unpinnedProbe?.durationMs), JSON.stringify(unpinnedProbe))
+    check('...and pins nothing',
+      engine.store.knownHostKey('fake') === undefined,
+      JSON.stringify(engine.store.knownHostKey('fake')))
+
+    // The pending fingerprint is persisted so 「待确认指纹」 survives a restart.
+    check('a first-contact refusal persists the pending fingerprint',
+      engine.store.entryStore.pendingHostKey('fake')?.fingerprint === server.fingerprint,
+      JSON.stringify(engine.store.entryStore.pendingHostKeys()))
+    check('...without recording it as a confirmed host key',
+      engine.store.knownHostKey('fake') === undefined)
+    {
+      const restored = new SshWorkspaceEngine({
+        store: new HostStore(
+          path.join(path.dirname(engine.store.entryStore.path), 'no-ssh-config'),
+          new HostConfigStore(engine.store.entryStore.path),
+        ),
+        reconnect: false,
+        sweepIntervalMs: 3_600_000,
+      })
+      track(() => restored.dispose())
+      check('a restarted engine restores the pending fingerprint from the store',
+        restored.unpinnedHostKeyRows().some(row => row.alias === 'fake' && row.fingerprint === server.fingerprint),
+        JSON.stringify(restored.unpinnedHostKeyRows()))
+    }
 
     for (const [label, args] of [
       ['an empty alias', ['  ', firstError.unpinned.presented]],
@@ -549,6 +568,9 @@ try {
       JSON.stringify({ trusted, recorded: engine.store.knownHostKey('fake') }))
     check('...and clears the unpinned status row',
       engine.unpinnedHostKeyRows().length === 0, JSON.stringify(engine.unpinnedHostKeyRows()))
+    check('...and clears the persisted pending fingerprint',
+      engine.store.entryStore.pendingHostKey('fake') === undefined,
+      JSON.stringify(engine.store.entryStore.pendingHostKeys()))
     const record = await engine.acquire('fake')
     check('the connection succeeds after the explicit trust', record?.broken === false)
     check('...and the stored record keeps the pinned fingerprint',
@@ -599,6 +621,47 @@ try {
     await sleep(50)
     const jumpError = await refused(jumpEngine.acquire('inner'))
     evaluateRefusal('jump host', jumpError, 'bastion', bastionRecorded.fingerprint, bastionImpostor.fingerprint)
+
+    // ---- save-time fingerprint capture -------------------------------------
+    {
+      const captureServer = await startFakeSshServer({ pluginRoot, password: 'capturepw' })
+      track(() => captureServer.close())
+      const captureEngine = engineWith([{
+        alias: 'cap', host: '127.0.0.1', port: captureServer.port, user: 'tester',
+        auth: { kind: 'password', password: 'capturepw' },
+      }])
+      const captured = await captureEngine.captureHostKey(captureEngine.store.resolve('cap'))
+      check('captureHostKey reports the presented key as pending',
+        captured?.pending?.keyType === 'ssh-ed25519' && captured?.pending?.fingerprint === captureServer.fingerprint,
+        JSON.stringify(captured))
+      check('...without authenticating or sending the saved password',
+        captureServer.authAttempts === 0, String(captureServer.authAttempts))
+      check('...and without recording a confirmed key',
+        captureEngine.store.knownHostKey('cap') === undefined)
+      check('...while persisting the pending row for the panel',
+        captureEngine.store.entryStore.pendingHostKey('cap')?.fingerprint === captureServer.fingerprint,
+        JSON.stringify(captureEngine.store.entryStore.pendingHostKeys()))
+      check('...and exposing it in the status rows',
+        captureEngine.unpinnedHostKeyRows().some(row => row.alias === 'cap' && row.fingerprint === captureServer.fingerprint),
+        JSON.stringify(captureEngine.unpinnedHostKeyRows()))
+
+      const storeFile = captureEngine.store.entryStore.path
+      const restarted = new SshWorkspaceEngine({
+        store: new HostStore(path.join(path.dirname(storeFile), 'no-ssh-config'), new HostConfigStore(storeFile)),
+        reconnect: false,
+        sweepIntervalMs: 3_600_000,
+      })
+      track(() => restarted.dispose())
+      check('a restarted engine shows the pending row without testing or dialing',
+        restarted.unpinnedHostKeyRows().some(row => row.alias === 'cap' && row.fingerprint === captureServer.fingerprint),
+        JSON.stringify(restarted.unpinnedHostKeyRows()))
+
+      restarted.trustHostKey('cap', captured.pending)
+      check('confirming the shown fingerprint clears the persisted pending row',
+        new HostConfigStore(storeFile).pendingHostKey('cap') === undefined)
+      check('...and records the confirmed key',
+        new HostConfigStore(storeFile).knownHostKey('cap')?.fingerprint === captureServer.fingerprint)
+    }
   } finally {
     for (const cleanup of cleanups.reverse()) {
       try { await cleanup() } catch { /* teardown */ }
@@ -609,6 +672,68 @@ try {
 }
 if (!engineRan) {
   console.log('  SKIP  real ssh2 is not resolvable from this checkout; engine assertions did not run')
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n[3b] pending host keys: store contract')
+// ---------------------------------------------------------------------------
+{
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'hosts', 'store.js')).href)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'dsh-hostkey-pending-'))
+  try {
+    const file = path.join(dir, 'dsh-ssh.json')
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      hosts: [{ alias: 'alpha', host: '10.0.0.1', port: 22, user: 'dev', auth: { kind: 'agent' } }],
+    }, null, 2), 'utf8')
+    const store = new HostConfigStore(file)
+    const fp = 'SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC'
+    store.rememberPendingHostKey('alpha', { keyType: 'ssh-ed25519', fingerprint: fp })
+    check('pendingHostKeys persists a first-contact fingerprint',
+      store.pendingHostKey('alpha')?.fingerprint === fp, JSON.stringify(store.pendingHostKeys()))
+    check('...and a fresh store instance reads it back',
+      new HostConfigStore(file).pendingHostKey('alpha')?.fingerprint === fp)
+    check('...without recording a confirmed key alongside it',
+      store.knownHostKey('alpha') === undefined)
+
+    store.update('alpha', { host: '10.0.0.9' })
+    check('changing the host address drops a pending fingerprint',
+      store.pendingHostKey('alpha') === undefined)
+
+    store.rememberPendingHostKey('alpha', { keyType: 'ssh-ed25519', fingerprint: fp })
+    store.rememberHostKey('alpha', { keyType: 'ssh-ed25519', fingerprint: fp })
+    check('confirming the key records it and clears pending',
+      store.knownHostKey('alpha')?.fingerprint === fp && store.pendingHostKey('alpha') === undefined)
+
+    store.forgetHostKey('alpha')
+    check('forgetting the host key removes the confirmed record', store.knownHostKey('alpha') === undefined)
+    store.rememberPendingHostKey('alpha', { keyType: 'ssh-ed25519', fingerprint: fp })
+    store.forgetHostKey('alpha')
+    check('...and a pending-only entry', store.pendingHostKey('alpha') === undefined)
+
+    store.rememberPendingHostKey('alpha', { keyType: 'ssh-ed25519', fingerprint: fp })
+    store.update('alpha', { alias: 'beta' })
+    check('renaming the host drops the old alias pending fingerprint',
+      store.pendingHostKey('alpha') === undefined && store.pendingHostKey('beta') === undefined)
+
+    const badFile = path.join(dir, 'bad.json')
+    writeFileSync(badFile, JSON.stringify({
+      version: 1,
+      hosts: [],
+      pendingHostKeys: {
+        broken: { keyType: 'x', fingerprint: 'nope' },
+        alpha: { keyType: 'ssh-ed25519', fingerprint: fp },
+      },
+    }), 'utf8')
+    const badStore = new HostConfigStore(badFile)
+    check('malformed pending records are dropped while valid ones survive',
+      badStore.pendingHostKeys().length === 1 &&
+        badStore.pendingHostKey('dropped') === undefined &&
+        badStore.pendingHostKey('alpha')?.fingerprint === fp,
+      JSON.stringify(badStore.pendingHostKeys()))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -740,9 +865,9 @@ if (!coreRoot) {
 
   {
     const mismatchEngine = {
-      pool: new Map(),
+      store: { resolve: () => ({ alias: 'alpha' }) },
       isHostDisabled: () => false,
-      acquire: async () => { throw markedError },
+      probeDescriptor: async () => { throw markedError },
     }
     const { res, state } = fakeRes()
     await routesFor(mismatchEngine)(ROUTES.test).handler(fakeReq({
@@ -755,7 +880,7 @@ if (!coreRoot) {
     check('/test alias branch carries code and mismatch', body.code === 'hostKeyMismatch' &&
       JSON.stringify(body.mismatch) === JSON.stringify(markedError.mismatch), state.body)
 
-    const plainEngine = { pool: new Map(), isHostDisabled: () => false, acquire: async () => { throw plain } }
+    const plainEngine = { store: { resolve: () => ({ alias: 'alpha' }) }, isHostDisabled: () => false, probeDescriptor: async () => { throw plain } }
     const plainRes = fakeRes()
     await routesFor(plainEngine)(ROUTES.test).handler(fakeReq({
       method: 'POST', url: ROUTES.test, headers: postHeaders, body: { alias: 'alpha' },
@@ -814,7 +939,7 @@ if (!coreRoot) {
       formRes.state.status === 200 && formOut.ok === false && formOut.code === 'hostKeyUnpinned' &&
         JSON.stringify(formOut.unpinned) === JSON.stringify(UNPINNED), formRes.state.body)
 
-    const aliasEngine = { pool: new Map(), isHostDisabled: () => false, acquire: async () => { throw markedUnpinnedError } }
+    const aliasEngine = { store: { resolve: () => ({ alias: 'alpha' }) }, isHostDisabled: () => false, probeDescriptor: async () => { throw markedUnpinnedError } }
     const aliasRes = fakeRes()
     await routesFor(aliasEngine)(ROUTES.test).handler(fakeReq({
       method: 'POST', url: ROUTES.test, headers: postHeaders, body: { alias: 'alpha' },
@@ -896,6 +1021,7 @@ console.log('\n[5] HostCard renders the card under a failed test and forwards co
   if (HostCard !== undefined) {
     const confirmed = []
     const firstTrusted = []
+    const trustClicks = []
     const host = {
       alias: 'alpha', user: 'deploy', host: 'example.test', port: 2222, auth: 'key',
       keyReady: true, source: 'store', description: '', tags: [],
@@ -907,6 +1033,7 @@ console.log('\n[5] HostCard renders the card under a failed test and forwards co
       testState, mismatchBusy: false, mismatchError: undefined,
       onMismatchConfirm: (alias) => { confirmed.push(alias) },
       onUnpinnedConfirm: (alias, unpinned) => { firstTrusted.push({ alias, unpinned }) },
+      onShowTrust: (alias) => { trustClicks.push(alias) },
       deleteError: '', deleting: false, ...extra,
     })
     const failed = render({ status: 'failed', error: 'the server presented a different host key', mismatch: MISMATCH },
@@ -926,13 +1053,19 @@ console.log('\n[5] HostCard renders the card under a failed test and forwards co
       findAll(plainFailed, node => node.type === CardStub).length === 0)
 
     const firstTrustFailed = render({ status: 'failed', error: 'first connection refused', unpinned: UNPINNED })
-    const firstTrustCard = findAll(firstTrustFailed, node => node.type === FirstTrustStub)[0]
-    check('a failed test with an unconfirmed key renders HostKeyFirstTrustCard',
-      firstTrustCard !== undefined && firstTrustCard.props.unpinned === UNPINNED &&
-        firstTrustCard.props.alias === 'alpha', JSON.stringify(firstTrustCard?.props))
+    check('a failed test never renders a first-trust confirmation card',
+      findAll(firstTrustFailed, node => node.type === FirstTrustStub).length === 0,
+      JSON.stringify(findAll(firstTrustFailed, node => node.type === FirstTrustStub)))
+    check('...its plain failure text stays on the card',
+      textOf(firstTrustFailed).includes('first connection refused'), textOf(firstTrustFailed))
+    const reconnectUnpinned = render({ status: 'failed', error: 'first connection refused', unpinned: UNPINNED, retryKind: 'reconnect' })
+    const reconnectCard = findAll(reconnectUnpinned, node => node.type === FirstTrustStub)[0]
+    check('a reconnect refusal still keeps HostKeyFirstTrustCard',
+      reconnectCard !== undefined && reconnectCard.props.unpinned === UNPINNED &&
+        reconnectCard.props.alias === 'alpha', JSON.stringify(reconnectCard?.props))
     check('...without repeating the refusal text beside the card',
-      !textOf(firstTrustFailed).includes('first connection refused'), textOf(firstTrustFailed))
-    firstTrustCard?.props.onConfirm()
+      !textOf(reconnectUnpinned).includes('first connection refused'), textOf(reconnectUnpinned))
+    reconnectCard?.props.onConfirm()
     check('...and confirmation names this host alias and the presented payload',
       JSON.stringify(firstTrusted) === JSON.stringify([{ alias: 'alpha', unpinned: UNPINNED }]),
       JSON.stringify(firstTrusted))
@@ -948,6 +1081,14 @@ console.log('\n[5] HostCard renders the card under a failed test and forwards co
         !textOf(awaitingTrust).includes('first connection refused') &&
         !textOf(awaitingTrust).includes('connections.failed'),
       textOf(awaitingTrust))
+    const trustLink = findAll(awaitingTrust, node =>
+      node.type === 'button' && typeof node.props.className === 'string' &&
+      node.props.className.includes('sshwsp-linktext'))[0]
+    check('...as a clickable underlined text link, not a button',
+      trustLink !== undefined && typeof trustLink.props.onClick === 'function', JSON.stringify(trustLink?.props))
+    trustLink?.props.onClick?.()
+    check('...that hands the host alias to the trust dialog',
+      JSON.stringify(trustClicks) === JSON.stringify(['alpha']), JSON.stringify(trustClicks))
     const retryAwaiting = render(undefined, {
       conn: {
         alias: 'alpha', state: 'broken', inFlight: 0, hostKeyUnpinned: true,
@@ -999,8 +1140,8 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /await handleMount\(\)/u.test(dialogs))
 
   check('HostEditor captures mismatches from the form test result and throw, and from save',
-    /mismatch: mismatchFrom\(result\)/u.test(dialogs) &&
-      /mismatch: mismatchFrom\(err\)/u.test(dialogs) &&
+    /const mismatch = mismatchFrom\(result\)/u.test(dialogs) &&
+      /const mismatch = mismatchFrom\(err\)/u.test(dialogs) &&
       /setSaveMismatch\(mismatchFrom\(err\)\)/u.test(dialogs) &&
       /probeLive && probe\.mismatch != null && jsx\(HostKeyMismatchCard/u.test(dialogs) &&
       /saveMismatch != null && jsx\(HostKeyMismatchCard/u.test(dialogs))
@@ -1056,26 +1197,25 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /setMountUnpinned\(unpinnedFrom\(err\)\)/u.test(dialogs) &&
       /loadUnpinned != null && jsx\(HostKeyFirstTrustCard/u.test(dialogs) &&
       /mountUnpinned != null && jsx\(HostKeyFirstTrustCard/u.test(dialogs))
-  check('HostEditor recognizes first-connection refusals on test and save',
-    /unpinned: unpinnedFrom\(result\)/u.test(dialogs) &&
-      /unpinned: unpinnedFrom\(err\)/u.test(dialogs) &&
-      /setSaveUnpinned\(unpinnedFrom\(err\)\)/u.test(dialogs) &&
-      /probeLive && probe\.unpinned != null && jsx\(HostKeyFirstTrustCard/u.test(dialogs) &&
-      /saveUnpinned != null && jsx\(HostKeyFirstTrustCard/u.test(dialogs))
-  check('HostCard panel test keeps the first-connection refusal on failed test state',
-    /unpinned: result\.ok \? null : unpinnedOf\(result\)/u.test(panel) &&
-      /unpinned: unpinnedOf\(err\)/u.test(panel) &&
-      /testUnpinned != null && jsx\(HostKeyFirstTrustCard/u.test(panel))
+  check('HostEditor recognizes first-connection refusals on save only (test no longer asks)',
+    /setSaveUnpinned\(unpinnedFrom\(err\)\)/u.test(dialogs) &&
+      /saveUnpinned != null && jsx\(HostKeyFirstTrustCard/u.test(dialogs) &&
+      !/probeLive && probe\.unpinned != null/u.test(dialogs) &&
+      !/unpinned: unpinnedFrom\(/u.test(dialogs))
+  check('HostCard panel test no longer turns a first-contact key into a confirm prompt',
+    !/refusedUnpinned/u.test(panel) &&
+      !/unpinned: result\.ok \? null : unpinnedOf\(result\)/u.test(panel) &&
+      /status: result\.ok \? 'ok' : 'failed'/u.test(panel))
   check('...and confirms by trusting the shown key then re-running testAction',
     /await trustHostKeyFor\(trustAlias, unpinned\?\.presented\)/u.test(panel) &&
       /reportToast\(await testAction\(alias\)\)/u.test(panel))
   check('HostCard receives first-trust confirm wiring',
     /onUnpinnedConfirm: handleUnpinnedConfirm/u.test(panel))
 
-  check('an unpinned test stores no error text and returns no toast',
-    /error: refusedUnpinned \? undefined : result\.error/u.test(panel) &&
-      /error: refusedUnpinned \? undefined : err\.message/u.test(panel) &&
-      (panel.match(/if \(refusedUnpinned\) return null/gu) ?? []).length >= 2)
+  check('a failed test surfaces its error instead of being suppressed for a trust prompt',
+    /error: result\.error,/u.test(panel) &&
+      /\{ status: 'failed', error: err\.message, mismatch: mismatchOf\(err\) \}/u.test(panel) &&
+      !/refusedUnpinned/u.test(panel))
   check('HostCard hides the test error while the first-trust card is shown',
     /testUnpinned == null && testState\?\.status === 'failed' && typeof testState\.error === 'string'/u.test(panel))
   check('HostCard renders awaiting trust instead of a failed connection',
@@ -1085,9 +1225,9 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /retry !== undefined && retry\.lastError !== '' && !awaitingTrust/u.test(panel))
   check('panel status merge marks unpinned hosts and keeps their failure hidden',
     /unpinnedSet\.has\(alias\)\) continue/u.test(panel) &&
-      /row\.hostKeyUnpinned = true/u.test(panel))
+      /conn\.hostKeyUnpinned = true/u.test(panel))
   check('...creating an awaiting-trust row even when the host has no pool record',
-    /for \(const alias of unpinnedSet\) \{\s*\n\s*const row = ensureRow\(alias\)\s*\n\s*row\.hostKeyUnpinned = true/u.test(panel),
+    /const unpinnedSet = new Set\(\)[\s\S]{0,600}?const conn = ensureRow\(row\.alias\)\s*\n\s*conn\.hostKeyUnpinned = true/u.test(panel),
     'a refused first connect leaves no pool row, so the card never learns to show awaiting trust')
   const dialogStyles = readFileSync(path.join(pluginRoot, 'src', 'client', 'styles', 'dialogs.css.js'), 'utf8')
   check('HostEditor scrolls its own form so the first-trust card stays reachable',
@@ -1095,8 +1235,9 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /\.sshwsp-dialog-scroll \{[^}]*overflow-y: auto/u.test(dialogStyles) &&
       /\.sshwsp-dialog-scroll \{[^}]*scrollbar-color: var\(--sshwsp-track\) transparent/u.test(dialogStyles),
     'the host editor body clips its form when the dialog hits max-height; the first-trust card is cut off')
-  check('HostEditor hides probe and save error lines on first-trust refusal',
-    /probeLive && \(probe\.ok \|\| probe\.unpinned == null\) && jsx\('div'/u.test(dialogs) &&
+  check('HostEditor surfaces the test outcome as a toast and hides the save error line on first-trust refusal',
+    /onTestResult\?\.\(\{ kind: 'err', text: t\('editor\.testFail'/u.test(dialogs) &&
+      !/probeLive && jsx\('div'/u.test(dialogs) &&
       /setError\(unpinnedFrom\(result\) == null \? \(result\.error \?\? t\('editor\.saveFail'\)\) : null\)/u.test(dialogs) &&
       /setError\(unpinnedFrom\(err\) == null \? err\.message : null\)/u.test(dialogs))
   check('DirectoryBrowser hides listing and mount failure text on first-trust refusal',
@@ -1118,6 +1259,26 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /const awaiting = !live && unpinnedAliases\.has\(forward\.alias\)/u.test(forwardsPart) &&
       /t\('connections\.awaitingTrust'\)/u.test(forwardsPart) &&
       /!live && !awaiting && typeof forward\.error === 'string'/u.test(forwardsPart))
+  const foundationStyles = readFileSync(path.join(pluginRoot, 'src', 'client', 'styles', 'foundation.css.js'), 'utf8')
+  check('the awaiting-trust labels are underlined text links, not styled buttons',
+    /className: 'sshwsp-conn-state sshwsp-conn-state-idle sshwsp-linktext'/u.test(panel) &&
+      /onClick: \(\) => onShowTrust\?\.\(host\.alias\)/u.test(panel) &&
+      /className: 'sshwsp-status sshwsp-status-warn sshwsp-linktext'/u.test(forwardsPart) &&
+      /onClick: \(\) => onShowTrust\?\.\(forward\.alias\)/u.test(forwardsPart) &&
+      /\.sshwsp-linktext \{[^}]*text-decoration: underline/u.test(foundationStyles) &&
+      /\.sshwsp-status\.sshwsp-linktext \{ font-size: var\(--sshwsp-font-2xs\)/u.test(foundationStyles))
+  check('panel opens the fingerprint trust dialog from a 「待确认指纹」 click',
+    /const showTrustDialog = \(alias\) => \{/u.test(panel) &&
+      /onShowTrust: showTrustDialog/u.test(panel) &&
+      /onShowTrust: showTrustDialog,/u.test(panel) &&
+      /component: HostKeyTrustDialog,/u.test(panel) &&
+      /onConfirmed: \(\) => \{ setTrustDialog\(null\); refresh\(\) \}/u.test(panel) &&
+      /conn\.unpinned = \{ alias: row\.alias, presented: \{ keyType: row\.keyType, fingerprint: row\.fingerprint \} \}/u.test(panel))
+  check('HostKeyTrustDialog pins exactly the shown key after the dialog confirms',
+    /function HostKeyTrustDialog/u.test(dialogs) &&
+      /await trustHostKeyFor\(alias, unpinned\?\.presented\)/u.test(dialogs) &&
+      /hostkey\.trustDialogTitle/u.test(dialogs) &&
+      /hostkey\.trustDialogConfirm/u.test(dialogs))
   check('forward routes spread first-trust fields on save/toggle/open responses',
     /hostKeyUnpinnedFields\(savedForwards\.failureOf\?\.\(row\.id\)\)/u.test(forwardsRoutes) &&
       /hostKeyUnpinnedFields\(savedForwards\.failureOf\?\.\(id\)\)/u.test(forwardsRoutes) &&
@@ -1149,8 +1310,9 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
   check('the verifier never writes the first-seen key and refuses it',
     /if \(recorded === undefined\) \{[\s\S]{0,900}?state\.unpinned = \{ keyType, fingerprint \}[\s\S]{0,500}?return false/u.test(engineSource) &&
       !/if \(recorded === undefined\) \{[\s\S]{0,300}?rememberHostKey/u.test(engineSource))
-  check('the probe refuses an unknown key with state.unpinned and never pins',
-    /if \(recorded === undefined\) \{[\s\S]{0,300}?state\.unpinned = \{ keyType: hostKeyTypeOf\(blob\), fingerprint \}[\s\S]{0,100}?return false/u.test(engineSource))
+  check('the probe accepts a first-contact key for the test alone and never pins it',
+    /#makeProbeHostKeyVerifier[\s\S]{0,1200}?if \(recorded === undefined\) \{[\s\S]{0,200}?return true/u.test(engineSource) &&
+      !/#makeProbeHostKeyVerifier[\s\S]{0,1200}?rememberHostKey/u.test(engineSource))
 }
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)

@@ -2,9 +2,9 @@
  * Durable, editable host store.
  *
  * Shared `dsh-ssh.json` (`{ version: 1, hosts: [...] }`) with DSH's SSH tooling;
- * unknown fields survive rewrites. Own sections: `knownHosts`, `secrets`,
- * `forwards`, `workspaces`, `disabledAliases` (~/.ssh/config switch state; that
- * file is never rewritten), `preferences`, `autoConnect`.
+ * unknown fields survive rewrites. Own sections: `knownHosts`, `pendingHostKeys`,
+ * `secrets`, `forwards`, `workspaces`, `disabledAliases` (~/.ssh/config switch
+ * state; that file is never rewritten), `preferences`, `autoConnect`.
  *
  * Store and key live in `$DSH_HOME/dsh-ssh-workspace/` (legacy `$DSH_HOME`
  * paths stay readable). Secrets are AES-256-GCM under an owner-only random
@@ -368,6 +368,36 @@ function knownHostsOf (document) {
   return { ...section }
 }
 
+/**
+ * The `pendingHostKeys` section of a document, as a plain object copy.
+ *
+ * Holds fingerprints a server presented on first contact that the user has
+ * NOT confirmed yet. Persisting them is what lets the panel show 「待确认指纹」
+ * after a DSH restart without dialing the host again; confirming moves the
+ * entry into `knownHosts` and drops it from here.
+ */
+function pendingHostKeysOf (document) {
+  const section = document?.pendingHostKeys
+  if (section === null || typeof section !== 'object' || Array.isArray(section)) return {}
+  return { ...section }
+}
+
+/**
+ * Normalize one stored pending host-key record, or `undefined` when unusable.
+ * Only the key type and SHA256 fingerprint are kept: the record is the
+ * identity the user is asked to compare, never key material.
+ */
+function normalizePendingHostKey (alias, record) {
+  if (typeof alias !== 'string' || alias === '') return undefined
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return undefined
+  const keyType = typeof record.keyType === 'string' && /^[a-z0-9-]+$/u.test(record.keyType) ? record.keyType : ''
+  const fingerprint = typeof record.fingerprint === 'string' && /^SHA256:[A-Za-z0-9+/]{43}$/u.test(record.fingerprint)
+    ? record.fingerprint
+    : ''
+  if (keyType === '' || fingerprint === '') return undefined
+  return { alias, keyType, fingerprint, ...(Number.isFinite(record.at) ? { at: record.at } : {}) }
+}
+
 /** A port number a forward may name; 0 is not storable (it is a request, not a fact). */
 function isStoredPort (value) {
   return Number.isInteger(value) && value >= 1 && value <= 65535
@@ -573,7 +603,14 @@ export class HostConfigStore {
       // with the entry so the old alias does not keep a copy behind.
       const section = secretsOf(existing)
       if (merged.alias !== alias) delete section[alias]
-      return { hosts: next, secrets: this.#withSecret(section, merged.alias, secret) }
+      // A pending fingerprint belongs to the old alias too: after a rename the
+      // new alias has no confirmed key yet, so the save flow captures it fresh.
+      const pending = pendingHostKeysOf(existing)
+      if (merged.alias !== alias) delete pending[alias]
+      // A host key belongs to an address, not an alias: changing the host or
+      // port makes the pending fingerprint a claim about another machine.
+      else if (entries[index].host !== merged.host || entries[index].port !== merged.port) delete pending[merged.alias]
+      return { hosts: next, secrets: this.#withSecret(section, merged.alias, secret), pendingHostKeys: pending }
     })
     return updated
   }
@@ -593,7 +630,9 @@ export class HostConfigStore {
       }
       const secrets = secretsOf(existing)
       delete secrets[alias]
-      return { hosts: next, secrets }
+      const pending = pendingHostKeysOf(existing)
+      delete pending[alias]
+      return { hosts: next, secrets, pendingHostKeys: pending }
     })
     return true
   }
@@ -699,6 +738,63 @@ export class HostConfigStore {
       fingerprint: record.fingerprint,
       ...(Number.isFinite(record.recordedAt) ? { recordedAt: record.recordedAt } : {}),
     }
+  }
+
+  /**
+   * The fingerprints a server presented on first contact that the user has not
+   * confirmed yet, restored on boot so 「待确认指纹」 survives a DSH restart.
+   *
+   * @returns {Array<{alias: string, keyType: string, fingerprint: string, at?: number}>} pending rows.
+   */
+  pendingHostKeys () {
+    const section = pendingHostKeysOf(this.#readDocument())
+    const rows = []
+    for (const [alias, record] of Object.entries(section)) {
+      const normalized = normalizePendingHostKey(alias, record)
+      if (normalized !== undefined) rows.push(normalized)
+    }
+    return rows
+  }
+
+  /**
+   * The pending (unconfirmed) host-key record for one alias, when present.
+   * @returns {{alias: string, keyType: string, fingerprint: string, at?: number} | undefined} the row.
+   */
+  pendingHostKey (alias) {
+    return this.pendingHostKeys().find(row => row.alias === alias)
+  }
+
+  /**
+   * Remember a fingerprint the server presented on first contact, before the
+   * user has confirmed it. Confirming (`rememberHostKey`) or forgetting
+   * (`forgetHostKey`) removes the pending entry in the same locked write.
+   */
+  rememberPendingHostKey (alias, record) {
+    const normalized = normalizePendingHostKey(alias, record)
+    if (normalized === undefined) return undefined
+    const entry = { ...normalized, at: Number.isFinite(record?.at) ? record.at : Date.now() }
+    this.#withDocumentLock((existing) => {
+      const section = pendingHostKeysOf(existing)
+      section[alias] = entry
+      return { pendingHostKeys: section }
+    })
+    return entry
+  }
+
+  /**
+   * Drop the pending fingerprint for one alias.
+   * @returns {boolean} whether a pending entry was removed.
+   */
+  forgetPendingHostKey (alias) {
+    let removed = false
+    this.#withDocumentLock((existing) => {
+      const section = pendingHostKeysOf(existing)
+      if (section[alias] === undefined) return undefined
+      delete section[alias]
+      removed = true
+      return { pendingHostKeys: section }
+    })
+    return removed
   }
 
   /**
@@ -893,7 +989,11 @@ export class HostConfigStore {
     this.#withDocumentLock((existing) => {
       const section = knownHostsOf(existing)
       section[alias] = entry
-      return { knownHosts: section }
+      // The key is confirmed now: any pending first-contact entry for the same
+      // alias is stale and must not show up as 「待确认指纹」 again.
+      const pending = pendingHostKeysOf(existing)
+      delete pending[alias]
+      return { knownHosts: section, pendingHostKeys: pending }
     })
   }
 
@@ -907,10 +1007,19 @@ export class HostConfigStore {
     let removed = false
     this.#withDocumentLock((existing) => {
       const section = knownHostsOf(existing)
-      if (section[alias] === undefined) return undefined
-      delete section[alias]
+      const pending = pendingHostKeysOf(existing)
+      const hadKnown = section[alias] !== undefined
+      const hadPending = pending[alias] !== undefined
+      if (!hadKnown && !hadPending) return undefined
+      if (hadKnown) {
+        delete section[alias]
+        removed = true
+      }
+      // A forgotten key is not trusted anywhere: clear any pending first-contact
+      // fingerprint too so the panel cannot keep offering an outdated one.
+      if (hadPending) delete pending[alias]
       removed = true
-      return { knownHosts: section }
+      return { knownHosts: section, pendingHostKeys: pending }
     })
     return removed
   }

@@ -123,9 +123,19 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             })
             return
           }
+          const previous = originalAlias === undefined ? undefined : engine.store.entry?.(originalAlias)
           const entry = originalAlias === undefined
             ? store.create(payload)
             : store.update(originalAlias, payload)
+          // A pending fingerprint is tied to its alias and address: a rename or
+          // an address change invalidates it, both on disk (store.update) and
+          // in the in-memory status list.
+          if (originalAlias !== undefined && originalAlias !== entry.alias) {
+            engine.unpinnedHostKeys?.delete?.(originalAlias)
+          }
+          if (previous !== undefined && (previous.host !== entry.host || previous.port !== entry.port)) {
+            engine.unpinnedHostKeys?.delete?.(entry.alias)
+          }
           // A changed record must not keep serving the old connection.
           if (originalAlias !== undefined) {
             engine.forget(originalAlias)
@@ -139,7 +149,28 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             } catch { /* bookkeeping */ }
           }
           engine.forget(entry.alias)
-          writeJson(res, 200, { ok: true, alias: entry.alias, created: originalAlias === undefined })
+          // A saved host should show its trust state without a "Test":
+          // handshake only — the verifier refuses before user authentication, so
+          // no saved password is sent — and remember the presented key as
+          // pending (the panel shows 「待确认指纹」 right away and after restart).
+          // The save already succeeded: an unreachable host is not an error here.
+          let hostKey
+          if (typeof engine.captureHostKey === 'function') {
+            try {
+              const resolved = engine.store.resolve(entry.alias)
+              hostKey = await engine.captureHostKey(resolved)
+            } catch (error) {
+              hostKey = { unreachable: error instanceof Error ? error.message : String(error) }
+            }
+          }
+          writeJson(res, 200, {
+            ok: true,
+            alias: entry.alias,
+            created: originalAlias === undefined,
+            ...(hostKey?.pending !== undefined
+              ? { hostKey: { state: 'pending', ...hostKey.pending } }
+              : {}),
+          })
         } catch (error) {
           // A colliding alias is the caller's to fix (409); an invalid form is
           // 400; an unreadable store is 500 — all from the store's own code.
@@ -175,6 +206,9 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             return
           }
           engine.store.entryStore.delete(alias)
+          // The deleted host's pending fingerprint (removed from the store by
+          // `delete`) must not linger in the in-memory status list.
+          engine.unpinnedHostKeys?.delete?.(alias)
           // A deleted host's intent must go with it, or re-adding the same alias
           // would silently reconnect to a server the user never switched on.
           try { engine.store.entryStore.setAutoConnect?.(alias, false) } catch { /* bookkeeping */ }
@@ -202,7 +236,9 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           return
         }
         try {
-          const removed = engine.store.forgetHostKey(alias)
+          const removed = typeof engine.forgetHostKey === 'function'
+            ? engine.forgetHostKey(alias)
+            : engine.store.forgetHostKey(alias)
           // Drop the pooled connection so the next connect re-pins the key.
           engine.forget(alias)
           writeJson(res, 200, { ok: true, removed })
@@ -440,18 +476,11 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
     },
     // ---- test connection
     //
-    // A probe, not a way to connect: it proves the host answers and then
-    // releases the connection IT opened. Leaving that connection pooled made
-    // "test" quietly double as "connect", so a user who only wanted to know
-    // whether the host answers ended up with a live session they never asked
-    // for.
-    //
-    // Two cases where the connection is deliberately kept:
-    //   - it was ALREADY pooled before this probe (the user's own connection is
-    //     not this request's to drop);
-    //   - anything rides on it — an open port forward pins it with `holds`, and
-    //     tearing it down there would break a tunnel the user did not ask to
-    //     close.
+    // A probe, not a way to connect: it dials the host as configured, proves
+    // it answers, then hangs up. Nothing is pooled, nothing is written, and a
+    // first-contact host key is accepted for this test only (never pinned):
+    // "test" answers whether the connection works, while trusting a key
+    // remains an explicit act in the panel.
     {
       kind: 'exact',
       path: ROUTES.test,
@@ -493,23 +522,9 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
         }
         const started = Date.now()
         try {
-          const existed = engine.pool?.has?.(alias) === true
-          const record = await engine.acquire(alias)
-          const durationMs = Date.now() - started
-          const held = (record?.holds ?? 0) > 0
-          let released = false
-          if (!existed && !held && (record?.inFlight ?? 0) === 0) {
-            engine.forget(alias)
-            released = true
-          }
-          writeJson(res, 200, {
-            ok: true,
-            durationMs,
-            released,
-            ...(held
-              ? { heldBy: 'an open port forward still holds this connection' }
-              : existed ? { heldBy: 'the connection was already open' } : {}),
-          })
+          const resolved = engine.store.resolve(alias)
+          const { durationMs } = await engine.probeDescriptor(resolved)
+          writeJson(res, 200, { ok: true, durationMs, released: true })
         } catch (error) {
           writeJson(res, 200, {
             ok: false,

@@ -196,17 +196,18 @@ const backdrops = [...source.matchAll(/className: 'sshwsp-backdrop'[\s\S]{0,120}
 //
 // It used to be five and then dropped to four: the file editor stopped being a
 // modal (it is an inline overlay on the preview body now, so it portals nowhere
-// and has no backdrop). The host power dialog brought the fifth back, so the
-// check right below still pins the editor's absence.
-check('all five dialog backdrops were found', backdrops.length === 5, `${backdrops.length} found`)
+// and has no backdrop). The host power dialog brought the fifth back, then the
+// host-key trust dialog added the sixth, so the check right below still pins
+// the editor's absence.
+check('all six dialog backdrops were found', backdrops.length === 6, `${backdrops.length} found`)
 check('no backdrop still dismisses on a raw onClick',
   backdrops.every(line => !/onClick/.test(line)),
   backdrops.filter(line => /onClick/.test(line)).join(' | '))
 check('every backdrop spreads backdropDismiss',
-  backdrops.length === 5 && backdrops.every(line => line.includes('...backdropDismiss(')),
+  backdrops.length === 6 && backdrops.every(line => line.includes('...backdropDismiss(')),
   backdrops.join(' | '))
 check('the helper is wired at every floating surface',
-  (source.match(/\.\.\.backdropDismiss\(/gu) ?? []).length === 6,
+  (source.match(/\.\.\.backdropDismiss\(/gu) ?? []).length === 7,
   `${(source.match(/\.\.\.backdropDismiss\(/gu) ?? []).length} call(s)`)
 // The editor chunk registers in the document-preview action slot. If it ever
 // grows a backdrop again, it belongs in the count above; until then it must
@@ -275,7 +276,7 @@ console.log('\n[the dialog body still stops propagation-free dismissal]')
 {
   const panels = [...source.matchAll(/className: 'sshwsp-dialog[^']*'[\s\S]{0,400}?onClick: \((?:event|e)\) => (?:event|e)\.stopPropagation\(\)/gu)]
   check('every dialog panel still stops its own clicks (unchanged)',
-    panels.length === 5, `${panels.length} panel(s)`)
+    panels.length === 6, `${panels.length} panel(s)`)
 }
 
 console.log(`\n=== ${passes.length} passed, ${failures.length} failed ===`)

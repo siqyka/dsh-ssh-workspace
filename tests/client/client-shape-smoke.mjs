@@ -962,7 +962,7 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('the report section renders the open control plus the per-finding confirm action',
     countIn(/jsx\('button', \{/gu) === 2 &&
       /onClick: openSupportBundle/u.test(reportSection) &&
-      /selectPanelTab\('hosts'\); void testAction\(finding\.alias\)/u.test(reportSection),
+      /selectPanelTab\('hosts'\); showTrustDialog\(finding\.alias\)/u.test(reportSection),
     `${countIn(/jsx\('button', \{/gu)} button(s) — copy moved into the dialog`)
 
   // The dialog replaces the window; it must exist, be mounted by the panel, and be dismissible.
@@ -1069,9 +1069,11 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('the answer is dropped once the form changes',
     /probeLive = probe !== null && probe\.for === JSON\.stringify\(buildPayload\(\)\)/u.test(editorSource),
     'a green tick would survive the edit that invalidated it')
-  check('the answer renders as a status line, not as an error',
-    /role: 'status'/u.test(editorSource) && /sshwsp-probe-ok/u.test(editorSource) &&
-    /sshwsp-probe-err/u.test(editorSource))
+  check('the test outcome is surfaced as a toast instead of a status line at the form bottom',
+    /onTestResult\?\.\(\{ kind: 'ok', text: t\('editor\.testOk'/u.test(editorSource) &&
+    /onTestResult\?\.\(\{ kind: 'err', text: t\('editor\.testFail'/u.test(editorSource) &&
+    /onTestResult: reportToast/u.test(client) &&
+    !/sshwsp-probe-ok/u.test(editorSource) && !/sshwsp-probe-err/u.test(editorSource))
 
   // ---- panel tabs
   // Sections are counted per pane: one landing in two panes renders duplicate ids,
@@ -1209,7 +1211,7 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
     'a list that renders nothing is the same as no list')
   check('...and a host-key finding offers the go-confirm action',
     /finding\.id === 'host-key' && typeof finding\.alias === 'string' && jsx\('button'/u.test(section) &&
-      /selectPanelTab\('hosts'\); void testAction\(finding\.alias\)/u.test(section) &&
+      /selectPanelTab\('hosts'\); showTrustDialog\(finding\.alias\)/u.test(section) &&
       /t\('diagnosis\.confirmKey'\)/u.test(section),
     'the warning must lead to the card that asks for the fingerprint confirmation')
   // The verdict is computed on the server from the same fields the report prints.
@@ -1450,8 +1452,9 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
   check('...and every dialog opens with a title AND a close button',
     !/sshwsp-dialog-title/u.test(clientPartSource(packageRoot, 'client.dialogs.js')) &&
       !/title\.className = 'sshwsp-dialog-title'/u.test(source) &&
-      // Four in the dialog chunk, plus the new-workspace wizard in its own lazily-loaded chunk.
-      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 5,
+      // Five in the dialog chunk (host editor, directory browser, report,
+      // power-off, host-key trust), plus the new-workspace wizard chunk.
+      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 6,
     'a plain title bar left the picker and the host editor with the footer button as their only exit')
 
   // The menu: focus moves in, arrows navigate, Escape/Tab close, and it opens without a mouse.

@@ -7,6 +7,7 @@ import {
   HostEditor,
   HostKeyFirstTrustCard,
   HostPowerDialog,
+  HostKeyTrustDialog,
   RemoteMarkIcon,
   ReportDialog,
   applyPreferences,
@@ -125,6 +126,9 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   const [loading, setLoading] = React.useState(true)
   // undefined = closed, null = create, a host row = edit that host.
   const [editorHost, setEditorHost] = React.useState(undefined)
+  // null = closed, or { alias, unpinned } for the fingerprint trust dialog
+  // opened from a 「待确认指纹」 link on a host card or port-forward row.
+  const [trustDialog, setTrustDialog] = React.useState(null)
   const [deletingAlias, setDeletingAlias] = React.useState(null)
   const [deleteErrors, setDeleteErrors] = React.useState({})
   // Whether the Host rendered the Files action bar; a missing slot must be
@@ -337,43 +341,46 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ alias }),
       })
-      // An unconfirmed host key is a confirmation prompt, not a failure:
-      // showing it as an error would put the refusal text beside the card.
-      const refusedUnpinned = !result.ok && unpinnedOf(result) != null
       setTestStates((prev) => ({
         ...prev,
         [alias]: {
           status: result.ok ? 'ok' : 'failed',
           durationMs: result.durationMs,
-          error: refusedUnpinned ? undefined : result.error,
+          error: result.error,
           mismatch: result.ok ? null : mismatchOf(result),
-          unpinned: result.ok ? null : unpinnedOf(result),
         },
       }))
-      // The probe released its connection, so re-read status; a failed
+      // The probe releases its connection, so re-read status; a failed
       // refresh must not turn a successful probe into a failure.
       try {
         const s = await fetchJson(API.status)
         setStatus(s)
       } catch { /* best-effort refresh */ }
       if (!result.ok) {
-        if (refusedUnpinned) return null
         return toastError(t('hosts.testFail'), result.error, 'SSHWSP-E-HOST-TEST', () => testAction(alias))
       }
       return { kind: 'ok', text: t('hosts.testOk', { ms: result.durationMs }) }
     } catch (err) {
-      const refusedUnpinned = unpinnedOf(err) != null
       setTestStates((prev) => ({
         ...prev,
-        [alias]: { status: 'failed', error: refusedUnpinned ? undefined : err.message, mismatch: mismatchOf(err), unpinned: unpinnedOf(err) },
+        [alias]: { status: 'failed', error: err.message, mismatch: mismatchOf(err) },
       }))
-      if (refusedUnpinned) return null
       return toastError(t('hosts.testFail'), err, 'SSHWSP-E-HOST-TEST', () => testAction(alias))
     }
   }
 
   const handleTest = async (alias) => {
     reportToast(await testAction(alias))
+  }
+
+  /** Open the fingerprint confirmation dialog for a host awaiting trust. */
+  const showTrustDialog = (alias) => {
+    const row = (status.unpinnedHostKeys ?? []).find(entry => entry?.alias === alias)
+    if (row === undefined) return
+    setTrustDialog({
+      alias,
+      unpinned: { alias, presented: { keyType: row.keyType, fingerprint: row.fingerprint } },
+    })
   }
 
   /** After the card's confirmation: forget the pinned key, then re-test. */
@@ -1211,19 +1218,20 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   for (const row of status.failures ?? []) {
     if (typeof row?.alias === 'string' && typeof row.error === 'string') failureMap.set(row.alias, row.error)
   }
-  // A host waiting for its first-connection confirmation is not broken: mark
-  // (or create) its row and keep the refusal out of the failure text.
-  const unpinnedSet = new Set()
-  for (const row of status.unpinnedHostKeys ?? []) {
-    if (typeof row?.alias === 'string') unpinnedSet.add(row.alias)
-  }
   const ensureRow = (alias) => {
     if (!connMap.has(alias)) connMap.set(alias, { alias, state: 'broken', inFlight: 0 })
     return connMap.get(alias)
   }
-  for (const alias of unpinnedSet) {
-    const row = ensureRow(alias)
-    row.hostKeyUnpinned = true
+  // A host waiting for its first-connection confirmation is not broken: mark
+  // (or create) its row, carry the presented key for the trust dialog, and
+  // keep the refusal out of the failure text.
+  const unpinnedSet = new Set()
+  for (const row of status.unpinnedHostKeys ?? []) {
+    if (typeof row?.alias !== 'string') continue
+    unpinnedSet.add(row.alias)
+    const conn = ensureRow(row.alias)
+    conn.hostKeyUnpinned = true
+    conn.unpinned = { alias: row.alias, presented: { keyType: row.keyType, fingerprint: row.fingerprint } }
   }
   for (const alias of failureMap.keys()) {
     if (unpinnedSet.has(alias)) continue
@@ -1325,6 +1333,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
               mismatchError: testKeyErrors[host.alias],
               onMismatchConfirm: handleMismatchConfirm,
               onUnpinnedConfirm: handleUnpinnedConfirm,
+              onShowTrust: showTrustDialog,
               deleteError: deleteErrors[host.alias],
               deleting: deletingAlias === host.alias,
             })),
@@ -1560,6 +1569,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       handleForwardRemember,
       handleForwardDelete,
       handleUnforward,
+      onShowTrust: showTrustDialog,
       CappedList,
     }) }),
     forwardUnpinned != null && jsx(HostKeyFirstTrustCard, {
@@ -1928,7 +1938,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           jsx('span', { className: 'sshwsp-diagnosis-detail', children: finding.detail }),
           finding.id === 'host-key' && typeof finding.alias === 'string' && jsx('button', {
             className: 'sshwsp-btn',
-            onClick: () => { selectPanelTab('hosts'); void testAction(finding.alias) },
+            onClick: () => { selectPanelTab('hosts'); showTrustDialog(finding.alias) },
             children: t('diagnosis.confirmKey'),
           }),
         ],
@@ -2089,6 +2099,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       t,
       onClose: () => setEditorHost(undefined),
       onSaved: () => { setEditorHost(undefined); refresh() },
+      onTestResult: reportToast,
     }),
 
     // ---- Host power-off confirmation
@@ -2100,6 +2111,16 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       onConfirm: confirmHostPowerOff,
       onCancel: () => { if (powerBusyAlias === null) { setPowerHost(undefined); setPowerError(undefined) } },
       t,
+    }),
+
+    // ---- Host key first-trust confirmation
+    trustDialog !== null && jsx(DialogSlot, {
+      component: HostKeyTrustDialog,
+      alias: trustDialog.alias,
+      unpinned: trustDialog.unpinned,
+      t,
+      onClose: () => setTrustDialog(null),
+      onConfirmed: () => { setTrustDialog(null); refresh() },
     }),
 
   ]})

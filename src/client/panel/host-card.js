@@ -14,7 +14,7 @@ export {
 // Host card
 // =========================================================================
 // Rendered only by the panel; kept out of the boot bundle.
-function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForgetKey, onDisconnect, onReconnect, onSetIntent, onTogglePower, powerBusy, testState, mismatchBusy, mismatchError, onMismatchConfirm, onUnpinnedConfirm, deleteError, deleting }) {
+function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForgetKey, onDisconnect, onReconnect, onSetIntent, onTogglePower, powerBusy, testState, mismatchBusy, mismatchError, onMismatchConfirm, onUnpinnedConfirm, onShowTrust, deleteError, deleting }) {
   // null | 'delete' | 'forget' — only one confirmation row shows at a time.
   const [confirming, setConfirming] = React.useState(null)
   const [disconnecting, setDisconnecting] = React.useState(false)
@@ -23,7 +23,11 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
   const [intentBusy, setIntentBusy] = React.useState(false)
   const testing = testState?.status === 'testing'
   const testMismatch = testState?.status === 'failed' ? (testState.mismatch ?? null) : null
-  const testUnpinned = testState?.status === 'failed' ? (testState.unpinned ?? null) : null
+  // "Test" itself never asks for fingerprint confirmation anymore; only a
+  // reconnect refusal keeps the first-trust card on the host card.
+  const testUnpinned = testState?.status === 'failed' && testState.retryKind === 'reconnect'
+    ? (testState.unpinned ?? null)
+    : null
   const busy = (conn?.inFlight ?? 0) > 0
   const live = conn?.state === 'connected'
   // Marks the persisted INTENT only: on while the host will connect at next
@@ -228,14 +232,21 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
           jsx('span', { className: dotClass }),
           // Colour comes from the stylesheet class, not inline `--dsw-*`
           // tokens: the presentation contract keeps tokens in the CSS.
-          jsx('span', {
-            className: starting || awaitingTrust
-              ? 'sshwsp-conn-state sshwsp-conn-state-idle'
-              : retry !== undefined || !live
-                ? 'sshwsp-conn-state sshwsp-conn-state-bad'
-                : 'sshwsp-conn-state sshwsp-conn-state-good',
-            children: stateLabel,
-          }),
+          awaitingTrust
+            ? jsx('button', {
+                type: 'button',
+                className: 'sshwsp-conn-state sshwsp-conn-state-idle sshwsp-linktext',
+                onClick: () => onShowTrust?.(host.alias),
+                children: stateLabel,
+              })
+            : jsx('span', {
+                className: starting
+                  ? 'sshwsp-conn-state sshwsp-conn-state-idle'
+                  : retry !== undefined || !live
+                    ? 'sshwsp-conn-state sshwsp-conn-state-bad'
+                    : 'sshwsp-conn-state sshwsp-conn-state-good',
+                children: stateLabel,
+              }),
           conn?.inFlight > 0 && jsx('span', { className: 'sshwsp-conn-busy', children: t('connections.inFlight', { n: conn.inFlight }) }),
         ]}),
       ]}),

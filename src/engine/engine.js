@@ -198,9 +198,20 @@ export class SshWorkspaceEngine {
     /**
      * Hosts whose key was shown on a first connection but not confirmed:
      * the connection was refused; surfaced in status instead of a silent log.
+     * Seeded from the store's persisted `pendingHostKeys` so 「待确认指纹」
+     * survives a DSH restart, and written through on every new pending key.
      * @type {Map<string, {keyType: string, fingerprint: string, at: number}>}
      */
     this.unpinnedHostKeys = new Map()
+    try {
+      for (const row of this.store.pendingHostKeys?.() ?? []) {
+        this.unpinnedHostKeys.set(row.alias, {
+          keyType: row.keyType,
+          fingerprint: row.fingerprint,
+          at: row.at ?? Date.now(),
+        })
+      }
+    } catch { /* an unreadable pending section starts empty, not fatal */ }
     /**
      * Background retry for a connection that died while idle. `isWanted` avoids
      * dialing a host with no mounted root, held forward or persistent shell.
@@ -369,6 +380,33 @@ export class SshWorkspaceEngine {
   }
 
   /**
+   * Remember a first-contact fingerprint in memory AND in the store, so the
+   * panel shows 「待确认指纹」 immediately and again after a restart. A store
+   * write failure must never turn a refusal into a crash: the in-memory row
+   * still serves this session.
+   */
+  #rememberPendingHostKey (alias, presented) {
+    const at = Date.now()
+    const row = { keyType: presented.keyType, fingerprint: presented.fingerprint, at }
+    this.unpinnedHostKeys.set(alias, row)
+    try {
+      this.store.rememberPendingHostKey?.(alias, row)
+    } catch { /* bookkeeping must not fail a connection */ }
+  }
+
+  /**
+   * Drop a pending first-contact fingerprint from memory and the store. Called
+   * when the key is confirmed, mismatched, or the host key is forgotten.
+   */
+  #forgetPendingHostKey (alias) {
+    const had = this.unpinnedHostKeys.delete(alias)
+    if (!had) return
+    try {
+      this.store.forgetPendingHostKey?.(alias)
+    } catch { /* bookkeeping must not fail a connection */ }
+  }
+
+  /**
    * Pin the host key the user explicitly confirmed in the panel. Only the
    * key type and fingerprint the browser displayed are recorded; nothing is
    * dialed here, and a later connection still compares the presented key with
@@ -404,6 +442,18 @@ export class SshWorkspaceEngine {
     })
     this.unpinnedHostKeys.delete(name)
     return { alias: name, keyType, fingerprint }
+  }
+
+  /**
+   * Forget the recorded host key for one alias and drop any pending
+   * first-contact fingerprint as well (the store removes both in one write;
+   * the in-memory status row is cleared here).
+   * @returns {boolean} whether any host-key record was removed.
+   */
+  forgetHostKey (alias) {
+    const removed = this.store.forgetHostKey(alias)
+    this.unpinnedHostKeys.delete(alias)
+    return removed
   }
 
   /**
@@ -739,7 +789,7 @@ export class SshWorkspaceEngine {
         // Nothing is written to the store here; the browser shows this
         // fingerprint and pins exactly it through `trustHostKey`.
         state.unpinned = { keyType, fingerprint }
-        this.unpinnedHostKeys.set(resolved.alias, { keyType, fingerprint, at: Date.now() })
+        this.#rememberPendingHostKey(resolved.alias, { keyType, fingerprint })
         this.diagnostics.record(
           KINDS.degraded,
           `host key for ${resolved.alias} is not confirmed yet (${keyType} ${fingerprint}); confirm the fingerprint in the remote-workspace panel before connecting`,
@@ -749,19 +799,23 @@ export class SshWorkspaceEngine {
       }
       if (recorded.fingerprint === fingerprint) {
         // A key that is now on record no longer needs the warning.
-        this.unpinnedHostKeys.delete(resolved.alias)
+        this.#forgetPendingHostKey(resolved.alias)
         return true
       }
       state.mismatch = { recorded, presented: { keyType, fingerprint } }
+      // A recorded key exists and the host now presents another one: any
+      // pending first-contact row is stale and must not linger beside it.
+      this.#forgetPendingHostKey(resolved.alias)
       return false
     }
   }
 
   /**
-   * Verifier for a probe: refuses a key disagreeing with the record and writes
-   * nothing. An unknown key is refused too — the presented fingerprint is
-   * reported for confirmation, and no saved password is ever sent to an
-   * unconfirmed host.
+   * Verifier for a probe: a test only answers whether the connection works
+   * and never pins anything. A key with no record is accepted for this probe
+   * alone (trusting a key stays an explicit panel action); a key disagreeing
+   * with an existing record is still refused, because that is a changed host
+   * key, not a first-contact question.
    * @param {object} resolved - the descriptor being probed.
    * @param {{mismatch?: object, unpinned?: object}} state - receives the refusal details.
    * @returns {(key: Buffer) => boolean} the verifier.
@@ -784,9 +838,8 @@ export class SshWorkspaceEngine {
         return false
       }
       if (recorded === undefined) {
-        // Never send a saved password, and never pin, from a probe.
-        state.unpinned = { keyType: hostKeyTypeOf(blob), fingerprint }
-        return false
+        // Test only: never pin, never write. The key is trusted by nobody.
+        return true
       }
       if (recorded.fingerprint === fingerprint) return true
       state.mismatch = { recorded, presented: { keyType: hostKeyTypeOf(blob), fingerprint } }
@@ -807,11 +860,92 @@ export class SshWorkspaceEngine {
     const config = await this.connectConfig(resolved)
     const hostKey = { mismatch: undefined, unpinned: undefined }
     config.hostVerifier = this.#makeProbeHostKeyVerifier(resolved, hostKey)
+    // A saved alias can go through a jump chain: the probe opens it with the
+    // same never-pin rule for the hops and closes it as soon as the test ends.
+    const chain = await this.#openJumpChain(resolved, undefined, { probe: true })
+    if (chain.sock !== undefined) config.sock = chain.sock
     const started = Date.now()
-    const client = await this.#dial(config, resolved, hostKey)
-    const durationMs = Date.now() - started
-    try { client.destroy() } catch { /* already closed */ }
-    return { durationMs }
+    try {
+      const client = await this.#dial(config, resolved, hostKey)
+      const durationMs = Date.now() - started
+      try { client.destroy() } catch { /* already closed */ }
+      return { durationMs }
+    } finally {
+      try { chain.close?.() } catch { /* already closed */ }
+    }
+  }
+
+  /**
+   * Read the host key a server presents, for a host with no confirmed key yet,
+   * without authenticating. Used right after a host is saved so the panel can
+   * show 「待确认指纹」 immediately instead of waiting for the user to press
+   * "Test" or connect.
+   *
+   * The verifier refuses the key, which aborts the handshake before user
+   * authentication — no saved password leaves this machine — and the presented
+   * key type/fingerprint is remembered as a pending row (memory + store).
+   * A host that already has a recorded key is left untouched.
+   *
+   * Never throws for an unreachable host: the save already succeeded, and a
+   * fingerprint is a convenience, not a condition of saving.
+   *
+   * @param {object} resolved - a descriptor shaped as `store.resolve` builds one.
+   * @returns {Promise<{pending?: {keyType: string, fingerprint: string}, recorded?: true, mismatch?: object, unreachable?: string}>}
+   */
+  async captureHostKey (resolved) {
+    this.assertHostEnabled(resolved?.alias)
+    let recorded
+    try {
+      recorded = this.store.knownHostKey(resolved.alias)
+    } catch (error) {
+      return { unreachable: error instanceof Error ? error.message : String(error) }
+    }
+    if (recorded !== undefined) {
+      // A confirmed key needs no pending row; drop any stale one.
+      this.#forgetPendingHostKey(resolved.alias)
+      return { recorded: true }
+    }
+    // No credential is configured on purpose: the verifier refuses the key
+    // before user authentication, so this dial cannot send a password even if
+    // the local auth setup is incomplete or broken.
+    const config = {
+      host: resolved.host,
+      port: resolved.port,
+      username: resolved.user,
+      readyTimeout: this.tuning.connectTimeoutMs,
+      tryKeyboard: true,
+    }
+    const hostKey = { mismatch: undefined, unpinned: undefined }
+    config.hostVerifier = (key) => {
+      const blob = Buffer.isBuffer(key) ? key : Buffer.from(String(key), 'utf8')
+      hostKey.unpinned = { keyType: hostKeyTypeOf(blob), fingerprint: hostKeyFingerprint(blob) }
+      // Refuse before user authentication: the fingerprint is all we need.
+      return false
+    }
+    let chain
+    try {
+      // Hops go through the ordinary verifier: an unconfirmed hop records its
+      // own pending row and refuses before authenticating to the target.
+      chain = await this.#openJumpChain(resolved)
+    } catch (error) {
+      return { unreachable: error instanceof Error ? error.message : String(error) }
+    }
+    if (chain.sock !== undefined) config.sock = chain.sock
+    try {
+      await this.#dial(config, resolved, hostKey)
+      return { unreachable: 'the server presented no host key' }
+    } catch (error) {
+      if (error?.code === 'hostKeyUnpinned' && hostKey.unpinned !== undefined) {
+        this.#rememberPendingHostKey(resolved.alias, hostKey.unpinned)
+        return { pending: { keyType: hostKey.unpinned.keyType, fingerprint: hostKey.unpinned.fingerprint } }
+      }
+      if (error?.code === 'hostKeyMismatch' && error.mismatch !== undefined) {
+        return { mismatch: error.mismatch }
+      }
+      return { unreachable: error instanceof Error ? error.message : String(error) }
+    } finally {
+      try { chain.close?.() } catch { /* already closed */ }
+    }
   }
 
   /**
@@ -1028,8 +1162,9 @@ export class SshWorkspaceEngine {
    * are never reused across hops. Every hop is resolved before dialing so a bad
    * hop does not leave authenticated sessions behind.
    */
-  async #openJumpChain (resolved, signal) {
+  async #openJumpChain (resolved, signal, options = {}) {
     signal?.throwIfAborted?.()
+    const probe = options?.probe === true
     const chain = resolved.jump
     /** Nothing to build: the overwhelming majority of hosts. */
     if (chain?.kind !== 'chain' || chain.hops.length === 0) {
@@ -1070,7 +1205,9 @@ export class SshWorkspaceEngine {
         const hopConfig = await this.connectConfig(hop)
         if (sock !== undefined) hopConfig.sock = sock
         const hopKeyState = { mismatch: undefined, unpinned: undefined }
-        hopConfig.hostVerifier = this.#makeHostKeyVerifier({ ...hop }, hopKeyState)
+        hopConfig.hostVerifier = probe
+          ? this.#makeProbeHostKeyVerifier({ ...hop }, hopKeyState)
+          : this.#makeHostKeyVerifier({ ...hop }, hopKeyState)
         const hopClient = await new Promise((resolve, reject) => {
           const candidate = new Client()
           let settled = false
@@ -1113,11 +1250,13 @@ export class SshWorkspaceEngine {
           }
         })
         opened.push({ client: hopClient, alias: hop.alias, host: hop.host, port: hop.port, user: hop.user })
-        this.diagnostics.record(
-          KINDS.connect,
-          `jump hop ${hop.alias} connected (${hop.user}@${hop.host}:${hop.port})`,
-          { alias: resolved.alias },
-        )
+        if (!probe) {
+          this.diagnostics.record(
+            KINDS.connect,
+            `jump hop ${hop.alias} connected (${hop.user}@${hop.host}:${hop.port})`,
+            { alias: resolved.alias },
+          )
+        }
         // Open the tunnel toward the next hop's resolved address, or the target's
         // after the last hop.
         const next = index + 1 < plan.length

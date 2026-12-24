@@ -1686,19 +1686,26 @@ async function postChunk (route, body, chunks = []) {
 
     // A pool double: acquire inserts and forget removes, as the routes do.
     const pool = new Map()
+    let acquireCalls = 0
+    let probeCalls = 0
     const makeRecord = (holds = 0) => ({ alias: 'alpha', client: { end () {}, once () {}, off () {} }, holds, inFlight: 0, idleAt: Date.now(), broken: false })
     const forgets = []
     const probeEngine = {
       pool,
-      store: { entryStore: store },
+      store: {
+        entryStore: store,
+        resolve: (alias) => ({ alias, host: '127.0.0.1', port: 22, user: 'dev', auth: { kind: 'agent' } }),
+      },
       capabilities: new Map(),
       async acquire (alias) {
+        acquireCalls += 1
         const existing = pool.get(alias)
         if (existing !== undefined) return existing
         const record = makeRecord()
         pool.set(alias, record)
         return record
       },
+      async probeDescriptor () { probeCalls += 1; return { durationMs: 5 } },
       forget (alias) { forgets.push(alias); pool.delete(alias) },
       assertNotDisabled () {},
       async withSftp (_alias, fn) { return await fn({ stat: (_p, cb) => cb(undefined, { isDirectory: () => true }) }) },
@@ -1716,10 +1723,12 @@ async function postChunk (route, body, chunks = []) {
     check('the test and disconnect routes are registered',
       findProbe(ROUTES.test) !== undefined && findProbe(ROUTES.hostDisconnect) !== undefined)
 
-    // --- test proves the host, then releases it ---------------------------
+    // --- test is only a probe: nothing pooled, nothing pinned, no replay ---
     {
       pool.clear()
       forgets.length = 0
+      acquireCalls = 0
+      probeCalls = 0
       const { res, state } = fakeRes()
       await findProbe(ROUTES.test).handler(fakeReq({
         method: 'POST',
@@ -1728,16 +1737,19 @@ async function postChunk (route, body, chunks = []) {
       }), res)
       const body = JSON.parse(state.body)
       check('a successful test answers ok', body.ok === true, state.body)
-      check('a successful test reports the round trip', Number.isInteger(body.durationMs), state.body)
-      check('a successful test reports that it released the connection', body.released === true, state.body)
+      check('a successful test reports the handshake time', Number.isInteger(body.durationMs), state.body)
+      check('a successful test reports that the probe kept nothing', body.released === true, state.body)
       check('a successful test leaves the pool empty', pool.size === 0, String(pool.size))
-      check('a successful test went through forget()', forgets.includes('alpha'), JSON.stringify(forgets))
+      check('a successful test probes without acquiring or forgetting a pooled connection',
+        probeCalls === 1 && acquireCalls === 0 && forgets.length === 0,
+        `probes=${probeCalls} acquires=${acquireCalls} forgets=${JSON.stringify(forgets)}`)
     }
 
-    // A test whose connection is pinned by an open forward must NOT tear it down.
+    // A test must not touch a connection an open forward holds.
     {
       pool.clear()
       forgets.length = 0
+      acquireCalls = 0
       const record = makeRecord()
       pool.set('alpha', record)
       // Pin it the way a real forward does.
@@ -1750,15 +1762,16 @@ async function postChunk (route, body, chunks = []) {
       }), res)
       const body = JSON.parse(state.body)
       check('a test still answers ok while a forward holds the connection', body.ok === true, state.body)
-      check('a held connection is not released', body.released === false, state.body)
-      check('a held connection survives the probe', pool.has('alpha') === true)
-      check('a held connection explains why it stayed', String(body.heldBy).includes('forward'), state.body)
+      check('a held connection survives the probe', pool.has('alpha') === true && record.holds === 1)
+      check('...and a probe never acquires or forgets it',
+        acquireCalls === 0 && forgets.length === 0, `acquires=${acquireCalls} forgets=${JSON.stringify(forgets)}`)
     }
 
-    // A connection the user already had open is not this probe's to drop.
+    // A connection the user already had open is left alone as well.
     {
       pool.clear()
       forgets.length = 0
+      acquireCalls = 0
       pool.set('alpha', makeRecord())
       const { res, state } = fakeRes()
       await findProbe(ROUTES.test).handler(fakeReq({
@@ -1767,10 +1780,9 @@ async function postChunk (route, body, chunks = []) {
         body: { alias: 'alpha' },
       }), res)
       const body = JSON.parse(state.body)
-      check('a pre-existing connection is not released by a test', body.released === false, state.body)
-      check('a pre-existing connection survives the probe', pool.has('alpha') === true)
-      check('a pre-existing connection explains why it stayed', String(body.heldBy).includes('already open'), state.body)
-      check('a pre-existing connection was not forgotten', forgets.length === 0, JSON.stringify(forgets))
+      check('a pre-existing connection survives the probe', body.ok === true && pool.has('alpha') === true, state.body)
+      check('a pre-existing connection is neither acquired nor forgotten',
+        acquireCalls === 0 && forgets.length === 0, `acquires=${acquireCalls} forgets=${JSON.stringify(forgets)}`)
     }
 
     // --- disconnect takes the forwards with it ----------------------------
@@ -2194,6 +2206,70 @@ async function postChunk (route, body, chunks = []) {
       check('...and a blank list is stored as an empty array, not omitted',
         Array.isArray(rows.find(row => row.alias === 'alpha')?.tags),
         JSON.stringify(rows.find(row => row.alias === 'alpha')?.tags))
+    }
+
+    // Saving a host captures the presented fingerprint (handshake only) so the
+    // panel can offer 「待确认指纹」 without the user pressing "Test". The save
+    // itself already succeeded: an unreachable host must not turn into an error.
+    {
+      const FP = 'SHA256:DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD'
+      const captured = []
+      const captureEngine = {
+        ...contractEngine,
+        store: {
+          ...contractEngine.store,
+          entry: (alias) => contractEngine.store.entryStore.find(alias),
+          resolve: (alias) => ({ alias, host: '10.0.0.9', port: 22, user: 'dev', auth: { kind: 'agent' } }),
+        },
+        captureHostKey: async (resolved) => {
+          captured.push(resolved)
+          return { pending: { keyType: 'ssh-ed25519', fingerprint: FP } }
+        },
+      }
+      const captureRoutes = makeRoutes({
+        engine: captureEngine,
+        router: { assertEnabled () {}, roots: new Set(['ssh://a/srv']) },
+        forwards: { list: () => [], open: async () => { throw new Error('cannot bind') }, close: () => false },
+        shells,
+        ctx: { get: () => undefined },
+      })
+      const { res, state } = fakeRes()
+      await captureRoutes.find(route => route.path === ROUTES.hostSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { alias: 'delta', host: '10.0.0.9', user: 'dev', auth: { kind: 'agent' } },
+      }), res)
+      const body = JSON.parse(state.body)
+      check('saving a host captures the presented fingerprint and reports it as pending',
+        state.status === 200 && body.ok === true && body.hostKey?.state === 'pending' &&
+          body.hostKey?.keyType === 'ssh-ed25519' && body.hostKey?.fingerprint === FP,
+        `${state.status} ${state.body}`)
+      check('...using the saved host descriptor',
+        captured.length === 1 && captured[0].alias === 'delta' && captured[0].host === '10.0.0.9',
+        JSON.stringify(captured))
+
+      const failingEngine = {
+        ...captureEngine,
+        captureHostKey: async () => ({ unreachable: 'connect refused' }),
+      }
+      const failingRoutes = makeRoutes({
+        engine: failingEngine,
+        router: { assertEnabled () {}, roots: new Set(['ssh://a/srv']) },
+        forwards: { list: () => [], open: async () => { throw new Error('cannot bind') }, close: () => false },
+        shells,
+        ctx: { get: () => undefined },
+      })
+      const { res: failRes, state: failState } = fakeRes()
+      await failingRoutes.find(route => route.path === ROUTES.hostSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: { alias: 'epsilon', host: '10.0.0.10', user: 'dev', auth: { kind: 'agent' } },
+      }), failRes)
+      const failBody = JSON.parse(failState.body)
+      check('...and a failing fingerprint capture does not fail the save',
+        failState.status === 200 && failBody.ok === true && !('hostKey' in failBody) &&
+          contractEngine.store.entryStore.load().some(row => row.alias === 'epsilon'),
+        `${failState.status} ${failState.body}`)
     }
 
     // A host shadowed by a ~/.ssh/config Host block is not the store's to remove or edit:

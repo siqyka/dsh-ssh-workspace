@@ -113,6 +113,7 @@ export {
   DirectoryBrowser,
   HostEditor,
   HostPowerDialog,
+  HostKeyTrustDialog,
   ReportDialog,
   usePathDraftPreview,
   flowMenuPosition,

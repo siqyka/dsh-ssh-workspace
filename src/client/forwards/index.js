@@ -68,6 +68,7 @@ function ForwardsSection (props) {
     handleForwardRemember,
     handleForwardDelete,
     handleUnforward,
+    onShowTrust,
     CappedList,
   } = props
 
@@ -177,10 +178,17 @@ function ForwardsSection (props) {
               }),
               // The state chip reports the runtime fact; the stored intent
               // only decides whether a tunnel comes back on startup.
-              jsx('span', {
-                className: `sshwsp-status ${live ? 'sshwsp-status-ok' : 'sshwsp-status-warn'}`,
-                children: live ? t('forwards.enabled') : awaiting ? t('connections.awaitingTrust') : t('forwards.disabled'),
-              }),
+              awaiting
+                ? jsx('button', {
+                    type: 'button',
+                    className: 'sshwsp-status sshwsp-status-warn sshwsp-linktext',
+                    onClick: () => onShowTrust?.(forward.alias),
+                    children: t('connections.awaitingTrust'),
+                  })
+                : jsx('span', {
+                    className: `sshwsp-status ${live ? 'sshwsp-status-ok' : 'sshwsp-status-warn'}`,
+                    children: live ? t('forwards.enabled') : t('forwards.disabled'),
+                  }),
               live && forward.connections > 0 && jsx('span', { className: 'sshwsp-entry-meta', children: t('forwards.connections', { n: forward.connections }) }),
               !live && !awaiting && typeof forward.error === 'string' && forward.error !== '' && jsx('span', {
                 className: 'sshwsp-error sshwsp-forward-error',

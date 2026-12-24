@@ -76,6 +76,9 @@ function engineWith ({ recordFails = false, known = undefined, resolvable = true
       return { alias: 'h', host: 'example.test', port: 2222, user: 'tester' }
     },
   }
+  // The constructor seeds unpinnedHostKeys from the real HostStore before the
+  // stub is swapped in; drop that boot state so assertions see only this test.
+  engine.unpinnedHostKeys.clear()
   return { engine, writes }
 }
 

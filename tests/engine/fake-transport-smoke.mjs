@@ -540,30 +540,22 @@ console.log('[probe] an unsaved form is dialed and then hung up')
   const before = server.connections
   const storeFile = engine.store.entryStore.path
   const storeBefore = readFileSync(storeFile, 'utf8')
-  // A saved PASSWORD must not leave the machine before the user has trusted the
-  // key: a probe is a question, and pinning a key is a decision only a real
-  // connection makes. (A key-based form carries no secret to leak and is still
-  // dialed; this one carries a password, so it is refused up front.)
-  let unpinnedRefusal = null
+  // "Test" only tests: a first-contact key is accepted for this probe alone and
+  // never pinned. The test still authenticates with the credentials on screen.
   const authBefore = server.authAttempts
+  let probeError = null
+  let probeResult = null
   try {
-    await engine.probeDescriptor(resolved)
+    probeResult = await engine.probeDescriptor(resolved)
   } catch (error) {
-    unpinnedRefusal = error
+    probeError = error
   }
-  check('an unpinned host key refuses to send the saved password',
-    unpinnedRefusal !== null && unpinnedRefusal.fatal === true &&
-      unpinnedRefusal.code === 'hostKeyUnpinned' &&
-      unpinnedRefusal.unpinned?.presented?.fingerprint === server.fingerprint,
-    String(unpinnedRefusal?.message))
-  check('...and tells the user how to unblock it',
-    /not been confirmed yet/u.test(String(unpinnedRefusal?.message)) &&
-      /confirm it in the remote-workspace panel/u.test(String(unpinnedRefusal?.message)),
-    String(unpinnedRefusal?.message))
-  check('...after a real handshake attempt on a real socket',
+  check('a test dials an unpinned host without refusing the first contact',
+    probeError === null && Number.isFinite(probeResult?.durationMs), String(probeError?.message))
+  check('...after a real handshake on a real socket',
     server.connections > before, `${before} → ${server.connections}`)
-  check('...and no authentication request was sent',
-    server.authAttempts === authBefore, `${authBefore} → ${server.authAttempts}`)
+  check('...and authenticates with the credentials on screen',
+    server.authAttempts > authBefore, `${authBefore} → ${server.authAttempts}`)
   check('...and pools nothing: a probe is not a connection',
     engine.pool.size === 0, String(engine.pool.size))
   check('...and arms no reconnect loop', engine.reconnector?.stateOf?.('fake') === undefined,

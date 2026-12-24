@@ -471,7 +471,7 @@ export function renderStatus (value) {
   // Lead with the warning: an unconfirmed first-connection key was refused
   // and needs the user's confirmation in the panel.
   for (const entry of value.unpinnedHostKeys ?? []) {
-    lines.push(`WARNING: the host key for ${entry.alias} has not been confirmed (${entry.keyType} ${entry.fingerprint}) — the first connection was refused; test the host in the remote-workspace panel and confirm the fingerprint`)
+    lines.push(`WARNING: the host key for ${entry.alias} has not been confirmed (${entry.keyType} ${entry.fingerprint}) — the first connection was refused; open the remote-workspace panel and click the awaiting-trust link to confirm the fingerprint`)
   }
   lines.push(`mounted remote workspaces: ${value.mounted.length === 0 ? 'none' : ''}`)
   for (const root of value.mounted) lines.push(`  ${root}`)
