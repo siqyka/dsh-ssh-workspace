@@ -1,6 +1,6 @@
 # FF/29 · 已存转发行内编辑与逐条自动重连（候选 C4）
 
-> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：低到中。前置：无。
+> 状态：已完成（2026-12-25 构建）。优先级：未定。复杂度：低到中。前置：无。
 > 来源：[FF/24 候选 C4](./24-open-items.md)。对应现行为：已存映射只能开启 / 关闭 / 删除，改端口要删了重建；自动开启是全局 `forwardSettings.autoStart`。
 
 ## 背景
@@ -82,3 +82,10 @@
 - 存储：`src/hosts/store.js` 的 `forwards`、`putForward`、`setForwardEnabled`、`setForwardAutoStart`。
 - 路由：`src/routes/forwards.js` 的 `forwardSave`、`forwardToggle`、`forwardSettings`。
 - 面板：`src/client/forwards/index.js`；反向工具：`src/surface/tools.js` 的 `reverseForwardTool`。
+
+## 实施结果（2026-12-25）
+
+- 已存转发行内编辑：`POST /forward/save` 支持可选 `id` 调 `SavedForwardManager.update`（关闭旧 listener → 端口探测 → 同 id/createdAt 保存 → 按意图重开）；失败恢复旧条目并尝试重开，回滚失败返回 409、未知 id 404，响应带 `forward`/`restored`/`restoreError`。
+- 逐条 `autoStart`：`normalizeForwardEntry` 保存布尔 `autoStart`（默认 false）；`forwards()` 首次在文件锁内把旧全局 `settings.autoStart` 折进已有条目并写 `autoStartMigrated: true` 标记；启动与重连只打开 `enabled && autoStart` 的行。`POST /forward/toggle` 支持 `{ id, autoStart }`（不改动运行中 listener）；面板去掉全局复选框、改为每行「自动开启」。
+- 反向转发首次确认：`reverseForwardTool` 在首次打开某 `(alias, remoteHost, remotePort)` 前走 `approval` 确认（`toolName: ssh_workspace_reverse_forward`，提示远端监听风险，不受命令确认策略关闭影响）；同进程内已确认项不重复弹窗。反向映射仍为临时隧道、不持久化。
+- 验证：`forwarding` 239（基线 180，+59）、`client-deps` 196、`tool-results` 42、`command-approval` 97、`host-intent` 46 全绿；未在真实主机与浏览器中实点。

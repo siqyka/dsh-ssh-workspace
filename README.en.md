@@ -193,6 +193,7 @@ become inaccessible since the host no longer exists.
 | `engine.reconnect.maxDelayMs` | `60000` | Ceiling for a single wait (ms) |
 | `engine.reconnect.maxAttempts` | `0` | Attempt limit; `0` means unlimited |
 | `engine.reconnect.jitter` | `0.2` | Downward-only jitter ratio, so several hosts do not reconnect in lockstep; never exceeds the ceiling |
+| `transferConcurrency` | `1` | Parallel 256 KiB chunks for single-file upload/download, integer 1–4 (clamped above 4, non-numeric falls back to 1; also accepted as `engine.transferConcurrency`). Default `1` is the serial path; byte streams use a dedicated transfer SFTP channel separate from the control channel |
 
 > All `engine` entries are optional (invalid values fall back to the defaults) and rarely need tuning.
 
@@ -346,8 +347,8 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The upstream-patch retirement pattern**: the reusable method — seven-piece set, three comparisons, the state set, signal channels, anti-patterns, and this repository status |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | Troubleshooting: criteria and handling for the 12 symptom classes |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **Manual acceptance checklist**: all 15 groups kept, compressed to `# / action / verdict / manual` columns |
-| [FF/README.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/README.md) | **FF workflow index**: task book 21 awaiting work; candidate task books 27–39 (not scheduled); completed workflows and won't-do list |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog**: task book 21 awaiting work, trigger-gated Future items (FF/22 phase 3), and candidate features (C1, C3–C10 and C12–C15 now have task books FF/27–39, not scheduled) from the 2026-12-21 comparison |
+| [FF/README.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/README.md) | **FF workflow index**: task book 21 awaiting work; candidate task books 27–39 (completed ones keep their file with an `O` prefix, the rest unscheduled); completed workflows and won't-do list |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog**: task book 21 awaiting work, trigger-gated Future items (FF/22 phase 3), and candidate features (6 of the task books (O28, O29, O34, O35, O36, O39) are now implemented and kept with an O prefix; the remaining task books are not scheduled) from the 2026-12-21 comparison |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | Contributing: environment, the three test tiers, code conventions, before you ship |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |

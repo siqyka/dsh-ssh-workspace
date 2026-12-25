@@ -67,6 +67,7 @@
 | `agentForward` | 布尔，逐通道转发本机 ssh-agent |
 | `compress` | 布尔，传输压缩 |
 | `proxyJump` | 跳板机链，字符串或数组 |
+| `defaultDir` | 可选的远端默认目录；新建远程工作区时优先打开，只接受以 `/` 开头的绝对 POSIX 路径 |
 | `enabled` | 布尔，**opt-out**：缺省为开，只有显式 `false` 才是「停用」 |
 | `createdAt` / `updatedAt` | 时间戳 |
 
@@ -76,10 +77,12 @@
 `proxyJump` 是唯一**面板改不了**的字段——主机编辑器没有跳板机输入框，新建条目一律写 `[]`，
 而编辑走的是字段级合并，所以手工写进文件的链在面板保存后仍然保留。要加跳板机，手改文件。
 
+`defaultDir` 是可选字符串：保存前 trim，空串删除该键；非空必须是以 `/` 开头、且不含控制字符的远端绝对路径，否则保存返回 400（`STORE_INVALID`）。编辑时未携带该字段不会清除已存值；`GET /hosts` 的存储行回传 `defaultDir`，供主机编辑器与新建远程工作区对话框预填。来自 `~/.ssh/config` 的主机没有这个字段，面板也不提供编辑。默认目录在保存后仍可能不可读：新建对话框遇到列目录失败会回退登录目录并提示。
+
 ### 校验与错误码
 
 别名必须非空、≤64 字符、不以 `-` 开头，且不含空白、`/`、`\`、引号与 `*?`；
-`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`。
+`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`；`defaultDir` 非 `undefined` 时必须是以 `/` 开头的远端绝对路径且不含控制字符。
 
 | 错误码 | HTTP | 含义 |
 | --- | --- | --- |
@@ -153,6 +156,7 @@
   搬进 `secrets` 段并加密回写，没有明文就**不写文件**（不惊动 mtime）。
 - 密钥文件丢了或被换掉，已有密文解不开，连接会明确报
   `cannot read the stored secret for host "x": …`（`STORE_UNREADABLE`）；在面板重新保存该主机即可恢复。
+- **主密钥可迁入系统保险箱**：默认仍是上面的文件模式；面板「设置 → 凭据保险箱」或 `POST /api/dsh-ssh-workspace/vault`（`{ action: 'enable' | 'disable' }`）可在文件锁内把主密钥迁到 Windows DPAPI / macOS Keychain（`security`，服务名 `dsh-ssh-workspace`、账户 `master-key`）/ Linux libsecret（`secret-tool`），成功后删除 `dsh-ssh.key`。迁移只搬 32 字节主密钥，`enc:v1:` 密文原封不动；`GET` 同一路由与 `/status.vault` 返回 `{ mode, backend, available, reason? }`，不含密钥或密文。
 - **密文从不回传浏览器**：编辑时密码 / 口令框永远为空，**留空表示保持原值**。
   这也是「测试」按钮需要 `originalAlias` 的原因——编辑模式下的空密码框不等于没有密码。
 - 切换认证方式（key ↔ password ↔ agent）带不过旧凭据：切到 password 必须有新密码（`a password is required for password auth`），

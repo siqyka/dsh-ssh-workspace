@@ -325,6 +325,11 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 `hostKeyUnpinned`（用户确认后才 pin），已记录指纹不一致拒绝并返回 `hostKeyMismatch`；ssh2 失败映射为
 稳定 `FsError` 错误码（先按错误 `code` 查表，消息正则仅末级回退），消费方只按码分支。
 
+连接记录上另有惰性打开的传输专用 SFTP 会话 `transferSftp`（`withSftp` 传 `{ lane: 'transfer' }` 时使用），
+供单文件上传/下载的字节流读写，与默认 `control` 通道隔离；它单飞打开并复用，打开失败发 `degraded` 诊断并
+抛错，**不回退到控制通道**。控制或传输任一通道异常关闭时连接记录标 broken 并统一清理两条会话，下次使用
+重连后重建。
+
 ### 后台重连（src/engine/reconnect.js）
 
 别名一台状态机，由**连接意外关闭**驱动（所有主动路径都先摘池再 `end()`，所以"仍在池中"等价于
@@ -367,6 +372,8 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 当历史总数。终端捕获用状态机把击键重建成行，明确**不是**行编辑器模拟器；
 馈入点在通道接受**之后**，被闸门拒绝的字节没到远端。
 
+`ssh_workspace_exec` 的 `timeoutMs` 是**调用方的等待预算**而不是远端进程寿命：有任务注册表与会话归属时，命令一开始就作为后台 job 登记（job 内 `engine.exec` 以 `timeoutMs: 0` 运行，审计只记一条 `channel: 'background'` 记录）；预算内完成则把原内联结果交还调用方，超预算只结束本次等待、返回 `jobId` 与 `promoted: true`，远端命令继续运行，由 `job_output` 取输出、`job_kill` 停止。没有 jobs、缺归属或非正预算时回退为原内联执行与超时终止；断线 `outcome: 'unknown'` 语义不变。
+
 ## peer 解析（src/core/peers.js）
 
 宿主包（`ssh2` 之外的 `@deepseek-ai/*`）不写进本插件依赖，运行时按序解析并记忆化：本包自己的
@@ -378,7 +385,11 @@ profile 名 → 部署自带树（`app.asar/dsh/node_modules` 等，由 `process
 ## 本机 ↔ 远端传输
 
 单文件双向 256 KiB 分块。上传**先写同级暂存名、成功后 rename 发布**，所以任何时刻目标要么是
-旧内容、要么是完整新内容；下载读至 EOF 而不依赖 stat 时的长度。目录传输三级快路，
+旧内容、要么是完整新内容；下载读至 EOF 而不依赖 stat 时的长度。字节流读写走传输专用 lane，围栏、
+mkdirp、暂存发布与 digest 探测走控制 lane。分片并发由 `transferConcurrency` 控制：默认 `1` 走原串行
+分支，配 `2`–`4` 时最多同时发出对应数量的偏移不重叠分片，进度与续传只按连续完成前缀推进（并发上传
+在 sidecar 记 `contiguousBytes`），失败或取消停止派发新分片并把暂存收缩到连续前缀（收缩失败则删除暂存），
+写分片失败不自动重放。目录传输三级快路，
 `transferTree` 是前门，结果里的 `mode` 说明实际走了哪条：
 
 | 模式 | 条件 | 做法 |
@@ -389,6 +400,12 @@ profile 名 → 部署自带树（`app.asar/dsh/node_modules` 等，由 `process
 
 `incremental` 的形状不是预期就返回 `per-file` 而**不是猜**——`-printf` 是 GNU 专有。上限
 （单文件 1 GiB、成员数、解包字节）在**运行中**也守：循环累计实际字节，越过就中止。
+
+浏览器打包下载用的手写 ZIP writer 对每个文件条目流式写 data descriptor（本地头 bit 3 置位、
+本地头 CRC/大小为 0，描述符带可选签名 `0x08074b50` 并跟随 CRC 与压缩/原始大小；ZIP64 时大小字段为
+8 字节），中央目录是权威长度来源。`archive-smoke` 除字节级断言外还用 Python `zipfile` 与系统
+`unzip -t` 做独立读取校验；本机缺 `unzip` 时明确 SKIP（partial），CI 显式安装 `unzip` 且缺失即失败，
+`scripts/reverse/reverse-verify-archive.mjs` 变异的是测试实际读取的 `src/` 源码锚点。
 
 **下载与预览是同一条路由**：`GET /download` 直接写字节（base64 会放大三分之一、且受 4 MiB
 请求体上限约束），`inline=1` 时支持单区间 `Range`，图片、音视频与 PDF 能直接喂给

@@ -166,3 +166,90 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 - `exportText()` 的命令计数改用内存环条数；`/audit` 无磁盘写入器时先算完整 `total` 再截取 `limit`；`auditRetentionPatchOf()` 真正只接受 `retention`；面板不再用本进程 `sequence` 充当总记录数。
 
 验证：`node tests/run.mjs audit shell-audit redaction-report panel-ctx client-shape client-deps command-log command-log-multiprocess host-intent` 9 套件全绿（含新增 180 + 17 与 client-deps 195 项）；`npm run check` 全绿（lint 256 模块；`run.mjs` 93 passed / 3 partial / 7 skipped / 0 failed，103 套件、7885 条断言；pack dry-run 通过）。
+
+---
+
+## FF/28 `ssh_workspace_exec` 超时转后台（2026-12-25）
+
+落点：
+
+- `src/surface/tools.js`：前台 `execTool` 在 jobs 接缝、owner 与正预算都满足时先登记后台 job 并只等待预算；预算内完成返回内联结果，超预算返回 `jobId` 与 `promoted: true`（`promoted` 进 output schema 与 `render`）；无 jobs / 无归属 / 非正预算回退内联超时终止。外层 signal 取消等待会中止 job 控制器并清理 timer/listener；promote 后任务独立运行。`startBackgroundExec` 同时补了 job 结束后的 listener 清理。
+- 测试：`tests/engine/transport-smoke.mjs`（102 项，+42）、`tests/surface/tool-results-smoke.mjs`（42 项，+5）、`tests/surface/tool-schemas-smoke.mjs`（render 用例）。
+
+有意偏差：
+
+1. 外层 signal 已预先中止时直接走内联路径，不建无用 job。
+2. promote 返回后解除对外层 signal 的监听，避免已结束的工具调用 context 把后台任务误杀掉；后续停止走 `job_kill`。
+3. 预算内完成的前台命令仍会在任务列表里留下一条已完成的 job（方案已明确接受这一可见性）。
+
+验证：`node tests/run.mjs transport tool-results tool-schemas`（102 / 42 全过，`tool-schemas` 因无真实 `@deepseek-ai/dsh-tools` peer 按基线 SKIP）；`lib/surface/tools.js` 已用统一 esbuild 参数单独构建。未在真实 SSH 主机上验证转后台与 `job_kill`。
+
+---
+
+## FF/39 传输完整性校验（2026-12-25）
+
+落点：
+
+- `tests/transfer/archive-smoke.mjs`：128 → 159 项。新增 data descriptor 字节布局断言（bit 3、本地头 CRC/大小为 0、`0x08074b50` 签名、CRC/大小与源字节及中央目录一致、非 ZIP64 16 字节、紧接下一本地头或中央目录）、ZIP64 形状（版本 45、24 字节描述符、8 字节大小字段与 `0xffffffff` 哨兵，不建大文件）、无签名描述符由 Python `zipfile` 读取通过、多文件完整 ZIP 的 Python `testzip()` 与逐条 sha256 校验、系统 `unzip -t` 外部校验（本地缺 `unzip` SKIP，`CI=true` 缺失 FAIL）。
+- `scripts/reverse/reverse-verify-archive.mjs`：`lib/transfer/*` 改为测试实际 import 的 `src/transfer/*`；浏览器 mutation 改为 `readPartSource` 读取的 `src/client/<part>/` 真实锚点；`after` 按修改文件去重生成；新增 4 个 data descriptor 变异。
+- `.github/workflows/ci.yml`：`npm test` 前确保 `unzip` 安装。
+
+有意偏差：
+
+1. 未实现「writer 可配置不写签名」，只验证 writer 默认写签名、且测试解析器与外部读者接受不带签名的合法描述符（任务书明确签名可选，配置化不在本期）。
+2. `tests/transfer/archive-smoke.mjs` 约 1179 行，超过 1000 行软上限：字节布局断言与独立外部读者都服务于同一个 archive 契约，按扁平套件职责集中在一处。
+
+验证：`node tests/run.mjs archive` → 159 passed / 0 failed（本机无 `unzip`，1 行 SKIP 使套件为 partial）；`CI=true node tests/run.mjs archive` 本地实测缺 `unzip` 变红（159 passed / 1 failed）；`scripts/reverse/reverse-verify-archive.mjs` 实跑 24/24 变异全部 RED、无 UTF-8 损坏。运行时 `src/` 行为未改动。
+
+---
+
+## FF/35 凭据主密钥迁入 OS 保险箱（2026-12-25）
+
+落点：`src/hosts/secret-vault.js` 提供 DPAPI / Keychain / libsecret 三平台同步适配器（密钥只走 stdin），`HostConfigStore.enableVault/disableVault/vaultStatus` 在文件锁内迁移并读回校验、保留 `enc:v1:` 密文；`GET/POST /api/dsh-ssh-workspace/vault` 与 `/status.vault` 暴露状态（不返回密钥），面板「设置」末尾新增「凭据保险箱」区块。
+
+有意偏差：
+1. 三平台适配器用同步 `spawnSync` 而不是异步子进程，因为 `SecretCodec` 的加解密在 `readDocument` 等同步路径中调用，改成全异步会牵动 store 全部同步接口；平台工具调用带 15 秒超时与 4 MiB maxBuffer 封顶，且可用性探测缓存 30 秒，避免 `/status` 轮询每次起子进程。
+2. Windows DPAPI 把加密后的 blob 写进 `vault/dpapi.bin`（0600 原子写）再经 DPAPI 保护，macOS 用 `security -i` 从 stdin 读写入脚本避免密钥进 argv；不新增原生 npm 依赖，保持 `ssh2` 为唯一运行期依赖。
+3. `routes.js` import `vaultRoutes` 形成与既有路由模块同型的模块循环引用（`graph-cycles` 24 个），未用独立包绕开。
+
+验证：`store-secrets` 146（基线 81，+65）、`routes` 419（+17）、`panel-ctx` 19（+5）、`client-shape` 478、`client-deps` 196 全绿；本机真实 Windows DPAPI 做过临时目录往返（enable 后删除 key 文件且旧密文可解、disable 后恢复 key 文件）。macOS / Linux 只经假 runner 验证，未在真实 macOS / Linux 上点过面板。
+
+---
+
+## FF/36 SFTP 多路复用与并发传输（2026-12-25）
+
+落点：`src/engine/engine.js` 在连接记录上惰性单飞打开 `record.transferSftp`（`withSftp` 新增 `lane: 'control' | 'transfer'`），传输会话打开失败发 `degraded` 诊断并抛错，不回退 control；`closeRecord` 与通道失效清理两条会话。`src/transfer/transfer.js` 把 `uploadFile` 拆为 control（围栏/mkdirp/暂存与续传判定）→ transfer（字节流）→ control（元数据与发布），`downloadFile` 为 control（stat/续传判定）→ transfer（读字节+本地暂存）→ 本地发布。并发经 `transferConcurrency`（顶层配置、`engine.transferConcurrency` 或 `transferFile` options 均可，1–4，默认 1）开启：`runConcurrentChunks` 按偏移不重叠派发，进度与续传只按连续完成前缀推进（并发 sidecar 多一个 `contiguousBytes`），失败/取消停止派发并把暂存收缩到连续前缀（上传同步更新 sidecar；下载 truncate 本地暂存，失败则删暂存）。
+
+有意偏差：
+1. **默认并发保持 1**：任务书要求「没有可重复性能基线时不改变默认并发度」，因此 lane 分离默认生效（只隔离会话、不改串行语义），分片并发能力完整实现但默认关闭，需显式配置 `transferConcurrency: 2`–`4` 才开启。
+2. 超过 4 的并发值夹到 4 而不报错（非数值回落 1）；只有并发路径的 sidecar 写 `contiguousBytes`，串行路径字节格式完全不变。
+3. 打包传输 `packed` 的 `readRemoteChunks` 不在单文件字节流范围，仍走 control lane；`uploadTree`/`downloadTree` 的逐文件分支自动复用 `uploadFile`/`downloadFile` 的 lane 与并发配置。
+4. 既有超限文件 `engine.js`（2180 行）与 `transfer.js`（1534 行）的新增逻辑按职责放在同文件小函数，未新建文件以控制跨域依赖。
+
+验证：`connection-lifecycle` 77（基线 51，+26）、`transfer` 256（基线 213，+43）、`transfer-retry` 8、`transfer-packed` 84、`transfer-incremental` 41、`transfer-conflict` 38 全绿，`npm run lint` 通过；仅有 fake SFTP / 假 SSH server 证据，未在真实 SSH 主机上验证第二会话吞吐与断线表现。
+
+---
+
+## FF/29 已存转发行内编辑与逐条自动开启（2026-12-25）
+
+落点：`SavedForwardManager.update(id, input)` 快照旧行后关闭 listener、探测端口、按同 id/createdAt 覆盖并 reopen；失败回滚旧配置并返回 `forward`/`restored`/`restoreError`（回滚失败 409、未知 id 404）。`normalizeForwardEntry` 加 `autoStart`，`forwards()` 在文件锁内一次性把旧 `settings.autoStart` 迁入各条目并写 `autoStartMigrated`；`autoStart()` 与 `reopenEnabled(alias)` 只开 `enabled && autoStart` 的行。面板移除全局复选框、改为每行自动开启与行内编辑表单。`reverseForwardTool` 首次对 `(alias, remoteHost, remotePort)` 调 `confirmRemoteCommand`（强制 `mode: 'all'`、`toolName: 'ssh_workspace_reverse_forward'`）后才 `open`，进程内 Set 记住已确认组合。
+
+有意偏差：
+1. 反向转发的「首次确认」是每进程内存集合、不持久化，且不受命令确认策略开关影响——重开 DSH 后第一次再开监听仍会提示远端监听风险；审批原因文字沿用 `confirmRemoteCommand` 既有格式（带目标说明），`toolName` 改为真实工具名。
+2. 逐条 `autoStart` 复选框通过 `POST /forward/toggle` 传 `{ id, autoStart }` 写入，不改动运行中的 listener；`/forward/settings` 与 `setForwardAutoStart` 保留兼容返回。
+3. `src/hosts/store.js` 的 forwards 段改动在并行窗口内已随 `bf81e0b` 先行入库，`lib/hosts/store.js` 在 `d33c3e4` 对齐；其余 `src/forward/forward.js`、路由、面板、locale 与工具改动在 `e97f0ef` 提交。
+
+验证：`forwarding` 239（基线 180，+59）、`client-deps` 196、`store-secrets` 146、`routes` 419、`tool-results` 42、`command-approval` 97、`host-intent` 46 全绿；未在真实主机与真实浏览器 GUI 中点击新表单。
+
+---
+
+## FF/34 面板与工作区小项（2026-12-25）
+
+落点：`buildEntry`/`mergeEntry` 支持 `defaultDir`（trim、空删、`/` 开头且无控制字符，`STORE_INVALID`→400）；`POST /hosts/save` 仅在携带该字段时透传。主机编辑器加「默认目录」输入与「浏览…」，`DirectoryBrowser` 加 `mode='pick'`/`initialPath`/`onPick`（只回调不挂载，Escape 先关浏览框）。新建对话框 `loadDir` 返回 `'ok'|'failed'|'stale'`，默认目录失败回退登录目录一次并显示 `remote.defaultDirFallback`；`nameTouched` 前名称跟随选中目录 basename（根 `/` 用别名），手改后不覆盖。未归属主机工作区在无已存标题时用路径别名兜底，别名与标签加 `title`。
+
+有意偏差与边界：
+1. 「浏览…」依赖服务端按别名解析目标，因此**尚未保存/改名的新别名**点「浏览…」会列出错误（手输默认目录不受影响）；已保存主机与 `~/.ssh/config` 主机正常。
+2. 顺手把 FF/29 与 FF/35 定义但未绑定的文案键接入控件（自动开启保存失败 toast、行内恢复提示、保险箱可用/原因、自动开启 `aria-label`），并删掉已由服务端审批覆盖而未在界面使用的 `forwards.reverseListenConfirm`，使 `locale-register` 通过。
+3. 客户端共享 `client.kernel.js` 里补上了先前漏重建的 `API.vault` 键（FF/35 提交时未重跑 `build`）。
+
+验证：`host-card` 84（基线 55）、`edit-workspace-flow` 127（基线 103）、`routes` 436（基线 419）、`store-secrets` 146、`locale-register` 64、`client-shape` 478、`client-deps` 196 全绿；未在真实浏览器与真实主机实点。

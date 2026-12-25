@@ -178,6 +178,7 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | `engine.reconnect.maxDelayMs` | `60000` | 单次等待的上限（毫秒） |
 | `engine.reconnect.maxAttempts` | `0` | 最多尝试次数；`0` 表示不限次数 |
 | `engine.reconnect.jitter` | `0.2` | 向下抖动的比例，用来避免多主机同时重连；不会超过上限 |
+| `transferConcurrency` | `1` | 单文件上传/下载的并发分片数，整数 `1`–`4`（超过 `4` 夹到 `4`，非数值回落 `1`；也可写在 `engine.transferConcurrency`）。默认 `1` 为原串行路径；字节流走传输专用 SFTP 会话，控制操作留在控制会话 |
 
 > `engine` 下各项均为可选（非法值回落默认），通常无需配置。
 
@@ -321,8 +322,8 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——七件套、三种对照、状态集、信号通道、反模式与本仓库现状 |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | 排查与常见问题：12 类症状各自的判据与处置 |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **手动验收清单**：15 组条目全保留（前置环境 / 主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11 / 会话窗查看文件），表格为 `# / 操作 / 判定 / 手测` 四列 |
-| [FF/README.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/README.md) | **FF 工作流索引**：21 待实施任务书；27–39 候选功能任务书（未排期）；已完成工作流与判定不做 |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做清单**：已排期待实施的任务书 21，触发条件未到的 Future 项（FF/22 阶段 3），以及 2026-12-21 对照得到的候选功能（其中 C1、C3–C10、C12–C15 已有任务书 FF/27–39，未排期） |
+| [FF/README.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/README.md) | **FF 工作流索引**：21 待实施任务书；27–39 候选功能任务书（已完成的加 O 前缀保留，其余未排期）；已完成工作流与判定不做 |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做清单**：已排期待实施的任务书 21，触发条件未到的 Future 项（FF/22 阶段 3），以及 2026-12-21 对照得到的候选功能（其中 6 项已实现并保留 O 前缀任务书，其余候选任务书未排期） |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | 参与开发：环境、三种测试、代码约定、改完之后 |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | 安全策略：凭据如何存储、主机密钥校验、已知边界、漏洞报告 |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | 更新日志：各版本的新增、修复与变更 |

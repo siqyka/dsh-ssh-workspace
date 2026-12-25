@@ -15,7 +15,7 @@
 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) | FF/21 任务书（本地文件夹拖入远端文件树） | 待实施 |
 | [24-open-items.md](./24-open-items.md) | 未做清单：21、FF/22 阶段 3 Future 项、候选功能 | 清单页 |
 | [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) | 路线 B 细化方案（已实施，待真机验收 / 发版）：仅远端工作区可并列多个远端目录（本地不干涉、不做混用与二选一），含三层桥接复核、改名后的远程文件夹弹层与挂载前置、远端图标、授权根集合、按需兜底与反向验证 | 已完成（未发布） |
-| [27–39 候选任务书](#候选功能任务书未排期) | FF/24 候选 C1、C3–C10、C12–C15 的 13 份任务书（C2、C11 已判定不做） | 候选（未排期） |
+| [27–39 候选任务书](#候选功能任务书未排期) | FF/24 候选 C1、C3–C10、C12–C15 的任务书：28、29、34、35、36、39 已实施（文件名加 O 前缀，见已完成表），其余 7 份未排期（C2、C11 已判定不做） | 候选（未排期） |
 
 ## 已完成的工作流
 
@@ -40,6 +40,12 @@
 | 23 | **已完成（含 Future F2–F5）**：0.3.0-rc.1 升级审查——`verify` 按方向取「实际写入的两侧」（rename 校验 `.1` 新路径、skip 不校验）、工具卡呈现校验结论与跳过原因、四个门控套件对齐 0.3.0 形状；短期 S1 真机下载 `verify` 往返已验（2026-12-15）、S2 被发版超越；中期 `sidesOfTransfer` 唯一映射点（`src/transfer/transfer-rules.js`）、替身宿主知识收进 `tests/support/host-doubles.mjs` 与 `fake-transfer-engine.mjs`、client-chunk 构造统一均已落地；Future（2026-12-16）：续传 digest 权威判定与 kernel probe 携带源摘要、`src/core/host-shapes.js` 的 `HOST_GENERATIONS` 代次表与探测入口（修掉负向推断）、`src/core/transfer-verification.js` 归一 + `transfer-copy-smoke` 契约，F5 核实上游未修保持跟踪 | `src/transfer/transfer.js`、`src/transfer/transfer-rules.js`、`src/surface/tools.js`、`src/client/kernel/index.js`、`tests/transfer/transfer-smoke.mjs` + 四个门控套件；取舍见 [implemented-notes.md](./implemented-notes.md#ff23-03x-升级审查立即修复2026-12-13) |
 | 25 | **已完成（2026-12-19）**：命令审计磁盘半边改为固定 4 段 append-only JSONL，新增可配置磁盘上限（默认 4 MiB，256 KiB–64 MiB），保留条数同时约束内存环、界面窗口与磁盘总行数；跨进程锁内追加与轮转、按 `id` 合并读盘与本进程环、启动迁移旧单文档、失败保留待写队列并重试；面板增加磁盘上限，`GET /audit` 返回合并总数与磁盘字节 | `src/engine/command-log.js`、`src/engine/audit-limits.js`、`src/engine/engine.js`、`src/routes/workspaces.js`、`src/client/panel-audit/index.js`、`tests/engine/command-log-smoke.mjs`、`tests/engine/command-log-multiprocess-smoke.mjs`；取舍见 [implemented-notes.md](./implemented-notes.md#ff25-append-only-命令审计2026-12-19) |
 | 26 | **已实施（分支，待真机验收 / 发版）**：编辑工作区为远端工作区添加多个远端目录（跨 SSH 主机、`register: false` 先挂后保存、保存写入环境 `resources`、跨会话重启恢复挂载、不新建工作区记录）；远端目录行图标角标（普通 CSS 覆盖，非 workaround）；`workspace-write` 写入围栏核对会话远端附加目录（插件按环境 `resources` 现算并核对挂载覆盖）与 `additionalWritableRoots`（剔除根 `/`、跨主机显式命中），并向模型注入原生格式 `Other directories of this session` 上下文；租约对账 `POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile` 只摘内存挂载根、不标记停用 | `docs/ui.md` 的「编辑工作区里添加远端文件夹」、`docs/protocol.md` 的「写入围栏」、`docs/architecture.md` 的「写入围栏」与「工作区登记」；`CHANGELOG.md` 的 `## [未发布]` 新增 / 变更条 |
+| 28 | **已完成（2026-12-25）**：`ssh_workspace_exec` 的 `timeoutMs` 改为等待预算——先登记后台 job，预算内完成返回内联结果，超预算不杀远端进程而返回 `jobId` 与 `promoted: true`；无 jobs / 无归属 / 非正预算回退原超时终止；显式后台不变 | `src/surface/tools.js`、`tests/engine/transport-smoke.mjs`、`tests/surface/tool-results-smoke.mjs`；任务书保留为 [O28-exec-timeout-background-prompt.md](./O28-exec-timeout-background-prompt.md) |
+| 29 | **已完成（2026-12-25）**：已存转发行内编辑（失败回滚旧配置）、逐条 `autoStart` 与旧全局开关一次性迁移、反向转发首次远端监听确认 | `src/forward/forward.js`、`src/hosts/store.js`、`src/routes/forwards.js`、`src/client/forwards/index.js`、`src/surface/tools.js`；任务书保留为 [O29-forward-inline-edit-autoreconnect-prompt.md](./O29-forward-inline-edit-autoreconnect-prompt.md) |
+| 34 | **已完成（2026-12-25）**：主机 `defaultDir` 与只选目录浏览回填、新建对话框起始目录失败回退、名称跟随与 `nameTouched`、缺失主机工作区别名兜底、卡片别名/标签 `title` | `src/hosts/store.js`、`src/routes/hosts.js`、`src/client/dialogs/index.js`、`src/client/add-workspace/index.js`、`src/client/panel/panel.js`；任务书保留为 [O34-panel-workspace-small-items-prompt.md](./O34-panel-workspace-small-items-prompt.md) |
+| 35 | **已完成（2026-12-25）**：凭据主密钥可选迁入系统保险箱（Windows DPAPI / macOS Keychain / Linux libsecret）——文件锁内搬密钥并读回校验，`enc:v1:` 密文不变；OS 模式缺密钥 fail-closed；`GET/POST /vault` 与设置页「凭据保险箱」 | `src/hosts/secret-vault.js`、`src/hosts/store.js`、`src/routes/vault.js`、`src/routes/routes.js`、`src/routes/workspaces.js`、`src/client/panel/helpers.js`；任务书保留为 [O35-os-keychain-credentials-prompt.md](./O35-os-keychain-credentials-prompt.md) |
+| 36 | **已完成（2026-12-25）**：单文件上传/下载字节流走惰性传输专用 SFTP 会话（不回退控制通道），可选 `transferConcurrency`（默认 1，范围 1–4）按连续完成前缀推进进度与续传 | `src/engine/engine.js`、`src/transfer/transfer.js`、`src/index.js`、`tests/engine/connection-lifecycle-smoke.mjs`、`tests/transfer/transfer-smoke.mjs`；任务书保留为 [O36-sftp-multiplex-concurrency-prompt.md](./O36-sftp-multiplex-concurrency-prompt.md) |
+| 39 | **已完成（2026-12-25）**：传输完整性校验——ZIP data descriptor 字节级断言、ZIP64 8 字节形状与无签名描述符验证，Python `zipfile` 与系统 `unzip -t` 外部读者核验（CI 确保 `unzip` 存在、缺失即失败）；`reverse-verify-archive.mjs` 修正源码锚点并补 4 个描述符变异 | `tests/transfer/archive-smoke.mjs`、`scripts/reverse/reverse-verify-archive.mjs`、`.github/workflows/ci.yml`；任务书保留为 [O39-transfer-integrity-verification-prompt.md](./O39-transfer-integrity-verification-prompt.md) |
 
 ## 功能任务书（21 待实施；27–39 候选）
 
@@ -49,23 +55,17 @@
 
 ## 候选功能任务书（未排期）
 
-来自 [24-open-items.md](./24-open-items.md) 的候选功能。C2（最近远程目录）、C11（补丁层上游化）已于 2026-12-25 判定不做，不写任务书；C16 已在分支实现。以下 13 份任务书只是成形方案，不代表排期。
+来自 [24-open-items.md](./24-open-items.md) 的候选功能。C2（最近远程目录）、C11（补丁层上游化）已于 2026-12-25 判定不做，不写任务书；C16 已在分支实现。该批共 13 份任务书；其中 28、29、34、35、36、39 已完成构建、改名为 `O` 前缀并列入上方已完成表，以下 7 份仍未排期（`O` 前缀表示已实施留存的方案，不是废弃标记）。
 
 | # | 对应候选 | 工作流 | 复杂度 | 任务书 |
 | --- | --- | --- | --- | --- |
 | 27 | C1 | 跳板机链面板配置 | 低 | [27-jump-host-chain-panel-prompt.md](./27-jump-host-chain-panel-prompt.md) |
-| 28 | C3 | `ssh_workspace_exec` 超时转后台 | 低到中 | [28-exec-timeout-background-prompt.md](./28-exec-timeout-background-prompt.md) |
-| 29 | C4 | 已存转发行内编辑 + 逐条自动重连 | 低到中 | [29-forward-inline-edit-autoreconnect-prompt.md](./29-forward-inline-edit-autoreconnect-prompt.md) |
 | 30 | C5 | `文件:行号` 与编译诊断跳转 | 中 | [30-file-line-diagnostic-jump-prompt.md](./30-file-line-diagnostic-jump-prompt.md) |
 | 31 | C6 | 远端技能写后即时失效 + 可选 HOME 根 | 低到中 | [31-remote-skills-invalidation-home-roots-prompt.md](./31-remote-skills-invalidation-home-roots-prompt.md) |
 | 32 | C7 | 每主机备注 | 低到中 | [32-per-host-notes-prompt.md](./32-per-host-notes-prompt.md) |
 | 33 | C8 | 每主机显式选择系统 OpenSSH 后端 | 高 | [33-system-openssh-backend-prompt.md](./33-system-openssh-backend-prompt.md) |
-| 34 | C9 | 面板与工作区小项 | 每项低到中 | [34-panel-workspace-small-items-prompt.md](./34-panel-workspace-small-items-prompt.md) |
-| 35 | C10 | 凭据存储升级到 OS 级保险箱 | 中到高 | [35-os-keychain-credentials-prompt.md](./35-os-keychain-credentials-prompt.md) |
-| 36 | C12 | SFTP 多路复用与并发传输 | 中到高 | [36-sftp-multiplex-concurrency-prompt.md](./36-sftp-multiplex-concurrency-prompt.md) |
 | 37 | C13 | OpenSSH 配置兼容性收敛 | 中 | [37-openssh-config-convergence-prompt.md](./37-openssh-config-convergence-prompt.md) |
 | 38 | C14 | 结构化可观测性（OpenTelemetry 风格 span） | 中到高 | [38-structured-observability-spans-prompt.md](./38-structured-observability-spans-prompt.md) |
-| 39 | C15 | 传输完整性校验 | 中 | [39-transfer-integrity-verification-prompt.md](./39-transfer-integrity-verification-prompt.md) |
 
 路线图口径：**近期** 21（13、20、22、25 已完成，26 已在分支实现、待真机验收 / 发版；问题侧 FX/12 已完成，当前无活跃任务书）；**候选** 27–39 未排期；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
 

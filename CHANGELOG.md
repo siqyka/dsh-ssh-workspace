@@ -12,6 +12,13 @@
 - **保存主机即取出示指纹并跨重启保留待确认记录**：`POST /hosts/save` 成功后对尚未固定指纹的主机做一次只到 `hostVerifier` 为止的拨号（不认证、不发凭据、不池化），把出示的 `{ keyType, fingerprint }` 写入 `pendingHostKeys`（`dsh-ssh.json`）与 `unpinnedHostKeys`，响应带 `hostKey: { state: 'pending', keyType, fingerprint }`；面板无需点「测试连接」即可显示可点击的「待确认指纹」，DSH 重启后从 `pendingHostKeys` 恢复。确认指纹（`/hosts/trust-key`）、忘记主机密钥、删除、改名、改 host/port 都会清理待确认记录；主机不可达或握手失败不阻止保存。
 - **首次连接主机密钥改为人工确认**：未记录的主机密钥不再自动 pin，引擎拒绝握手并返回 `code: 'hostKeyUnpinned'` 与出示的 `{ keyType, fingerprint }`（不写存储、不发已保存密码、不武装重连）；用户在面板核对指纹后经 `POST /api/dsh-ssh-workspace/hosts/trust-key` 固定用户看到的指纹并重放原操作，之后指纹变化仍走 `hostKeyMismatch`；测试（probe）同样不 pin。`/ls`、`/mount` 等路由的错误体透传 `code` 与 `unpinned`，`unpinnedHostKeys` 表示已尝试连接但指纹尚未确认的主机。
 - **主机密钥未确认时名下工作区置灰**：`/status.unconfirmedHosts` 列出没有已确认 `knownHosts` 记录的主机（尚未确认的与已「忘记主机密钥」的都算）；面板的已挂载工作区行与 DSH 侧栏的工作区 / 会话行随之变暗（`data-sshwsp-hostoff`，与已停用主机同一通道），主机卡与工作区行显示「待确认指纹」小标，只置灰不拦点击；确认指纹后自动恢复，忘记或确认后立即刷新、不等下一次轮询。
+- **凭据主密钥可选迁入系统保险箱**：默认仍用 `dsh-ssh.key`（0600）加密；面板「设置 → 凭据保险箱」或 `GET/POST /api/dsh-ssh-workspace/vault` 可显式把 32 字节主密钥迁到 Windows DPAPI / macOS Keychain / Linux libsecret（`secret-tool`），读回校验后删除 `dsh-ssh.key`，也可迁回文件密钥。迁移只搬主密钥，`enc:v1:` 密文格式与已有密文不变，迁移全程在文件锁内完成，密钥只经子进程 stdin 传递。平台工具不可用或任一步失败时保留密钥文件并维持文件模式；OS 模式下读不到密钥时报 `VAULT_UNAVAILABLE` 拒绝访问，不生成新密钥覆盖密文；密钥不随 store 目录跨机迁移，换机需重新录入凭据。
+- **单文件传输使用独立 SFTP 会话，并可选开启分片并发**：同一 SSH 连接上惰性建立传输专用 SFTP 会话（`transferSftp`），单文件上传/下载的字节流走该会话，目录/stat/发布元数据等控制操作仍在控制会话；传输会话打开失败明确报错并记诊断，不回退到控制会话，连接断开或会话损坏时两条会话一并清理重建。新配置 `transferConcurrency`（或 `engine.transferConcurrency`）默认 `1`（保持原串行行为），可配 `1`–`4`；开启并发后按偏移不重叠读写，进度与断点续传只按连续完成前缀推进，失败或取消停止派发新分片并把暂存收缩到连续前缀，写失败不自动重放整文件。
+- **已存端口转发支持行内编辑与逐条自动开启**：已存映射可直接编辑远端/本地主机与端口（`POST /forward/save` 带 `id`），`id` 与创建时间不变；运行中的隧道先关后开，新配置绑定或打开失败时恢复旧配置并尝试按旧配置重开（恢复后仍失败返回 409、未知 id 返回 404，响应带恢复后的行与错误原因）。自动开启由全局开关改为每行 `autoStart`（`POST /forward/toggle` 支持 `{ id, autoStart }`）：旧全局偏好首次读取时在文件锁内一次性折算到已有条目并记迁移标记，此后启动与断线重连只打开「已启用且逐条自动开启」的行；`/forward/settings` 全局路由保留兼容但不再控制逐条自动开启。
+- **反向转发首次对某主机端口打开前要求确认远端监听风险**：`ssh_workspace_reverse_forward` 首次对同一 `(alias, remoteHost, remotePort)` 建立监听前须经审批确认（明确提示远端主机将监听端口、网络可达者可能访问），拒绝、取消或审批服务不可用时不会打开监听；同一进程内确认成功的组合不重复询问。反向映射仍为临时隧道，不新增持久化。
+- **主机可保存「默认目录」**：新建远程工作区时优先打开该目录；默认目录无法列出时回退登录目录并在对话框内提示。仅接受以 `/` 开头的远端绝对路径并拒绝控制字符，留空即清除；来自 `~/.ssh/config` 的主机仍从登录目录开始，面板不提供编辑。主机编辑器的默认目录可手输，也可在只选目录的浏览框中挑选，挑选只回填输入框，不会挂载工作区。
+- **新建远程工作区的名称跟随与用户手改保护**：用户尚未手动输入名称时，工作区名称跟随所选目录名，根目录回退为主机别名；一旦在名称框输入，后续切换目录或主机都不再覆盖。
+- **未归属主机的工作区显示与卡片提示**：主机记录已删除的 `ssh://` 工作区仍显示缺失主机标记，没有已存标题时以路径中的主机别名显示；路径行、卸载/删除/启用入口保持不变，不自动创建主机记录、不尝试连接。主机卡片的别名与标签带完整值 `title` 提示。
 
 ### 变更
 
@@ -21,6 +28,7 @@
 - **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统；`package.json` / `package-lock.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，两份 README 的许可证标识与徽章同步。该许可为 source-available，非 OSI 开源许可。
 - **引导模型写远端文件优先用原生 `write` / `edit` / `apply_patch` 而非 shell 重定向**：系统提示与 `ssh_workspace_exec` 说明明确写出完整 `ssh://` 路径支持跨主机（已挂载）目标，并说明文件工具保留版本守卫、diff 卡片与 `workspace-write` 目录写入围栏；shell `>` / `tee` / `sed -i` / `rm` 仅用于必须跑命令的场景。工具参数与行为不变。
 - **`allowLan` 主机候选的接口地址列表缓存 30 秒**：`serverHostCandidates` 不再每个请求调用一次 `os.networkInterfaces()`；TTL 内复用采样，过期或时钟回拨时刷新，Host 头校验行为与放行范围不变。
+- **`ssh_workspace_exec` 超时改为转后台而不是杀掉远端命令**：在有任务注册表（jobs）与会话归属且 `timeoutMs` 为正数时，`timeoutMs`（默认 60000）成为等待预算——命令先登记为后台任务，预算内完成仍返回原有内联输出字段（任务列表保留一条已完成记录），超预算时不终止远端进程，返回 `jobId` 与 `promoted: true`（`timedOut: false`、`exitCode: null`），可用 `job_output` 取输出、`job_kill` 停止；等待期间调用方取消仍会终止任务。无 jobs、无归属或 `timeoutMs` 非正数时保持原内联执行与超时终止（`timedOut: true`）；`run_in_background: true` 行为不变。预算内完成的任务保留在列表里可见，不在后台静默消失。
 
 - **面板源码瘦身**：`src/client/panel/panel.js` 把连接行合并、设置区子组件等纯搬运到 `panel/helpers.js`（不新增 chunk，文件降到 2000 行以内）。
 ### 修复
@@ -52,6 +60,10 @@
 - **补边界单测与首连确认覆盖**：新增 `tests/core/shared-smoke.mjs`（`shellQuote` 经 `sh printf` 往返、`escapeRegExp` 等）；`protocol-smoke` 补 `/../..`、`/a/./b/../`、`//` 与不完整尾拼写；`ssh-config-smoke` 补 `Match all` 归属、`Host a !a` 全否定与含正则元字符 alias；`remote-fs-smoke` 补 `fsCodeOf` 表驱动；`hostkey-recovery-smoke`、`host-intent-smoke`、`jump-tunnels-smoke`、`fake-transport-smoke`、`routes-smoke` 补首连确认、trust-key 路由与缓存断言；`hostkey-recovery-smoke` 另补 `pendingHostKeys` 持久化、重启恢复、确认清理与畸形记录丢弃，`routes-smoke` 补保存时捕获待确认指纹及其响应形状。
 - **补齐审查遗留的边界 / 属性 / 故障注入测试**：`protocol-smoke` 补路径归一化定种幂等属性与 `isDetachedTarget` 嵌套矩阵；`ssh-config-smoke` 补 `Match` 表驱动组合（多值空白分隔、逗号速记含否定、`exec` 拒绝）并钉住 `Host a,b` 的空白切分现状；`reconnect-smoke` 补 jitter 上下界与 `maxDelayMs < baseDelayMs` 修正；`connection-lifecycle-smoke` 补恰好 4 MiB body 与谎报 `Content-Length`；`exec-stream-smoke` 补 2 MiB 多字节字符截断（尾字符冲成 `U+FFFD`）与传输中途死亡的 `outcomeUnknown` 传播；`store-secrets-smoke` 补 store 文件原子写入后 0600 保持（win32 跳过）。
 - **补主机密钥与探测覆盖**：断言证书/FIDO 类型可确认并重连、`trust-key` 仅在待确认指纹匹配时成功（`409`）、重连失败体带主机密钥字段、保存捕获超时与过期捕获竞态、忘记密钥后测试重新记录待确认指纹（跳板未确认时测试拒绝并记录跳板待确认），以及测试连接对未确认/已确认/密码错/私钥口令/跳板各场景的认证尝试数均为 0；`client-shape` 两处易碎源码切片加固。
+- **补 `ssh_workspace_exec` 超时转后台覆盖**：预算内完成、超预算提升后仍能取输出与取消、显式后台立即返回、无 jobs / 无归属 / 非正预算回退内联超时、外层中止清理 timer 与监听器，以及 `promoted` 的 output schema 投影与 render 文案（`transport` 102 项、`tool-results` 42 项）。
+- **归档测试补 ZIP data descriptor 字节级断言**：断言标志位 bit 3、可选签名 `0x08074b50`、CRC 与压缩/原始大小、ZIP64 8 字节字段，以及描述符与后续本地头/中央目录的衔接；同时验证剥离可选签名后的描述符能被独立读者接受。只覆盖归档格式校验，不改变运行时行为，也不涉及加密、压缩算法扩展或流式解压。
+- **归档测试接系统 `unzip -t` 外部校验，CI 确保 `unzip` 存在**：Python `zipfile` 继续做 `testzip` 与逐条内容哈希核验，系统 `unzip -t` 做第二道外部读取校验；本地缺 `unzip` 时明确 SKIP（记为 partial），`CI=true` 缺 `unzip` 时直接失败，CI 工作流在 `npm test` 前确保安装 `unzip`。外部工具只用于测试，不新增运行时依赖，不改动传输层 SHA-256 校验。
+- **反向验证脚本修正源码路径并补描述符变异**：`reverse-verify-archive.mjs` 的变异目标从过时的 `lib/` 路径改为测试实际读取的 `src/` 源码锚点（传输模块与浏览器 part 同步对齐），新增描述符丢签名、错 CRC、错压缩大小与去掉 bit 3 四个变异；脚本仍需手动串行运行，不进 CI。
 
 ## [0.4.7] - 2026-12-22
 
