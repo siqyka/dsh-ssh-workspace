@@ -14,11 +14,12 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.js'
 import { LockError, withFileLock as withCoreFileLock } from '../core/file-lock.js'
+import { VAULT_ERROR, VAULT_UNAVAILABLE, createSecretVault } from './secret-vault.js'
 import { DEFAULT_PREFERENCES, DEFAULT_TRANSFER_POLICY, EDITOR_FONT_MAX, EDITOR_FONT_MIN, FILE_VIEW_MODES, TRANSFER_POLICIES, clampFontSize, preferencesOf } from './preferences.js'
 import { normalizeLocalToolGroups } from '../core/tool-groups.js'
 import { isValidHostKeyType } from '../core/shared.js'
@@ -41,6 +42,7 @@ export const DEFAULT_AUDIT_RETENTION = AUDIT_CAPACITY
 // (they are one subject), while the rules themselves stay dependency-free for
 // the HTTP route and the tests to import without the peer packages.
 export { DEFAULT_PREFERENCES, EDITOR_FONT_MAX, EDITOR_FONT_MIN, FILE_VIEW_MODES, clampFontSize, fontSizeInRange, preferencesOf } from './preferences.js'
+export { VAULT_ERROR, VAULT_UNAVAILABLE, createSecretVault } from './secret-vault.js'
 
 /**
  * The DSH home the store and its key file both live under.
@@ -69,6 +71,14 @@ function workspaceDir () {
 }
 
 /**
+ * Private scratch directory for OS-vault state (the Windows DPAPI blob).
+ * Kept apart from the key file: it holds a wrapped key, never the key itself.
+ */
+function vaultDataDir () {
+  return join(workspaceDir(), 'vault')
+}
+
+/**
  * Absolute path the host store is WRITTEN to (the new, private location).
  *
  * Reads also consult {@link legacyStorePath} so an install created by an older
@@ -94,6 +104,14 @@ function legacyStorePath () {
  */
 function storeError (message, code) {
   return Object.assign(new Error(message), { code })
+}
+
+/** How long a vault availability probe may answer `/status` polls. */
+const VAULT_AVAILABILITY_TTL_MS = 30_000
+
+/** One-line reason text from a thrown value, without stack noise. */
+function errorMessageOf (error) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /** The request asked for something the store cannot express. */
@@ -316,6 +334,21 @@ function secretsOf (document) {
 }
 
 /**
+ * The `vault` section of the document: where the master key lives.
+ *
+ * Missing or unreadable means the historical file mode, so an older store
+ * keeps working unchanged. Only `mode` and `backend` are meaningful.
+ *
+ * @returns {{mode: 'file'|'os', backend?: string}} the normalized section.
+ */
+function vaultSectionOf (document) {
+  const section = document?.vault
+  const mode = section?.mode === 'os' ? 'os' : 'file'
+  const backend = typeof section?.backend === 'string' && section.backend !== '' ? section.backend : undefined
+  return backend === undefined ? { mode } : { mode, backend }
+}
+
+/**
  * Alias → last-used timestamp. A separate section (not a host field) because
  * `~/.ssh/config` hosts have no entry to write to; capped at `MAX_RECENT`
  * since it grows with use and only drives a sort order.
@@ -427,6 +460,7 @@ function normalizeForwardEntry (candidate) {
     localHost: typeof candidate.localHost === 'string' && candidate.localHost !== '' ? candidate.localHost : '127.0.0.1',
     localPort: candidate.localPort,
     enabled: candidate.enabled !== false,
+    autoStart: candidate.autoStart === true,
     ...(Number.isFinite(candidate.createdAt) ? { createdAt: candidate.createdAt } : {}),
   }
 }
@@ -434,25 +468,49 @@ function normalizeForwardEntry (candidate) {
 /**
  * The `forwards` section of a document, normalized.
  *
- * Shape: `{ settings: { autoStart: boolean }, items: entry[] }`. Anything this
- * module cannot read degrades to the default empty section rather than throwing
- * — a damaged forward list must not make the host store unreadable.
+ * Shape: `{ settings: { autoStart: boolean, autoStartMigrated: boolean }, items: entry[] }`.
+ * Until the one-time migration marker is set, the old global `settings.autoStart`
+ * is folded into every row that has no explicit per-row value, so a store
+ * written by an older release reads as the user left it. Anything this module
+ * cannot read degrades to the default empty section rather than throwing — a
+ * damaged forward list must not make the host store unreadable.
  *
  */
 export function forwardsOf (document) {
   const section = document?.forwards
   if (section === null || typeof section !== 'object' || Array.isArray(section)) {
-    return { settings: { autoStart: false }, items: [] }
+    return { settings: { autoStart: false, autoStartMigrated: false }, items: [] }
   }
   const settings = section.settings !== null && typeof section.settings === 'object' && !Array.isArray(section.settings)
     ? section.settings
     : {}
+  const legacyAutoStart = settings.autoStart === true
+  const migrated = settings.autoStartMigrated === true
   const items = Array.isArray(section.items)
-    ? section.items.map(normalizeForwardEntry).filter(entry => entry !== undefined)
+    ? section.items.map((candidate) => {
+        const entry = normalizeForwardEntry(candidate)
+        if (entry === undefined) return undefined
+        return migrated || typeof candidate?.autoStart === 'boolean'
+          ? entry
+          : { ...entry, autoStart: legacyAutoStart }
+      }).filter(entry => entry !== undefined)
     : []
   return {
-    settings: { autoStart: settings.autoStart === true },
+    settings: { autoStart: legacyAutoStart, autoStartMigrated: migrated },
     items,
+  }
+}
+
+/**
+ * The section a mutator writes back: every row already carries an explicit
+ * `autoStart`, and the section carries the migration marker so a later read
+ * cannot fold the legacy global flag over values the user has since set.
+ */
+function nextForwardSection (document) {
+  const section = forwardsOf(document)
+  return {
+    settings: { ...section.settings, autoStartMigrated: true },
+    items: section.items,
   }
 }
 
@@ -515,6 +573,9 @@ export function workspacesOf (document) {
  * The editable host store behind `$DSH_HOME/dsh-ssh.json`.
  */
 export class HostConfigStore {
+  /** Cached result of the OS-vault probe; `/status` is polled, spawns are not. */
+  #vaultProbe = undefined
+
   constructor (path, codec) {
     // An explicit path (tests, alternate installs) is used verbatim with no
     // legacy fallback. Only the default location migrates from the old root.
@@ -654,7 +715,11 @@ export class HostConfigStore {
       if (isNonEmptyString(raw.password)) secret.password = codec.decrypt(raw.password)
       if (isNonEmptyString(raw.passphrase)) secret.passphrase = codec.decrypt(raw.passphrase)
     } catch (error) {
-      throw storeError(`cannot read the stored secret for host ${JSON.stringify(alias)}: ${error instanceof Error ? error.message : String(error)}`, STORE_UNREADABLE)
+      const reason = error instanceof Error ? error.message : String(error)
+      // A missing OS-vault key must stay recognizable by its own code: it is an
+      // unavailable vault, not a corrupt store, and callers branch on that.
+      const code = error?.code === VAULT_UNAVAILABLE ? VAULT_UNAVAILABLE : STORE_UNREADABLE
+      throw storeError(`cannot read the stored secret for host ${JSON.stringify(alias)}: ${reason}`, code)
     }
     return Object.keys(secret).length > 0 ? secret : undefined
   }
@@ -691,6 +756,137 @@ export class HostConfigStore {
       return { hosts: next, secrets: this.#encryptSection(secrets) }
     })
     return migrated
+  }
+
+  /**
+   * Credential-vault state for `/status` and the settings page.
+   *
+   * Never carries the key, ciphertext, or platform command output. The
+   * availability probe is cached briefly because `/status` is polled every few
+   * seconds and each probe spawns a platform command.
+   *
+   * @param {{refresh?: boolean}} [options] - bypass the probe cache.
+   */
+  vaultStatus (options = {}) {
+    const mode = vaultSectionOf(this.#readDocument()).mode
+    const probe = this.#availability(options.refresh === true)
+    return {
+      mode,
+      ...(typeof probe.backend === 'string' ? { backend: probe.backend } : {}),
+      available: probe.ok === true,
+      ...(typeof probe.reason === 'string' && probe.reason !== '' ? { reason: probe.reason } : {}),
+    }
+  }
+
+  /**
+   * Move the master key into the OS vault and delete the key file.
+   *
+   * Runs entirely under the store lock: check availability → keep the existing
+   * (or freshly generated) file key → write it to the vault → read it back and
+   * compare byte-for-byte → record `vault.mode = 'os'` → remove the key file.
+   * Any failure leaves file mode with the key file untouched (or restored).
+   */
+  enableVault () {
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 })
+    withFileLock(this.path, () => {
+      const current = vaultSectionOf(this.#readDocument())
+      if (current.mode === 'os') return
+      const vault = this.codec.vault
+      const probe = vault.available()
+      if (probe?.ok !== true) {
+        throw storeError(`the OS credential vault is not available: ${probe?.reason ?? 'unknown reason'}`, VAULT_UNAVAILABLE)
+      }
+      const key = this.codec.ensureFileKey()
+      const keyFile = this.codec.keyFilePath()
+      vault.set(key)
+      let readBack
+      try {
+        readBack = vault.get()
+      } catch (error) {
+        try { vault.delete() } catch { /* the key file is still the source of truth in file mode */ }
+        throw storeError(`the OS credential vault could not read the key back: ${errorMessageOf(error)}`, VAULT_UNAVAILABLE)
+      }
+      if (!Buffer.isBuffer(readBack) || !readBack.equals(key)) {
+        try { vault.delete() } catch { /* the key file is still the source of truth in file mode */ }
+        throw storeError('the OS credential vault returned a different key than the one written; the store stays in file mode and the key file is kept', VAULT_ERROR)
+      }
+      this.#commit({ vault: { mode: 'os', backend: probe.backend, updatedAt: Date.now() } })
+      try {
+        rmSync(keyFile, { force: true })
+      } catch (error) {
+        // Put the document back first: with the key file still present, file
+        // mode is the only state that can decrypt; the vault copy is dropped.
+        this.#commit({ vault: { mode: 'file', updatedAt: Date.now() } })
+        try { vault.delete() } catch { /* duplicate of a key that still has a file */ }
+        throw storeError(`could not remove the secret key file ${keyFile}: ${errorMessageOf(error)}; the store stays in file mode`, VAULT_ERROR)
+      }
+      this.codec.adoptKey('os', key)
+    })
+    return this.vaultStatus({ refresh: true })
+  }
+
+  /**
+   * Move the master key back to the key file and drop the OS entry.
+   *
+   * Writes the key file atomically (0600), verifies the read-back, removes the
+   * OS entry, then records `vault.mode = 'file'`. A vault delete failure keeps
+   * OS mode and reports it instead of claiming a half-done migration.
+   */
+  disableVault () {
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 })
+    withFileLock(this.path, () => {
+      const current = vaultSectionOf(this.#readDocument())
+      if (current.mode !== 'os') return
+      const vault = this.codec.vault
+      let key
+      try {
+        key = this.codec.vaultKeyForMigration()
+      } catch (error) {
+        throw storeError(`the OS credential vault could not provide the master key: ${errorMessageOf(error)}`, VAULT_UNAVAILABLE)
+      }
+      const target = this.codec.path
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
+      writeFileAtomic(target, `${key.toString('base64')}\n`, { mode: 0o600 })
+      try { chmodSync(target, 0o600) } catch { /* mode unsupported here */ }
+      const restored = Buffer.from(readFileSync(target, 'utf8').trim(), 'base64')
+      if (!restored.equals(key)) {
+        try { rmSync(target, { force: true }) } catch { /* the OS vault still holds the key */ }
+        throw storeError('the restored key file did not read back identically; the store stays on the OS vault', VAULT_ERROR)
+      }
+      try {
+        vault.delete()
+      } catch (error) {
+        try { rmSync(target, { force: true }) } catch { /* OS vault still holds the key */ }
+        throw storeError(`the OS credential vault could not remove its entry: ${errorMessageOf(error)}; the store stays on the OS vault`, VAULT_ERROR)
+      }
+      try {
+        this.#commit({ vault: { mode: 'file', updatedAt: Date.now() } })
+      } catch (error) {
+        // The document still says OS mode but the vault entry is gone: put the
+        // key back so the two halves agree again, then report the failure.
+        try { vault.set(key) } catch { /* the restored key file remains as a fallback */ }
+        throw error
+      }
+      this.codec.adoptKey('file', key)
+    })
+    return this.vaultStatus()
+  }
+
+  /** Probe the vault adapter, caching the answer for a short window. */
+  #availability (refresh) {
+    const now = Date.now()
+    if (!refresh && this.#vaultProbe !== undefined && now - this.#vaultProbe.at < VAULT_AVAILABILITY_TTL_MS) {
+      return this.#vaultProbe.result
+    }
+    let result
+    try {
+      result = this.codec.vault.available()
+    } catch (error) {
+      result = { ok: false, backend: this.codec.vault?.backend, reason: `credential vault probe failed: ${errorMessageOf(error)}` }
+    }
+    if (result === null || typeof result !== 'object') result = { ok: false, backend: this.codec.vault?.backend, reason: 'credential vault probe returned no result' }
+    this.#vaultProbe = { at: now, result }
+    return result
   }
 
   /**
@@ -1035,9 +1231,38 @@ export class HostConfigStore {
    */
   forwards () {
     try {
-      return forwardsOf(this.#readDocument())
+      const current = forwardsOf(this.#readDocument())
+      if (current.settings.autoStartMigrated === true) return current
+      // The one-time migration writes a marker, so it must run under the file
+      // lock: two DSH instances opening the same old store must not both decide
+      // the marker is missing. The fast path above keeps settled stores from
+      // taking the lock on every status poll.
+      try {
+        let snapshot
+        this.#withDocumentLock((existing) => {
+          const section = forwardsOf(existing)
+          if (section.settings.autoStartMigrated === true) {
+            snapshot = section
+            return undefined
+          }
+          snapshot = { settings: { ...section.settings, autoStartMigrated: true }, items: section.items }
+          return { forwards: snapshot }
+        })
+        return snapshot ?? current
+      } catch (error) {
+        // Keep the list readable and leave the reason on the payload instead of
+        // pretending the store has no forwards when only the marker write failed.
+        return {
+          settings: {
+            ...current.settings,
+            autoStartMigrated: true,
+            migrationError: error instanceof Error ? error.message : String(error),
+          },
+          items: current.items,
+        }
+      }
     } catch {
-      return { settings: { autoStart: false }, items: [] }
+      return { settings: { autoStart: false, autoStartMigrated: false }, items: [] }
     }
   }
 
@@ -1052,14 +1277,22 @@ export class HostConfigStore {
   putForward (entry) {
     const normalized = normalizeForwardEntry(entry)
     if (normalized === undefined) throw storeError('putForward: id, alias, localPort and remotePort are required', STORE_INVALID)
-    const record = { ...normalized, createdAt: normalized.createdAt ?? Date.now() }
     let written = []
     this.#withDocumentLock((existing) => {
-      const section = forwardsOf(existing)
-      const index = section.items.findIndex(item => item.id === record.id)
+      const section = nextForwardSection(existing)
+      const index = section.items.findIndex(item => item.id === normalized.id)
       const items = section.items.slice()
-      if (index === -1) items.push(record)
-      else items[index] = { ...items[index], ...record }
+      if (index === -1) {
+        items.push({ ...normalized, createdAt: normalized.createdAt ?? Date.now() })
+      } else {
+        const previous = items[index]
+        items[index] = {
+          ...previous,
+          ...normalized,
+          // An edit keeps the row's identity and its original timestamp.
+          createdAt: normalized.createdAt ?? previous.createdAt ?? Date.now(),
+        }
+      }
       written = items
       return { forwards: { settings: section.settings, items } }
     })
@@ -1074,7 +1307,7 @@ export class HostConfigStore {
   deleteForward (id) {
     let removed = false
     this.#withDocumentLock((existing) => {
-      const section = forwardsOf(existing)
+      const section = nextForwardSection(existing)
       const items = section.items.filter(item => item.id !== id)
       if (items.length === section.items.length) return undefined
       removed = true
@@ -1095,7 +1328,7 @@ export class HostConfigStore {
   setForwardEnabled (id, enabled) {
     let found = false
     this.#withDocumentLock((existing) => {
-      const section = forwardsOf(existing)
+      const section = nextForwardSection(existing)
       const index = section.items.findIndex(item => item.id === id)
       if (index === -1) return undefined
       found = true
@@ -1114,10 +1347,29 @@ export class HostConfigStore {
   setForwardAutoStart (autoStart) {
     const value = autoStart === true
     this.#withDocumentLock((existing) => {
-      const section = forwardsOf(existing)
+      const section = nextForwardSection(existing)
       return { forwards: { settings: { ...section.settings, autoStart: value }, items: section.items } }
     })
     return value
+  }
+
+  /**
+   * Change one saved forward's per-row auto-start flag.
+   *
+   * @returns {boolean} whether the entry existed.
+   */
+  setForwardAutoStartOf (id, autoStart) {
+    let found = false
+    this.#withDocumentLock((existing) => {
+      const section = nextForwardSection(existing)
+      const index = section.items.findIndex(item => item.id === id)
+      if (index === -1) return undefined
+      found = true
+      const items = section.items.slice()
+      items[index] = { ...items[index], autoStart: autoStart === true }
+      return { forwards: { settings: section.settings, items } }
+    })
+    return found
   }
 
   /**
@@ -1429,9 +1681,15 @@ export class HostConfigStore {
     if (!existsSync(readPath) && this.legacyPath !== undefined && existsSync(this.legacyPath)) {
       readPath = this.legacyPath
     }
-    if (!existsSync(readPath)) return {}
+    if (!existsSync(readPath)) {
+      this.codec.setMode('file')
+      return {}
+    }
     const raw = readFileSync(readPath, 'utf8')
-    if (raw.trim() === '') return {}
+    if (raw.trim() === '') {
+      this.codec.setMode('file')
+      return {}
+    }
     let data
     try {
       data = JSON.parse(raw)
@@ -1441,6 +1699,9 @@ export class HostConfigStore {
     if (data === null || typeof data !== 'object' || Array.isArray(data)) {
       throw storeError(`host store file ${readPath} does not contain a JSON object; fix or remove it before editing hosts here`, STORE_UNREADABLE)
     }
+    // The codec's key source follows the document so a store switched to the OS
+    // vault (in this or another process) decrypts through the vault.
+    this.codec.setMode(vaultSectionOf(data).mode)
     return data
   }
 }
@@ -1518,8 +1779,47 @@ export class SecretCodec {
     // Only the default location falls back to the old root key. An explicit
     // path (tests, foreign keys) is used verbatim.
     this.legacyPath = options.path === undefined ? legacyKeyPath() : undefined
+    // The OS vault adapter; only consulted while `mode` is `'os'`.
+    this.vault = options.vault ?? createSecretVault({ dataDir: vaultDataDir() })
+    /** `'file'` (historical default) or `'os'` (key held by the OS vault). */
+    this.mode = 'file'
     /** @type {Buffer | undefined} */
     this.key = undefined
+  }
+
+  /**
+   * Switch the key source. The cached key is forgotten on a change: the same
+   * bytes live in the new place, but a stale cache would hide a missing key.
+   */
+  setMode (mode) {
+    const next = mode === 'os' ? 'os' : 'file'
+    if (next === this.mode) return
+    this.mode = next
+    this.key = undefined
+  }
+
+  /** Cache `key` as the key for `mode`; used right after a completed migration. */
+  adoptKey (mode, key) {
+    this.mode = mode === 'os' ? 'os' : 'file'
+    this.key = key
+  }
+
+  /** The file-mode key, creating it on first use; for explicit migration. */
+  ensureFileKey () {
+    return this.#loadFileKey()
+  }
+
+  /** The key the OS vault holds; throws the fail-closed error when missing. */
+  vaultKeyForMigration () {
+    const key = this.#loadVaultKey()
+    this.key = key
+    return key
+  }
+
+  /** The key file path currently in use (the legacy root when it still holds it). */
+  keyFilePath () {
+    if (this.legacyPath !== undefined && !existsSync(this.path) && existsSync(this.legacyPath)) return this.legacyPath
+    return this.path
   }
 
   /**
@@ -1553,8 +1853,11 @@ export class SecretCodec {
     const iv = raw.subarray(0, IV_BYTES)
     const tag = raw.subarray(IV_BYTES, IV_BYTES + TAG_BYTES)
     const body = raw.subarray(IV_BYTES + TAG_BYTES)
+    // Resolve the key OUTSIDE the try: a missing OS-vault key must surface as
+    // VAULT_UNAVAILABLE, not be flattened into "this key does not match".
+    const key = this.#loadKey()
     try {
-      const decipher = createDecipheriv('aes-256-gcm', this.#loadKey(), iv)
+      const decipher = createDecipheriv('aes-256-gcm', key, iv)
       decipher.setAuthTag(tag)
       return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
     } catch {
@@ -1600,6 +1903,38 @@ export class SecretCodec {
    */
   #loadKey () {
     if (this.key !== undefined) return this.key
+    if (this.mode === 'os') {
+      const key = this.#loadVaultKey()
+      this.key = key
+      return key
+    }
+    return this.#loadFileKey()
+  }
+
+  /**
+   * Fail-closed read of the key from the OS vault.
+   *
+   * Never creates a key file and never falls back to file mode: the document
+   * says the vault is authoritative, and a fresh key would make every stored
+   * ciphertext undecryptable.
+   *
+   * @returns {Buffer} the 32-byte master key.
+   */
+  #loadVaultKey () {
+    let key
+    try {
+      key = this.vault?.get?.()
+    } catch (error) {
+      throw storeError(`the OS credential vault could not provide the master key: ${errorMessageOf(error)}`, VAULT_UNAVAILABLE)
+    }
+    if (!Buffer.isBuffer(key) || key.length !== KEY_BYTES) {
+      throw storeError('the OS credential vault holds no usable master key; restore it through the OS vault, or switch back to file mode while the vault is available', VAULT_UNAVAILABLE)
+    }
+    return key
+  }
+
+  /** Read the key from its file, or generate one on first use. */
+  #loadFileKey () {
     // Read the new key first; an older install keeps it in the legacy root.
     // Reading it there decrypts the migrated document's ciphertext. We never
     // copy or regenerate it here: a fresh key would make every already-stored

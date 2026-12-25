@@ -169,6 +169,8 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   const [passthroughScheme, setPassthroughScheme] = React.useState(null)
   const [passthroughBusy, setPassthroughBusy] = React.useState(false)
   const [fileViewBusy, setFileViewBusy] = React.useState(false)
+  // Credential-vault migration (enable OS vault / move back to the key file).
+  const [vaultBusy, setVaultBusy] = React.useState(false)
   // True when `/status` says the running server predates this client.
   const [restartNeeded, setRestartNeeded] = React.useState(false)
   // Draft wins while typing, else the stored value; derived so a refresh
@@ -1049,6 +1051,30 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     }
   }
 
+  // Enable or disable the OS credential vault. The reply carries the new
+  // state either way, so a failed action still refreshes what the page shows.
+  const saveVaultAction = async (action) => {
+    setVaultBusy(true)
+    const failKey = action === 'enable' ? 'vault.enableFail' : 'vault.disableFail'
+    try {
+      const result = await fetchJson(API.vault, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action }),
+      })
+      if (result?.vault !== undefined) setStatus((prev) => ({ ...prev, vault: result.vault }))
+      if (result?.ok === false) {
+        reportToast(toastError(t(failKey), result.error, 'SSHWSP-E-VAULT'))
+        return
+      }
+      reportToast({ kind: 'ok', text: t(action === 'enable' ? 'vault.enableDone' : 'vault.disableDone') })
+    } catch (err) {
+      reportToast(toastError(t(failKey), err, 'SSHWSP-E-VAULT'))
+    } finally {
+      setVaultBusy(false)
+    }
+  }
+
   /**
    * Read the whole command audit (on tab open, reload, and after retention
    * change). Failures are shown in the tab: an empty table and an unreadable
@@ -1638,7 +1664,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       ],
     }),
     // ---- Per-user preferences (tool groups, browser files, transfers, file viewing)
-    jsx(PreferenceControls, { t, status, fileViewBusy, saveFileViewPreference }),
+    jsx(PreferenceControls, { t, status, fileViewBusy, saveFileViewPreference, vaultBusy, saveVaultAction }),
     // ---- Remote environment self-check
     // Rendered even when empty so a missing tool is discoverable; both
     // halves are gated off by SHOW_SELF_CHECK_SECTION.
