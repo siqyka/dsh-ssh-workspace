@@ -23,6 +23,10 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SUITE = 'tests/core/mode-gate-smoke.mjs'
+// Build backslash-bearing patterns from char code 92 so no shell/JSON edit can
+// silently halve or double a regex escape inside this script's `find` strings.
+const BS = String.fromCharCode(92)
+const FOLD = `workdir.replace(/${BS}${BS}/gu, '/')`
 
 const MUTATIONS = [
   {
@@ -39,8 +43,8 @@ const MUTATIONS = [
   {
     name: 'Windows separators in an ssh:// workdir are no longer folded',
     file: 'src/core/protocol.js',
-    find: "    const parts = parseRemotePath(workdir.replace(/\\\\/gu, '/'))",
-    replace: '    const parts = parseRemotePath(workdir)',
+    find: `unwrapHostJoinedRemoteWorkdir(${FOLD}, options?.sessionCwd)`,
+    replace: 'unwrapHostJoinedRemoteWorkdir(workdir, options?.sessionCwd)',
   },
   {
     name: 'the local-passthrough matcher is ignored for bare POSIX workdirs',
@@ -63,12 +67,22 @@ const MUTATIONS = [
     name: 'a non-ssh:// sessionCwd no longer forces a local verdict',
     file: 'src/core/protocol.js',
     find: '  const sessionCwd = options?.sessionCwd\n' +
-      '  if (typeof sessionCwd !== \'string\' || !isRemotePath(sessionCwd)) return { kind: \'local\' }\n' +
-      '  if (!workdir.startsWith(\'/\') || workdir.includes(\'\\\\\')) return { kind: \'local\' }',
+      '  if (typeof sessionCwd !== \'string\' || !isRemotePath(sessionCwd)) return { kind: \'local\' }',
     replace: '  const sessionCwd = options?.sessionCwd\n' +
       '  if (typeof sessionCwd !== \'string\') return { kind: \'local\' }\n' +
-      '  if (!workdir.startsWith(\'/\') || workdir.includes(\'\\\\\')) return { kind: \'local\' }\n' +
       '  if (!isRemotePath(sessionCwd)) return { kind: \'remote\', workdir: formatRemotePath(\'box\', workdir) }',
+  },
+  {
+    name: 'a Host-joined full ssh:// workdir is not unwrapped from session cwd',
+    file: 'src/core/protocol.js',
+    find: `    const target = unwrapHostJoinedRemoteWorkdir(${FOLD}, options?.sessionCwd)`,
+    replace: '    const target = workdir',
+  },
+  {
+    name: 'a path.resolve-mangled pwsh workdir is no longer recovered to the remote host',
+    file: 'src/core/protocol.js',
+    find: `  const pwshRemote = recoverPwshResolvedRemoteWorkdir(${FOLD})`,
+    replace: '  const pwshRemote = undefined',
   },
   {
     name: 'the session cwd fallback through the sessions service is dropped',

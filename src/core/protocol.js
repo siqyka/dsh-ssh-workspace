@@ -108,6 +108,55 @@ export function formatRemotePath (alias, remotePath) {
 }
 
 /**
+ * Unwrap a full `ssh://` workdir that the Host joined onto session cwd.
+ *
+ * `node:path.isAbsolute('ssh://…')` is false on Windows, so `bash` joins a full
+ * `ssh://` workdir onto `ssh://box/ws` as `ssh://box/ws\ssh://box/other`. Reading
+ * the outer spelling as a directory would produce `/ws/ssh:/box/other` instead
+ * of the inner target.
+ *
+ * @param {string} folded - `workdir` with `\` already folded to `/`.
+ * @param {string} [sessionCwd] - session header cwd.
+ * @returns {string} the `ssh://` target to parse.
+ */
+function unwrapHostJoinedRemoteWorkdir (folded, sessionCwd) {
+  const scheme = 'ssh://'
+  const cwdFolded = typeof sessionCwd === 'string' && isRemotePath(sessionCwd)
+    ? sessionCwd.replace(/\\/gu, '/').replace(/\/+$/u, '')
+    : ''
+  if (cwdFolded !== '' && folded.startsWith(`${cwdFolded}/`)) {
+    const tail = folded.slice(cwdFolded.length + 1)
+    if (tail.startsWith(scheme)) return tail
+  }
+  const next = folded.indexOf(scheme, scheme.length)
+  return next > 0 ? folded.slice(next) : folded
+}
+
+/**
+ * Recover a remote workdir that `pwsh` resolved with `node:path.resolve`.
+ *
+ * On Windows `path.resolve('ssh://box/ws', 'sub')` yields
+ * `<local process cwd>\ssh:\box\ws\sub` (and `..` pops `ws`). A directory
+ * segment literally named `ssh:` with a following separator cannot exist on a
+ * Windows filesystem, so the last `ssh:/` segment unambiguously marks where the
+ * remote alias starts; the path after the alias is already `.`/`..`-resolved.
+ *
+ * @param {string} folded - `workdir` with `\` folded to `/`.
+ * @returns {string | undefined} canonical `ssh://` workdir, or undefined.
+ */
+function recoverPwshResolvedRemoteWorkdir (folded) {
+  const marker = 'ssh:/'
+  const idx = folded.lastIndexOf(marker)
+  if (idx < 0 || (idx > 0 && folded[idx - 1] !== '/')) return undefined
+  const tail = folded.slice(idx + marker.length)
+  const slashAt = tail.indexOf('/')
+  const alias = slashAt === -1 ? tail : tail.slice(0, slashAt)
+  if (alias === '' || alias === '.' || alias === '..' || alias.includes('\\')) return undefined
+  const remotePath = slashAt === -1 ? '/' : tail.slice(slashAt)
+  return formatRemotePath(alias, remotePath)
+}
+
+/**
  * Decide which world one shell spec's `workdir` runs in.
  *
  * The Host's bash / pwsh tools resolve the model-supplied `workdir` in the
@@ -123,7 +172,10 @@ export function formatRemotePath (alias, remotePath) {
  *   1. no string `workdir` → local (the Host tools always resolve `undefined`
  *      first; a direct caller passing nothing keeps the previous behaviour);
  *   2. an `ssh://` spelling → remote, after folding Windows separators (`\` →
- *      `/`); a malformed `ssh://` still throws from `parseRemotePath`;
+ *      `/`). Because `node:path.isAbsolute('ssh://…')` is false on Windows, the
+ *      Host tools also join a full `ssh://` workdir onto session cwd as
+ *      `ssh://box/ws\ssh://box/other`; that inner target is unwrapped first.
+ *      A malformed `ssh://` still throws from `parseRemotePath`;
  *   3. no `ssh://` `sessionCwd` → local (a local session, or an unowned call);
  *   4. only a bare POSIX absolute path (leading `/`, no `\`) can name a remote
  *      directory: relative names, drive letters, UNC and `local:` spellings
@@ -142,11 +194,14 @@ export function formatRemotePath (alias, remotePath) {
 export function resolveRemoteShellWorkdir (workdir, options = {}) {
   if (typeof workdir !== 'string' || workdir === '') return { kind: 'local' }
   if (isRemotePath(workdir)) {
-    const parts = parseRemotePath(workdir.replace(/\\/gu, '/'))
+    const target = unwrapHostJoinedRemoteWorkdir(workdir.replace(/\\/gu, '/'), options?.sessionCwd)
+    const parts = parseRemotePath(target)
     return { kind: 'remote', workdir: formatRemotePath(parts.alias, parts.remotePath) }
   }
   const sessionCwd = options?.sessionCwd
   if (typeof sessionCwd !== 'string' || !isRemotePath(sessionCwd)) return { kind: 'local' }
+  const pwshRemote = recoverPwshResolvedRemoteWorkdir(workdir.replace(/\\/gu, '/'))
+  if (pwshRemote !== undefined) return { kind: 'remote', workdir: pwshRemote }
   if (!workdir.startsWith('/') || workdir.includes('\\')) return { kind: 'local' }
   if (typeof options.isLocalPassthrough === 'function') {
     let passthrough
