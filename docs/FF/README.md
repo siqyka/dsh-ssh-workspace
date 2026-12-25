@@ -2,7 +2,7 @@
 
 > 定位：**已完成工作流的索引**。这个目录原先放的是待实施的设计方案（`NN-<topic>.md`）与一次性任务书（`NN-<topic>-prompt.md`）；按约定，实施完成后任务书删除，只留下表里的落点与 [implemented-notes.md](./implemented-notes.md) 的实施记录。配套的**问题**任务书在 [docs/FX](../FX/README.md)，两边依赖关系见 FX 索引「依赖关系」一节。
 >
-> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24，已在分支实现，待真机验收 / 发版）。**21 是当前唯一待实施的功能任务书**（P1）。
+> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24，已在分支实现，待真机验收 / 发版）→ 27–39 候选任务书（2026-12-25，未排期）。**21 是待实施的功能任务书**（P1）；27–39 是 FF/24 候选功能的成形任务书，是否立项由用户拍板。
 >
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
@@ -10,11 +10,12 @@
 
 | 文件 | 内容 | 状态 |
 | --- | --- | --- |
-| [README.md](./README.md) | 本页：已完成工作流落点表、21 任务书、宿主事实、判定不做 | 完成 |
+| [README.md](./README.md) | 本页：已完成工作流落点表、21 任务书、27–39 候选任务书、宿主事实、判定不做 | 完成 |
 | [implemented-notes.md](./implemented-notes.md) | 各工作流实施记录：取舍、反向验证、未验证清单 | 完成 |
 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) | FF/21 任务书（本地文件夹拖入远端文件树） | 待实施 |
 | [24-open-items.md](./24-open-items.md) | 未做清单：21、FF/22 阶段 3 Future 项、候选功能 | 清单页 |
 | [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) | 路线 B 细化方案（已实施，待真机验收 / 发版）：仅远端工作区可并列多个远端目录（本地不干涉、不做混用与二选一），含三层桥接复核、改名后的远程文件夹弹层与挂载前置、远端图标、授权根集合、按需兜底与反向验证 | 已完成（未发布） |
+| [27–39 候选任务书](#候选功能任务书未排期) | FF/24 候选 C1、C3–C10、C12–C15 的 13 份任务书（C2、C11 已判定不做） | 候选（未排期） |
 
 ## 已完成的工作流
 
@@ -40,14 +41,33 @@
 | 25 | **已完成（2026-12-19）**：命令审计磁盘半边改为固定 4 段 append-only JSONL，新增可配置磁盘上限（默认 4 MiB，256 KiB–64 MiB），保留条数同时约束内存环、界面窗口与磁盘总行数；跨进程锁内追加与轮转、按 `id` 合并读盘与本进程环、启动迁移旧单文档、失败保留待写队列并重试；面板增加磁盘上限，`GET /audit` 返回合并总数与磁盘字节 | `src/engine/command-log.js`、`src/engine/audit-limits.js`、`src/engine/engine.js`、`src/routes/workspaces.js`、`src/client/panel-audit/index.js`、`tests/engine/command-log-smoke.mjs`、`tests/engine/command-log-multiprocess-smoke.mjs`；取舍见 [implemented-notes.md](./implemented-notes.md#ff25-append-only-命令审计2026-12-19) |
 | 26 | **已实施（分支，待真机验收 / 发版）**：编辑工作区为远端工作区添加多个远端目录（跨 SSH 主机、`register: false` 先挂后保存、保存写入环境 `resources`、跨会话重启恢复挂载、不新建工作区记录）；远端目录行图标角标（普通 CSS 覆盖，非 workaround）；`workspace-write` 写入围栏核对会话远端附加目录（插件按环境 `resources` 现算并核对挂载覆盖）与 `additionalWritableRoots`（剔除根 `/`、跨主机显式命中），并向模型注入原生格式 `Other directories of this session` 上下文；租约对账 `POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile` 只摘内存挂载根、不标记停用 | `docs/ui.md` 的「编辑工作区里添加远端文件夹」、`docs/protocol.md` 的「写入围栏」、`docs/architecture.md` 的「写入围栏」与「工作区登记」；`CHANGELOG.md` 的 `## [未发布]` 新增 / 变更条 |
 
-## 功能任务书（21 待实施）
+## 功能任务书（21 待实施；27–39 候选）
 
 | # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
 | --- | --- | --- | --- | --- |
 | 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传（`path` 带相对目录、`name` 只放基名，服务端零改动） | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
 
+## 候选功能任务书（未排期）
 
-路线图口径：**近期** 21（13、20、22、25 已完成，26 已在分支实现、待真机验收 / 发版；问题侧 FX/12 已完成，当前无活跃任务书）；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
+来自 [24-open-items.md](./24-open-items.md) 的候选功能。C2（最近远程目录）、C11（补丁层上游化）已于 2026-12-25 判定不做，不写任务书；C16 已在分支实现。以下 13 份任务书只是成形方案，不代表排期。
+
+| # | 对应候选 | 工作流 | 复杂度 | 任务书 |
+| --- | --- | --- | --- | --- |
+| 27 | C1 | 跳板机链面板配置 | 低 | [27-jump-host-chain-panel-prompt.md](./27-jump-host-chain-panel-prompt.md) |
+| 28 | C3 | `ssh_workspace_exec` 超时转后台 | 低到中 | [28-exec-timeout-background-prompt.md](./28-exec-timeout-background-prompt.md) |
+| 29 | C4 | 已存转发行内编辑 + 逐条自动重连 | 低到中 | [29-forward-inline-edit-autoreconnect-prompt.md](./29-forward-inline-edit-autoreconnect-prompt.md) |
+| 30 | C5 | `文件:行号` 与编译诊断跳转 | 中 | [30-file-line-diagnostic-jump-prompt.md](./30-file-line-diagnostic-jump-prompt.md) |
+| 31 | C6 | 远端技能写后即时失效 + 可选 HOME 根 | 低到中 | [31-remote-skills-invalidation-home-roots-prompt.md](./31-remote-skills-invalidation-home-roots-prompt.md) |
+| 32 | C7 | 每主机备注 | 低到中 | [32-per-host-notes-prompt.md](./32-per-host-notes-prompt.md) |
+| 33 | C8 | 每主机显式选择系统 OpenSSH 后端 | 高 | [33-system-openssh-backend-prompt.md](./33-system-openssh-backend-prompt.md) |
+| 34 | C9 | 面板与工作区小项 | 每项低到中 | [34-panel-workspace-small-items-prompt.md](./34-panel-workspace-small-items-prompt.md) |
+| 35 | C10 | 凭据存储升级到 OS 级保险箱 | 中到高 | [35-os-keychain-credentials-prompt.md](./35-os-keychain-credentials-prompt.md) |
+| 36 | C12 | SFTP 多路复用与并发传输 | 中到高 | [36-sftp-multiplex-concurrency-prompt.md](./36-sftp-multiplex-concurrency-prompt.md) |
+| 37 | C13 | OpenSSH 配置兼容性收敛 | 中 | [37-openssh-config-convergence-prompt.md](./37-openssh-config-convergence-prompt.md) |
+| 38 | C14 | 结构化可观测性（OpenTelemetry 风格 span） | 中到高 | [38-structured-observability-spans-prompt.md](./38-structured-observability-spans-prompt.md) |
+| 39 | C15 | 传输完整性校验 | 中 | [39-transfer-integrity-verification-prompt.md](./39-transfer-integrity-verification-prompt.md) |
+
+路线图口径：**近期** 21（13、20、22、25 已完成，26 已在分支实现、待真机验收 / 发版；问题侧 FX/12 已完成，当前无活跃任务书）；**候选** 27–39 未排期；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
 
 修改计划 [FF/26](./26-multi-remote-workspace-directories.md) 已于 2026-12-24 在分支实现，待真机验收 / 发版，已移入上方「已完成的工作流」表，不再列作待实施。
 
