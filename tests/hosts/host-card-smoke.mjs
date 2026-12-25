@@ -550,7 +550,7 @@ function hostRow (overrides = {}) {
 }
 
 function defaultDirInputOf (tree) {
-  return findAll(tree, element => element.type === 'input' && element.props.placeholder === '/')[0]
+  return findAll(tree, element => element.type === 'input' && element.props['aria-label'] === 'editor.defaultDir')[0]
 }
 
 function saveButtonOf (tree) {
@@ -675,6 +675,17 @@ console.log('\n[host editor: wide layout, auth segments, inline test line and ke
   check('choosing SSH Agent shows the agent endpoint field',
     rowLabelsOf(page.tree()).includes('editor.agentPath'), JSON.stringify(rowLabelsOf(page.tree())))
   await page.act(() => findAll(page.tree(), el => el.props?.role === 'radio')[0].props.onClick())
+  check('input hints are shown as placeholders inside the fields, with no hint lines underneath',
+    findAll(page.tree(), el => el.type === 'input' && el.props['aria-label'] === 'editor.keyPath')[0]?.props.placeholder === 'editor.keyPathHint' &&
+      findAll(page.tree(), el => el.type === 'input' && el.props.placeholder === 'editor.descriptionHint' && el.props.maxLength === 70).length === 1 &&
+      findAll(page.tree(), el => el.type === 'input' && el.props.placeholder === 'editor.tagsHint').length === 1 &&
+      findAll(page.tree(), el => el.props.className === 'sshwsp-field-hint').length === 0)
+  await page.act(() => advancedToggleOf(page.tree()).props.onClick())
+  const tipTexts = findAll(page.tree(), el => el.props.className === 'sshwsp-tip' && el.props.role === 'tooltip').map(textOf)
+  check('the two switch descriptions sit inside ? tooltips next to their switch titles',
+    tipTexts.includes('editor.agentForwardHint') && tipTexts.includes('editor.compressHint') &&
+      findAll(page.tree(), el => el.type === 'span' && el.props.className === 'sshwsp-tipmark' && el.props.children === '?').length === 2,
+    JSON.stringify(tipTexts))
 
   const keyBtn = findAll(page.tree(), el => el.type === 'button' && el.props.className?.includes('sshwsp-key-btn'))[0]
   check('the private-key row offers a key icon browse button', keyBtn !== undefined)

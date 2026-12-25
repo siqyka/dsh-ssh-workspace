@@ -36,8 +36,8 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
 .sshwsp-host-dir { display: flex; gap: 8px; align-items: center; }
 .sshwsp-host-browse-btn { flex: 0 0 auto; min-height: 30px; padding: 5px 14px; }
 .sshwsp-host-switches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; }
-.sshwsp-check.sshwsp-host-switch { display: flex; width: 100%; justify-content: space-between; gap: 12px; white-space: normal; padding: 2px 0; text-align: left; }
-.sshwsp-host-switch-title { font-size: var(--sshwsp-font-sm); color: var(--sshwsp-text); }
+.sshwsp-check.sshwsp-host-switch { display: flex; align-items: center; width: 100%; justify-content: space-between; gap: 12px; white-space: normal; padding: 2px 0; text-align: left; }
+.sshwsp-host-switch-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--sshwsp-font-sm); color: var(--sshwsp-text); }
 .sshwsp-keypath { display: flex; align-items: stretch; gap: 8px; }
 .sshwsp-btn.sshwsp-key-btn { flex: 0 0 auto; width: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .sshwsp-host-test-line { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); min-width: 0; line-height: 1.4; }

@@ -223,16 +223,16 @@ function HostEditor ({ host, t, onClose, onSaved }) {
     ...options,
   })
 
-  // Wide row: label on the left, control plus its hint on the right. Multi-input
+  // Wide row: label on the left, control on the right. Field hints live inside
+  // inputs as placeholders rather than extra lines underneath. Multi-input
   // and radiogroup rows pass labelFor: false so no single label wraps them.
-  const row = (label, control, hint = null, options = {}) => {
+  const row = (label, control, options = {}) => {
     const labelNode = jsxs('span', { className: 'sshwsp-host-row-label', children: [
       options.required === true && jsx('span', { className: 'sshwsp-req-mark', 'aria-hidden': true, children: '*' }),
       label,
     ]})
     const body = jsxs('div', { className: 'sshwsp-host-row-body', children: [
       control,
-      hint != null && jsx('span', { className: 'sshwsp-field-hint', children: hint }),
     ]})
     return options.labelFor === false
       ? jsxs('div', { className: 'sshwsp-host-row', children: [labelNode, body] })
@@ -240,9 +240,18 @@ function HostEditor ({ host, t, onClose, onSaved }) {
   }
 
   const switchRow = (label, hint, checked, onChange) => jsxs('label', { className: 'sshwsp-field sshwsp-check sshwsp-host-switch', children: [
-    jsxs('span', { className: 'sshwsp-check-text', children: [
-      jsx('span', { className: 'sshwsp-host-switch-title', children: label }),
-      hint != null && jsx('span', { className: 'sshwsp-field-hint', children: hint }),
+    jsxs('span', { className: 'sshwsp-host-switch-title', children: [
+      label,
+      hint != null && jsxs('span', { className: 'sshwsp-tipwrap', children: [
+        jsx('span', {
+          className: 'sshwsp-tipmark',
+          tabIndex: 0,
+          'aria-label': label,
+          onClick: (event) => { event.preventDefault(); event.stopPropagation() },
+          children: '?',
+        }),
+        jsx('span', { className: 'sshwsp-tip', role: 'tooltip', children: hint }),
+      ] }),
     ]}),
     jsx('input', {
       type: 'checkbox',
@@ -360,12 +369,12 @@ function HostEditor ({ host, t, onClose, onSaved }) {
         }),
       ]}),
       jsx('div', { className: 'sshwsp-dialog-body', children: jsx('div', { className: 'sshwsp-dialog-scroll', children: jsxs('div', { className: 'sshwsp-form sshwsp-host-form', children: [
-        row(t('editor.alias'), input(alias, setAlias), editing ? t('editor.aliasHintEdit') : t('editor.aliasHint'), { required: true }),
+        row(t('editor.alias'), input(alias, setAlias, { placeholder: editing ? t('editor.aliasHintEdit') : t('editor.aliasHint') }), { required: true }),
         row(t('editor.host'), jsxs('div', { className: 'sshwsp-host-addr', children: [
           input(hostName, setHostName, { 'aria-label': t('editor.host') }),
           jsx('span', { className: 'sshwsp-host-addr-sep', children: ':' }),
           jsx('div', { className: 'sshwsp-host-port', children: input(port, setPort, { inputMode: 'numeric', 'aria-label': t('editor.port') }) }),
-        ] }), null, { required: true, labelFor: false }),
+        ] }), { required: true, labelFor: false }),
         row(t('editor.auth'), jsx('div', {
           className: 'sshwsp-seg sshwsp-host-seg',
           role: 'radiogroup',
@@ -382,10 +391,10 @@ function HostEditor ({ host, t, onClose, onSaved }) {
               children: t(kind === 'key' ? 'editor.authKind.key' : kind === 'password' ? 'editor.authKind.password' : 'editor.authKind.agent'),
             })
           }),
-        }), null, { labelFor: false }),
-        row(t('editor.user'), input(user, setUser), null, { required: true }),
+        }), { labelFor: false }),
+        row(t('editor.user'), input(user, setUser), { required: true }),
         authKind === 'key' && row(t('editor.keyPath'), jsxs('div', { className: 'sshwsp-keypath', children: [
-          input(keyPath, setKeyPath, { 'aria-label': t('editor.keyPath') }),
+          input(keyPath, setKeyPath, { placeholder: t('editor.keyPathHint'), 'aria-label': t('editor.keyPath') }),
           jsx('button', {
             type: 'button',
             className: 'sshwsp-btn sshwsp-key-btn',
@@ -398,12 +407,12 @@ function HostEditor ({ host, t, onClose, onSaved }) {
               jsx('path', { d: 'M11 12l9-9m-3 3l3 3' }, 'stem'),
             ] }),
           }),
-        ] }), t('editor.keyPathHint'), { required: true, labelFor: false }),
-        authKind === 'key' && row(t('editor.passphrase'), input(passphrase, setPassphrase, { type: 'password' }), keepPassphrase ? t('editor.secretKeep') : null),
-        authKind === 'password' && row(t('editor.password'), input(password, setPassword, { type: 'password' }), keepPassword ? t('editor.secretKeep') : null, { required: true }),
-        authKind === 'agent' && row(t('editor.agentPath'), input(agentPath, setAgentPath), t('editor.agentPathHint')),
-        row(t('editor.description'), input(description, setDescription, { maxLength: 70 }), t('editor.descriptionHint')),
-        row(t('editor.tags'), input(tags, setTags), t('editor.tagsHint')),
+        ] }), { required: true, labelFor: false }),
+        authKind === 'key' && row(t('editor.passphrase'), input(passphrase, setPassphrase, { type: 'password', placeholder: keepPassphrase ? t('editor.secretKeep') : t('editor.passphraseHint') })),
+        authKind === 'password' && row(t('editor.password'), input(password, setPassword, { type: 'password', ...(keepPassword ? { placeholder: t('editor.secretKeep') } : {}) }), { required: true }),
+        authKind === 'agent' && row(t('editor.agentPath'), input(agentPath, setAgentPath, { placeholder: t('editor.agentPathHint') })),
+        row(t('editor.description'), input(description, setDescription, { maxLength: 70, placeholder: t('editor.descriptionHint') })),
+        row(t('editor.tags'), input(tags, setTags, { placeholder: t('editor.tagsHint') })),
         jsxs('div', { className: 'sshwsp-host-adv', children: [
           jsxs('button', {
             type: 'button',
@@ -417,7 +426,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
           }),
           advancedOpen && jsxs('div', { className: 'sshwsp-host-adv-body', children: [
             row(t('editor.defaultDir'), jsxs('div', { className: 'sshwsp-host-dir', children: [
-              input(defaultDir, setDefaultDir, { placeholder: '/' }),
+              input(defaultDir, setDefaultDir, { placeholder: t('editor.defaultDirHint'), 'aria-label': t('editor.defaultDir') }),
               jsx('button', {
                 className: 'sshwsp-btn sshwsp-host-browse-btn',
                 type: 'button',
@@ -426,7 +435,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
                 onClick: () => setBrowsingDir(true),
                 children: t('editor.defaultDirBrowse'),
               }),
-            ] }), t('editor.defaultDirHint'), { labelFor: false }),
+            ] }), { labelFor: false }),
             jsxs('div', { className: 'sshwsp-host-switches', children: [
               switchRow(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),
               switchRow(t('editor.compress'), t('editor.compressHint'), compress, setCompress),
