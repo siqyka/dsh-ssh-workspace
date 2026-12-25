@@ -472,7 +472,8 @@ console.log('\n[client wiring]')
       panel.includes("status.preferences?.hideComposer !== false"),
     'the composer stays on screen under a file tab, so there has to be a way to hide it')
   check('...and only asks about it when files open in the conversation',
-    /\(status\.preferences\?\.fileView \?\? 'sidebar'\) === 'conversation' && jsx\('label'/u.test(panel),
+    /const inConversation = \(status\.preferences\?\.fileView \?\? 'sidebar'\) === 'conversation'/u.test(panel) &&
+      /inConversation && jsxs\('label', \{ className: 'sshwsp-check sshwsp-pref-line sshwsp-composer-toggle'/u.test(panel),
     'with the right-hand tree the composer never sits under a file, so the switch cannot change anything')
   check('the save goes through the POST route', panel.includes('API.preferences'),
     'the panel must not write the store through another door')
@@ -480,7 +481,7 @@ console.log('\n[client wiring]')
     panel.includes("'localtools.saveFail'") && panel.includes("toastError(t(failKey)") &&
       panel.includes("'fileview.saveFail'"), 'a refused save would look like a successful one')
   check('both locales define the new strings',
-    [...client.matchAll(/'fileview\.group': '([^']*)'/g)].length === 2 &&
+    [...client.matchAll(/'fileview\.target': '([^']*)'/g)].length === 2 &&
     [...client.matchAll(/'preview\.tabClose': '([^']*)'/g)].length === 2 &&
     [...client.matchAll(/'fileview\.target': '([^']*)'/g)].length === 2 &&
     [...client.matchAll(/'preview\.empty': '([^']*)'/g)].length === 0 &&
@@ -515,13 +516,13 @@ console.log('\n[client wiring]')
       /Array\.isArray\(status\.preferences\?\.localToolGroups\) \? status\.preferences\.localToolGroups : \[\]/u.test(panel) &&
       /const on = selected\.includes\(id\)/u.test(panel),
     'a group without a switch or a missing fallback would hide the setting')
-  check('the local tool-group switches sit in one row with hints behind a ? mark',
+  check('the local tool-group switches sit in a two-column chip grid with hints behind a ? mark',
     /className: 'sshwsp-toolgroups'/u.test(panel) &&
       /jsx\(TipMark, \{ label: t\(`localtools\.\$\{id\}`\), text: t\(`localtools\.\$\{id\}Hint`\) \}\)/u.test(panel) &&
       !/localToolsOpen|sshwsp-fold/u.test(panel) &&
-      /\.sshwsp-toolgroups \{[^}]*flex-direction: row;[^}]*flex-wrap: wrap;/u.test(client) &&
-      /\.sshwsp-toolgroup:last-child \.sshwsp-tip \{[^}]*left: auto; right: -6px;/u.test(client),
-    'five full-width rows with inline hints waste the pane, or a missing ? hides a group explanation')
+      /\.sshwsp-toolgroups \{[^}]*display: grid;[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/u.test(client) &&
+      /\.sshwsp-toolgroup:last-child \.sshwsp-tip, \.sshwsp-toolgroup:nth-child\(even\) \.sshwsp-tip \{[^}]*left: auto; right: -6px;/u.test(client),
+    'five full-width rows with inline hints waste the card, or a missing ? hides a group explanation')
   check('the local tool-group row no longer renders inline hint lines',
     !/sshwsp-toolgroup-\$\{id\}-hint/u.test(panel) &&
       !/sshwsp-toolgroup \.sshwsp-field-hint/u.test(client),

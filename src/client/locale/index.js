@@ -435,12 +435,10 @@ const zh = {
   // ---- file viewing (where a clicked tree file opens)
   'settings.restartRequired': '服务端进程比当前插件旧',
   'settings.restartRequiredHint': '新路由要重启 DSH 才注册：会话里打开图片/PDF、按内容判断文本类型都依赖它们。重启后刷新页面即可。',
-  'fileview.group': '文件查看',
   'fileview.target': '查看文件的位置',
   'fileview.sidebar': '右侧文件树',
   'fileview.conversation': '会话中查看',
   'fileview.hideComposer': '查看文件时隐藏输入框',
-  'fileview.browserGroup': '浏览对话框',
   'fileview.showFiles': '展示文件',
   'fileview.showFilesHint': '浏览目录与新建工作区时显示文件（不可选）。',
   'fileview.saveFail': '无法保存查看设置',
@@ -478,7 +476,6 @@ const zh = {
   'localtools.forwardHint': '正 / 反向端口转发的开关与建立（forward / unforward / reverse_forward）',
   'localtools.saveFail': '无法保存工具分组设置',
   // ---- transfers (the name-collision policy)
-  'transfer.group': '传输',
   'transfer.policy': '传输策略',
   'transfer.policyOverwrite': '覆盖',
   'transfer.policyAsk': '询问',
@@ -1199,12 +1196,10 @@ const en = {
   // ---- file viewing (where a clicked tree file opens)
   'settings.restartRequired': 'The running server is older than this plugin',
   'settings.restartRequiredHint': 'New routes are registered at boot: opening images/PDFs inside a conversation and deciding text by content both need them. Restart DSH, then refresh the page.',
-  'fileview.group': 'File viewing',
   'fileview.target': 'Where a file opens',
   'fileview.sidebar': 'Right-hand tree',
   'fileview.conversation': 'In the conversation',
   'fileview.hideComposer': 'Hide the composer while viewing a file',
-  'fileview.browserGroup': 'Browse dialogs',
   'fileview.showFiles': 'Show files',
   'fileview.showFilesHint': 'Show files when browsing directories or adding a workspace (not selectable).',
   'fileview.saveFail': 'Could not save the file-view setting',
@@ -1242,7 +1237,6 @@ const en = {
   'localtools.forwardHint': 'Create and close local / reverse port forwards (forward / unforward / reverse_forward)',
   'localtools.saveFail': 'Could not save the tool-group setting',
   // ---- transfers (the name-collision policy)
-  'transfer.group': 'Transfers',
   'transfer.policy': 'Transfer policy',
   'transfer.policyOverwrite': 'Overwrite',
   'transfer.policyAsk': 'Ask',

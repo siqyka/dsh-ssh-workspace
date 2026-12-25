@@ -407,26 +407,187 @@ function selfCheckRowsOf (status, checkReports) {
 }
 
 /**
- * Per-user preference rows: local-session SSH tool groups, browser file rows,
- * the transfer collision policy and where a clicked file opens. Each control
- * only saves its setting; the panel owns the request and the busy state.
+ * Settings preferences in four cards on a two-column grid: file references &
+ * viewing, local-session SSH tools & transfers, credential vault, diagnostic
+ * report. Each control only saves its setting; the panel owns the request,
+ * busy states and passthrough draft.
  */
-function PreferenceControls ({ t, status, fileViewBusy, saveFileViewPreference, vaultBusy, saveVaultAction }) {
-  return jsxs(Fragment, { children: [
-    // ---- SSH tools in local sessions
-    // Grouped opt-in for non-ssh:// sessions only. The entry group is
-    // always on, so local work keeps host discovery, mounting, remote exec
-    // and status; ssh:// sessions always load every tool. The five groups
-    // sit in one row on a normal-width settings pane; each label's `?`
-    // carries its own hint instead of putting five sub-lines under them.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsxs('h3', {
-        className: 'sshwsp-field-label-row',
-        children: [
-          jsx('span', { children: t('localtools.group') }),
-          jsx(TipMark, { label: t('localtools.group'), text: t('localtools.hint') }),
-        ],
+function PreferenceControls ({
+  t,
+  status,
+  loading,
+  fileViewBusy,
+  saveFileViewPreference,
+  vaultBusy,
+  saveVaultAction,
+  passthroughSchemeValue,
+  setPassthroughScheme,
+  savePassthroughScheme,
+  passthroughBusy,
+  savePassthroughFallback,
+  supportCard,
+}) {
+  return jsxs('div', { className: 'sshwsp-settings-cards', children: [
+    jsx(FileReferenceCard, {
+      t,
+      status,
+      loading,
+      fileViewBusy,
+      saveFileViewPreference,
+      passthroughSchemeValue,
+      setPassthroughScheme,
+      savePassthroughScheme,
+      passthroughBusy,
+      savePassthroughFallback,
+    }),
+    jsx(LocalToolsCard, { t, status, fileViewBusy, saveFileViewPreference }),
+    jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [
+      jsx(VaultControls, { t, vault: status.vault, vaultBusy, saveVaultAction }),
+    ] }),
+    jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [supportCard] }),
+  ] })
+}
+
+/** One left-label / right-segmented row inside a settings card. */
+function PrefSegmentRow ({ label, tip, value, options, disabled, onPick }) {
+  return jsxs('div', { className: 'sshwsp-seg-row sshwsp-pref-seg', children: [
+    jsxs('span', { className: 'sshwsp-field-label-row', children: [
+      jsx('span', { className: 'sshwsp-field-label', children: label }),
+      tip !== undefined && jsx(TipMark, { label, text: tip }),
+    ] }),
+    jsx('div', {
+      className: 'sshwsp-seg',
+      role: 'radiogroup',
+      'aria-label': label,
+      children: options.map((opt) => {
+        const on = value === opt.value
+        return jsx('button', {
+          key: opt.value,
+          type: 'button',
+          role: 'radio',
+          'aria-checked': on,
+          className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
+          disabled,
+          onClick: () => { if (!on) onPick(opt.value) },
+          children: opt.text,
+        })
       }),
+    }),
+  ] })
+}
+
+function FileReferenceCard (props) {
+  const { t, status, fileViewBusy, saveFileViewPreference } = props
+  const inConversation = (status.preferences?.fileView ?? 'sidebar') === 'conversation'
+  return jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [
+    jsx('div', { className: 'sshwsp-section-head', children: [
+      jsx('h3', { children: t('passthrough.group') }),
+    ]}),
+    jsx(PassthroughFields, { ...props }),
+    jsx('div', { className: 'sshwsp-pref-divider' }),
+    jsxs('label', { className: 'sshwsp-check sshwsp-pref-line', children: [
+      jsxs('span', { className: 'sshwsp-field-label-row', children: [
+        jsx('span', { className: 'sshwsp-field-label', children: t('fileview.showFiles') }),
+        jsx(TipMark, { label: t('fileview.showFiles'), text: t('fileview.showFilesHint') }),
+      ] }),
+      jsx('input', {
+        type: 'checkbox',
+        className: 'sshwsp-switch',
+        checked: status.preferences?.showFiles === true,
+        disabled: fileViewBusy,
+        onChange: (event) => saveFileViewPreference({ showFiles: event.target.checked }),
+      }),
+    ] }),
+    jsx(PrefSegmentRow, {
+      label: t('fileview.target'),
+      value: status.preferences?.fileView ?? 'sidebar',
+      options: [
+        { value: 'sidebar', text: t('fileview.sidebar') },
+        { value: 'conversation', text: t('fileview.conversation') },
+      ],
+      disabled: fileViewBusy,
+      onPick: (fileView) => saveFileViewPreference({ fileView }),
+    }),
+    inConversation && jsxs('label', { className: 'sshwsp-check sshwsp-pref-line sshwsp-composer-toggle', children: [
+      jsx('span', { className: 'sshwsp-field-label', children: t('fileview.hideComposer') }),
+      jsx('input', {
+        type: 'checkbox',
+        className: 'sshwsp-switch',
+        checked: status.preferences?.hideComposer !== false,
+        disabled: fileViewBusy,
+        onChange: (event) => saveFileViewPreference({ hideComposer: event.target.checked }),
+      }),
+    ] }),
+  ] })
+}
+
+function PassthroughFields ({ t, status, loading, passthroughSchemeValue, setPassthroughScheme, savePassthroughScheme, passthroughBusy, savePassthroughFallback }) {
+  const warning = status.passthrough?.schemeWarning
+  return jsxs(Fragment, { children: [
+    !loading && status.passthrough?.enabled === false &&
+      jsx('div', { className: 'sshwsp-passthrough-off', children: t('passthrough.disabled') }),
+    !loading && status.passthrough?.schemeWarning != null && warning != null &&
+      jsx('div', {
+        className: 'sshwsp-passthrough-off sshwsp-passthrough-stale',
+        children: t('passthrough.schemeWarning')
+          .replace('{stored}', String(warning.stored))
+          .replace('{effective}', String(warning.effective))
+          .replace('{message}', String(warning.message)),
+      }),
+    jsxs('div', { className: 'sshwsp-field sshwsp-passthrough-field', children: [
+      jsxs('div', { className: 'sshwsp-field-label-row', children: [
+        jsx('span', { className: 'sshwsp-field-label', children: t('passthrough.schemeLabel') }),
+        jsx(TipMark, { label: t('passthrough.schemeLabel'), text: t('passthrough.schemeHint') }),
+      ]}),
+      jsxs('div', { className: 'sshwsp-passthrough-row', children: [
+        jsx('input', {
+          className: 'sshwsp-input',
+          type: 'text',
+          // Not `spellCheck` alone: a one-word scheme field must not trigger
+          // autocorrect or OS credential suggestions.
+          autoComplete: 'off',
+          spellCheck: false,
+          value: passthroughSchemeValue,
+          placeholder: t('passthrough.schemePlaceholder'),
+          // Comfort bound only; the server publishes the real syntax and
+          // minimum through `schemeRules`.
+          maxLength: 32,
+          'aria-label': t('passthrough.scheme'),
+          disabled: passthroughBusy,
+          onChange: (event) => setPassthroughScheme(event.target.value),
+          onKeyDown: (event) => { if (event.key === 'Enter') savePassthroughScheme() },
+        }),
+        jsx('button', {
+          className: 'sshwsp-btn',
+          disabled: passthroughBusy,
+          onClick: () => savePassthroughScheme(),
+          children: t('passthrough.schemeSave'),
+        }),
+      ]}),
+    ]}),
+    jsxs('label', { className: 'sshwsp-check sshwsp-pref-line sshwsp-passthrough-fallback', children: [
+      jsxs('span', { className: 'sshwsp-field-label-row', children: [
+        jsx('span', { className: 'sshwsp-field-label', children: t('passthrough.fallback') }),
+        jsx(TipMark, { label: t('passthrough.fallback'), text: t('passthrough.fallbackHint') }),
+      ] }),
+      jsx('input', {
+        type: 'checkbox',
+        className: 'sshwsp-switch',
+        checked: status.passthrough?.remoteMissFallback === true,
+        disabled: passthroughBusy,
+        onChange: (event) => savePassthroughFallback(event.target.checked),
+      }),
+    ] }),
+  ] })
+}
+
+function LocalToolsCard ({ t, status, fileViewBusy, saveFileViewPreference }) {
+  return jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [
+    jsx('div', { className: 'sshwsp-section-head', children: [
+      jsxs('h3', { className: 'sshwsp-field-label-row', children: [
+        jsx('span', { children: t('localtools.group') }),
+        jsx(TipMark, { label: t('localtools.group'), text: t('localtools.hint') }),
+      ] }),
     ]}),
     jsx('div', { className: 'sshwsp-toolgroups', children: LOCAL_TOOL_GROUPS.map((id) => {
       const selected = Array.isArray(status.preferences?.localToolGroups) ? status.preferences.localToolGroups : []
@@ -445,124 +606,26 @@ function PreferenceControls ({ t, status, fileViewBusy, saveFileViewPreference, 
               saveFileViewPreference({ localToolGroups: next })
             },
           }),
-          jsx('span', { className: 'sshwsp-check-text', children: jsxs('span', {
-            className: 'sshwsp-field-label-row',
-            children: [
-              jsx('span', { className: 'sshwsp-toolgroup-name', children: t(`localtools.${id}`) }),
-              jsx(TipMark, { label: t(`localtools.${id}`), text: t(`localtools.${id}Hint`) }),
-            ],
-          }) }),
+          jsxs('span', { className: 'sshwsp-toolgroup-name', children: [
+            t(`localtools.${id}`),
+            jsx(TipMark, { label: t(`localtools.${id}`), text: t(`localtools.${id}Hint`) }),
+          ] }),
         ],
       })
     }) }),
-    // ---- Browse dialogs
-    // Where files may appear in the two directory pickers.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsx('h3', { children: t('fileview.browserGroup') }),
-    ]}),
-    // Files as context rows, never pickable: off by default so a file does
-    // not get in the way of choosing a directory.
-    jsx('label', {
-      className: 'sshwsp-check sshwsp-check-stacked',
-      children: [
-        jsx('input', {
-          type: 'checkbox',
-          className: 'sshwsp-switch',
-          checked: status.preferences?.showFiles === true,
-          disabled: fileViewBusy,
-          onChange: (event) => saveFileViewPreference({ showFiles: event.target.checked }),
-        }),
-        jsxs('span', { className: 'sshwsp-check-text', children: [
-          jsxs('span', { className: 'sshwsp-field-label-row', children: [
-            jsx('span', { className: 'sshwsp-field-label', children: t('fileview.showFiles') }),
-            jsx(TipMark, { label: t('fileview.showFiles'), text: t('fileview.showFilesHint') }),
-          ]}),
-        ]}),
+    jsx('div', { className: 'sshwsp-pref-divider' }),
+    jsx(PrefSegmentRow, {
+      label: t('transfer.policy'),
+      tip: t('transfer.policyHint'),
+      value: status.preferences?.transferPolicy ?? 'ask',
+      options: [
+        { value: 'overwrite', text: t('transfer.policyOverwrite') },
+        { value: 'ask', text: t('transfer.policyAsk') },
       ],
+      disabled: fileViewBusy,
+      onPick: (transferPolicy) => saveFileViewPreference({ transferPolicy }),
     }),
-    // ---- Transfers (name collision policy)
-    // Between browser and viewer settings because it governs both.
-    // A two-state control: "ask" is a real behaviour, not the negation of
-    // overwrite.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsx('h3', { children: t('transfer.group') }),
-    ]}),
-    jsxs('div', { className: 'sshwsp-seg-row', children: [
-      jsxs('span', { className: 'sshwsp-field-label-row', children: [
-        jsx('span', { className: 'sshwsp-field-label', children: t('transfer.policy') }),
-        jsx(TipMark, { label: t('transfer.policy'), text: t('transfer.policyHint') }),
-      ]}),
-      jsx('div', {
-        className: 'sshwsp-seg',
-        role: 'radiogroup',
-        'aria-label': t('transfer.policy'),
-        children: ['overwrite', 'ask'].map((mode) => {
-          const on = (status.preferences?.transferPolicy ?? 'ask') === mode
-          return jsx('button', {
-            key: mode,
-            type: 'button',
-            role: 'radio',
-            'aria-checked': on,
-            className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
-            disabled: fileViewBusy,
-            onClick: () => { if (!on) saveFileViewPreference({ transferPolicy: mode }) },
-            children: t(mode === 'overwrite' ? 'transfer.policyOverwrite' : 'transfer.policyAsk'),
-          })
-        }),
-      }),
-    ]}),
-    // ---- File viewing (where a clicked tree file opens)
-    // Two-state switch ("sidebar" vs "conversation"): a checkbox could only
-    // say on/off.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsx('h3', { children: t('fileview.group') }),
-    ]}),
-    // Visible question label beside the segmented control, so the buttons
-    // do not read as a section filter.
-    jsxs('div', { className: 'sshwsp-seg-row', children: [
-      jsx('span', { className: 'sshwsp-field-label', children: t('fileview.target') }),
-      jsx('div', {
-        className: 'sshwsp-seg',
-        role: 'radiogroup',
-        'aria-label': t('fileview.target'),
-        children: ['sidebar', 'conversation'].map((mode) => {
-          const on = (status.preferences?.fileView ?? 'sidebar') === mode
-          return jsx('button', {
-            key: mode,
-            type: 'button',
-            role: 'radio',
-            'aria-checked': on,
-            className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
-            disabled: fileViewBusy,
-            onClick: () => { if (!on) saveFileViewPreference({ fileView: mode }) },
-            children: t(mode === 'sidebar' ? 'fileview.sidebar' : 'fileview.conversation'),
-          })
-        }),
-      }),
-    ]}),
-    // Composer is a sticky seat under the view area; this switch gives a
-    // conversation file the whole column (default on). Only relevant when
-    // the target is the conversation, so hidden otherwise.
-    (status.preferences?.fileView ?? 'sidebar') === 'conversation' && jsx('label', {
-      className: 'sshwsp-check sshwsp-composer-toggle',
-      children: [
-        jsx('input', {
-          type: 'checkbox',
-          className: 'sshwsp-switch',
-          checked: status.preferences?.hideComposer !== false,
-          disabled: fileViewBusy,
-          onChange: (event) => saveFileViewPreference({ hideComposer: event.target.checked }),
-        }),
-        jsxs('span', { className: 'sshwsp-check-text', children: [
-          jsx('span', { className: 'sshwsp-field-label', children: t('fileview.hideComposer') }),
-        ]}),
-      ],
-    }),
-    // ---- Credential vault
-    // Where the master key that protects stored secrets lives. The panel owns
-    // the request and busy state; this only shows the mode and the two actions.
-    jsx(VaultControls, { t, vault: status.vault, vaultBusy, saveVaultAction }),
-  ]})
+  ] })
 }
 
 /** Display name of the OS vault on THIS machine, picked from the backend name (browser OS as fallback). */
@@ -619,8 +682,9 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
 
 // ---- Panel tabs --------------------------------------------------------
 // Tab choice lives at module scope so it survives the Host unmounting the
-// panel when the user returns to the conversation. Forwards and the report
-// are sections of settings; the audit has its own tab because it is a log.
+// panel when the user returns to the conversation. Forwards sit under the
+// host cards; preferences and the report are sections of settings, and the
+// audit has its own tab because it is a log.
 const PANEL_TABS = ['hosts', 'workspaces', 'audit', 'settings']
 /** Copy key per tab, so the label list and the order stay one fact. */
 const PANEL_TAB_KEYS = {
