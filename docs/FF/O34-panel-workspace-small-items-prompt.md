@@ -1,6 +1,6 @@
 # FF/34 · 面板与工作区小项（候选 C9）
 
-> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：每项低到中。前置：无；建议逐项立项，不要一次全做。
+> 状态：已完成（2026-12-25 构建）。优先级：未定。复杂度：每项低到中。前置：无；建议逐项立项，不要一次全做。
 > 来源：[FF/24 候选 C9](./24-open-items.md)。对应现行为：新建对话框总从登录目录开始；未归属主机工作区、名称自动跟随目录、主机默认目录浏览选择、主机别名标签都还没有。
 
 ## 背景
@@ -85,3 +85,11 @@
 - 主机编辑与浏览：`src/client/dialogs/index.js` 的 `HostEditor`、`DirectoryBrowser`。
 - 存储与路由：`src/hosts/store.js` 的 `buildEntry`、`mergeEntry`；`src/routes/hosts.js`。
 - 工作区列表：`src/client/panel/panel.js` 的 `workspaceAliasOf` 与工作区行。
+
+## 实施结果（2026-12-25）
+
+- `defaultDir`：`buildEntry`/`mergeEntry` 支持可选 `defaultDir`（trim；空串删除键；非空须 `/` 开头且不含控制字符，否则 `STORE_INVALID`→路由 400）；`POST /hosts/save` 仅在请求携带该字段时透传（不带则保留旧值，`''` 清除）；`GET /hosts` 存储行回传 `defaultDir`。来自 `~/.ssh/config` 的主机无此字段、面板不给编辑。
+- 主机编辑器新增「默认目录」输入与「浏览…」；`DirectoryBrowser` 新增向后兼容 props `mode='pick'|'mount'`（默认 `mount`）、`initialPath`、`onPick`：pick 模式按钮为「选择此目录」，只回调 `onPick` 不发出挂载或任何请求，Escape 先关浏览框再关编辑器，未填别名时禁用浏览。
+- 新建远程工作区：`loadDir` 返回 `'ok'|'failed'|'stale'`；有合法 `defaultDir` 时先列它，失败只回退一次登录目录并显示 `remote.defaultDirFallback`；名称在用户未手改（`nameTouched`）前跟随所选路径 basename（根 `/` 回退别名），手改后切换目录或主机均不覆盖；`nameTouched` 仅对话框重挂载时重置。
+- 未归属主机工作区沿用缺失主机标记，`workspaceTitleOf` 在无已存标题时回退路径中的别名；主机卡片别名与标签加 `title` 完整值提示。
+- 验证：`host-card` 84、`host-listing` 61、`directory-flow-compat` 25、`routes` 436、`edit-workspace-flow` 127 全绿，`lint` 与 `client-map` / `--check-deps` 通过；未在真实浏览器实点。

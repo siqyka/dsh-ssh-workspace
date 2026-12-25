@@ -555,7 +555,7 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
   const reason = typeof vault?.reason === 'string' && vault.reason !== '' ? vault.reason : ''
   const details = [
     typeof vault?.backend === 'string' && vault.backend !== '' ? `${t('vault.backend')}: ${vault.backend}` : '',
-    available ? '' : `${t('vault.unavailable')}${reason === '' ? '' : ` — ${reason}`}`,
+    available ? t('vault.available') : `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}`,
   ].filter(Boolean).join(' · ')
   const request = () => {
     const ask = t(action === 'enable' ? 'vault.enableConfirm' : 'vault.disableConfirm')

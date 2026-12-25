@@ -507,10 +507,17 @@ function dialogDeps (page, options = {}) {
   let listing = { entries: [], path: '/home', writable: true, total: 0, truncated: false }
   let mountResult = { ok: true, workspacePath: 'ssh://box/home' }
   let mountFailure = null
+  const hostsResponse = options.hosts ?? [{ alias: 'box', enabled: true }]
 
   const fetchJson = async (url, init) => {
     calls.fetch.push({ url, init })
-    if (url === '/api/hosts') return { hosts: [{ alias: 'box', enabled: true }] }
+    // A test may answer a request itself (or throw for one directory); an
+    // undefined answer falls through to the default stub below.
+    if (typeof options.fetch === 'function') {
+      const custom = await options.fetch(url, init)
+      if (custom !== undefined) return custom
+    }
+    if (url === '/api/hosts') return { hosts: hostsResponse }
     if (url === '/api/mount') {
       if (mountFailure !== null) throw mountFailure
       return mountResult
@@ -647,6 +654,148 @@ function mountBodies (deps) {
   check('...refreshes the workspace marks after success', deps.calls.marks === 1)
   check('...and calls onCreated with the mounted path',
     deps.calls.created.length === 1 && deps.calls.created[0] === 'ssh://box/home')
+}
+
+// ---------------------------------------------------------------------------
+// A host's saved default directory and the name that follows the directory
+// ---------------------------------------------------------------------------
+console.log('\n[RemoteWorkspaceDialog: default directory and name following]')
+
+function lsCallsOf (deps) {
+  return deps.calls.fetch.filter(call => call.url.startsWith('/api/ls')).map(call => call.url)
+}
+function nameInputOf (tree) {
+  return findAll(tree, element => element.type === 'input' && element.props.placeholder === 'remote.namePlaceholder')[0]
+}
+function pathInputOf (tree) {
+  return findAll(tree, element => element.type === 'input' && element.props['aria-label'] === 'remote.path')[0]
+}
+function lsListing (dir, overrides = {}) {
+  return { entries: [], path: dir, writable: true, total: 0, truncated: false, ...overrides }
+}
+function encodeDir (dir) {
+  return `path=${encodeURIComponent(dir)}`
+}
+async function navigateTo (page, dir) {
+  const current = pathInputOf(page.tree())
+  await page.act(() => current.props.onChange({ target: { value: dir } }))
+  await page.act(() => pathInputOf(page.tree()).props.onKeyDown({ key: 'Enter', preventDefault: () => {} }))
+}
+const dialogProps = { busy: false, onCancel: () => {}, onCreated: () => {} }
+
+{
+  // A host with a default directory: it is listed first, never the login dir.
+  const page = createPage()
+  const deps = dialogDeps(page, {
+    hosts: [{ alias: 'box', enabled: true, defaultDir: '/srv/app' }],
+    fetch: (url) => url.startsWith('/api/ls') && url.includes(encodeDir('/srv/app'))
+      ? lsListing('/srv/app')
+      : undefined,
+  })
+  const tree = await page.mount(deps.component, { t: tKey, ...dialogProps })
+  const calls = lsCallsOf(deps)
+  check('a host with defaultDir opens that directory first, not the login directory',
+    calls.length === 1 && calls[0].includes(encodeDir('/srv/app')), JSON.stringify(calls))
+  check('...and the workspace name follows its basename',
+    nameInputOf(tree)?.props?.value === 'app', String(nameInputOf(tree)?.props?.value))
+}
+{
+  // A default directory that cannot be listed falls back to the login dir and
+  // says so; the dialog stays usable.
+  const page = createPage()
+  const deps = dialogDeps(page, {
+    hosts: [{ alias: 'box', enabled: true, defaultDir: '/missing' }],
+    fetch: (url) => {
+      if (!url.startsWith('/api/ls')) return undefined
+      if (url.includes(encodeDir('/missing'))) throw new Error('FS_NOT_FOUND: no such directory')
+      return lsListing('/home/user')
+    },
+  })
+  const tree = await page.mount(deps.component, { t: tKey, ...dialogProps })
+  const calls = lsCallsOf(deps)
+  check('an unreadable defaultDir falls back to the login directory',
+    calls.length === 2 && calls[0].includes(encodeDir('/missing')) && !calls[1].includes('path='),
+    JSON.stringify(calls))
+  check('...with a note naming the directory it could not open',
+    textOf(tree).includes('remote.defaultDirFallback(/missing)'), textOf(tree).slice(0, 300))
+  check('...and the dialog lands on the login directory, still usable',
+    pathInputOf(tree)?.props?.value === '/home/user', String(pathInputOf(tree)?.props?.value))
+}
+{
+  // No defaultDir (a ~/.ssh/config host carries none either): the login
+  // directory start is unchanged.
+  const page = createPage()
+  const deps = dialogDeps(page)
+  const tree = await page.mount(deps.component, { t: tKey, ...dialogProps })
+  const calls = lsCallsOf(deps)
+  check('a host without defaultDir still starts at the login directory',
+    calls.length === 1 && !calls[0].includes('path='), JSON.stringify(calls))
+  check('...with no fallback note', !textOf(tree).includes('remote.defaultDirFallback'))
+}
+{
+  // The name follows the directory until the user types.
+  const page = createPage()
+  const deps = dialogDeps(page, {
+    fetch: (url) => {
+      if (!url.startsWith('/api/ls')) return undefined
+      if (url.includes(encodeDir('/srv/app'))) return lsListing('/srv/app')
+      if (url.includes(encodeDir('/'))) return lsListing('/')
+      return undefined
+    },
+  })
+  const tree = await page.mount(deps.component, { t: tKey, ...dialogProps })
+  check('an untouched name starts as the login directory basename',
+    nameInputOf(tree)?.props?.value === 'home', String(nameInputOf(tree)?.props?.value))
+  await navigateTo(page, '/srv/app')
+  check('choosing another directory updates an untouched name',
+    nameInputOf(page.tree())?.props?.value === 'app', String(nameInputOf(page.tree())?.props?.value))
+  await page.act(() => nameInputOf(page.tree()).props.onChange({ target: { value: 'My App' } }))
+  await navigateTo(page, '/home')
+  check('a name the user typed is never overwritten by a later directory change',
+    nameInputOf(page.tree())?.props?.value === 'My App', String(nameInputOf(page.tree())?.props?.value))
+  await navigateTo(page, '/')
+  check('...even when the directory becomes the root',
+    nameInputOf(page.tree())?.props?.value === 'My App', String(nameInputOf(page.tree())?.props?.value))
+}
+{
+  // Untouched name at the root takes the host alias.
+  const page = createPage()
+  const deps = dialogDeps(page, {
+    fetch: (url) => url.startsWith('/api/ls') && url.includes(encodeDir('/')) ? lsListing('/') : undefined,
+  })
+  await page.mount(deps.component, { t: tKey, ...dialogProps })
+  await navigateTo(page, '/')
+  check('at the filesystem root the untouched name falls back to the host alias',
+    nameInputOf(page.tree())?.props?.value === 'box', String(nameInputOf(page.tree())?.props?.value))
+}
+{
+  // Host switch: an untouched name follows the new host's directory; a name
+  // the user typed survives the switch.
+  const page = createPage()
+  const deps = dialogDeps(page, {
+    hosts: [
+      { alias: 'box', enabled: true, defaultDir: '/srv/app' },
+      { alias: 'other', enabled: true, defaultDir: '/opt/tools' },
+    ],
+    fetch: (url) => {
+      if (!url.startsWith('/api/ls')) return undefined
+      if (url.includes(encodeDir('/srv/app'))) return lsListing('/srv/app')
+      if (url.includes(encodeDir('/opt/tools'))) return lsListing('/opt/tools')
+      return undefined
+    },
+  })
+  await page.mount(deps.component, { t: tKey, ...dialogProps })
+  const firstSelect = findAll(page.tree(), element => element.type === 'select' && element.props.value === 'box')[0]
+  await page.act(() => firstSelect.props.onChange({ target: { value: 'other' } }))
+  check('switching hosts opens the other host defaultDir',
+    lsCallsOf(deps).some(url => url.includes(encodeDir('/opt/tools'))), JSON.stringify(lsCallsOf(deps)))
+  check('...and an untouched name follows it',
+    nameInputOf(page.tree())?.props?.value === 'tools', String(nameInputOf(page.tree())?.props?.value))
+  await page.act(() => nameInputOf(page.tree()).props.onChange({ target: { value: 'Kept' } }))
+  const backSelect = findAll(page.tree(), element => element.type === 'select' && element.props.value === 'other')[0]
+  await page.act(() => backSelect.props.onChange({ target: { value: 'box' } }))
+  check('...while a typed name survives a host switch',
+    nameInputOf(page.tree())?.props?.value === 'Kept', String(nameInputOf(page.tree())?.props?.value))
 }
 
 {
@@ -931,6 +1080,22 @@ console.log('\n[locale keys]')
       localeSource.includes("'remote.create': '创建工作区'") &&
       localeSource.includes("'editFolder.remoteTitle': '添加远程文件夹'") &&
       localeSource.includes("'editFolder.remoteTitle': 'Add remote folder'"))
+  const defaultDirKeys = [
+    'editor.defaultDir',
+    'editor.defaultDirHint',
+    'editor.defaultDirBrowse',
+    'editor.defaultDirNeedAlias',
+    'editor.badDefaultDir',
+    'remote.defaultDirFallback',
+    'browser.pick',
+    'browser.pickedPick',
+  ]
+  for (const key of defaultDirKeys) {
+    const definitions = localeSource.split(`'${key}':`).length - 1
+    check(`${key} is defined in both locales`, definitions === 2, `found ${definitions} definition(s)`)
+  }
+  check('the default-directory fallback note keeps its {path} placeholder in both locales',
+    (localeSource.match(/'remote\.defaultDirFallback': '[^']*\{path\}/gu) ?? []).length === 2)
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

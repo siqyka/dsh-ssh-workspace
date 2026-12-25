@@ -3226,5 +3226,134 @@ console.log('\n=== vault route smoke ===\n')
   }
 }
 
+// ---------------------------------------------------------------------------
+// Host default directory: store shape, validation and save-route plumbing
+// ---------------------------------------------------------------------------
+console.log('\n[host defaultDir]')
+
+{
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-routes-defaultdir-'))
+  try {
+    const store = new HostConfigStore(path.join(dir, 'dsh-ssh.json'))
+    const base = { alias: 'box', host: '10.0.0.1', user: 'dev', auth: { kind: 'agent' } }
+    const created = store.create({ ...base, defaultDir: '  /srv/app  ' })
+    check('a host stores a trimmed defaultDir', created.defaultDir === '/srv/app', JSON.stringify(created))
+    const kept = store.update('box', { user: 'ops' })
+    check('an update that omits defaultDir keeps it', kept.defaultDir === '/srv/app', JSON.stringify(kept))
+    const replaced = store.update('box', { defaultDir: '/data' })
+    check('an explicit defaultDir replaces the saved one', replaced.defaultDir === '/data', JSON.stringify(replaced))
+    const cleared = store.update('box', { defaultDir: '   ' })
+    check('a blank defaultDir clears the field',
+      cleared.defaultDir === undefined && !Object.hasOwn(cleared, 'defaultDir'), JSON.stringify(cleared))
+    let relative = ''
+    try { store.update('box', { defaultDir: 'srv/app' }) } catch (error) { relative = error.message }
+    check('a relative defaultDir is refused', /absolute remote path/u.test(relative), relative)
+    let control = ''
+    try { store.update('box', { defaultDir: '/srv/app\nrm -rf /' }) } catch (error) { control = error.message }
+    check('a defaultDir with a control character is refused', /control characters/u.test(control), control)
+    check('...and the refused values left the stored entry alone',
+      store.find('box')?.defaultDir === undefined, JSON.stringify(store.find('box')))
+    let createdBad = ''
+    try { store.create({ ...base, alias: 'bad', defaultDir: 'relative' }) } catch (error) { createdBad = error.message }
+    check('a create with a relative defaultDir is refused', /absolute remote path/u.test(createdBad), createdBad)
+    let createdControl = ''
+    try { store.create({ ...base, alias: 'bad2', defaultDir: '/srv/\u0007x' }) } catch (error) { createdControl = error.message }
+    check('a create with a control character is refused', /control characters/u.test(createdControl), createdControl)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+{
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-routes-defaultdir-save-'))
+  try {
+    const store = new HostConfigStore(path.join(dir, 'dsh-ssh.json'))
+    const rowsOf = () => store.load().map(entry => ({
+      alias: entry.alias,
+      host: entry.host,
+      port: entry.port,
+      user: entry.user,
+      auth: entry.auth?.kind ?? 'agent',
+      keyReady: true,
+      source: 'store',
+      enabled: true,
+      tags: entry.tags ?? [],
+      agentForward: entry.agentForward === true,
+      compress: entry.compress === true,
+    }))
+    const engine = {
+      pool: new Map(),
+      store: {
+        entryStore: store,
+        sshConfigAliases: () => [],
+        entry: (alias) => store.find(alias),
+        rows: rowsOf,
+      },
+      capabilities: new Map(),
+      forget () {},
+      assertNotDisabled () {},
+      async acquire () { throw Object.assign(new Error('host unreachable'), { code: 'EHOSTUNREACH' }) },
+      async withSftp () { throw Object.assign(new Error('no such file'), { code: 'FS_NOT_FOUND' }) },
+    }
+    const routes = makeRoutes({
+      engine,
+      router: { assertEnabled () {}, roots: new Set(['ssh://a/srv']) },
+      forwards: { list: () => [], open: async () => ({}), close: () => false },
+      shells,
+      ctx: { get: () => undefined },
+    })
+    const saveRoute = routes.find(route => route.path === ROUTES.hostSave)
+    const listRoute = routes.find(route => route.path === ROUTES.hosts)
+    const post = async (body) => {
+      const { res, state } = fakeRes()
+      await saveRoute.handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body,
+      }), res)
+      return state
+    }
+    const base = { alias: 'box', host: '10.0.0.5', user: 'dev', auth: { kind: 'agent' } }
+    const saved = await post({ ...base, defaultDir: ' /srv/app ' })
+    check('the save route accepts a valid defaultDir',
+      saved.status === 200 && store.find('box')?.defaultDir === '/srv/app', `${saved.status} ${saved.body}`)
+    const updating = { ...base, originalAlias: 'box' }
+    const rejected = await post({ ...updating, defaultDir: 'srv/app' })
+    const rejectedBody = JSON.parse(rejected.body)
+    check('the save route rejects a relative defaultDir with 400',
+      rejected.status === 400, `${rejected.status} ${rejected.body}`)
+    check('...and says why', /absolute remote path/u.test(rejectedBody.error ?? ''), rejected.body)
+    check('...leaving the saved defaultDir untouched',
+      store.find('box')?.defaultDir === '/srv/app', JSON.stringify(store.find('box')))
+    const rejectedControl = await post({ ...updating, defaultDir: '/srv/app\nx' })
+    check('the save route rejects a control character in defaultDir',
+      rejectedControl.status === 400, `${rejectedControl.status} ${rejectedControl.body}`)
+    // An older client that never sends the field must not clear it.
+    const legacy = await post(updating)
+    check('a save without the field keeps the stored defaultDir',
+      legacy.status === 200 && store.find('box')?.defaultDir === '/srv/app',
+      `${legacy.status} ${JSON.stringify(store.find('box'))}`)
+    const cleared = await post({ ...updating, defaultDir: '' })
+    check('an explicit empty defaultDir clears it through the route',
+      cleared.status === 200 && store.find('box')?.defaultDir === undefined,
+      `${cleared.status} ${JSON.stringify(store.find('box'))}`)
+    await post({ ...updating, defaultDir: '/srv/app' })
+    const { res: listRes, state: listState } = fakeRes()
+    await listRoute.handler(fakeReq({ url: ROUTES.hosts, headers: { host: 'localhost:4074' } }), listRes)
+    const listBody = JSON.parse(listState.body)
+    check('GET /hosts carries the saved defaultDir for the editor and dialog',
+      listState.status === 200 && listBody.hosts?.find(row => row.alias === 'box')?.defaultDir === '/srv/app',
+      `${listState.status} ${listState.body}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)
 process.exit(failures === 0 ? 0 : 1)

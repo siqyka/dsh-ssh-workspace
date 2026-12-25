@@ -176,7 +176,42 @@ function validateHostEntry (entry) {
   for (const flag of ['agentForward', 'compress']) {
     if (entry?.[flag] !== undefined && typeof entry[flag] !== 'boolean') problems.push(`${flag} must be a boolean when present`)
   }
+  if (entry?.defaultDir !== undefined) {
+    const defaultDirError = defaultDirProblem(entry.defaultDir)
+    if (defaultDirError !== undefined) problems.push(defaultDirError)
+  }
   return problems
+}
+
+/**
+ * Why a `defaultDir` value is unusable, or undefined when it is fine.
+ *
+ * Only a remote absolute POSIX path is accepted: the field names a directory
+ * on the host and is sent to listings unchanged, so a relative path (a local
+ * accident) or a control character (a newline would break any command built
+ * from it) is refused rather than stored.
+ */
+function defaultDirProblem (value) {
+  if (typeof value !== 'string' || !value.startsWith('/')) {
+    return 'defaultDir must be an absolute remote path starting with "/"'
+  }
+  if (/[\u0000-\u001f\u007f]/u.test(value)) return 'defaultDir must not contain control characters'
+  return undefined
+}
+
+/**
+ * Normalize one `defaultDir` input: '' clears the field, anything else is
+ * trimmed and must then be a remote absolute POSIX path.
+ *
+ * @throws {Error} STORE_INVALID when the value is not a usable remote path.
+ */
+function normalizeDefaultDir (value) {
+  if (typeof value !== 'string') throw storeError('defaultDir must be a string', STORE_INVALID)
+  const dir = value.trim()
+  if (dir === '') return ''
+  const problem = defaultDirProblem(dir)
+  if (problem !== undefined) throw storeError(problem, STORE_INVALID)
+  return dir
 }
 
 /** True when the value is a string with content. */
@@ -244,6 +279,10 @@ function buildEntry (payload) {
   }
   const description = typeof payload?.description === 'string' ? payload.description.trim() : ''
   if (description !== '') entry.description = description
+  // Optional, so an entry that never set a default directory stays
+  // byte-identical to one written by an older version.
+  const defaultDir = payload?.defaultDir === undefined ? '' : normalizeDefaultDir(payload.defaultDir)
+  if (defaultDir !== '') entry.defaultDir = defaultDir
   // Transport options are opt-in: absent means the ssh2 default, so an entry
   // that never set them stays byte-identical to one written by an older version.
   if (payload?.agentForward === true) entry.agentForward = true
@@ -280,6 +319,13 @@ function mergeEntry (current, patch) {
     const description = String(patch.description).trim()
     if (description === '') delete merged.description
     else merged.description = description
+  }
+  // Absent means "leave it alone": an older caller that never sends the field
+  // must keep the saved directory. A blank string clears it.
+  if (patch?.defaultDir !== undefined) {
+    const defaultDir = normalizeDefaultDir(patch.defaultDir)
+    if (defaultDir === '') delete merged.defaultDir
+    else merged.defaultDir = defaultDir
   }
   // The editor always posts a boolean, so an unchecked box clears the flag
   // rather than leaving the previous value behind.

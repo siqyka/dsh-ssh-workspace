@@ -87,6 +87,12 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
   const [password, setPassword] = React.useState('')
   const [agentPath, setAgentPath] = React.useState(editing && host.auth === 'agent' ? (host.agentPath ?? '') : '')
   const [description, setDescription] = React.useState(editing && host.description ? host.description : '')
+  // The host's preferred starting directory for a new remote workspace; empty
+  // means "start from the login directory".
+  const [defaultDir, setDefaultDir] = React.useState(editing && typeof host.defaultDir === 'string' ? host.defaultDir : '')
+  // The picker only selects a path: saving the editor is the one write, and
+  // the picker never mounts a workspace.
+  const [browsingDir, setBrowsingDir] = React.useState(false)
   // Tags live in the store and drive the panel's own filtering, but had no
   // UI: a user could only get them by editing dsh-ssh.json by hand. Kept as
   // the raw comma string the field shows, so typing "prod, db" does not
@@ -131,6 +137,7 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
     user: user.trim(),
     auth: { kind: authKind, keyPath: keyPath.trim(), passphrase, password, agentPath: agentPath.trim() },
     description: description.trim(),
+    defaultDir: defaultDir.trim(),
     // Split on commas, trim, drop blanks, de-duplicate — the same
     // normalization the store applies, done here so the saved entity
     // and the reopened editor agree without a round trip.
@@ -151,6 +158,7 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
     }
     if (authKind === 'key' && keyPath.trim() === '') return t('editor.required', { field: t('editor.keyPath') })
     if (authKind === 'password' && password === '' && !keepPassword) return t('editor.required', { field: t('editor.password') })
+    if (defaultDir.trim() !== '' && !defaultDir.trim().startsWith('/')) return t('editor.badDefaultDir')
     return null
   }
 
@@ -308,8 +316,14 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
   // A save in flight must finish: unmounting here drops the request's only
   // feedback path while it is still writing to the host's store.
   const dismissBackdrop = () => { if (!saving) onClose() }
+  // Escape closes the nested directory picker first: both dialogs listen on
+  // the document capture path, so the editor must not disappear under it.
+  const closeOrPicker = () => {
+    if (browsingDir) { setBrowsingDir(false); return }
+    onClose()
+  }
   const dialog = useDialogA11y({
-    onClose,
+    onClose: closeOrPicker,
     busy: saving,
     label: editing ? t('editor.title.edit') : t('editor.title.create'),
   })
@@ -353,6 +367,21 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
         authKind === 'agent' && field(t('editor.agentPath'), t('editor.agentPathHint'), input(agentPath, setAgentPath)),
         field(t('editor.description'), null, input(description, setDescription)),
         field(t('editor.tags'), t('editor.tagsHint'), input(tags, setTags)),
+        jsxs('div', { className: 'sshwsp-field', children: [
+          jsx('span', { className: 'sshwsp-field-label', children: t('editor.defaultDir') }),
+          jsxs('div', { className: 'sshwsp-form-row', children: [
+            input(defaultDir, setDefaultDir, { placeholder: '/' }),
+            jsx('button', {
+              className: 'sshwsp-btn',
+              type: 'button',
+              disabled: busy || alias.trim() === '',
+              title: alias.trim() === '' ? t('editor.defaultDirNeedAlias') : undefined,
+              onClick: () => setBrowsingDir(true),
+              children: t('editor.defaultDirBrowse'),
+            }),
+          ]}),
+          jsx('span', { className: 'sshwsp-field-hint', children: t('editor.defaultDirHint') }),
+        ]}),
         checkbox(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),
         checkbox(t('editor.compress'), t('editor.compressHint'), compress, setCompress),
         error && jsx('div', { className: 'sshwsp-error', children: error }),
@@ -392,15 +421,27 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
         jsx('button', { className: 'sshwsp-btn sshwsp-btn-primary', onClick: submit, disabled: busy, children: saving ? t('editor.saving') : t('editor.save') }),
       ]}),
     ]}),
+    // A picker, never a mount: choosing a directory only fills the field.
+    browsingDir && jsx(DirectoryBrowser, {
+      alias: alias.trim(),
+      mode: 'pick',
+      initialPath: defaultDir.trim() !== '' ? defaultDir.trim() : null,
+      onPick: (picked) => { setDefaultDir(picked); setBrowsingDir(false) },
+      onClose: () => setBrowsingDir(false),
+      t,
+    }),
   ]}))
 }
 
 // =========================================================================
 // Directory browser dialog
 // =========================================================================
-function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
+function DirectoryBrowser ({ alias, onClose, onMount, ctx, t, mode = 'mount', initialPath = null, onPick }) {
   // null until the first listing resolves — then the SSH login directory.
   const [path, setPath] = React.useState(null)
+  // 'pick' hands the chosen directory back to the caller without mounting
+  // anything; the default stays the mount picker the panel opens.
+  const picking = mode === 'pick'
   // The rows the HOST returned for `path`. What the dialog renders is these
   // narrowed by the fragment being typed (see `narrowDirectoryEntries`):
   // a filter kept in state could disagree with the input for a frame, and
@@ -536,7 +577,11 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
   const fragment = usePathDraftPreview({ draft: pathDraft, currentDir: path, listing, loadDir })
   const entries = narrowDirectoryEntries(listing, fragment)
 
-  React.useEffect(() => { loadDir(null) }, [loadDir])
+  // A picker opened from a saved default directory starts there; an empty or
+  // absent initial path keeps the login-directory start.
+  React.useEffect(() => {
+    loadDir(typeof initialPath === 'string' && initialPath !== '' ? initialPath : null)
+  }, [loadDir])
 
   const handleEntry = (entry) => {
     if (entry.type !== 'directory' || path == null) return
@@ -581,6 +626,12 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
     } finally {
       setMounting(false)
     }
+  }
+
+  /** Hand the picked/listed directory to the caller; no request is made. */
+  const handlePick = () => {
+    if (target == null) return
+    onPick?.(target)
   }
 
   /**
@@ -831,18 +882,18 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t }) {
         // highlight: picking a row changes what the button does while the
         // path bar keeps showing the directory being listed, and those two
         // disagreeing silently is how the wrong directory gets mounted.
-        target != null && jsx('div', { className: 'sshwsp-picked', children: t('browser.picked', { path: target }) }),
+        target != null && jsx('div', { className: 'sshwsp-picked', children: picking ? t('browser.pickedPick', { path: target }) : t('browser.picked', { path: target }) }),
       ]}),
       jsxs('div', { className: 'sshwsp-dialog-footer', children: [
         jsx('button', { className: 'sshwsp-btn', onClick: onClose, children: t('dialog.close') }),
         jsx('button', {
           className: 'sshwsp-btn sshwsp-btn-primary',
-          disabled: mounting || target == null || mountResult?.ok === true,
-          onClick: handleMount,
+          disabled: picking ? target == null : (mounting || target == null || mountResult?.ok === true),
+          onClick: picking ? handlePick : handleMount,
           // The tooltip names the directory the click will actually mount —
           // the picked row if there is one, otherwise the listed directory.
           title: target ?? undefined,
-          children: mounting ? t('browser.mounting') : t('browser.mount'),
+          children: picking ? t('browser.pick') : (mounting ? t('browser.mounting') : t('browser.mount')),
         }),
       ]}),
     ]}),
