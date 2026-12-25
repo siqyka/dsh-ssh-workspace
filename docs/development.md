@@ -111,6 +111,31 @@
 调试源码检出的宿主半边可以用 DSH 自带的 Electron：`ELECTRON_RUN_AS_NODE=1` 跑源码脚本，
 `DSH_PEER_ROOT` 指向安装目录的 `node_modules`。
 
+### 宿主与插件一致性探查
+
+`scripts/tools/probe-host-parity.mjs` 自动读取运行版或指定版宿主源码（支持 `app.asar` 内文件），
+把宿主的多目录、沙箱、文件工具、shell、`AGENTS.md`、skills、UI、终端与子代理行为，
+与本插件源码中的真实纯函数逐项对照，输出中文 Markdown 或 JSON 报告。
+证据行号在探查时按匹配行实时计算，不保存硬编码行号，也不改动宿主或插件。
+
+常用命令（路径按实际安装位置替换）：
+
+```bash
+# 自动定位同安装目录的 Electron 读取 asar，生成中文报告
+node scripts/tools/probe-host-parity.mjs --host "<安装根>/resources/app.asar/dsh" --out temp/parity.md
+
+# 只跑 shell 与 prompt 两组并以 JSON 输出
+node scripts/tools/probe-host-parity.mjs --host "<安装根>" --electron "<安装根>/DeepSeek Harness.exe" --only shell,prompt --json
+```
+
+普通 Node 不能读取 `app.asar` 内部文件：当 `--host` 指向 asar 内的 `dsh` 时，脚本会寻找
+同安装目录的 Electron 并以 `ELECTRON_RUN_AS_NODE=1` 重启自身；找不到时用 `--electron` 指定。
+`--host` 也可传安装根、`app.asar`、`node_modules` 或 `@deepseek-ai` 目录。
+
+基线工作流：先用 `--write-baseline temp/parity-base.json` 保存各组 parity 与 signals 快照，
+宿主升级后再跑 `--baseline temp/parity-base.json` 对比新增/消失的 finding、parity 变化与
+signal 路径旧值到新值；加 `--fail-on-drift` 时发现漂移以 exit 1 退出，适合放进升级检查。
+
 ### 编辑器引擎 chunk
 
 CodeMirror 6 不可能手抄，所以它独立构建、单独校验：
