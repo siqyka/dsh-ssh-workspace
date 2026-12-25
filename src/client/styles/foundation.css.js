@@ -273,7 +273,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
    layout moves that pair back into the flow and drops this padding. */
 .sshwsp-host-alias { font-weight: 600; font-size: var(--sshwsp-font-md); display: flex; align-items: center; gap: 8px; padding-right: 290px; }
 .sshwsp-host-addr { margin-top: 4px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); font-family: var(--sshwsp-mono); }
-.sshwsp-host-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.sshwsp-host-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 6px; font-variant-numeric: tabular-nums; }
 .sshwsp-host-desc { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); margin-top: 6px; overflow-wrap: anywhere; }
 .sshwsp-host-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sshwsp-host-lastused { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
