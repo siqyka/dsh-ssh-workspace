@@ -361,7 +361,7 @@ console.log('\n[9] the mounted areas render from their props alone')
   const audit = renderChunkComponent('client.panel-audit.js', 'AuditPane', {
     t,
     status: {
-      audit: { retention: 200, sequence: 12, diskBytes: 4 * 1024 * 1024, diskUsage: 4096 },
+      audit: { retention: 200, sequence: 12, diskBytes: 4 * 1024 * 1024, diskUsage: 4096, file: '/state/dsh-ssh-commands.jsonl' },
       workspaces: [{ path: '/w/one', title: 'One', sessionIds: ['s1'] }],
       events: [{ at: Date.now(), kind: 'fs', message: 'saved' }],
     },
@@ -398,6 +398,13 @@ console.log('\n[9] the mounted areas render from their props alone')
       auditText.includes('t:audit.origin.probe') &&
       auditText.includes('t:audit.origin.unknown'),
     'the origin column or its labels did not render')
+  check('...the active jsonl path is shown under the audit footnote',
+    auditText.includes('t:audit.filePath') && auditText.includes('/state/dsh-ssh-commands.jsonl'),
+    'audit log path note missing')
+  const panelModuleSource = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'client', 'panel', 'panel.js'), 'utf8')
+  check('the hosts pane shows the store path right below the add-host section head',
+    /sshwsp-section-head[\s\S]{0,350}?status\.storePath[\s\S]{0,120}?t\('hosts\.storePath'/u.test(panelModuleSource),
+    'store path line is not below the hosts section head')
 }
 
 // ---------------------------------------------------------------------------

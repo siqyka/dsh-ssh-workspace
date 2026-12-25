@@ -6,6 +6,7 @@
  * @module @shiqyka/dsh-ssh-workspace/routes/workspaces
  */
 
+import { realpathSync } from 'node:fs'
 import { ownershipSnapshotCopy } from '../surface/ownership.js'
 import { parseRemotePath, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
 import { preferencesPatchOf } from '../hosts/preferences.js'
@@ -18,6 +19,12 @@ import { schemeRules } from '../fs/passthrough.js'
 import { withSftpTimeout } from '../fs/sftp-timeout.js'
 import { hostKeyMismatchFields, hostKeyUnpinnedFields, queryParam, readJsonBody, refuseJsonBody, statusForActionError, trimmedParam, writeJson } from './kit.js'
 import { ROUTES, SERVER_FEATURES } from './routes.js'
+
+/** Absolute on-disk path (following symlinks when the file exists); null when unknown. */
+function realFilePathOf (file) {
+  if (typeof file !== 'string' || file === '') return null
+  try { return realpathSync(file) } catch { return file }
+}
 
 /**
  * The store-backed viewing preferences, or `undefined` when this composition
@@ -279,15 +286,17 @@ export function workspaceRoutes (deps) {
           // section, but the whole record travels so the panel can decide — and
           // so a future surface does not need a second route.
           commands: (engine.audit?.list?.(50) ?? []).map(publicAuditRow),
+          storePath: realFilePathOf(engine.store?.entryStore?.path ?? null),
     features: SERVER_FEATURES,
           // What the audit tab needs to describe itself without a second request:
-          // how many rows are kept, this writer's sequence, and disk usage. The
-          // merged row total and rows come from `ROUTES.audit` when the tab opens.
+          // how many rows are kept, this writer's sequence, active log file and
+          // disk usage. The merged row total and rows come from `ROUTES.audit`.
           audit: {
             retention: engine.audit?.capacity ?? 200,
             sequence: engine.audit?.sequence ?? 0,
             diskBytes: Number.isInteger(engine.commandLog?.diskBytes) ? engine.commandLog.diskBytes : AUDIT_DISK_BYTES_DEFAULT,
             diskUsage: typeof engine.commandLog?.diskUsage === 'function' ? engine.commandLog.diskUsage() : null,
+            file: realFilePathOf(engine.commandLog?.file ?? null),
           },
           // The verdict behind the panel's status dot, derived from the same
           // fields `/support-bundle` prints. Computed HERE rather than in the
