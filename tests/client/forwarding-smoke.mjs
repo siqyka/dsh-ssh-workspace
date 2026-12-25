@@ -960,26 +960,29 @@ try {
     } finally { dispose() }
   }
 
-  // --- auto-start ---------------------------------------------------------
+  // --- auto-start is a per-row opt-in -------------------------------------
   {
     const { store, dispose } = makeStore()
     try {
       const { engine } = fakeForwardEngine(echo.port)
       const { forwards, saved } = makeController(store, { engine })
-      const portA = await pickFreePort()
+      const portPlain = await pickFreePort()
+      const portA = await pickFreePort(portPlain)
       const portB = await pickFreePort(portA)
 
-      // Intent on, preference off: nothing may open.
-      store.putForward({ id: 'fwd-on', alias: 'alpha', remotePort: echo.port, localPort: portA, enabled: true })
-      let outcome = await saved.autoStart()
-      check('auto-start does nothing while the preference is off', outcome.opened === 0 && forwards.list().length === 0, JSON.stringify(outcome))
-
+      // The old global switch no longer starts a row that did not opt in.
       store.setForwardAutoStart(true)
-      // Intent off for the second entry: it must stay closed.
-      store.putForward({ id: 'fwd-off', alias: 'alpha', remotePort: echo.port, localPort: portB, enabled: false })
+      store.putForward({ id: 'fwd-plain', alias: 'alpha', remotePort: echo.port, localPort: portPlain, enabled: true, autoStart: false })
+      let outcome = await saved.autoStart()
+      check('the legacy global switch does not open rows without their own autoStart',
+        outcome.opened === 0 && forwards.list().length === 0, JSON.stringify(outcome))
+
+      // A row that opted in but whose intent is off must stay closed.
+      store.putForward({ id: 'fwd-on', alias: 'alpha', remotePort: echo.port, localPort: portA, enabled: true, autoStart: true })
+      store.putForward({ id: 'fwd-off', alias: 'alpha', remotePort: echo.port, localPort: portB, enabled: false, autoStart: true })
       outcome = await saved.autoStart()
-      check('auto-start opens only entries whose intent is on', outcome.opened === 1, JSON.stringify(outcome))
-      check('auto-start leaves intent-off entries closed',
+      check('auto-start opens only rows that are enabled and opted in', outcome.opened === 1, JSON.stringify(outcome))
+      check('auto-start leaves intent-off rows closed',
         forwards.list().some(entry => entry.id === 'fwd-on') && !forwards.list().some(entry => entry.id === 'fwd-off'),
         JSON.stringify(forwards.list().map(entry => entry.id)))
       const live = forwards.list().find(entry => entry.id === 'fwd-on')
@@ -1005,8 +1008,7 @@ try {
         server.listen(0, '127.0.0.1', () => resolve(server))
       })
       const busyPort = busy.address().port
-      store.setForwardAutoStart(true)
-      store.putForward({ id: 'fwd-busy', alias: 'alpha', remotePort: echo.port, localPort: busyPort, enabled: true })
+      store.putForward({ id: 'fwd-busy', alias: 'alpha', remotePort: echo.port, localPort: busyPort, enabled: true, autoStart: true })
       let threw
       let outcome
       try { outcome = await saved.autoStart() } catch (error) { threw = error }
@@ -1150,6 +1152,458 @@ try {
     check('a live forward with no saved row is shown as transient',
       withTransient.length === 1 && withTransient[0].persisted === false && withTransient[0].live === true,
       JSON.stringify(withTransient))
+  }
+
+  // --- the legacy global autoStart migrates exactly once ------------------
+  {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dsh-forward-migrate-'))
+    const file = path.join(dir, 'dsh-ssh.json')
+    try {
+      writeFileSync(file, JSON.stringify({
+        version: 1,
+        forwards: {
+          settings: { autoStart: true },
+          items: [
+            { id: 'fwd-a', alias: 'alpha', remotePort: 80, localPort: 8080, enabled: true, createdAt: 111 },
+            { id: 'fwd-b', alias: 'beta', remotePort: 81, localPort: 8081, enabled: false, createdAt: 222 },
+            { id: 'fwd-c', alias: 'gamma', remotePort: 82, localPort: 8082, enabled: true, autoStart: false, createdAt: 333 },
+          ],
+        },
+      }), 'utf8')
+      const store = new HostConfigStore(file)
+      const migrated = store.forwards()
+      check('legacy global autoStart is folded into rows that had no per-row value',
+        migrated.items.map(item => item.autoStart).join(',') === 'true,true,false', JSON.stringify(migrated.items))
+      check('the one-time migration marker is reported and written',
+        migrated.settings.autoStartMigrated === true &&
+          JSON.parse(readFileSync(file, 'utf8')).forwards.settings.autoStartMigrated === true,
+        JSON.stringify(migrated.settings))
+      const raw = JSON.parse(readFileSync(file, 'utf8'))
+      check('migrated rows are stored with explicit per-row flags',
+        raw.forwards.items.every(item => typeof item.autoStart === 'boolean'), JSON.stringify(raw.forwards.items))
+      const afterFirst = readFileSync(file, 'utf8')
+      store.forwards()
+      check('a second read does not rewrite the migrated store', readFileSync(file, 'utf8') === afterFirst)
+      raw.forwards.settings.autoStart = true
+      raw.forwards.items.push({ id: 'fwd-late', alias: 'alpha', remotePort: 83, localPort: 8083, enabled: true })
+      writeFileSync(file, JSON.stringify(raw), 'utf8')
+      const late = store.forwards()
+      check('a row added after the migration does not inherit the legacy global flag',
+        late.items.find(item => item.id === 'fwd-late')?.autoStart === false, JSON.stringify(late.items))
+
+      const emptyFile = path.join(dir, 'empty.json')
+      const empty = new HostConfigStore(emptyFile)
+      const emptySection = empty.forwards()
+      check('an empty store records the migration marker too',
+        emptySection.settings.autoStartMigrated === true &&
+          JSON.parse(readFileSync(emptyFile, 'utf8')).forwards.settings.autoStartMigrated === true)
+
+      const storeSource = readFileSync(path.join(pluginRoot, 'src/hosts/store.js'), 'utf8')
+      check('the one-time migration runs inside the document lock',
+        /forwards \(\) \{[\s\S]{0,1400}#withDocumentLock/u.test(storeSource))
+
+      const keepFile = path.join(dir, 'keep.json')
+      const keepStore = new HostConfigStore(keepFile)
+      keepStore.putForward({ id: 'fwd-keep', alias: 'alpha', remotePort: 80, localPort: 9000, createdAt: 12345 })
+      keepStore.putForward({ id: 'fwd-keep', alias: 'alpha', remotePort: 81, localPort: 9001 })
+      const kept = keepStore.forwards().items
+      check('putForward keeps the original createdAt on an update',
+        kept.length === 1 && kept[0].createdAt === 12345, JSON.stringify(kept))
+      check('setForwardAutoStartOf persists one row\'s flag',
+        keepStore.setForwardAutoStartOf('fwd-keep', true) === true && keepStore.forwards().items[0].autoStart === true)
+      check('setForwardAutoStartOf reports a missing id', keepStore.setForwardAutoStartOf('fwd-nope', true) === false)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  // --- editing a saved mapping in place -----------------------------------
+  {
+    const { store, dispose } = makeStore()
+    try {
+      const { engine } = fakeForwardEngine(echo.port)
+      const { forwards, saved } = makeController(store, { engine })
+      const portA = await pickFreePort()
+      const portB = await pickFreePort(portA)
+      const created = await saved.create({ alias: 'alpha', remotePort: echo.port, localPort: portA, autoStart: true })
+      const before = store.forwards().items.find(item => item.id === created.id)
+      const updated = await saved.update(created.id, {
+        alias: 'alpha', remotePort: echo.port, localPort: portB, remoteHost: '127.0.0.1', localHost: '127.0.0.1',
+      })
+      const kept = store.forwards().items
+      check('update keeps the same id and one row',
+        kept.length === 1 && kept[0].id === created.id, JSON.stringify(kept.map(item => item.id)))
+      check('update keeps createdAt', kept[0].createdAt === before.createdAt,
+        `${kept[0].createdAt} vs ${before.createdAt}`)
+      check('update closes the old tunnel and opens the new port',
+        updated.id === created.id && updated.live === true && updated.localPort === portB, JSON.stringify(updated))
+      check('update preserves intent and per-row autoStart',
+        updated.enabled === true && updated.autoStart === true, JSON.stringify(updated))
+      check('update leaves the old local port free', (await probeLocalPort('127.0.0.1', portA)).ok === true)
+      check('the old listener no longer exists',
+        forwards.list().length === 1 && forwards.list()[0].localPort === portB, JSON.stringify(forwards.list()))
+      const echoed = await roundTrip(portB, Buffer.from('through-the-updated-tunnel'))
+      check('bytes travel through the updated tunnel', echoed.toString() === 'through-the-updated-tunnel')
+      let missing
+      try { await saved.update('fwd-nope', { remotePort: 80, localPort: 8080 }) } catch (error) { missing = error }
+      check('updating an unknown id is refused instead of inserting', missing?.code === 'FORWARD_NOT_FOUND', String(missing))
+
+      const portC = await pickFreePort(portB)
+      const portD = await pickFreePort(portC)
+      const closed = await saved.create({ alias: 'alpha', remotePort: echo.port, localPort: portC, open: false, autoStart: false })
+      const stillClosed = await saved.update(closed.id, { localPort: portD })
+      check('editing a closed row keeps it closed and keeps its flag',
+        stillClosed.live === false && stillClosed.enabled === false && stillClosed.autoStart === false &&
+          stillClosed.localPort === portD, JSON.stringify(stillClosed))
+
+      const busy = await new Promise((resolve) => {
+        const server = createServer(() => {})
+        server.listen(0, '127.0.0.1', () => resolve(server))
+      })
+      const busyPort = busy.address().port
+      let refused
+      try { await saved.update(created.id, { localPort: busyPort }) } catch (error) { refused = error }
+      await new Promise((resolve) => busy.close(resolve))
+      check('a new configuration that cannot bind is rejected',
+        refused !== undefined && /already in use|bound/u.test(String(refused?.message)), String(refused))
+      const rowAfter = store.forwards().items.find(item => item.id === created.id)
+      check('...the previous configuration is still stored',
+        rowAfter.localPort === portB && rowAfter.remotePort === echo.port, JSON.stringify(rowAfter))
+      check('...and its tunnel is reopened',
+        refused?.forward?.live === true && refused?.forward?.localPort === portB, JSON.stringify(refused?.forward))
+      check('...the failure says the previous configuration was restored',
+        refused?.restored === true && /previous configuration was restored/u.test(String(refused?.message)), String(refused))
+      forwards.dispose()
+    } finally { dispose() }
+  }
+
+  // --- an open failure after save rolls back, and a failed rollback says so
+  {
+    const { store, dispose } = makeStore()
+    try {
+      const fake = fakeForwardEngine(echo.port)
+      let failAll = false
+      const engine = {
+        async acquire (alias) {
+          if (failAll || alias === 'beta') throw new Error(`${alias} unreachable`)
+          return fake.record
+        },
+      }
+      const { forwards, saved } = makeController(store, { engine })
+      const portA = await pickFreePort()
+      const portB = await pickFreePort(portA)
+      const row = await saved.create({ alias: 'alpha', remotePort: echo.port, localPort: portA })
+      let failed
+      try { await saved.update(row.id, { alias: 'beta', remotePort: echo.port, localPort: portB }) } catch (error) { failed = error }
+      check('an open failure after save restores the stored row',
+        failed !== undefined && store.forwards().items[0].alias === 'alpha' &&
+          store.forwards().items[0].localPort === portA,
+        JSON.stringify({ error: String(failed), row: store.forwards().items[0] }))
+      check('...and reopens the previous tunnel',
+        failed?.forward?.live === true && forwards.list().some(entry => entry.alias === 'alpha'),
+        JSON.stringify(failed?.forward))
+      check('...the failure names the new error and the restore',
+        /beta unreachable/u.test(String(failed?.message)) && /previous configuration was restored/u.test(String(failed?.message)),
+        String(failed))
+
+      failAll = true
+      let doubleFailed
+      try { await saved.update(row.id, { alias: 'beta', remotePort: echo.port, localPort: portB }) } catch (error) { doubleFailed = error }
+      failAll = false
+      check('a restore that fails to reopen is reported, not hidden',
+        doubleFailed?.restored === true && typeof doubleFailed?.restoreError === 'string' &&
+          /could not be reopened/u.test(String(doubleFailed?.message)), String(doubleFailed))
+      check('...the failed reopen leaves the row down rather than claiming success',
+        doubleFailed?.forward?.live === false, JSON.stringify(doubleFailed?.forward))
+      forwards.dispose()
+    } finally { dispose() }
+  }
+
+  // --- reconnect restores only rows that opted into autoStart --------------
+  {
+    const { store, dispose } = makeStore()
+    try {
+      const { engine, record } = fakeForwardEngine(echo.port)
+      const { forwards, saved } = makeController(store, { engine })
+      const portA = await pickFreePort()
+      const portB = await pickFreePort(portA)
+      store.putForward({ id: 'fwd-auto', alias: 'alpha', remotePort: echo.port, localPort: portA, enabled: true, autoStart: true })
+      store.putForward({ id: 'fwd-manual', alias: 'alpha', remotePort: echo.port, localPort: portB, enabled: true, autoStart: false })
+      await saved.openById('fwd-auto')
+      await saved.openById('fwd-manual')
+      check('both tunnels are live before the drop', forwards.list().length === 2)
+      record.client.emit('close')
+      check('the drop removes both listeners', forwards.list().length === 0)
+      const outcome = await saved.reopenEnabled('alpha')
+      check('reconnect reopens only the opted-in row',
+        outcome.opened === 1 && forwards.list().length === 1 && forwards.list()[0].id === 'fwd-auto',
+        JSON.stringify({ outcome, live: forwards.list().map(entry => entry.id) }))
+      check('the non-opted row keeps its intent but stays closed',
+        saved.rowById('fwd-manual').enabled === true && saved.rowById('fwd-manual').live === false,
+        JSON.stringify(saved.rowById('fwd-manual')))
+      await saved.openById('fwd-manual')
+      saved.closeById('fwd-manual')
+      record.client.emit('close')
+      await saved.reopenEnabled('alpha')
+      check('an intent-off row is not pulled back by auto-start',
+        !forwards.list().some(entry => entry.id === 'fwd-manual'),
+        JSON.stringify(forwards.list().map(entry => entry.id)))
+      forwards.dispose()
+    } finally { dispose() }
+  }
+
+  // --- HTTP contract: update, per-row autoStart and the legacy settings ----
+  {
+    const { forwardRoutes } = await import(pathToFileURL(path.join(pluginRoot, 'src/routes/forwards.js')).href)
+    const { ROUTES } = await import(pathToFileURL(path.join(pluginRoot, 'src/routes/routes.js')).href)
+    const { store, dispose } = makeStore()
+    try {
+      const { engine } = fakeForwardEngine(echo.port)
+      const { forwards, saved } = makeController(store, { engine })
+      const routes = forwardRoutes({
+        forwards, reverseForwards: undefined, savedForwards: saved, passthroughSettings: undefined, guard: () => true,
+      })
+      const find = (routePath) => routes.find(route => route.path === routePath)
+      const fakeRes = () => {
+        const state = { status: undefined, body: '' }
+        const res = {
+          removeHeader () {},
+          writeHead (status) { state.status = status; return res },
+          end (chunk) { if (chunk !== undefined) state.body += String(chunk); return res },
+        }
+        return { res, state }
+      }
+      const fakeReq = (body) => {
+        const handlers = new Map()
+        return {
+          method: 'POST',
+          url: '/',
+          headers: { 'content-type': 'application/json' },
+          on (event, handler) {
+            handlers.set(event, handler)
+            if (event === 'end') {
+              setImmediate(() => {
+                const dataHandler = handlers.get('data')
+                if (dataHandler !== undefined) dataHandler(Buffer.from(JSON.stringify(body)))
+                handler()
+              })
+            }
+          },
+        }
+      }
+      const post = async (routePath, body) => {
+        const { res, state } = fakeRes()
+        await find(routePath).handler(fakeReq(body), res)
+        return { status: state.status, body: state.body === '' ? undefined : JSON.parse(state.body) }
+      }
+      const port1 = await pickFreePort()
+      const port2 = await pickFreePort(port1)
+      const created = await post(ROUTES.forwardSave, {
+        alias: 'alpha', remotePort: echo.port, localPort: port1, autoStart: true,
+      })
+      check('POST /forward/save stores per-row autoStart on create',
+        created.status === 200 && created.body?.ok === true && created.body?.forward?.autoStart === true,
+        JSON.stringify(created))
+      const id = created.body?.forward?.id
+      const updated = await post(ROUTES.forwardSave, {
+        id, alias: 'alpha', remotePort: echo.port, localPort: port2,
+        remoteHost: '127.0.0.1', localHost: '127.0.0.1', autoStart: false,
+      })
+      check('POST /forward/save with an id updates the same row',
+        updated.status === 200 && updated.body?.forward?.id === id && store.forwards().items.length === 1,
+        JSON.stringify(updated))
+      check('...and applies the new ports and per-row flag',
+        updated.body?.forward?.localPort === port2 && updated.body?.forward?.autoStart === false,
+        JSON.stringify(updated.body?.forward))
+      const legacy = await post(ROUTES.forwardSettings, { autoStart: true })
+      check('the legacy settings route still answers',
+        legacy.status === 200 && legacy.body?.ok === true && legacy.body?.settings?.autoStart === true,
+        JSON.stringify(legacy))
+      check('...without changing a row\'s own autoStart flag',
+        store.forwards().items[0].autoStart === false, JSON.stringify(store.forwards().items[0]))
+      const toggled = await post(ROUTES.forwardToggle, { id, autoStart: true })
+      check('POST /forward/toggle accepts { id, autoStart }',
+        toggled.status === 200 && toggled.body?.ok === true &&
+          toggled.body?.forward?.autoStart === true && store.forwards().items[0].autoStart === true,
+        JSON.stringify(toggled))
+      check('...without touching the live listener', toggled.body?.forward?.live === true)
+      const missing = await post(ROUTES.forwardSave, {
+        id: 'fwd-missing', alias: 'alpha', remotePort: echo.port, localPort: port1,
+      })
+      check('POST /forward/save with an unknown id is refused, not inserted',
+        missing.status === 404 && missing.body?.ok === false && store.forwards().items.length === 1,
+        JSON.stringify(missing))
+
+      const busy = await new Promise((resolve) => {
+        const server = createServer(() => {})
+        server.listen(0, '127.0.0.1', () => resolve(server))
+      })
+      const busyPort = busy.address().port
+      const refused = await post(ROUTES.forwardSave, {
+        id, alias: 'alpha', remotePort: echo.port, localPort: busyPort,
+      })
+      await new Promise((resolve) => busy.close(resolve))
+      check('a failed update answers 409 with the restored row',
+        refused.status === 409 && refused.body?.ok === false && refused.body?.restored === true &&
+          refused.body?.forward?.localPort === port2,
+        JSON.stringify(refused))
+      check('...the restored row is live on the old configuration',
+        refused.body?.forward?.live === true && store.forwards().items[0].localPort === port2,
+        JSON.stringify(refused.body?.forward))
+      forwards.dispose()
+    } finally { dispose() }
+  }
+
+  // --- the forward panel renders per-row autoStart and inline editing ------
+  {
+    const { findAll, textOf } = await import('../support/render.mjs')
+    const jsxStub = (type, props) => ({ type, props: props ?? {} })
+    const source = readFileSync(path.join(pluginRoot, 'src/client/forwards/index.js'), 'utf8')
+      .replace(/^import .*$/mu, '')
+      .replace(/^export \{[\s\S]*?\}$/mu, '')
+    const { ForwardsSection } = new Function('jsx', 'jsxs', 'Fragment', `${source}\nreturn { ForwardsSection }`)(
+      jsxStub, jsxStub, 'Fragment',
+    )
+    const calls = { edit: [], autoStart: [], save: 0, cancel: 0, change: [] }
+    const base = {
+      t: (key) => key,
+      status: {
+        forwardSettings: { autoStart: true },
+        unpinnedHostKeys: [],
+        forwardRows: [{
+          id: 'f1', alias: 'box', localHost: '127.0.0.1', localPort: 5173,
+          remoteHost: '127.0.0.1', remotePort: 5173, live: true, persisted: true,
+          enabled: true, autoStart: false, connections: 0,
+        }],
+      },
+      hosts: [{ alias: 'box' }],
+      enabledHosts: [{ alias: 'box' }],
+      forwardAlias: 'box',
+      forwardRemotePort: '',
+      forwardLocalPort: '',
+      forwardBusy: false,
+      portCheck: null,
+      forwardRowBusy: null,
+      forwardDeleteId: null,
+      forwardEdit: null,
+      forwardEditError: null,
+      setForwardAlias () {},
+      setForwardRemotePort () {},
+      setForwardLocalPort () {},
+      setPortCheck () {},
+      setForwardDeleteId () {},
+      startForwardEdit: (row) => calls.edit.push(row.id),
+      cancelForwardEdit: () => { calls.cancel += 1 },
+      changeForwardEdit: (patch) => calls.change.push(patch),
+      handleForwardUpdate: () => { calls.save += 1 },
+      handleForwardAutoStart: (row, next) => calls.autoStart.push([row.id, next]),
+      handleForward: () => {},
+      checkForwardPort: () => {},
+      handleForwardToggle: () => {},
+      handleForwardRemember: () => {},
+      handleForwardDelete: () => {},
+      handleUnforward: () => {},
+      onShowTrust: () => {},
+      CappedList: (props) => ({ type: 'CappedList', props }),
+    }
+    const tree = ForwardsSection(base)
+    const boxes = findAll(tree, element => element.type === 'input' && element.props?.type === 'checkbox')
+    check('the global autoStart checkbox is gone from the panel',
+      boxes.length === 1 && boxes[0].props.checked === false,
+      JSON.stringify({ count: boxes.length, checked: boxes.map(box => box.props.checked) }))
+    boxes[0]?.props?.onChange?.({ target: { checked: true } })
+    check('the per-row checkbox reports its own row', JSON.stringify(calls.autoStart) === '[["f1",true]]',
+      JSON.stringify(calls.autoStart))
+    const editButton = findAll(tree, element => element.type === 'button' && element.props?.children === 'forwards.edit')[0]
+    editButton?.props?.onClick?.()
+    check('the saved row offers an edit button that opens the draft', JSON.stringify(calls.edit) === '["f1"]',
+      JSON.stringify(calls.edit))
+
+    const editing = ForwardsSection({
+      ...base,
+      forwardEdit: {
+        id: 'f1', alias: 'box', localPort: '5173', remotePort: '5174',
+        remoteHost: '127.0.0.1', localHost: '127.0.0.1', autoStart: false,
+      },
+      forwardEditError: 'local port 5173 is already in use',
+    })
+    const editInputs = findAll(editing, element => element.type === 'input')
+    const editBoxes = editInputs.filter(element => element.props?.type === 'checkbox')
+    check('the inline editor renders the four editable fields',
+      editInputs.some(element => element.props?.value === '5174') &&
+        editInputs.some(element => element.props?.placeholder === 'forwards.remoteHost') &&
+        editInputs.some(element => element.props?.placeholder === 'forwards.localHost') &&
+        editInputs.some(element => element.props?.placeholder === 'forwards.localPort'),
+      JSON.stringify(editInputs.map(element => [element.props?.placeholder, element.props?.value])))
+    check('the inline editor carries the per-row autoStart checkbox',
+      editBoxes.length === 1 && editBoxes[0].props.checked === false, JSON.stringify(editBoxes.map(box => box.props)))
+    editBoxes[0]?.props?.onChange?.({ target: { checked: true } })
+    check('...and edits feed the draft rather than the live row',
+      JSON.stringify(calls.change) === '[{"autoStart":true}]', JSON.stringify(calls.change))
+    const saveButton = findAll(editing, element => element.type === 'button' && element.props?.children === 'forwards.editSave')[0]
+    const cancelButton = findAll(editing, element => element.type === 'button' && element.props?.children === 'editor.cancel')[0]
+    saveButton?.props?.onClick?.()
+    cancelButton?.props?.onClick?.()
+    check('the inline editor submits and cancels through its props',
+      calls.save === 1 && calls.cancel === 1, JSON.stringify({ save: calls.save, cancel: calls.cancel }))
+    check('the inline editor shows the server error',
+      textOf(editing).includes('local port 5173 is already in use'), textOf(editing))
+
+    const panelSource = readFileSync(path.join(pluginRoot, 'src/client/panel/panel.js'), 'utf8')
+    check('the panel owns the update handler and sends the row id',
+      /const handleForwardUpdate = async/u.test(panelSource) && /id: draft\.id,/u.test(panelSource) &&
+        /handleForwardAutoStart/u.test(panelSource))
+    check('the panel dropped the global autoStart handler', !/handleAutoStart/u.test(panelSource))
+  }
+
+  // --- reverse forwarding asks before opening a remote listener -----------
+  {
+    const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
+    const calls = { open: 0, requests: [] }
+    const reverse = {
+      list: () => [],
+      async open (alias, options) {
+        calls.open += 1
+        return {
+          id: 'rfwd-1',
+          alias,
+          localHost: options.localHost ?? '127.0.0.1',
+          localPort: options.localPort,
+          remoteHost: options.remoteHost ?? '127.0.0.1',
+          remotePort: options.remotePort === 0 ? 41000 : options.remotePort,
+          requestedRemotePort: options.remotePort,
+          exposed: false,
+        }
+      },
+    }
+    const makeTool = (approval) => workspaceTools(
+      { config: {}, get: (name) => (name === 'approval' ? approval : undefined) },
+      {}, {}, { list: () => [], open: async () => ({}), close: () => false }, undefined, reverse, undefined,
+    ).find(tool => tool.name === 'ssh_workspace_reverse_forward')
+
+    const cancelled = makeTool({ request: async (options) => { calls.requests.push(options); return 'cancelled' } })
+    const refused = await cancelled.execute({ alias: 'bastion', localPort: 3000, remotePort: 40000 }, {})
+    check('a cancelled reverse-forward confirmation does not open a listener',
+      refused.ok === false && calls.open === 0, JSON.stringify(refused))
+    check('...the refusal says it was the confirmation', /confirmation/u.test(String(refused.error)), String(refused.error))
+    check('...the approval request carries the remote-listener risk',
+      calls.requests.length === 1 && /listen/u.test(String(calls.requests[0].reason)) &&
+        /may connect/u.test(String(calls.requests[0].reason)),
+      JSON.stringify(calls.requests[0]))
+
+    const unavailable = makeTool(undefined)
+    const denied = await unavailable.execute({ alias: 'bastion', localPort: 3000, remotePort: 40000 }, {})
+    check('an unavailable approval service refuses instead of opening',
+      denied.ok === false && calls.open === 0 && /approval service/u.test(String(denied.error)),
+      JSON.stringify(denied))
+
+    const confirming = makeTool({ request: async (options) => { calls.requests.push(options); return 'allowed-once' } })
+    const allowed = await confirming.execute({ alias: 'bastion', localPort: 3000, remotePort: 40000 }, {})
+    check('an approved reverse forward opens the listener',
+      allowed.ok === true && calls.open === 1 && allowed.id === 'rfwd-1', JSON.stringify(allowed))
+    const before = calls.requests.length
+    const second = await confirming.execute({ alias: 'bastion', localPort: 3000, remotePort: 40000 }, {})
+    check('the same host/port is not confirmed twice',
+      second.ok === true && calls.requests.length === before && calls.open === 2,
+      JSON.stringify({ before, after: calls.requests.length, open: calls.open }))
   }
 
   // --- validation ---------------------------------------------------------
