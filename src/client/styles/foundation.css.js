@@ -273,11 +273,11 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
    the narrow layout puts the marker back in the flow and this padding goes
    away with it. */
 .sshwsp-host-alias { font-weight: 600; font-size: var(--sshwsp-font-md); display: flex; align-items: center; gap: 8px; padding-right: 168px; }
-.sshwsp-host-addr { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); font-family: var(--sshwsp-mono); }
-.sshwsp-host-meta { display: flex; gap: 8px; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 2px; font-variant-numeric: tabular-nums; }
-.sshwsp-host-desc { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); margin-top: 2px; overflow-wrap: anywhere; }
-.sshwsp-host-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.sshwsp-host-lastused { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 4px; }
+.sshwsp-host-addr { margin-top: 4px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); font-family: var(--sshwsp-mono); }
+.sshwsp-host-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.sshwsp-host-desc { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); margin-top: 6px; overflow-wrap: anywhere; }
+.sshwsp-host-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sshwsp-host-lastused { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 6px; }
 .sshwsp-provenance { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-bottom: 8px; }
 /* The tab row: an underline strip, not a segmented control. It borrowed the
    Host console page's metrics (38px tall, 13px label, 11px side padding, a 2px
@@ -307,7 +307,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 /* margin-left:auto keeps the buttons on the right even after the row wraps on a
    half-width panel; align-self:flex-end puts their bottom edge on the card's
    last line of text instead of floating them in the vertical middle. */
-.sshwsp-host-actions { display: flex; gap: 6px; flex-shrink: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; align-self: flex-end; margin-left: auto; }
+.sshwsp-host-actions { display: flex; gap: 8px; flex-shrink: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; align-self: flex-end; margin-left: auto; }
 .sshwsp-host-confirm { flex-basis: 100%; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--sshwsp-border-subtle); padding-top: 8px; }
 .sshwsp-host-confirm span { flex: 1; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-faint); }
 .sshwsp-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 22px 0 10px; }
