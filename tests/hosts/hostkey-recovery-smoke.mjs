@@ -1462,9 +1462,11 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /\.sshwsp-dialog-scroll \{[^}]*overflow-y: auto/u.test(dialogStyles) &&
       /\.sshwsp-dialog-scroll \{[^}]*scrollbar-color: var\(--sshwsp-track\) transparent/u.test(dialogStyles),
     'the host editor body clips its form when the dialog hits max-height; the first-trust card is cut off')
-  check('HostEditor surfaces the test outcome as a toast and hides the save error line on first-trust refusal',
-    /onTestResult\?\.\(\{ kind: 'err', text: t\('editor\.testFail'/u.test(dialogs) &&
+  check('HostEditor surfaces the test outcome in its footer status line without a toast and hides the save error line on first-trust refusal',
+    /setTestLine\(\{ kind: 'err', text: t\('editor\.testFail'/u.test(dialogs) &&
       !/probeLive && jsx\('div'/u.test(dialogs) &&
+      /sshwsp-host-test-line/u.test(dialogs) &&
+      !/onTestResult/u.test(dialogs) &&
       /setError\(unpinnedFrom\(result\) == null \? \(result\.error \?\? t\('editor\.saveFail'\)\) : null\)/u.test(dialogs) &&
       /setError\(unpinnedFrom\(err\) == null \? err\.message : null\)/u.test(dialogs))
   check('DirectoryBrowser hides listing and mount failure text on first-trust refusal',

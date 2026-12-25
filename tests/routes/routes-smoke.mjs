@@ -21,6 +21,7 @@ import { fakeUploadEngine } from '../support/fake-upload-sftp.mjs'
 import { clientSource } from '../support/client-source.mjs'
 import { resolveRemoteTarget } from '../../src/routes/remote-target.js'
 import { accessRefusal, resolveAllowLan } from '../../src/routes/kit.js'
+import { hostRoutes } from '../../src/routes/hosts.js'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -3408,6 +3409,54 @@ console.log('\n[host defaultDir]')
     check('GET /hosts carries the saved defaultDir for the editor and dialog',
       listState.status === 200 && listBody.hosts?.find(row => row.alias === 'box')?.defaultDir === '/srv/app',
       `${listState.status} ${listState.body}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+console.log('\n[local-browse: read-only local directory listing for private-key picking]')
+{
+  const browseRoute = hostRoutes({ engine: {}, guard: () => true }).find(route => route.path === ROUTES.localBrowse)
+  check('GET local-browse is registered on the hosts router', browseRoute !== undefined)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'dsh-local-browse-'))
+  try {
+    mkdirSync(path.join(dir, '.ssh'))
+    writeFileSync(path.join(dir, '.ssh', 'id_ed25519'), 'test-key-material-not-read')
+    writeFileSync(path.join(dir, 'readme.txt'), 'notes')
+
+    const runGet = async (query) => {
+      const { res, state } = fakeRes()
+      await browseRoute.handler(fakeReq({ url: `${ROUTES.localBrowse}${query}` }), res)
+      return { status: state.status, body: state.body === '' ? null : JSON.parse(state.body) }
+    }
+
+    const listed = await runGet(`?path=${encodeURIComponent(dir)}`)
+    check('listing a local directory returns 200 with dot-directories and files carrying full paths',
+      listed.status === 200 && listed.body.ok === true && listed.body.path === dir &&
+        listed.body.entries.some(row => row.name === '.ssh' && row.directory === true && row.path === path.join(dir, '.ssh')) &&
+        listed.body.entries.some(row => row.name === 'readme.txt' && row.directory === false && row.path === path.join(dir, 'readme.txt')),
+      JSON.stringify(listed))
+
+    const fileTarget = await runGet(`?path=${encodeURIComponent(path.join(dir, '.ssh', 'id_ed25519'))}`)
+    check('passing a key FILE path opens its containing directory and lists the key',
+      fileTarget.status === 200 && fileTarget.body.path === path.join(dir, '.ssh') &&
+        fileTarget.body.entries.some(row => row.name === 'id_ed25519' && row.directory === false),
+      JSON.stringify(fileTarget))
+
+    const homeTarget = await runGet(`?path=${encodeURIComponent('~')}`)
+    check('~ expands to the machine home directory',
+      homeTarget.status === 200 && homeTarget.body.path === os.homedir(), JSON.stringify(homeTarget.body?.path))
+
+    const relative = await runGet(`?path=${encodeURIComponent('relative/path')}`)
+    check('a non-absolute local path is refused with 400', relative.status === 400 && typeof relative.body.error === 'string',
+      `${relative.status} ${JSON.stringify(relative.body)}`)
+
+    let guarded = false
+    const gated = hostRoutes({ engine: {}, guard: () => { guarded = true; return false } }).find(route => route.path === ROUTES.localBrowse)
+    const { res: gateRes, state: gateState } = fakeRes()
+    await gated.handler(fakeReq({ url: ROUTES.localBrowse }), gateRes)
+    check('the local-browse handler calls the access guard first and writes nothing when it refuses',
+      guarded === true && gateState.status === undefined && gateState.body === '')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

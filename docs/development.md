@@ -13,7 +13,7 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 47 | `src/routes/` |
+| HTTP routes | 48 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
 | modules under `src/` | 122 | recursive listing |
