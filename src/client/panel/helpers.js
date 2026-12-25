@@ -17,6 +17,7 @@ export {
   SelfCheckList,
   TipMark,
   connectionRowsOf,
+  filterHostsByQuery,
   findingToneOf,
   missingHostOf,
   panelTabIdOf,
@@ -314,6 +315,27 @@ function SelfCheckList ({ rows, t }) {
  * @param {object} status - the `/status` payload.
  * @returns {Map<string, object>} alias to connection row.
  */
+/**
+ * Filter host rows for the panel search box: every space- or comma-separated
+ * term (ASCII or full-width comma) must appear in the row's alias, address,
+ * user, note or tags. Shares the haystack fields with `GET /hosts?query=`.
+ *
+ * @param {Array<object>} hosts - host rows from `GET /hosts`.
+ * @param {string} query - raw search input.
+ * @returns {Array<object>} matching rows, original order unchanged.
+ */
+function filterHostsByQuery (hosts, query) {
+  if (!Array.isArray(hosts)) return []
+  const terms = String(query ?? '').toLowerCase().split(/[\s,，]+/u).filter(Boolean)
+  if (terms.length === 0) return hosts
+  return hosts.filter(row => {
+    const haystack = [row?.alias ?? '', row?.host ?? '', row?.user ?? '', row?.description ?? '', ...(Array.isArray(row?.tags) ? row.tags : [])]
+      .join(' ')
+      .toLowerCase()
+    return terms.every(term => haystack.includes(term))
+  })
+}
+
 function connectionRowsOf (status) {
   // Merge retry rows onto connection rows: a host dropped from the pool can
   // still have a retry entry.

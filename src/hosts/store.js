@@ -275,7 +275,7 @@ function buildEntry (payload) {
     createdAt: now,
     updatedAt: now,
   }
-  const description = typeof payload?.description === 'string' ? payload.description.trim() : ''
+  const description = typeof payload?.description === 'string' ? normalizeDescription(payload.description) : ''
   if (description !== '') entry.description = description
   // Optional, so an entry that never set a default directory stays
   // byte-identical to one written by an older version.
@@ -314,7 +314,7 @@ function mergeEntry (current, patch) {
   if (patch?.user !== undefined) merged.user = String(patch.user).trim()
   if (patch?.auth !== undefined) merged.auth = mergeAuth(current.auth, patch.auth)
   if (patch?.description !== undefined) {
-    const description = String(patch.description).trim()
+    const description = normalizeDescription(patch.description)
     if (description === '') delete merged.description
     else merged.description = description
   }
@@ -339,15 +339,23 @@ function mergeEntry (current, patch) {
   return merged
 }
 
+/** Maximum note length in Unicode code points; the editor input also caps at 70. */
+const MAX_DESCRIPTION_CHARS = 70
+
+function normalizeDescription (value) {
+  return [...String(value ?? '').trim()].slice(0, MAX_DESCRIPTION_CHARS).join('')
+}
+
 /**
  * Normalize a tags list the same way on create and update: string entries only,
- * trimmed, blanks dropped and de-duplicated. A non-array non-null value is a
- * caller bug, not an instruction to erase tags.
+ * further split on ASCII or full-width commas so a single pasted `"a，b"` entry
+ * cannot stick two tags together; trimmed, blanks dropped and de-duplicated.
+ * A non-array non-null value is a caller bug, not an instruction to erase tags.
  */
 function normalizeTags (value) {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value)) throw storeError('tags must be an array of strings', STORE_INVALID)
-  return [...new Set(value.filter(tag => typeof tag === 'string').map(tag => tag.trim()).filter(tag => tag !== ''))]
+  return [...new Set(value.filter(tag => typeof tag === 'string').flatMap(tag => tag.split(/[,，]/u)).map(tag => tag.trim()).filter(tag => tag !== ''))]
 }
 
 /**

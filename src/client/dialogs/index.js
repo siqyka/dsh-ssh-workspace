@@ -138,10 +138,10 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
     auth: { kind: authKind, keyPath: keyPath.trim(), passphrase, password, agentPath: agentPath.trim() },
     description: description.trim(),
     defaultDir: defaultDir.trim(),
-    // Split on commas, trim, drop blanks, de-duplicate — the same
+    // Split on ASCII or full-width commas, trim, drop blanks, de-duplicate — the same
     // normalization the store applies, done here so the saved entity
     // and the reopened editor agree without a round trip.
-    tags: [...new Set(tags.split(',').map(tag => tag.trim()).filter(tag => tag !== ''))],
+    tags: [...new Set(tags.split(/[,，]/u).map(tag => tag.trim()).filter(tag => tag !== ''))],
     agentForward,
     compress,
   })
@@ -365,7 +365,7 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
         authKind === 'key' && field(t('editor.passphrase'), keepPassphrase ? t('editor.secretKeep') : null, input(passphrase, setPassphrase, { type: 'password' })),
         authKind === 'password' && field(t('editor.password'), keepPassword ? t('editor.secretKeep') : null, input(password, setPassword, { type: 'password' })),
         authKind === 'agent' && field(t('editor.agentPath'), t('editor.agentPathHint'), input(agentPath, setAgentPath)),
-        field(t('editor.description'), null, input(description, setDescription)),
+        field(t('editor.description'), t('editor.descriptionHint'), input(description, setDescription, { maxLength: 70 })),
         field(t('editor.tags'), t('editor.tagsHint'), input(tags, setTags)),
         jsxs('div', { className: 'sshwsp-field', children: [
           jsx('span', { className: 'sshwsp-field-label', children: t('editor.defaultDir') }),

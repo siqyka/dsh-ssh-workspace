@@ -123,12 +123,13 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             resources,
           }
         })
-        const filtered = query === ''
+        const terms = query.toLowerCase().split(/[\s,，]+/u).filter(Boolean)
+        const filtered = terms.length === 0
           ? rows
-          : rows.filter(row => [row.alias, row.host, row.user, row.description ?? '', ...(row.tags ?? [])]
-              .join(' ')
-              .toLowerCase()
-              .includes(query.toLowerCase()))
+          : rows.filter(row => {
+              const haystack = [row.alias, row.host, row.user, row.description ?? '', ...(row.tags ?? [])].join(' ').toLowerCase()
+              return terms.every(term => haystack.includes(term))
+            })
         writeJson(res, 200, {
           hosts: filtered,
           // Always present so the client does not have to distinguish "absent"
