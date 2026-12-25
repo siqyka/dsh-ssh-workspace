@@ -289,12 +289,25 @@ check('ctx is referenced exactly four times in the panel body (signature + local
         return `${typeof n.props?.children === 'string' ? n.props.children : ''}${kids.map(textOfNode).join('')}${n.type === 'TipMark' ? n.props.text : ''}`
       }
       const allText = textOfNode(tree)
-      check(`vault hint names only ${backend} (${zh ? 'zh' : 'en'}) and no backend line`,
+      const children = tree.props.children
+      const head = children.find(el => el?.props?.className === 'sshwsp-section-head')
+      const buttons = []
+      const collectButtons = (n) => {
+        if (n === null || typeof n !== 'object') return
+        if (n.type === 'button') buttons.push(n)
+        const kids = Array.isArray(n.props?.children) ? n.props.children : [n.props?.children]
+        kids.forEach(collectButtons)
+      }
+      collectButtons(tree)
+      check(`vault hint names only ${backend} (${zh ? 'zh' : 'en'}), no backend/available line, button in right of head`,
         allText.includes(t(zh === true ? 'vault.hint' : 'vault.hint', { vault: zh ? zhWant : enWant })) &&
           othersZh.every(other => !allText.includes(other)) &&
           !allText.includes('{vault}') && !allText.includes('vault.backend') &&
           (zh ? !allText.includes('后端') : !allText.includes('Backend')) &&
-          allText.includes(t('vault.available')),
+          !allText.includes('系统保险箱可用') && !allText.includes('OS vault available') &&
+          head !== undefined && Array.isArray(head.props.children) &&
+          head.props.children.length === 2 && head.props.children[1] === buttons[0] &&
+          buttons.length === 1 && buttons[0].props.children === t('vault.enable'),
         allText.slice(0, 260))
       void flat
     }
@@ -303,9 +316,19 @@ check('ctx is referenced exactly four times in the panel body (signature + local
     t: makeT(true), vault: { mode: 'file', backend: 'windows-dpapi', available: false, reason: 'secret-tool missing' },
     vaultBusy: false, saveVaultAction: () => {},
   })
-  check('unavailable vault still shows its reason without backend label',
+  check('unavailable vault still shows its reason without backend label and disables the enable button',
     JSON.stringify(unavailableTree).includes('secret-tool missing') && !JSON.stringify(unavailableTree).includes('后端'),
     JSON.stringify(unavailableTree).slice(0, 200))
+  const osActions = []
+  const osTree = VaultControls({
+    t: makeT(true), vault: { mode: 'os', backend: 'windows-dpapi', available: true },
+    vaultBusy: false, saveVaultAction: (act) => osActions.push(act),
+  })
+  const headBtn = osTree.props.children[0].props.children[1]
+  headBtn.props.onClick()
+  check('mode=os header button is the disable action wired to saveVaultAction',
+    headBtn.props.children === '改用文件密钥' && headBtn.props.disabled === false && JSON.stringify(osActions) === '["disable"]',
+    JSON.stringify({ label: headBtn.props.children, osActions }))
 }
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===\n`)
