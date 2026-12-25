@@ -244,9 +244,12 @@ shell / subprocess 补丁把 `ssh://` 翻译成裸拼写给远端，变更追踪
 "执行"**：比对、记账、当 key 用 → `ssh://`；喂给进程、喂给 git → 裸路径。
 
 宿主 `bash` / `pwsh` 会在接缝之前按宿主平台规则解析模型给的 `workdir`：远端会话下的附加目录
-是裸 POSIX 绝对路径（如 `/srv/other`），Windows 宿主拼相对路径则得到 `ssh://box/ws\sub`。
+是裸 POSIX 绝对路径（如 `/srv/other`），Windows 宿主拼相对路径则得到 `ssh://box/ws\sub`；Windows 的
+`isAbsolute('ssh://…')` 也是 false，模型直接传完整 `ssh://` 时 `bash` 会拼出 `ssh://box/ws\ssh://…`，
+`pwsh` 用 `path.resolve` 则会把相对 `workdir` 拼成本机盘符路径 `F:\…\ssh:\box\ws\sub`（接缝按末段独立
+`ssh:/` 恢复别名与已归一路径）。
 shell 缝入口用 `resolveRemoteShellWorkdir()` 判定执行世界：`ssh://` 拼写一律远端（先把 `\`
-折成 `/`）；裸 POSIX 绝对路径归会话主机（先问本机直通匹配器，命中则留在本机）；相对名、
+折成 `/`，出现宿主二次拼接时解包内层完整 `ssh://` 目标）；裸 POSIX 绝对路径归会话主机（先问本机直通匹配器，命中则留在本机）；相对名、
 盘符、UNC 与 `local:` 原样交给本地执行器。会话主机取自 `sandboxPolicy.workspaceRoot`，
 缺席时按 `DSH_SESSION_ID` / `sandboxPolicy.sessionId` 查 sessions 记录。
 

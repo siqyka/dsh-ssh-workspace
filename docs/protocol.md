@@ -23,11 +23,12 @@
 宿主 `bash` / `pwsh` 工具会按宿主平台规则先解析模型给的 `workdir`：远端会话下的附加目录常是裸 POSIX 绝对路径（如 `/srv/other`），Windows 宿主把相对路径拼到 `ssh://` 会话 cwd 后会得到 `ssh://box/ws\sub`。`resolveRemoteShellWorkdir()` 在 `ctx.shell` 缝入口统一判定：
 
 1. 空值 / 非字符串 → 本机；
-2. `ssh://` 拼写 → 先把 `\` 折成 `/` 再解析（畸形 `ssh://` 仍抛错），归远端；
-3. 会话 cwd（`sandboxPolicy.workspaceRoot`，或由 `DSH_SESSION_ID` / `sandboxPolicy.sessionId` 查 sessions 记录）不是 `ssh://` → 本机；
-4. 只有以 `/` 开头且不含 `\` 的裸 POSIX 绝对路径才可能归远端；相对名、盘符 `C:/…`、UNC、`local:` 一律本机；
-5. 本机直通匹配器（`buildPassthrough().matches`）命中 → 本机优先；
-6. 其余裸 POSIX 绝对路径归会话主机，`.` / `..` 纯词法折叠。
+2. `ssh://` 拼写 → 先把 `\` 折成 `/`；Windows 宿主的 `isAbsolute('ssh://…')` 为 false，模型直接给完整 `ssh://` 作 `workdir` 时宿主会拼出 `sessionCwd\ssh://…`，此时先解包内层完整目标再解析（畸形 `ssh://` 仍抛错），归远端；
+3. 会话 cwd（`sandboxPolicy.workspaceRoot`，或由 `DSH_SESSION_ID` / `sandboxPolicy.sessionId` 查 sessions 记录）不是 `ssh://` → 本机（包括 `pwsh` 在非远端会话里拼出的含 `ssh:` 段路径）；
+4. 远端会话下若路径含独立 `ssh:/` 段（如 `F:\…\ssh:\box\ws\sub`）：这是 Windows 宿主 `pwsh` 用 `node:path.resolve(sessionCwd, modelWorkdir)` 处理相对 `workdir` 的产物（Windows 文件系统不允许目录名含 `:`），取最后一个 `ssh:/` 段恢复 `<别名>/<词法已归一的路径>` 归远端；
+5. 只有以 `/` 开头且不含 `\` 的裸 POSIX 绝对路径才可能归远端；相对名、盘符 `C:/…`、UNC、`local:` 一律本机；
+6. 本机直通匹配器（`buildPassthrough().matches`）命中 → 本机优先；
+7. 其余裸 POSIX 绝对路径归会话主机，`.` / `..` 纯词法折叠。
 
 远端结果以规范化 `ssh://<别名>/<绝对路径>` 交给远端执行器（`cd` 前重新解析出远端路径）；本机结果原样转发给本地执行器。
 

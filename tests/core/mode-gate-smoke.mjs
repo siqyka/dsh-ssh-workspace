@@ -740,6 +740,31 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
     notClaimed.kind === 'remote', JSON.stringify(notClaimed))
   check('a throwing passthrough matcher falls back to local',
     targetOf('/srv/other', { sessionCwd: remoteCwd, isLocalPassthrough: () => { throw new Error('matcher broken') } }).kind === 'local')
+
+  const hostJoined = targetOf('ssh://box/ws\\ssh://box/srv/other', { sessionCwd: remoteCwd })
+  check('a Windows-joined full ssh:// workdir under session cwd unwraps to the inner target',
+    hostJoined.kind === 'remote' && hostJoined.workdir === 'ssh://box/srv/other' && hostJoined.remotePath === '/srv/other',
+    JSON.stringify(hostJoined))
+  const hostJoinedMain = targetOf('ssh://box/ws\\ssh://box/ws', { sessionCwd: remoteCwd })
+  check('a Windows-joined full ssh:// main cwd unwraps to the session cwd',
+    hostJoinedMain.kind === 'remote' && hostJoinedMain.workdir === 'ssh://box/ws', JSON.stringify(hostJoinedMain))
+  const hostJoinedCross = targetOf('ssh://box/ws\\ssh://other/srv/api', { sessionCwd: remoteCwd })
+  check('a Windows-joined cross-host ssh:// workdir unwraps to the inner host',
+    hostJoinedCross.kind === 'remote' && hostJoinedCross.workdir === 'ssh://other/srv/api' && hostJoinedCross.alias === 'other',
+    JSON.stringify(hostJoinedCross))
+  check('a Windows-joined full ssh:// workdir unwraps even without sessionCwd',
+    targetOf('ssh://box/ws\\ssh://box/srv/other').workdir === 'ssh://box/srv/other')
+
+  const pwshRel = targetOf('F:\\GitHub\\project\\ssh:\\box\\ws\\sub', { sessionCwd: remoteCwd })
+  check('a Windows path.resolve-mangled pwsh relative workdir recovers the remote cwd path',
+    pwshRel.kind === 'remote' && pwshRel.workdir === 'ssh://box/ws/sub' && pwshRel.remotePath === '/ws/sub',
+    JSON.stringify(pwshRel))
+  check('a path.resolve-mangled pwsh .. segment resolves lexically as on POSIX',
+    targetOf('F:\\project\\ssh:\\box\\other', { sessionCwd: remoteCwd }).workdir === 'ssh://box/other')
+  check('a path.resolve-mangled pwsh workdir that popped back to alias root recovers root',
+    targetOf('F:\\project\\ssh:\\box', { sessionCwd: remoteCwd }).workdir === 'ssh://box/')
+  check('a path.resolve-mangled pwsh workdir is not routed remotely outside a remote session',
+    targetOf('F:\\project\\ssh:\\box\\ws\\sub').kind === 'local')
 }
 
 // The seam must act on that verdict: a bare POSIX workdir under a remote
@@ -787,6 +812,32 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
   check('a Windows-separator ssh:// workdir reaches the SSH engine with the POSIX path',
     localCalls.length === 0 && reachedCalls.length === beforeFolded + 1 &&
       reachedCalls[beforeFolded]?.alias === 'alpha' && reachedCalls[beforeFolded]?.remotePath === '/ws/sub',
+    JSON.stringify({ localCalls: localCalls.length, reachedCalls }))
+
+  const beforeJoined = reachedCalls.length
+  await run({
+    workdir: 'ssh://alpha/home/dev/proj\\ssh://beta/srv/other',
+    command: 'echo hi',
+    timeoutMs: 0,
+    onExpiry: 'none',
+    sandboxPolicy: remotePolicy,
+  })
+  check('a Windows-joined ssh:// workdir reaches the inner target host over SSH, not a nested literal directory',
+    localCalls.length === 0 && reachedCalls.length === beforeJoined + 1 &&
+      reachedCalls[beforeJoined]?.alias === 'beta' && reachedCalls[beforeJoined]?.remotePath === '/srv/other',
+    JSON.stringify({ localCalls: localCalls.length, reachedCalls }))
+
+  const beforePwsh = reachedCalls.length
+  await run({
+    workdir: 'F:\\GitHub\\project\\ssh:\\alpha\\home\\dev\\proj\\sub',
+    command: 'echo hi',
+    timeoutMs: 0,
+    onExpiry: 'none',
+    sandboxPolicy: remotePolicy,
+  })
+  check('a Windows path.resolve-mangled pwsh workdir reaches the SSH engine on the session host',
+    localCalls.length === 0 && reachedCalls.length === beforePwsh + 1 &&
+      reachedCalls[beforePwsh]?.alias === 'alpha' && reachedCalls[beforePwsh]?.remotePath === '/home/dev/proj/sub',
     JSON.stringify({ localCalls: localCalls.length, reachedCalls }))
 
   const beforeSession = reachedCalls.length
