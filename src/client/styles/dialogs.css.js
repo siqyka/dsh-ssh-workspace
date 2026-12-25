@@ -436,6 +436,7 @@ body[data-sshwsp-tab-hover] [role="tooltip"][data-side] { display: none; }
   .sshwsp-card.sshwsp-host { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 8px; align-items: start; }
   .sshwsp-powerbtn { grid-column: 1; grid-row: 1 / span 3; align-self: start; }
   .sshwsp-host-info { grid-column: 2; grid-row: 1; }
+  .sshwsp-host-auto-row { position: static; grid-column: 2; grid-row: 2; justify-content: flex-start; flex-wrap: wrap; }
   .sshwsp-check.sshwsp-host-autoconnect { position: static; grid-column: 2; grid-row: 2; justify-self: start; }
   .sshwsp-host-actions { grid-column: 2; grid-row: 3; justify-content: flex-end; margin-left: 0; }
   .sshwsp-host-confirm { grid-column: 1 / -1; grid-row: 4; }

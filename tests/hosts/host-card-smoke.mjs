@@ -218,6 +218,18 @@ check('a retry that carries an error prints it',
 // off, and ticking it neither dials nor drops anything.
 const checkboxOf = (tree) => [...elementsOf(tree)].find(node => node.type === 'input' && node.props?.type === 'checkbox')
 check('every host card carries an auto-connect checkbox', checkboxOf(neverConnected) !== undefined)
+{
+  const stampHost = renderCard({ state: 'connected' }, { host: { lastUsedAt: 1700000000000 } })
+  const autoRow = [...elementsOf(stampHost)].find(node => node.props?.className === 'sshwsp-host-auto-row')
+  const rowKids = autoRow?.props?.children ?? []
+  const infoColumn = [...elementsOf(stampHost)].find(node => node.props?.className === 'sshwsp-host-info')
+  check('the last-used stamp sits directly before the auto-connect control in one top-row group',
+    autoRow !== undefined &&
+      rowKids[0]?.props?.className === 'sshwsp-host-lastused' &&
+      rowKids[1]?.props?.key === 'autoConnect' &&
+      [...elementsOf(infoColumn)].every(node => node.props?.className !== 'sshwsp-host-lastused'),
+    JSON.stringify(rowKids.map(node => (node && typeof node === 'object' ? node.props?.className ?? node.key : node))))
+}
 check('a host with no intent leaves the box unchecked', checkboxOf(neverConnected)?.props.checked === false)
 check('a live host with no intent still leaves the box unchecked',
   checkboxOf(connectedCard)?.props.checked === false)

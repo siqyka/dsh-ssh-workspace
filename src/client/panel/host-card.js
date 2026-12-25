@@ -287,11 +287,6 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
         // carries the whole value when a label is hard to read at card width.
         children: host.tags.map(tag => jsx('span', { key: tag, className: 'sshwsp-host-tag', title: tag, children: tag })),
       }),
-      // Last-used marker explains the recent-first ordering.
-      typeof host.lastUsedAt === 'number' && jsx('div', {
-        className: 'sshwsp-host-lastused',
-        children: `${t('hosts.lastUsed')} · ${relativeTimeText(t, host.lastUsedAt)}`,
-      }),
       // Readiness first: a missing key is the only line here that can stop a
       // connection, unlike auth/source context.
       jsxs('div', { className: 'sshwsp-host-meta', children: [
@@ -306,7 +301,18 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
       ]}),
       deleteError && jsx('div', { className: 'sshwsp-error', children: deleteError }),
     ]}),
-    autoConnectBadge,
+    jsxs('div', {
+      className: 'sshwsp-host-auto-row',
+      children: [
+        // Last-used marker sits right before the auto-connect switch and still
+        // explains the recent-first card order.
+        typeof host.lastUsedAt === 'number' && jsx('div', {
+          className: 'sshwsp-host-lastused',
+          children: `${t('hosts.lastUsed')} · ${relativeTimeText(t, host.lastUsedAt)}`,
+        }),
+        autoConnectBadge,
+      ],
+    }),
     jsx('div', { className: 'sshwsp-host-actions', children: actions }),
     confirming !== null && jsx('div', { className: 'sshwsp-host-confirm', children:
       jsx('span', { children: confirming === 'delete' ? t('hosts.deleteDesc') : t('hosts.forgetKeyDesc') }),
