@@ -167,8 +167,8 @@ try {
   run('0.3', false)
   run('0.2.2')
   run('0.2.1')
-  assert.ok(SSH_WORKSPACE_GUIDANCE.includes('[a.txt](ssh://build-host/srv/app/src/a.txt)'), 'guidance shows clickable markdown file-link form')
-  assert.ok(!SSH_WORKSPACE_GUIDANCE.includes('qiyk'), 'guidance uses neutral examples, never a user host/path')
+  assert.ok(SSH_WORKSPACE_GUIDANCE.includes('[a.txt](src/a.txt)') && SSH_WORKSPACE_GUIDANCE.includes('ssh://build-host/srv/app/src/a.txt'), 'guidance shows native file-link format and neutral example')
+  assert.ok(!SSH_WORKSPACE_GUIDANCE.includes('](ssh://') && !SSH_WORKSPACE_GUIDANCE.includes('qiyk'), 'guidance never puts ssh:// inside a markdown link target and uses no user example')
   passed++
   console.log(`=== agent scope: ${passed} passed, 0 failed ===`)
 } finally {

@@ -29,7 +29,6 @@ import {
   applyPreferences,
   fileView,
   installFileView,
-  installChatRemoteLinkBridge,
   noteServerCompatibility,
   saveEditorFontSize,
   savedViewPreferences,
@@ -141,7 +140,6 @@ async function apply (ctx) {
   const detachTriggerRects = trackTriggerRects()
   const detachMarks = installRemoteWorkspaceMarks(ctx)
   const detachBridges = installComposerBridges(ctx)
-  const detachChatLinks = installChatRemoteLinkBridge(ctx)
   refreshRemoteWorkspaceMarks()
   // The click bridge decides SYNCHRONOUSLY, so the viewing preference is
   // read once here rather than on the first click — a lazy read would send
@@ -340,7 +338,6 @@ async function apply (ctx) {
     clearTimeout(transferActionsProbe)
     sessionCatchUp.stop()
     detachBridges()
-    detachChatLinks()
     detachTriggerRects()
     detachMarks?.()
     fileView?.release()
