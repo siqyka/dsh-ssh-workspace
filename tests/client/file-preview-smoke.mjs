@@ -1345,6 +1345,193 @@ console.log('\n[size]')
     /\.sshwsp-docmode \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles))
 }
 
+// ---------------------------------------------------------------------------
+// [client chat remote links] `ssh://` pills opened via right-sidebar resources
+// ---------------------------------------------------------------------------
+console.log('\n[chat remote links]')
+
+function liftChatLinkHelpers () {
+  const text = clientPartSource(pluginRoot, 'client.js')
+  const start = text.indexOf('    const CHAT_LINK_CODE_EXTENSIONS = new Set([')
+  const end = text.indexOf('    /**\n     * Stable opaque id stored on the session', start)
+  if (start < 0 || end < 0 || end <= start) throw new Error('chat link helpers not found in built client.js')
+  const factory = new Function('document', 'window', 'fileView', 'console',
+    `${text.slice(start, end)}\nreturn { parseChatRemoteHref, chatRemoteFileAddress, chatRemoteLinkLabel, chatRemoteLinkIconPaths, openChatRemoteLink, decorateChatRemoteLinks, installChatRemoteLinkBridge }`)
+  return factory
+}
+
+function makeFakeLinkDom () {
+  const listeners = new Map()
+  function node (tag) {
+    const attrs = new Map()
+    return {
+      tagName: String(tag).toUpperCase(),
+      ownerDocument: null,
+      children: [],
+      textContent: '',
+      parent: null,
+      className: '',
+      setAttribute (k, v) { attrs.set(String(k), String(v)) },
+      getAttribute (k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null },
+      appendChild (child) {
+        this.children.push(child)
+        child.parent = this
+        if (child.nodeType === 3) this.textContent += child.data
+        return child
+      },
+      matches (sel) { return sel === 'a[href^="ssh://"]' && this.tagName === 'A' && (this.getAttribute('href') ?? '').startsWith('ssh://') },
+      closest (sel) {
+        for (let cur = this; cur !== null && cur !== undefined; cur = cur.parent) {
+          if (sel === 'button[data-sshwsp-remote-link]' && cur.tagName === 'BUTTON' && cur.getAttribute('data-sshwsp-remote-link') !== null) return cur
+          if (sel.includes('.sshwsp-panel') && cur.className === 'sshwsp-panel') return cur
+          if (sel.includes('pre') && cur.tagName === 'PRE') return cur
+        }
+        return null
+      },
+      querySelectorAll (sel) {
+        const out = []
+        const walk = (n) => {
+          for (const c of n.children ?? []) {
+            if (typeof c.matches === 'function' && c.matches(sel)) out.push(c)
+            if (c.children !== undefined) walk(c)
+          }
+        }
+        walk(this)
+        return out
+      },
+      replaceWith (next) {
+        if (this.parent === null) return
+        const i = this.parent.children.indexOf(this)
+        if (i !== -1) { this.parent.children[i] = next; next.parent = this.parent; this.parent = null }
+      },
+    }
+  }
+  const doc = {
+    body: null,
+    listeners,
+    createElement: (tag) => node(tag),
+    createElementNS: (_ns, tag) => node(tag),
+    createTextNode: (text) => ({ nodeType: 3, data: String(text), textContent: String(text), children: [] }),
+    addEventListener (type, fn) { const arr = listeners.get(type) ?? []; arr.push(fn); listeners.set(type, arr) },
+    removeEventListener (type, fn) { listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn)) },
+    querySelector: () => null,
+  }
+  doc.body = node('body')
+  for (const created of [doc.body]) created.ownerDocument = doc
+  return { doc, node, setOwner (n) { n.ownerDocument = doc; return n } }
+}
+
+{
+  const factory = liftChatLinkHelpers()
+  const h = factory(undefined, undefined, null, console)
+  const { parseChatRemoteHref, chatRemoteFileAddress, chatRemoteLinkLabel, chatRemoteLinkIconPaths } = h
+  check('plain ssh:// href parses to canonical path without line',
+    JSON.stringify(parseChatRemoteHref('ssh://qiyk/home/qiyk/sw/test.333')) === JSON.stringify({ path: 'ssh://qiyk/home/qiyk/sw/test.333' }))
+  check('#L12 fragment becomes a line jump',
+    JSON.stringify(parseChatRemoteHref('ssh://box/home/me/a.ts#L12')) === JSON.stringify({ path: 'ssh://box/home/me/a.ts', line: 12 }))
+  check('#L12-L20 range keeps start line and strips range',
+    JSON.stringify(parseChatRemoteHref('ssh://box/home/me/a.ts#L12-L20')) === JSON.stringify({ path: 'ssh://box/home/me/a.ts', line: 12 }))
+  check('trailing :7 suffix becomes a line jump',
+    JSON.stringify(parseChatRemoteHref('ssh://box/home/me/a.ts:7')) === JSON.stringify({ path: 'ssh://box/home/me/a.ts', line: 7 }))
+  check('percent-encoded UTF-8 path decodes back to original filename',
+    parseChatRemoteHref('ssh://qiyk/home/%E6%8A%A5%E5%91%8A.md')?.path === 'ssh://qiyk/home/报告.md')
+  check('non-ssh scheme is ignored', parseChatRemoteHref('https://example.com/a.md') === null && parseChatRemoteHref('file:///tmp/a') === null)
+  check('missing alias or whitespace alias is refused',
+    parseChatRemoteHref('ssh:///home/a.md') === null && parseChatRemoteHref('ssh://bad host/a.md') === null)
+  check('non-positive line is refused and stray fragment ignored',
+    parseChatRemoteHref('ssh://box/home/a.ts:0') === null && parseChatRemoteHref('ssh://box/a#section')?.path === 'ssh://box/a')
+  check('decoded NUL or control byte in path is refused', parseChatRemoteHref('ssh://box/home/%00evil') === null)
+
+  const address = chatRemoteFileAddress('s 1', 'ssh://test/home/a b.md')
+  check('file address matches host dsh-resource://file/session/... shape',
+    address === 'dsh-resource://file/session/s%201/ssh://test/home/a%20b.md', address)
+  const parts = address.slice('dsh-resource://file/'.length).split('/')
+  check('host parseFileAddress round-trip restores sessionId and exact ssh:// path',
+    parts[0] === 'session' && decodeURIComponent(parts[1]) === 's 1' && parts.slice(2).map(decodeURIComponent).join('/') === 'ssh://test/home/a b.md')
+  check('custom link text is kept as label', chatRemoteLinkLabel('ssh://b/a/test.333', '主配置') === '主配置')
+  check('raw ssh:// link text shortens to basename', chatRemoteLinkLabel('ssh://b/a/test.333', 'ssh://b/a/test.333') === 'test.333')
+  check('empty link text falls back to basename', chatRemoteLinkLabel('ssh://b/a/test.333', '  ') === 'test.333')
+  check('code extension gets brackets icon while markdown gets page icon',
+    chatRemoteLinkIconPaths('ssh://b/a/main.ts')[0].startsWith('M4.67') &&
+      chatRemoteLinkIconPaths('ssh://b/a/README.md')[0].startsWith('M3.75'))
+  const styles = clientPartSource(pluginRoot, 'client.styles.js')
+  check('chat file-link pill CSS ships in client.styles.js',
+    /\.sshwsp-chat-file-link \{[^}]*color: var\(--sshwsp-accent\)/u.test(styles) &&
+      /\.sshwsp-chat-file-link-icon \{[^}]*margin-inline:/u.test(styles))
+
+  const warnings = []
+  const quietConsole = { warn: (...args) => warnings.push(args) }
+  const fake = makeFakeLinkDom()
+  const { doc, node } = fake
+  const opened = []
+  const openedTab = []
+  let sessionKey = 'sess-1'
+  const fakeCtx = {
+    get (name) {
+      if (name === 'uiSession') return { adapter: { current: { getSnapshot: () => (sessionKey === '' ? null : { key: sessionKey }) } } }
+      if (name === 'sidebarRight') return { openResource: (...args) => opened.push(args) }
+      return undefined
+    },
+  }
+  let observerInstance = null
+  class FakeObserver {
+    constructor (cb) { this.cb = cb; this.disconnected = false; observerInstance = this }
+    observe () {}
+    disconnect () { this.disconnected = true }
+  }
+  const fakeWindow = { MutationObserver: FakeObserver }
+  const bridge = factory(undefined, fakeWindow, { open: (...args) => { openedTab.push(args); return true } }, quietConsole)
+  const dispose = bridge.installChatRemoteLinkBridge(fakeCtx, { document: doc, window: fakeWindow })
+
+  const a1 = fake.setOwner(node('a'))
+  a1.setAttribute('href', 'ssh://test/home/qiyk/test/test.333')
+  a1.textContent = 'ssh://test/home/qiyk/test/test.333'
+  doc.body.appendChild(a1)
+  const a2 = fake.setOwner(node('a'))
+  a2.setAttribute('href', 'ssh://qiyk/home/qiyk/sw/a.ts#L14')
+  a2.textContent = 'a.ts'
+  doc.body.appendChild(a2)
+  const insidePanel = fake.setOwner(node('a'))
+  insidePanel.setAttribute('href', 'ssh://box/home/x.md')
+  insidePanel.className = 'sshwsp-panel'
+  doc.body.appendChild(insidePanel)
+  observerInstance.cb([])
+  check('observer pass converts chat ssh:// anchors into file pill buttons',
+    doc.body.children[0].tagName === 'BUTTON' && doc.body.children[1].tagName === 'BUTTON' &&
+      doc.body.children[0].className === 'sshwsp-chat-file-link')
+  check('plugin-chrome anchor is left untouched', doc.body.children[2].tagName === 'A')
+  check('pill shortens raw URL text to filename and shows full path in title',
+    doc.body.children[0].textContent === 'test.333' &&
+      doc.body.children[0].getAttribute('title') === 'ssh://test/home/qiyk/test/test.333')
+
+  let prevented = 0
+  const firstButton = doc.body.children[0]
+  for (const fn of doc.listeners.get('click') ?? []) fn({ target: firstButton, button: 0, preventDefault () { prevented += 1 }, stopPropagation () {} })
+  check('clicking a pill prevents default and opens right-sidebar session resource',
+    prevented === 1 && opened.length === 1 && opened[0][0] === 'dsh-resource://file/session/sess-1/ssh://test/home/qiyk/test/test.333')
+  check('opening without line passes one argument like host openFile', opened[0].length === 1)
+  for (const fn of doc.listeners.get('click') ?? []) fn({ target: doc.body.children[1], button: 0, preventDefault () {}, stopPropagation () {} })
+  check('line-target pill passes { params: { line } } to openResource', opened[1]?.[1]?.params?.line === 14)
+  for (const fn of doc.listeners.get('click') ?? []) fn({ target: doc.body.children[1], button: 1, preventDefault () {}, stopPropagation () {} })
+  check('non-left click does not open a duplicate preview', opened.length === 2)
+
+  sessionKey = ''
+  const ownerEl = fake.setOwner(node('div'))
+  ownerEl.setAttribute('data-sidebar-right-session', 'sess-dom')
+  const docWithOwner = Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { querySelector: (sel) => sel === '[data-sidebar-right-session]' ? ownerEl : null })
+  bridge.openChatRemoteLink(fakeCtx, { path: 'ssh://box/home/y.md' }, { doc: docWithOwner })
+  check('session id falls back to DOM sidebar session attribute when uiSession is absent',
+    opened.length === 3 && opened[2][0].includes('/session/sess-dom/'))
+  sessionKey = 'sess-2'
+  const noSidebarCtx = { get: (name) => name === 'uiSession' ? { adapter: { current: { getSnapshot: () => ({ key: sessionKey }) } } } : undefined }
+  bridge.openChatRemoteLink(noSidebarCtx, { path: 'ssh://box/home/fallback.md' }, { doc, fallbackOpen: (s, p) => { openedTab.push([s, p]); return true } })
+  check('missing sidebarRight falls back to plugin file tab open', openedTab.some(([s, p]) => s === 'sess-2' && p === 'ssh://box/home/fallback.md'))
+  dispose()
+  check('disposer disconnects observer and removes click listener',
+    observerInstance.disconnected === true && (doc.listeners.get('click') ?? []).length === 0)
+  check('no unexpected warnings on happy-path opens', warnings.length === 0, JSON.stringify(warnings))
+}
+
 console.log(`\n=== file preview smoke: ${passed} passed, ${failures.length} failed ===\n`)
 if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`)

@@ -424,6 +424,226 @@ function filePreviewDecision ({ path, kind, ctrl = false, shift = false, alt = f
   // binary keeps the host preview, which at least offers "open in app".
   return viewerOf(path) === 'binary' ? 'host' : 'pane'
 }
+
+// Chat `ssh://` links: host MarkdownText treats `ssh:` as a URL and binds click
+// only for `http:`/`https:`, so they look clickable but do nothing. We turn
+// them into file pills opening the session file resource (`ctx.fs` serves `ssh://`).
+
+/** Chat file-link pure helpers: zero outer scope so tests can lift the slice. */
+const CHAT_LINK_CODE_EXTENSIONS = new Set([
+  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'mts', 'cts', 'json', 'jsonc', 'py', 'sh', 'bash', 'zsh',
+  'ps1', 'css', 'scss', 'less', 'html', 'htm', 'vue', 'svelte', 'c', 'cc', 'cpp', 'h', 'hpp', 'java',
+  'go', 'rs', 'rb', 'php', 'kt', 'kts', 'swift', 'sql', 'yml', 'yaml', 'toml', 'xml',
+])
+
+const CHAT_LINK_ICON_PATHS = {
+  code: [
+    'M4.67398 4.25061L1.36094 7.86484C1.29085 7.9413 1.29085 8.05866 1.36094 8.13513L4.67398 11.7494',
+    'M11.3262 4.25061L14.6392 7.86484C14.7093 7.9413 14.7093 8.05866 14.6392 8.13513L11.3262 11.7494',
+    'M9.56222 3.62573L6.43774 12.3743',
+  ],
+  file: [
+    'M3.75275 14.271H12.2473C12.7749 14.271 13.2027 13.8433 13.2027 13.3156V5.91732C13.2027 5.65958 13.0985 5.41276 12.9139 5.23293L9.59477 2.00011C9.4164 1.82636 9.17717 1.72913 8.9282 1.72913H3.75275C3.22511 1.72913 2.79736 2.15686 2.79736 2.68451V13.3156C2.79736 13.8433 3.22511 14.271 3.75275 14.271Z',
+    'M8.84888 1.83838V4.94133C8.84888 5.46896 9.2766 5.89671 9.80426 5.89671H13.157',
+  ],
+}
+
+/** Parse an `ssh://` anchor href into canonical `{ path, line? }`, or null. */
+function parseChatRemoteHref (href) {
+  if (typeof href !== 'string' || !/^ssh:\/\//iu.test(href)) return null
+  const rest = href.slice(6)
+  const hashAt = rest.indexOf('#')
+  let body = hashAt === -1 ? rest : rest.slice(0, hashAt)
+  let line
+  if (hashAt !== -1) {
+    const match = /^#L(\d+)(?:-L\d+)?$/u.exec(rest.slice(hashAt))
+    if (match !== null) line = Number(match[1])
+  }
+  const suffix = /:(\d+)$/u.exec(body)
+  if (suffix !== null) {
+    line = Number(suffix[1])
+    body = body.slice(0, -suffix[0].length)
+  }
+  const slash = body.indexOf('/')
+  if (slash <= 0 || line !== undefined && (!Number.isSafeInteger(line) || line < 1)) return null
+  const alias = body.slice(0, slash)
+  if (/[\s\u0000-\u001f\u007f]/u.test(alias)) return null
+  let absPath = '/' + body.slice(slash + 1)
+  try { absPath = decodeURIComponent(absPath) } catch { /* keep malformed escapes verbatim */ }
+  if (/[\u0000-\u001f\u007f]/u.test(absPath)) return null
+  const path = `ssh://${alias}${absPath}`
+  return line === undefined ? { path } : { path, line }
+}
+
+/** Host `sessionFileAddress(sessionId, path)` equivalent for `dsh-resource://file/...`. */
+function chatRemoteFileAddress (sessionId, path) {
+  const encodeSegment = (segment) => encodeURIComponent(segment).replace(/%3A/giu, ':')
+  const normalized = String(path).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
+  const encoded = normalized.split('/').map(encodeSegment).join('/')
+  return `dsh-resource://file/session/${encodeSegment(String(sessionId))}/${encoded}`
+}
+
+/** Label for the pill: custom link text when given, otherwise the file basename. */
+function chatRemoteLinkLabel (path, text) {
+  const trimmed = typeof text === 'string' ? text.trim() : ''
+  if (trimmed !== '' && !/^ssh:\/\//iu.test(trimmed)) return trimmed
+  const base = String(path).split('/').pop() ?? ''
+  return base !== '' ? base : path
+}
+
+/** Icon paths (`code` brackets or `file` page) for one remote path. */
+function chatRemoteLinkIconPaths (path) {
+  const dot = String(path).lastIndexOf('.')
+  const ext = dot === -1 ? '' : String(path).slice(dot + 1).toLowerCase()
+  return CHAT_LINK_CODE_EXTENSIONS.has(ext) ? CHAT_LINK_ICON_PATHS.code : CHAT_LINK_ICON_PATHS.file
+}
+
+/** Current session id for a chat gesture, or '' when none can be read. */
+function activeChatLinkSessionId (ctx, doc) {
+  try {
+    const key = ctx?.get?.('uiSession')?.adapter?.current?.getSnapshot?.()?.key
+    if (typeof key === 'string' && key !== '') return key
+  } catch { /* fall through to the DOM sidebar owner */ }
+  try {
+    const value = doc?.querySelector?.('[data-sidebar-right-session]')?.getAttribute?.('data-sidebar-right-session')
+    return typeof value === 'string' ? value : ''
+  } catch {
+    return ''
+  }
+}
+
+/** Open one remote target in the host right sidebar, with tab fallback. */
+function openChatRemoteLink (ctx, target, { doc, fallbackOpen } = {}) {
+  const sessionId = activeChatLinkSessionId(ctx, doc)
+  let sidebar
+  try { sidebar = ctx?.get?.('sidebarRight') ?? ctx?.sidebarRight } catch { sidebar = undefined }
+  if (sessionId !== '' && typeof sidebar?.openResource === 'function') {
+    const address = chatRemoteFileAddress(sessionId, target.path)
+    try {
+      if (target.line !== undefined) sidebar.openResource(address, { params: { line: target.line } })
+      else sidebar.openResource(address)
+      return true
+    } catch (error) {
+      console.warn('ssh-workspace: right-sidebar openResource failed for chat link', error)
+    }
+  }
+  if (sessionId !== '' && typeof fallbackOpen === 'function' && fallbackOpen(sessionId, target.path) === true) return true
+  console.warn('ssh-workspace: no preview surface available for chat link', target.path)
+  return false
+}
+
+/** Build the file pill button that replaces a host `<a href="ssh://...">`. */
+function buildChatRemoteLinkElement (doc, target, text) {
+  const button = doc.createElement('button')
+  button.setAttribute('type', 'button')
+  button.className = 'sshwsp-chat-file-link'
+  button.setAttribute('data-sshwsp-remote-link', '1')
+  button.setAttribute('data-sshwsp-remote-path', target.path)
+  if (target.line !== undefined) button.setAttribute('data-sshwsp-remote-line', String(target.line))
+  button.setAttribute('title', target.line === undefined ? target.path : `${target.path}:${target.line}`)
+
+  const svgNs = 'http://www.w3.org/2000/svg'
+  const svg = doc.createElementNS(svgNs, 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('stroke-width', '1.5')
+  svg.setAttribute('class', 'sshwsp-chat-file-link-icon')
+  for (const d of chatRemoteLinkIconPaths(target.path)) {
+    const p = doc.createElementNS(svgNs, 'path')
+    p.setAttribute('vector-effect', 'non-scaling-stroke')
+    p.setAttribute('d', d)
+    p.setAttribute('stroke', 'currentColor')
+    svg.appendChild(p)
+  }
+  button.appendChild(svg)
+  button.appendChild(doc.createTextNode(chatRemoteLinkLabel(target.path, text)))
+  return button
+}
+
+/** True for host-rendered `ssh://` anchors outside this plugin's own chrome. */
+function isConvertibleChatLinkAnchor (anchor) {
+  if (typeof anchor?.getAttribute !== 'function') return false
+  const href = anchor.getAttribute('href')
+  if (typeof href !== 'string' || !/^ssh:\/\//iu.test(href)) return false
+  const blocked = anchor.closest?.('.sshwsp-panel, .sshwsp-page, .sshwsp-dialog, pre')
+  return blocked === null || blocked === undefined
+}
+
+/** Convert every convertible `<a href="ssh://...">` under `root`; returns count. */
+function decorateChatRemoteLinks (root) {
+  if (root === null || root === undefined) return 0
+  const doc = root.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined)
+  if (doc === undefined) return 0
+  const found = []
+  if (typeof root.matches === 'function' && root.matches('a[href^="ssh://"]')) found.push(root)
+  if (typeof root.querySelectorAll === 'function') found.push(...root.querySelectorAll('a[href^="ssh://"]'))
+  let converted = 0
+  for (const anchor of found) {
+    if (!isConvertibleChatLinkAnchor(anchor)) continue
+    const target = parseChatRemoteHref(anchor.getAttribute('href'))
+    if (target === null) continue
+    const button = buildChatRemoteLinkElement(doc, target, anchor.textContent)
+    anchor.replaceWith(button)
+    converted += 1
+  }
+  return converted
+}
+
+/**
+ * Upgrade `ssh://` links in chat markdown and route clicks to right preview.
+ * Uses delegated capture click + MutationObserver so host re-renders of
+ * message text stay converted without per-element React bindings.
+ */
+function installChatRemoteLinkBridge (ctx, options = {}) {
+  const doc = options.document ?? (typeof document !== 'undefined' ? document : undefined)
+  if (doc === undefined || typeof doc.addEventListener !== 'function' || doc.body === undefined || doc.body === null) {
+    return () => {}
+  }
+  const fallbackOpen = (sessionId, path) => fileView?.open(sessionId, path) ?? false
+  const onClick = (event) => {
+    const button = event.target?.closest?.('button[data-sshwsp-remote-link]')
+    if (button === null || button === undefined) return
+    if (event.button !== undefined && event.button !== 0) return
+    const path = button.getAttribute('data-sshwsp-remote-path')
+    if (typeof path !== 'string' || path === '') return
+    const lineRaw = button.getAttribute('data-sshwsp-remote-line')
+    const line = lineRaw === null || lineRaw === undefined ? undefined : Number(lineRaw)
+    event.preventDefault?.()
+    event.stopPropagation?.()
+    openChatRemoteLink(ctx, line === undefined ? { path } : { path, line }, { doc, fallbackOpen })
+  }
+  const win = options.window ?? (typeof window !== 'undefined' ? window : undefined)
+  let frame = 0
+  const schedule = () => {
+    if (typeof win?.requestAnimationFrame !== 'function') {
+      decorateChatRemoteLinks(doc.body)
+      return
+    }
+    if (frame !== 0) return
+    frame = win.requestAnimationFrame(() => {
+      frame = 0
+      try { decorateChatRemoteLinks(doc.body) } catch (error) { console.warn('ssh-workspace: chat link upgrade failed', error) }
+    })
+  }
+  let observer = null
+  if (typeof win?.MutationObserver === 'function' || typeof MutationObserver === 'function') {
+    const Observer = win?.MutationObserver ?? MutationObserver
+    observer = new Observer(() => schedule())
+    observer.observe(doc.body, { childList: true, subtree: true })
+  }
+  doc.addEventListener('click', onClick, true)
+  schedule()
+  return () => {
+    if (frame !== 0 && typeof win?.cancelAnimationFrame === 'function') win.cancelAnimationFrame(frame)
+    frame = 0
+    if (observer !== null) observer.disconnect()
+    doc.removeEventListener('click', onClick, true)
+  }
+}
+
 /**
  * Stable opaque id stored on the session for a file view entry. FNV-1a plus
  * path length avoids putting long paths in preferences and separates
@@ -470,10 +690,16 @@ export {
   FileEditActionSlot,
   ForgeTabWithHistory,
   applyPreferences,
+  chatRemoteFileAddress,
+  chatRemoteLinkIconPaths,
+  chatRemoteLinkLabel,
+  decorateChatRemoteLinks,
   filePreviewDecision,
   fileView,
   installFileView,
+  installChatRemoteLinkBridge,
   noteServerCompatibility,
+  parseChatRemoteHref,
   pickerShowsFiles,
   saveEditorFontSize,
   savedViewPreferences,

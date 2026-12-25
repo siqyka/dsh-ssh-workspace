@@ -692,6 +692,10 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-forward-edit .sshwsp-input-port { flex: 0 0 88px; width: 88px; }
 .sshwsp-forward-edit-tag { flex: 0 0 auto; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); white-space: nowrap; }
 .sshwsp-forward-edit-arrow { flex: 0 0 auto; color: var(--sshwsp-faint); }
+.sshwsp-chat-file-link { font: inherit; color: var(--sshwsp-accent); cursor: pointer; background: transparent; border: none; margin: 0; padding: 0; font-weight: 500; text-decoration: none; max-width: 100%; text-align: inherit; display: inline; }
+.sshwsp-chat-file-link:hover { text-decoration: underline dotted var(--sshwsp-accent); text-underline-offset: 3px; }
+.sshwsp-chat-file-link:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--sshwsp-accent) 30%, transparent); outline: none; }
+.sshwsp-chat-file-link-icon { vertical-align: calc(.5cap - .55em); flex: none; width: 1.1em; height: 1.1em; margin-inline: .25em .125em; }
 .sshwsp-forward-row { flex-wrap: wrap; }
 /* A saved mapping with no live listener is dimmed, but stays fully operable:
    the row must still be readable enough to decide whether to turn it on. */

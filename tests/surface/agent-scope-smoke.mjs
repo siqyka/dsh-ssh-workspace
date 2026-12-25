@@ -167,6 +167,9 @@ try {
   run('0.3', false)
   run('0.2.2')
   run('0.2.1')
+  assert.ok(SSH_WORKSPACE_GUIDANCE.includes('[a.txt](ssh://build-host/srv/app/src/a.txt)'), 'guidance shows clickable markdown file-link form')
+  assert.ok(!SSH_WORKSPACE_GUIDANCE.includes('qiyk'), 'guidance uses neutral examples, never a user host/path')
+  passed++
   console.log(`=== agent scope: ${passed} passed, 0 failed ===`)
 } finally {
   rmSync(process.env.DSH_HOME, { recursive: true, force: true })

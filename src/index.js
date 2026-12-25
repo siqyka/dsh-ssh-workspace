@@ -88,7 +88,8 @@ export const SSH_WORKSPACE_GUIDANCE = [
   '- 文件写入须落在已挂载工作区根或该主机 `/tmp` 内，否则 `FS_OUTSIDE_WORKSPACE`；工作区被停用时返回 `FS_PERMISSION_DENIED`（`the remote workspace is detached`），需先 `ssh_workspace_enable`。这些围栏不受扩展权限影响。',
   '- `workspace-write` 下写入还须落在本会话自己的工作区或会话附加目录（Other directories of this session）内：写未授权的兄弟目录或其他未授权的目录返回 `FS_SANDBOX_DENIED`（该主机 `/tmp` 除外）；远端命令仍以远端登录用户权限运行。',
   '- 会话附加目录只在上下文里列出完整 `ssh://` 路径，不改变会话 cwd：裸相对路径只相对会话 cwd 解析，读写附加目录请使用完整的 `ssh://<别名>/<远端绝对路径>`。',
-  '- 新建、覆盖或修改远端文件（含会话附加目录与其他已挂载 SSH 主机的目录）优先用原生 write / edit / apply_patch，路径传完整 `ssh://<别名>/<远端绝对路径>`（别名可不同于会话 cwd 的主机，如 `ssh://qiyk/home/qiyk/sw/a.txt`）；不要用 `ssh_workspace_exec` 或 shell 的 `>`、`>>`、`tee`、`sed -i`、`rm` 代替文件写入或删除——shell 写入不受 `workspace-write` 目录写入围栏约束、没有版本守卫与 diff 卡片。执行命令、构建或测试才用 shell / `ssh_workspace_exec`。',
+  '- 新建、覆盖或修改远端文件（含会话附加目录与其他已挂载 SSH 主机的目录）优先用原生 write / edit / apply_patch，路径传完整 `ssh://<别名>/<远端绝对路径>`（别名可不同于会话 cwd 的主机，如 `ssh://build-host/srv/app/src/a.txt`）；不要用 `ssh_workspace_exec` 或 shell 的 `>`、`>>`、`tee`、`sed -i`、`rm` 代替文件写入或删除——shell 写入不受 `workspace-write` 目录写入围栏约束、没有版本守卫与 diff 卡片。执行命令、构建或测试才用 shell / `ssh_workspace_exec`。',
+  '- 回复正文向用户提及远端文件位置时，写成 Markdown 文件链接 `[文件名](ssh://<别名>/<远端绝对路径>)`（例如 `[a.txt](ssh://build-host/srv/app/src/a.txt)`，链接文字写文件名或短名，`()` 里写完整 `ssh://` 路径），插件会把链接显示为可点击的文件标签并在右侧预览打开；不要把完整 `ssh://` 长路径裸写或放进链接文字里（既难读又容易把不同别名混淆）。仅作说明而不需要用户点开时，才用反引号包路径。',
   '- 被停用的工作区拒绝除 SSH 连接外的一切操作（读写、列目录、变更监视、执行、终端、glob/grep/git、传输）；这不是文件不存在，用 `ssh_workspace_enable` 恢复。',
 ].join('\n')
 

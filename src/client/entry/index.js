@@ -136,8 +136,12 @@ export {
 
 export {
   applyPreferences,
+  chatRemoteFileAddress,
+  chatRemoteLinkIconPaths,
+  chatRemoteLinkLabel,
   filePreviewDecision,
   noteServerCompatibility,
+  parseChatRemoteHref,
   pickerShowsFiles,
   viewerOf,
 } from './preview.js'
