@@ -42,6 +42,7 @@ import {
   SelfCheckList,
   TipMark,
   connectionRowsOf,
+  filterHostsByQuery,
   findingToneOf,
   missingHostOf,
   panelTabIdOf,
@@ -71,6 +72,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     return locale.subscribe(() => { refreshLocale(value => value + 1) })
   }, [ctx])
   const [hosts, setHosts] = React.useState([])
+  const [hostSearch, setHostSearch] = React.useState('')
   const [panelTab, setPanelTab] = React.useState(panelTabChoice)
 
   /**
@@ -1361,6 +1363,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // the section is gated off.
   const selfCheckRows = !SHOW_SELF_CHECK_SECTION ? [] : selfCheckRowsOf(status, checkReports)
 
+  const visibleHosts = filterHostsByQuery(hosts, hostSearch)
   // One array per tab; a tab owns several sections and only the active pane
   // renders.
   const paneHosts = [
@@ -1369,6 +1372,17 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       jsx('h3', { children: t('hosts.title') }),
       jsx('button', { className: 'sshwsp-btn', onClick: () => setEditorHost(null), children: t('hosts.add') }),
     ]}),
+    hosts.length > 0 &&
+      jsx('input', {
+        key: 'host-search',
+        className: 'sshwsp-input',
+        type: 'search',
+        'aria-label': t('hosts.searchPlaceholder'),
+        placeholder: t('hosts.searchPlaceholder'),
+        value: hostSearch,
+        onChange: (event) => setHostSearch(event.target.value),
+        style: { marginBottom: 8, width: '100%' },
+      }),
     hosts.length === 0
       ? jsxs('div', { className: 'sshwsp-empty', children: [
           // "Nothing configured" and "could not read configuration" are
@@ -1385,10 +1399,12 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           listingGaps.skipped.length > 0 &&
             jsx('div', { className: 'sshwsp-empty-detail', children: t('panel.skipped').replace('{n}', String(listingGaps.skipped.length)) }),
         ]})
-      : jsxs('div', { children: [
+      : visibleHosts.length === 0
+        ? jsx('div', { className: 'sshwsp-empty', children: t('hosts.searchEmpty') })
+        : jsxs('div', { children: [
           jsx(CappedList, {
             className: 'sshwsp-hosts',
-            children: hosts.map((host) => jsx(HostCard, {
+            children: visibleHosts.map((host) => jsx(HostCard, {
               key: host.alias,
               host,
               t,

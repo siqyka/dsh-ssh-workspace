@@ -2260,6 +2260,21 @@ async function postChunk (route, body, chunks = []) {
       const kept = contractEngine.store.entryStore.load().find(row => row.alias === 'gamma')
       check('an edit that omits tags keeps the stored tags',
         JSON.stringify(kept?.tags) === '["staging","edge"]', JSON.stringify(kept?.tags))
+
+      await findRoute(ROUTES.hostSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: {
+          originalAlias: 'gamma', alias: 'gamma', host: '10.0.0.3', user: 'dev',
+          auth: { kind: 'agent' }, tags: ['789，test888', 'prod, db'],
+          description: `  ${'备'.repeat(80)}  `,
+        },
+      }), fakeRes().res)
+      const normalized = contractEngine.store.entryStore.load().find(row => row.alias === 'gamma')
+      check('a tag string containing ASCII or full-width commas is split into separate tags',
+        JSON.stringify(normalized?.tags) === '["789","test888","prod","db"]', JSON.stringify(normalized?.tags))
+      check('a note longer than 70 characters is trimmed and capped to 70 code points',
+        normalized?.description === '备'.repeat(70), String(normalized?.description?.length))
     }
 
     // Saving a host captures the presented fingerprint (handshake only) so the

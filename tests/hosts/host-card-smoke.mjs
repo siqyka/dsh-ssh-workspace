@@ -736,6 +736,54 @@ console.log('\n[workspace rows for a host that is gone]')
     'the missing host must not gate the detached row actions')
 }
 
+// ---------------------------------------------------------------------------
+// Host search helper and editor tag/note rules
+// ---------------------------------------------------------------------------
+{
+  const fnAt = panelSource.indexOf('function filterHostsByQuery (hosts, query) {')
+  if (fnAt < 0) throw new Error('panel/helpers.js no longer defines filterHostsByQuery')
+  const fnEnd = endOfBlock(panelSource, panelSource.indexOf(') {', fnAt) + 2)
+  const filterHostsByQuery = new Function(`${panelSource.slice(fnAt, fnEnd)}\nreturn filterHostsByQuery`)()
+  const rows = [
+    { alias: 'box-a', host: '10.0.0.1', user: 'root', description: '生产机', tags: ['789', 'test888'] },
+    { alias: 'box-b', host: '10.0.0.2', user: 'dev', description: '测试机', tags: ['dev'] },
+  ]
+  const byTag = filterHostsByQuery(rows, 'test888')
+  check('searching by tag finds only the host carrying that tag',
+    byTag.length === 1 && byTag[0].alias === 'box-a', JSON.stringify(byTag.map(r => r.alias)))
+  check('comma- or space-separated terms must all match (ASCII and full-width comma)',
+    filterHostsByQuery(rows, 'box-a, 生产机').length === 1 &&
+      filterHostsByQuery(rows, 'box-a，test888').length === 1 &&
+      filterHostsByQuery(rows, 'box-a 测试机').length === 0 &&
+      filterHostsByQuery(rows, 'box-a, 测试机').length === 0)
+  check('a blank or punctuation-only query keeps every row',
+    filterHostsByQuery(rows, '').length === 2 && filterHostsByQuery(rows, ' , ').length === 2)
+  check('the panel renders the host search input and renders visibleHosts',
+    panelSource.includes('value: hostSearch') && panelSource.includes('visibleHosts.map((host)') &&
+      panelSource.includes("t('hosts.searchPlaceholder')") && panelSource.includes("t('hosts.searchEmpty')"))
+
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  const tree = await page.mount(deps.component, {
+    host: hostRow({ tags: ['prod', 'test888'] }),
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => {},
+    onTestResult: () => {},
+  })
+  const tagInput = findAll(tree, element => element.type === 'input' && element.props.value === 'prod, test888')[0]
+  const noteInput = findAll(tree, element => element.type === 'input' && element.props.maxLength !== undefined)[0]
+  check('the editor caps the note input at 70 characters', noteInput?.props?.maxLength === 70,
+    String(noteInput?.props?.maxLength))
+  check('the tag field renders the stored tags joined for editing', tagInput !== undefined)
+  await page.act(() => tagInput.props.onChange({ target: { value: '789，test888, prod，789' } }))
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const saveCall = deps.calls.fetch.find(call => call.url === '/api/hostSave')
+  const body = saveCall?.init?.body === undefined ? null : JSON.parse(saveCall.init.body)
+  check('saving the editor splits ASCII and full-width commas into de-duplicated tags',
+    JSON.stringify(body?.tags) === JSON.stringify(['789', 'test888', 'prod']), JSON.stringify(body?.tags))
+}
+
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)
 if (failures.length > 0) {
   console.log('failures:')

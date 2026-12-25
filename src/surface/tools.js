@@ -252,7 +252,7 @@ function hostsTool (engine) {
     description: 'List SSH hosts for remote workspaces (plugin store + concrete Host blocks from ~/.ssh/config). Use an alias with ssh_workspace_mount or ssh_workspace_exec. ' +
       'Triggers: remote host, server list, ssh alias.',
     parameters: {
-      query: { type: 'string', description: 'Case-insensitive filter on alias, host, user, description or tags.' },
+      query: { type: 'string', description: 'Case-insensitive filter on alias, host, user, description or tags; space- or comma-separated terms must all match.' },
     },
     output: {
       schema: {
@@ -313,14 +313,14 @@ function hostsTool (engine) {
       })),
     },
     async execute (args) {
-      const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+      const terms = (typeof args.query === 'string' ? args.query : '').toLowerCase().split(/[\s,，]+/u).filter(Boolean)
       const listing = engine.store.listing?.() ?? { rows: engine.store.rows(), skipped: [] }
       let rows = listing.rows
-      if (query !== '') {
-        rows = rows.filter(row => [row.alias, row.host, row.user, row.description ?? '', ...(row.tags ?? [])]
-          .join(' ')
-          .toLowerCase()
-          .includes(query))
+      if (terms.length > 0) {
+        rows = rows.filter(row => {
+          const haystack = [row.alias, row.host, row.user, row.description ?? '', ...(row.tags ?? [])].join(' ').toLowerCase()
+          return terms.every(term => haystack.includes(term))
+        })
       }
       // A skipped host is not a missing host: keep "none" distinct from "cannot see".
       return {

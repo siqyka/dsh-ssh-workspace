@@ -63,7 +63,7 @@
 | `alias` | 别名，`ssh://<别名>/…` 与工具参数都用它 |
 | `host` / `port` / `user` | 连接目标，端口缺省 22 |
 | `auth` | 认证方式与**非机密**输入，见第四节 |
-| `description` / `tags` | 备注与标签，`ssh_workspace_hosts` 的 `query` 会匹配；`tags` 在编辑保存时同样规范化落盘（去空白、去重，空数组清空），请求未携带 `tags` 则保留原值 |
+| `description` / `tags` | 备注（最多 70 个 Unicode 字符，编辑框与存储层同步限制）与标签；`tags` 支持中英文逗号 `,` / `，` 分隔，规范化去空白、去重，空数组清空，请求未携带 `tags` 则保留原值。面板「主机」页搜索框与 `ssh_workspace_hosts` 的 `query`、`GET /hosts?query=` 都会匹配别名、地址、用户、备注和标签，支持空格或逗号分隔多个词（全部命中才列出） |
 | `agentForward` | 布尔，逐通道转发本机 ssh-agent |
 | `compress` | 布尔，传输压缩 |
 | `proxyJump` | 跳板机链，字符串或数组 |
