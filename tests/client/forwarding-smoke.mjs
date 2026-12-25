@@ -1525,19 +1525,20 @@ try {
       },
       forwardEditError: 'local port 5173 is already in use',
     })
-    const editInputs = findAll(editing, element => element.type === 'input')
+    const editForm = findAll(editing, element => element.props?.className === 'sshwsp-forward-new sshwsp-forward-edit')[0]
+    const editInputs = findAll(editForm, element => element.type === 'input')
     const editBoxes = editInputs.filter(element => element.props?.type === 'checkbox')
-    check('the inline editor renders the four editable fields',
-      editInputs.some(element => element.props?.value === '5174') &&
-        editInputs.some(element => element.props?.placeholder === 'forwards.remoteHost') &&
-        editInputs.some(element => element.props?.placeholder === 'forwards.localHost') &&
-        editInputs.some(element => element.props?.placeholder === 'forwards.localPort'),
+    check('the inline editor renders local pair then remote pair',
+      JSON.stringify(editInputs.map(element => element.props?.placeholder)) ===
+        '["forwards.localHost","forwards.localPort","forwards.remoteHost","forwards.remotePort"]',
       JSON.stringify(editInputs.map(element => [element.props?.placeholder, element.props?.value])))
-    check('the inline editor carries the per-row autoStart checkbox',
-      editBoxes.length === 1 && editBoxes[0].props.checked === false, JSON.stringify(editBoxes.map(box => box.props)))
-    editBoxes[0]?.props?.onChange?.({ target: { checked: true } })
+    check('the inline editor leaves auto-start on the row switch, not inside the form',
+      editBoxes.length === 0 && textOf(editing).includes('box'), JSON.stringify(editBoxes.map(box => box.props)))
+    editInputs[0]?.props?.onChange?.({ target: { value: '10.0.0.9' } })
     check('...and edits feed the draft rather than the live row',
-      JSON.stringify(calls.change) === '[{"autoStart":true}]', JSON.stringify(calls.change))
+      JSON.stringify(calls.change) === '[{"localHost":"10.0.0.9"}]', JSON.stringify(calls.change))
+    check('the inline editor keeps the live status chip',
+      textOf(editing).includes('forwards.enabled'), textOf(editing))
     const saveButton = findAll(editing, element => element.type === 'button' && element.props?.children === 'forwards.editSave')[0]
     const cancelButton = findAll(editing, element => element.type === 'button' && element.props?.children === 'editor.cancel')[0]
     saveButton?.props?.onClick?.()
@@ -1548,9 +1549,13 @@ try {
       textOf(editing).includes('local port 5173 is already in use'), textOf(editing))
 
     const panelSource = readFileSync(path.join(pluginRoot, 'src/client/panel/panel.js'), 'utf8')
-    check('the panel owns the update handler and sends the row id',
+    const updateSlice = panelSource.slice(
+      panelSource.indexOf('const handleForwardUpdate = async'),
+      panelSource.indexOf('const handleForwardAutoStart'),
+    )
+    check('the panel owns the update handler and sends the row id without touching autoStart',
       /const handleForwardUpdate = async/u.test(panelSource) && /id: draft\.id,/u.test(panelSource) &&
-        /handleForwardAutoStart/u.test(panelSource))
+        !/autoStart\s*:/u.test(updateSlice) && /handleForwardAutoStart/u.test(panelSource))
     check('the panel dropped the global autoStart handler', !/handleAutoStart/u.test(panelSource))
   }
 

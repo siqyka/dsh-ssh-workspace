@@ -33,6 +33,8 @@
 - **面板源码瘦身**：`src/client/panel/panel.js` 把连接行合并、设置区子组件等纯搬运到 `panel/helpers.js`（不新增 chunk，文件降到 2000 行以内）。
 ### 修复
 
+- **编辑主机标签未写盘修复**：`mergeEntry` 补上 `tags` 合并，编辑已有主机修改或清空标签现在会持久化；保存路由仅在请求携带 `tags` 时改写标签，未携带时保留原值（非数组值按 400 拒绝）。
+- **端口转发行内编辑布局与原地更新**：编辑表单按「本机地址 + 本地端口 → 主机别名 + 远端地址 + 远端端口」顺序排布并收窄主机输入框宽度（原先未限宽导致 100% 宽度逐行折行）；编辑态只保留状态胶囊、「保存」「取消」，去掉表单内重复的「自动开启」（改用行上开关，编辑保存不再触碰 `autoStart`）；携带 `id` 保存原地更新同一行，不新建映射。
 - **远端会话下 `bash` / `pwsh` 的 `workdir` 不再因拼写掉回本机执行**：`resolveRemoteShellWorkdir()` 统一判定执行世界——`ssh://` 拼写先把 Windows 反斜杠折成 `/` 再解析（修复宿主拼出的 `ssh://box/ws\sub`），远端会话下的裸 POSIX 绝对 `workdir`（如附加目录 `/srv/other`、`/tmp`）归会话主机并词法规范化 `.` / `..`；本机直通前缀命中、相对路径、盘符、UNC 与 `local:` 仍走本机执行器。会话主机取自 `sandboxPolicy.workspaceRoot`，缺席时按 `DSH_SESSION_ID` / `sandboxPolicy.sessionId` 查 sessions 记录；无远端会话 cwd 时行为不变。
 - **Windows 宿主下模型传完整 `ssh://` 或相对 `workdir` 给 `pwsh` / `bash` 不再被宿主拼坏**：Windows 的 `path.isAbsolute` 不认可 `ssh://`，`bash` 会把完整 `ssh://` `workdir` 拼到会话 cwd 后（`sessionCwd\ssh://…`），`pwsh` 的 `path.resolve` 则把相对 `workdir` 拼成本机盘符路径（`…\ssh:\<别名>\…`）；shell 缝入口识别这两类宿主改写并还原内层 `ssh://` 目标或别名后路径（仅限远端会话，词法 `.` / `..` 按 POSIX 归一），不再 `cd` 进字面量 `ssh:` 目录或误落本机。
 - **`workspace-write` 越界写入的拒绝文案改为原生单次升权语义**：同主机与跨主机的范围拒绝不再要求模型切换整个会话模式，改为提示本次调用带 `sandbox_permissions: "danger-full-access"` 与 `justification` 单次重试（审批后仅对该次调用生效，会话模式不变），并保留在「编辑工作区」保存并挂载目录的持久授权路径与「目标仍须在已挂载根内」的边界说明；`ssh_workspace_transfer` 等自有出口同样露出该指引。

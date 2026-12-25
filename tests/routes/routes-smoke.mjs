@@ -2234,6 +2234,32 @@ async function postChunk (route, body, chunks = []) {
       check('...and a blank list is stored as an empty array, not omitted',
         Array.isArray(rows.find(row => row.alias === 'alpha')?.tags),
         JSON.stringify(rows.find(row => row.alias === 'alpha')?.tags))
+
+      // Editing an existing host must persist tag changes too — `mergeEntry`
+      // used to copy every field except `tags`, so an edit silently kept the
+      // old list while reporting success.
+      await findRoute(ROUTES.hostSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: {
+          originalAlias: 'gamma', alias: 'gamma', host: '10.0.0.3', user: 'dev',
+          auth: { kind: 'agent' }, tags: [' staging ', 'staging', 'edge'],
+        },
+      }), fakeRes().res)
+      const edited = contractEngine.store.entryStore.load().find(row => row.alias === 'gamma')
+      check('editing a host persists the new tags to disk',
+        JSON.stringify(edited?.tags) === '["staging","edge"]', JSON.stringify(edited?.tags))
+      await findRoute(ROUTES.hostSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: {
+          originalAlias: 'gamma', alias: 'gamma', host: '10.0.0.3', user: 'dev',
+          auth: { kind: 'agent' },
+        },
+      }), fakeRes().res)
+      const kept = contractEngine.store.entryStore.load().find(row => row.alias === 'gamma')
+      check('an edit that omits tags keeps the stored tags',
+        JSON.stringify(kept?.tags) === '["staging","edge"]', JSON.stringify(kept?.tags))
     }
 
     // Saving a host captures the presented fingerprint (handshake only) so the

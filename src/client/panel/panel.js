@@ -979,7 +979,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       remotePort: String(row.remotePort ?? ''),
       remoteHost: row.remoteHost ?? '',
       localHost: row.localHost ?? '',
-      autoStart: row.autoStart === true,
     })
   }
 
@@ -1020,7 +1019,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           localPort,
           remoteHost: draft.remoteHost,
           localHost: draft.localHost,
-          autoStart: draft.autoStart === true,
         }),
       })
       if (!result.ok) {

@@ -174,30 +174,10 @@ function ForwardsSection (props) {
               className: `sshwsp-mount sshwsp-forward-row sshwsp-forward-editing${live ? '' : ' sshwsp-forward-off'}`,
               children: [
                 jsxs('div', { className: 'sshwsp-forward-new sshwsp-forward-edit', children: [
-                  // The alias identifies the host this row travels through and is
-                  // not editable here: changing it would be a different mapping.
-                  jsx('span', { className: 'sshwsp-mount-path', children: forward.alias }),
-                  jsx('input', {
-                    className: 'sshwsp-input',
-                    placeholder: t('forwards.remoteHost'),
-                    title: t('forwards.remoteHost'),
-                    value: forwardEdit.remoteHost,
-                    disabled: busy,
-                    onChange: (event) => changeForwardEdit({ remoteHost: event.target.value }),
-                    onKeyDown: (event) => { if (event.key === 'Enter') handleForwardUpdate() },
-                  }),
-                  jsx('input', {
-                    className: 'sshwsp-input sshwsp-input-port',
-                    type: 'number',
-                    min: 1,
-                    max: 65535,
-                    placeholder: t('forwards.remotePort'),
-                    title: t('forwards.remotePort'),
-                    value: forwardEdit.remotePort,
-                    disabled: busy,
-                    onChange: (event) => changeForwardEdit({ remotePort: event.target.value }),
-                    onKeyDown: (event) => { if (event.key === 'Enter') handleForwardUpdate() },
-                  }),
+                  // Local pair first, then alias and remote pair, matching the
+                  // row's own `local → alias:remote` reading order. Auto-start
+                  // stays on the row's own switch outside edit mode.
+                  jsx('span', { className: 'sshwsp-forward-edit-tag', children: t('forwards.localGroup') }),
                   jsx('input', {
                     className: 'sshwsp-input',
                     placeholder: t('forwards.localHost'),
@@ -219,22 +199,34 @@ function ForwardsSection (props) {
                     onChange: (event) => changeForwardEdit({ localPort: event.target.value }),
                     onKeyDown: (event) => { if (event.key === 'Enter') handleForwardUpdate() },
                   }),
-                  jsx('label', {
-                    className: 'sshwsp-check',
-                    title: t('forwards.autoStartHint'),
-                    children: [
-                      jsx('input', {
-                        type: 'checkbox',
-                        className: 'sshwsp-switch',
-                        checked: forwardEdit.autoStart === true,
-                        disabled: busy,
-                        onChange: (event) => changeForwardEdit({ autoStart: event.target.checked }),
-                      }),
-                      jsxs('span', { className: 'sshwsp-check-text', children: [
-                        jsx('span', { className: 'sshwsp-field-label', children: t('forwards.autoStartRow') }),
-                      ]}),
-                    ],
+                  jsx('span', { className: 'sshwsp-forward-edit-arrow', children: '→' }),
+                  jsx('span', {
+                    className: 'sshwsp-forward-edit-tag',
+                    title: `${t('forwards.remoteHost')} — ${forward.alias}`,
+                    children: forward.alias,
                   }),
+                  jsx('input', {
+                    className: 'sshwsp-input',
+                    placeholder: t('forwards.remoteHost'),
+                    title: t('forwards.remoteHost'),
+                    value: forwardEdit.remoteHost,
+                    disabled: busy,
+                    onChange: (event) => changeForwardEdit({ remoteHost: event.target.value }),
+                    onKeyDown: (event) => { if (event.key === 'Enter') handleForwardUpdate() },
+                  }),
+                  jsx('input', {
+                    className: 'sshwsp-input sshwsp-input-port',
+                    type: 'number',
+                    min: 1,
+                    max: 65535,
+                    placeholder: t('forwards.remotePort'),
+                    title: t('forwards.remotePort'),
+                    value: forwardEdit.remotePort,
+                    disabled: busy,
+                    onChange: (event) => changeForwardEdit({ remotePort: event.target.value }),
+                    onKeyDown: (event) => { if (event.key === 'Enter') handleForwardUpdate() },
+                  }),
+                  stateChip,
                   jsx('button', {
                     className: 'sshwsp-btn sshwsp-btn-primary',
                     disabled: busy,
@@ -248,7 +240,6 @@ function ForwardsSection (props) {
                     children: t('editor.cancel'),
                   }),
                 ]}),
-                stateChip,
                 typeof forwardEditError === 'string' && forwardEditError !== '' && jsx('div', {
                   className: 'sshwsp-error sshwsp-forward-error',
                   children: forwardEditError,

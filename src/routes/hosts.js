@@ -162,15 +162,9 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             agentPath: typeof body?.auth?.agentPath === 'string' ? body.auth.agentPath : '',
           },
           description: typeof body?.description === 'string' ? body.description : '',
-          // Tags were stored, filtered on by both the route and the agent tool,
-          // and had no way IN — the save route dropped them, so the panel's new
-          // editor field would have been a no-op and a hand-edited
-          // `dsh-ssh.json` was the only source. Normalized here (trim, drop
-          // blanks, de-duplicate) so the store never holds two spellings of one
-          // tag and the search box matches what the card shows.
-          tags: Array.isArray(body?.tags)
-            ? [...new Set(body.tags.filter(tag => typeof tag === 'string').map(tag => tag.trim()).filter(tag => tag !== ''))]
-            : [],
+          // Normalized in the store (both create and update). Only forwarded
+          // when present so a caller that omits the field keeps stored tags.
+          ...(body?.tags === undefined ? {} : { tags: body.tags }),
           // Transport options: the editor always posts booleans, so a missing
           // field means "off" rather than "keep the previous value".
           agentForward: body?.agentForward === true,
