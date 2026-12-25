@@ -30,6 +30,7 @@
 
 import { createRequire } from 'node:module'
 import { generateKeyPairSync } from 'node:crypto'
+import { getEventListeners } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -414,6 +415,7 @@ function quietEngine () {
   check('a background call registers exactly one job', started.length === 1, `started=${started.length}`)
   check('a background call returns the job id', result.jobId === 'job-42', JSON.stringify(result.jobId))
   check('a background call does not report the inline output', result.stdout === '', JSON.stringify(result.stdout))
+  check('a background call is not marked promoted', result.promoted === undefined, JSON.stringify(result.promoted))
   // A job outlives the call: inheriting the pool's 60 s default is what killed
   // long `run_in_background` commands at exactly the one-minute mark.
   check('a background call runs with no wall-clock budget', seen?.timeoutMs === 0, JSON.stringify(seen?.timeoutMs))
@@ -495,6 +497,272 @@ function quietEngine () {
   check('without a jobs seam no job id is invented', result.jobId === undefined, JSON.stringify(result.jobId))
   check('without a jobs seam the caller is told it ran inline',
     typeof result.error === 'string' && result.error.includes('inline'), JSON.stringify(result.error))
+}
+
+// --- #9: a foreground call within its budget returns the inline result ------
+{
+  const started = []
+  const job = { appended: [], progress: [] }
+  let hooks
+  const jobs = {
+    start (spec) {
+      started.push(spec)
+      hooks = spec.run({
+        append: (text) => { job.appended.push(text) },
+        updateProgress: (line) => { job.progress.push(line) },
+      })
+      return { id: 'job-50', kill () {} }
+    },
+  }
+  const ctx = createHost({ services: { jobs } }).ctx
+  let seen
+  const engine = {
+    async exec (alias, command, options) {
+      seen = options
+      return { success: true, exitCode: 0, timedOut: false, stdout: 'fast-out', stderr: '', truncated: false, durationMs: 2 }
+    },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  const controller = new AbortController()
+  const result = await exec.execute({ alias: 'a', command: 'echo ok' }, { agent: { id: 'agent-1' }, signal: controller.signal })
+  check('a foreground call within its budget returns the inline output', result.stdout === 'fast-out', JSON.stringify(result.stdout))
+  check('a foreground call within its budget reports no job id', result.jobId === undefined, JSON.stringify(result.jobId))
+  check('a foreground call within its budget is not marked promoted', result.promoted === undefined, JSON.stringify(result.promoted))
+  check('a foreground call still registers exactly one job first', started.length === 1 && started[0].kind === 'ssh-exec', JSON.stringify(started.length))
+  check('the foreground job runs with no remote timeout', seen?.timeoutMs === 0, JSON.stringify(seen?.timeoutMs))
+  check('the foreground job is audited on the background channel', seen?.channel === 'background' && seen?.origin === 'background', JSON.stringify([seen?.channel, seen?.origin]))
+  const settled = await hooks.done
+  check('the inline-settled job is recorded as completed', settled.status === 'completed', JSON.stringify(settled))
+  check('the inline-settled job keeps its output for job_output', job.appended.join('') === 'fast-out', JSON.stringify(job.appended))
+  check('a settled foreground call removes its abort listener', getEventListeners(controller.signal, 'abort').length === 0, String(getEventListeners(controller.signal, 'abort').length))
+}
+
+// --- #10: a foreground call past its budget is promoted, not killed ---------
+{
+  const started = []
+  const job = { appended: [], progress: [] }
+  let hooks
+  const jobs = {
+    start (spec) {
+      started.push(spec)
+      hooks = spec.run({
+        append: (text) => { job.appended.push(text) },
+        updateProgress: (line) => { job.progress.push(line) },
+      })
+      return { id: 'job-51', kill () {} }
+    },
+  }
+  const ctx = createHost({ services: { jobs } }).ctx
+  let seen
+  let release
+  const engine = {
+    async exec (alias, command, options) {
+      seen = options
+      return await new Promise(resolve => { release = resolve })
+    },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  const controller = new AbortController()
+  const result = await exec.execute({ alias: 'a', command: 'sleep 30', timeoutMs: 20 }, { agent: { id: 'agent-1' }, signal: controller.signal })
+  check('a command past its budget returns the job id', result.jobId === 'job-51', JSON.stringify(result.jobId))
+  check('a promoted call is marked promoted', result.promoted === true, JSON.stringify(result.promoted))
+  check('a promoted call reports no inline output', result.stdout === '' && result.exitCode === null && result.success === true && result.timedOut === false, JSON.stringify(result))
+  check('a promoted call reports its wait duration', typeof result.durationMs === 'number' && result.durationMs >= 10, JSON.stringify(result.durationMs))
+  check('a promoted job keeps running and is not aborted', seen?.signal?.aborted === false && started.length === 1, JSON.stringify([seen?.signal?.aborted, started.length]))
+  check('a promoted job runs with no remote timeout', seen?.timeoutMs === 0, JSON.stringify(seen?.timeoutMs))
+  check('a promoted job is audited on the background channel', seen?.channel === 'background' && seen?.origin === 'background', JSON.stringify([seen?.channel, seen?.origin]))
+  check('a promoted call removes its abort listener', getEventListeners(controller.signal, 'abort').length === 0, String(getEventListeners(controller.signal, 'abort').length))
+  release({ success: true, exitCode: 0, timedOut: false, stdout: 'slow-output', stderr: '', truncated: false, durationMs: 30 })
+  const settled = await hooks.done
+  check('a promoted job completes after the call returned', settled.status === 'completed', JSON.stringify(settled))
+  check('a promoted job keeps its output for job_output', job.appended.join('') === 'slow-output', JSON.stringify(job.appended))
+  check('a promoted job reports its exit line', job.progress.includes('exit 0'), JSON.stringify(job.progress))
+}
+
+// --- #11: cancelling a promoted job stops the remote command ----------------
+{
+  let hooks
+  const jobs = {
+    start (spec) {
+      hooks = spec.run({ append () {}, updateProgress () {} })
+      return { id: 'job-52', kill () {} }
+    },
+  }
+  const ctx = createHost({ services: { jobs } }).ctx
+  let seen
+  const engine = {
+    exec (alias, command, options) {
+      seen = options
+      return new Promise(resolve => {
+        options.signal.addEventListener('abort', () => {
+          resolve({ success: false, exitCode: null, timedOut: false, stdout: '', stderr: '', truncated: false, durationMs: 5, error: 'command aborted by the caller' })
+        }, { once: true })
+      })
+    },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  const result = await exec.execute({ alias: 'a', command: 'sleep 30', timeoutMs: 15 }, { agent: { id: 'agent-1' } })
+  check('the slow command was promoted before the cancel', result.promoted === true && result.jobId === 'job-52', JSON.stringify(result))
+  hooks.cancel()
+  const settled = await hooks.done
+  check('cancelling the job aborts the remote command', seen?.signal?.aborted === true, JSON.stringify(seen?.signal?.aborted))
+  check('cancelling the promoted job settles it as failed', settled.status === 'failed' && settled.detail === 'command aborted by the caller', JSON.stringify(settled))
+}
+
+// --- #12: explicit run_in_background still returns immediately --------------
+{
+  let hooks
+  const jobs = {
+    start (spec) {
+      hooks = spec.run({ append () {}, updateProgress () {} })
+      return { id: 'job-53', kill () {} }
+    },
+  }
+  const ctx = createHost({ services: { jobs } }).ctx
+  const engine = {
+    exec (alias, command, options) {
+      return new Promise(resolve => {
+        options.signal.addEventListener('abort', () => {
+          resolve({ success: false, exitCode: null, timedOut: false, stdout: '', stderr: '', truncated: false, durationMs: 5, error: 'command aborted by the caller' })
+        }, { once: true })
+      })
+    },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  const result = await exec.execute({ alias: 'a', command: 'sleep 30', run_in_background: true, timeoutMs: 10 }, { agent: { id: 'agent-1' } })
+  check('an explicit background call returns its job id without waiting', result.jobId === 'job-53', JSON.stringify(result.jobId))
+  check('an explicit background call is not marked promoted', result.promoted === undefined, JSON.stringify(result.promoted))
+  hooks.cancel()
+  await hooks.done
+}
+
+// --- #13: without a jobs seam the timeout still terminates ------------------
+{
+  const ctx = createHost().ctx
+  let seen
+  const engine = {
+    async exec (alias, command, options) {
+      seen = options
+      return { success: false, exitCode: null, timedOut: true, stdout: '', stderr: '', truncated: false, durationMs: 15, error: 'command timed out after 15 ms' }
+    },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  const result = await exec.execute({ alias: 'a', command: 'sleep 30', timeoutMs: 15 }, { agent: { id: 'agent-1' } })
+  check('without jobs the timeout budget reaches the engine', seen?.timeoutMs === 15, JSON.stringify(seen?.timeoutMs))
+  check('without jobs a timeout still reports timedOut', result.timedOut === true && result.success === false, JSON.stringify(result))
+  check('without jobs no job id is invented for a timeout', result.jobId === undefined && result.promoted === undefined, JSON.stringify([result.jobId, result.promoted]))
+  check('without jobs the call stays on the exec audit channel', seen?.channel === 'exec' && seen?.origin === 'tool', JSON.stringify([seen?.channel, seen?.origin]))
+}
+
+// --- #14: no owner or a non-positive budget keeps the inline path -----------
+{
+  const started = []
+  const jobs = {
+    start (spec) {
+      started.push(spec)
+      return { id: 'job-should-not-exist', kill () {} }
+    },
+  }
+  const ctx = createHost({ services: { jobs } }).ctx
+  const calls = []
+  const engine = {
+    async exec (alias, command, options) {
+      calls.push(options)
+      return { success: true, exitCode: 0, timedOut: false, stdout: 'inline', stderr: '', truncated: false, durationMs: 2 }
+    },
+    listMounted: () => [],
+    listConnections: () => [],
+  }
+  const router = new RemoteFileSystem({ engine })
+  const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+  const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+  const noOwner = await exec.execute({ alias: 'a', command: 'echo no-owner', timeoutMs: 15 }, {})
+  check('without an owner no job is started', started.length === 0, String(started.length))
+  check('without an owner the engine gets the timeout budget inline', calls[0]?.timeoutMs === 15 && calls[0]?.channel === 'exec', JSON.stringify(calls[0]))
+  check('without an owner the inline output is returned', noOwner.stdout === 'inline' && noOwner.jobId === undefined, JSON.stringify(noOwner))
+  const zero = await exec.execute({ alias: 'a', command: 'echo zero', timeoutMs: 0 }, { agent: { id: 'agent-1' } })
+  check('a non-positive budget does not start a job', started.length === 0, String(started.length))
+  check('a non-positive budget is passed through to the inline engine', calls[1]?.timeoutMs === 0 && calls[1]?.channel === 'exec', JSON.stringify(calls[1]))
+  check('a non-positive budget returns the inline result', zero.stdout === 'inline' && zero.jobId === undefined && zero.promoted === undefined, JSON.stringify(zero))
+}
+
+// --- #15: an outer abort cancels the job and leaves no timer or listener ----
+{
+  const realSetTimeout = globalThis.setTimeout
+  const realClearTimeout = globalThis.clearTimeout
+  const liveTimers = new Set()
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    let handle
+    handle = realSetTimeout(() => { liveTimers.delete(handle); fn(...args) }, ms)
+    liveTimers.add(handle)
+    return handle
+  }
+  globalThis.clearTimeout = (handle) => { liveTimers.delete(handle); return realClearTimeout(handle) }
+  try {
+    let hooks
+    const jobs = {
+      start (spec) {
+        hooks = spec.run({ append () {}, updateProgress () {} })
+        return { id: 'job-54', kill () {} }
+      },
+    }
+    const ctx = createHost({ services: { jobs } }).ctx
+    let seen
+    let dialled
+    const dialledPromise = new Promise(resolve => { dialled = resolve })
+    const engine = {
+      exec (alias, command, options) {
+        seen = options
+        dialled()
+        return new Promise(resolve => {
+          options.signal.addEventListener('abort', () => {
+            resolve({ success: false, exitCode: null, timedOut: false, stdout: '', stderr: '', truncated: false, durationMs: 3, error: 'command aborted by the caller' })
+          }, { once: true })
+        })
+      },
+      listMounted: () => [],
+      listConnections: () => [],
+    }
+    const router = new RemoteFileSystem({ engine })
+    const tools = workspaceTools(ctx, engine, router, { list: () => [] }, { list: () => [] })
+    const exec = tools.find(tool => tool.name === 'ssh_workspace_exec')
+    const controller = new AbortController()
+    const running = exec.execute({ alias: 'a', command: 'sleep 30', timeoutMs: 5000 }, { agent: { id: 'agent-1' }, signal: controller.signal })
+    await dialledPromise
+    controller.abort()
+    const result = await running
+    check('an outer abort ends the call as a cancellation', result.success === false && result.error === 'command aborted by the caller', JSON.stringify(result))
+    check('an outer abort returns no job id or promotion', result.jobId === undefined && result.promoted === undefined, JSON.stringify([result.jobId, result.promoted]))
+    check('an outer abort cancels the job controller', seen?.signal?.aborted === true, JSON.stringify(seen?.signal?.aborted))
+    check('the cancelled foreground call leaves no timer behind', liveTimers.size === 0, String(liveTimers.size))
+    check('the cancelled foreground call removes its abort listener', getEventListeners(controller.signal, 'abort').length === 0, String(getEventListeners(controller.signal, 'abort').length))
+    const settled = await hooks.done
+    check('the cancelled job settles as failed', settled.status === 'failed' && settled.detail === 'command aborted by the caller', JSON.stringify(settled))
+  } finally {
+    globalThis.setTimeout = realSetTimeout
+    globalThis.clearTimeout = realClearTimeout
+    for (const handle of liveTimers) realClearTimeout(handle)
+  }
 }
 
 let exitCode = 0

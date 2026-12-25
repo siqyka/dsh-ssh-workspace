@@ -843,13 +843,15 @@ function execTool (ctx, engine, approvalOf) {
     name: 'ssh_workspace_exec',
     host: 'independent',
     description: 'Run a shell command on a remote SSH host without mounting (discovery, outside mounted roots, setup/build/test). Inside a mounted ssh:// workspace prefer pwsh/bash. run_in_background returns a job id. ' +
+      'timeoutMs is a wait budget: a command still running when it expires keeps running as a background job and the call returns its jobId with promoted: true (collect with job_output, stop with job_kill). Only without a job registry is the command terminated at the budget and timedOut reported. run_in_background starts a job immediately and ignores timeoutMs. ' +
+      'timeoutMs is a wait budget: a command still running when it expires keeps running as a background job and the call returns its jobId with promoted: true (collect with job_output, stop with job_kill). Only without a job registry is the command terminated at the budget and timedOut reported. run_in_background starts a job immediately and ignores timeoutMs. ' +
       'Never replayed after connection loss; outcome "unknown" means check before re-running. Remote commands have the login user\'s full rights and bypass the local sandbox: read-only refuses; workspace-write still runs remotely. ' +
       'Triggers: run on server, remote command, build on server.',
     parameters: {
       alias: { type: 'string', required: true, description: 'Host alias from ssh_workspace_hosts.' },
       command: { type: 'string', required: true, description: 'Command to run on the remote host.' },
       cwd: { type: 'string', description: 'Remote working directory.' },
-      timeoutMs: { type: 'integer', description: 'Timeout in milliseconds (default 60000); ignored with run_in_background.' },
+      timeoutMs: { type: 'integer', description: 'Wait budget in milliseconds (default 60000). If the command outlives it, it keeps running as a background job and the call returns jobId with promoted: true; only deployments without a job registry terminate it. Ignored with run_in_background.' },
       run_in_background: { type: 'boolean', description: 'Run as a background job; returns its id immediately.' },
     },
     output: {
@@ -866,11 +868,14 @@ function execTool (ctx, engine, approvalOf) {
           durationMs: { type: 'integer', required: true },
           outcome: { type: 'string', enum: ['unknown'], description: 'Present when the connection died while the command was running: the remote side may have executed it, so check before re-running.' },
           jobId: { type: 'string' },
+          promoted: { type: 'boolean', description: 'Present when the wait budget expired and the command keeps running as a background job.' },
           error: { type: 'string' },
         },
       },
       render: (_args, value) => text(value.jobId !== undefined
-        ? `started background job ${value.jobId} on the remote host\ncollect it with job_output ${value.jobId} (job_kill to stop it)`
+        ? value.promoted === true
+          ? `the command is still running after the wait budget; promoted to background job ${value.jobId} on the remote host\ncollect it with job_output ${value.jobId} (job_kill to stop it)`
+          : `started background job ${value.jobId} on the remote host\ncollect it with job_output ${value.jobId} (job_kill to stop it)`
         : renderExec(value)),
     },
     async execute (args, exec) {
@@ -960,6 +965,12 @@ function execTool (ctx, engine, approvalOf) {
       if (args.run_in_background === true) {
         return await startBackgroundExec(ctx, engine, alias, command, { cwd }, exec)
       }
+      const jobs = jobsOf(ctx)
+      const owner = ownerIdOf(exec)
+      const waitBudget = foregroundWaitBudgetOf(args)
+      if (jobs !== undefined && owner !== undefined && waitBudget !== undefined && exec?.signal?.aborted !== true) {
+        return await runPromotedExec({ jobs, owner, engine, alias, command, options: { cwd }, exec, budget: waitBudget })
+      }
       try {
         return await engine.exec(alias, command, {
           cwd,
@@ -985,6 +996,205 @@ function execTool (ctx, engine, approvalOf) {
   })
 }
 
+/** Find the job registry when it can actually start a job; `undefined` otherwise. */
+function jobsOf (ctx) {
+  const jobs = ctx?.get?.('jobs') ?? ctx?.jobs
+  return jobs !== null && typeof jobs?.start === 'function' ? jobs : undefined
+}
+
+/** Clipped job label shown in the remote task list. */
+function jobLabelOf (alias, command) {
+  return `${alias}: ${command.length > 60 ? `${command.slice(0, 60)}…` : command}`
+}
+
+/** Append one chunk to a job's output ring; a sealed ring is not a failure. */
+function appendJobOutput (job, text) {
+  if (text === '') return
+  try {
+    job.append(text)
+  } catch {
+    // The ring may already be sealed when the job was cancelled.
+  }
+}
+
+/**
+ * Forward an outer abort to the job's own controller; returns a detach
+ * function. The caller detaches when the call or the job settles so a stale
+ * tool signal cannot outlive its call.
+ */
+function forwardAbort (outer, controller) {
+  if (outer === undefined || outer === null || typeof outer.addEventListener !== 'function') return () => {}
+  if (outer.aborted === true) {
+    controller.abort()
+    return () => {}
+  }
+  const forward = () => { controller.abort() }
+  outer.addEventListener('abort', forward, { once: true })
+  return () => { outer.removeEventListener?.('abort', forward) }
+}
+
+/** One exec failure result in the inline path's shape. */
+function execErrorResult (message, durationMs = 0) {
+  return {
+    success: false,
+    exitCode: null,
+    timedOut: false,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    durationMs,
+    error: message,
+  }
+}
+
+/** The promoted foreground result: the job keeps running, collect it later. */
+function promotedExecResult (jobId, durationMs) {
+  return {
+    success: true,
+    exitCode: null,
+    timedOut: false,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    durationMs,
+    jobId,
+    promoted: true,
+  }
+}
+
+/** Turn an engine outcome into the job's settlement while feeding progress. */
+function jobSettlement (job, outcome) {
+  if (outcome.timedOut === true) {
+    job.updateProgress('timed out')
+    return { status: 'failed', detail: 'the command timed out' }
+  }
+  if (typeof outcome.error === 'string' && outcome.error !== '') {
+    job.updateProgress(outcome.error)
+    return { status: 'failed', detail: outcome.error }
+  }
+  if (outcome.success === false) {
+    const detail = outcome.exitCode === null ? 'the command failed' : `exit ${outcome.exitCode}`
+    job.updateProgress(detail)
+    return { status: 'failed', detail }
+  }
+  job.updateProgress(`exit ${outcome.exitCode === null ? 'unknown' : outcome.exitCode}`)
+  return { status: 'completed' }
+}
+
+/**
+ * Run one exec inside a job: no remote timeout, background audit channel.
+ * `onOutcome` receives the full engine result (or `undefined` plus an error
+ * message when `engine.exec` threw) so a waiting foreground call can return
+ * it. Resolves to `{ status, detail? }` and never rejects: `jobs.start` reads
+ * `hooks.done` synchronously.
+ */
+function runJobExec (engine, alias, command, options, exec, controller, job, onOutcome) {
+  return (async () => {
+    let outcome
+    try {
+      outcome = await engine.exec(alias, command, {
+        ...options,
+        // A job outlives the call that started it: no wall-clock budget. A
+        // foreground wait budget only decides when the call stops waiting.
+        timeoutMs: 0,
+        signal: controller.signal,
+        channel: 'background',
+        origin: 'background',
+        sessionId: sessionIdOf(exec),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      appendJobOutput(job, `${message}\n`)
+      onOutcome(undefined, message)
+      return { status: 'failed', detail: message }
+    }
+    appendJobOutput(job, outcome.stdout)
+    appendJobOutput(job, outcome.stderr)
+    onOutcome(outcome)
+    return jobSettlement(job, outcome)
+  })()
+}
+
+/** The wait budget for a foreground call, or `undefined` when it cannot promote. */
+function foregroundWaitBudgetOf (args) {
+  if (args.timeoutMs === undefined) return 60_000
+  return typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs) && args.timeoutMs > 0
+    ? args.timeoutMs
+    : undefined
+}
+
+/**
+ * Wait for a foreground exec job up to its budget: the job's own outcome
+ * returns inline without a `jobId`, expiry returns `promoted: true`, and an
+ * outer abort cancels the job and returns the cancellation outcome. The timer
+ * and the outer listener are released on every exit; a promoted job is
+ * independent afterwards and is stopped through `job_kill`.
+ */
+function waitForPromotedExec (pending, { budget, startedAt, jobId, controller, signal }) {
+  return new Promise(resolve => {
+    let done = false
+    let timer
+    let detach = () => {}
+    const finish = (value) => {
+      if (done) return
+      done = true
+      if (timer !== undefined) clearTimeout(timer)
+      detach()
+      resolve(value)
+    }
+    if (signal !== undefined && signal !== null && typeof signal.addEventListener === 'function') {
+      const onAbort = () => {
+        controller.abort()
+        finish(execErrorResult('command aborted by the caller', Date.now() - startedAt))
+      }
+      if (signal.aborted === true) {
+        onAbort()
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      detach = () => { signal.removeEventListener?.('abort', onAbort) }
+    }
+    timer = setTimeout(() => finish(promotedExecResult(jobId, Date.now() - startedAt)), budget)
+    pending.then(result => {
+      if (result.outcome !== undefined) finish(result.outcome)
+      else finish(execErrorResult(result.error ?? 'the command failed', Date.now() - startedAt))
+    })
+  })
+}
+
+/**
+ * Start a foreground command as a job first, then wait up to `budget` ms.
+ * The command is already running when the budget expires, so promotion never
+ * kills or restarts it.
+ */
+async function runPromotedExec ({ jobs, owner, engine, alias, command, options, exec, budget }) {
+  const startedAt = Date.now()
+  const controller = new AbortController()
+  let resolveOutcome
+  const pending = new Promise(resolve => { resolveOutcome = resolve })
+  const onOutcome = (outcome, error) => { resolveOutcome({ outcome, error }) }
+  let jobId
+  try {
+    const handle = jobs.start({
+      owner,
+      kind: 'ssh-exec',
+      label: jobLabelOf(alias, command),
+      run: (job) => ({
+        // `jobs.start` reads `hooks.done` synchronously, so `runJobExec` hands
+        // back a real promise resolving to `{ status, detail? }`.
+        done: runJobExec(engine, alias, command, options, exec, controller, job, onOutcome),
+        cancel: () => { controller.abort() },
+      }),
+    })
+    jobId = handle.id
+  } catch (error) {
+    // A start refusal (no controller, job limit) is reported plainly, not as
+    // the command's failure.
+    return execErrorResult(`could not start a background job: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  return await waitForPromotedExec(pending, { budget, startedAt, jobId, controller, signal: exec?.signal })
+}
+
 /**
  * Run a remote command as a background job when the deployment has jobs.
  * Without `ctx.jobs` or a live owner it degrades to an inline run rather than
@@ -994,89 +1204,41 @@ function execTool (ctx, engine, approvalOf) {
  * `jobs.start` reads `hooks.done` synchronously.
  */
 async function startBackgroundExec (ctx, engine, alias, command, options, exec) {
-  const jobs = ctx?.get?.('jobs') ?? ctx?.jobs
+  const jobs = jobsOf(ctx)
   const owner = ownerIdOf(exec)
-  if (jobs === undefined || jobs === null || typeof jobs.start !== 'function' || owner === undefined) {
+  if (jobs === undefined || owner === undefined) {
     // No job seam: degrade to a synchronous run rather than promising an id.
     try {
       const outcome = await engine.exec(alias, command, { ...options, signal: exec?.signal, channel: 'background', origin: 'background', sessionId: sessionIdOf(exec) })
       return { ...outcome, error: outcome.error ?? 'background jobs are unavailable in this deployment; the command ran inline' }
     } catch (error) {
-      return {
-        success: false,
-        exitCode: null,
-        timedOut: false,
-        stdout: '',
-        stderr: '',
-        truncated: false,
-        durationMs: 0,
-        error: error instanceof Error ? error.message : String(error),
-      }
+      return execErrorResult(error instanceof Error ? error.message : String(error))
     }
   }
   const controller = new AbortController()
-  const onOuterAbort = () => { controller.abort() }
-  if (exec?.signal !== undefined && exec.signal !== null && typeof exec.signal.addEventListener === 'function') {
-    if (exec.signal.aborted === true) controller.abort()
-    else exec.signal.addEventListener('abort', onOuterAbort, { once: true })
-  }
+  const detach = forwardAbort(exec?.signal, controller)
   let jobId
   try {
     const handle = jobs.start({
       owner,
       kind: 'ssh-exec',
-      label: `${alias}: ${command.length > 60 ? `${command.slice(0, 60)}…` : command}`,
+      label: jobLabelOf(alias, command),
       run: (job) => {
         // `jobs.start` reads `hooks.done` synchronously, so this must be a real
         // promise resolving to `{ status, detail? }` and never rejecting.
-        const done = (async () => {
-          try {
-            // A job outlives the call that started it: no timeout budget
-            // (`timeoutMs: 0`); the tool's timeoutMs is documented as ignored.
-            const outcome = await engine.exec(alias, command, { ...options, timeoutMs: 0, signal: controller.signal, channel: 'background', origin: 'background', sessionId: sessionIdOf(exec) })
-            if (outcome.stdout !== '') job.append(outcome.stdout)
-            if (outcome.stderr !== '') job.append(outcome.stderr)
-            if (outcome.timedOut === true) {
-              job.updateProgress('timed out')
-              return { status: 'failed', detail: 'the command timed out' }
-            }
-            if (typeof outcome.error === 'string' && outcome.error !== '') {
-              job.updateProgress(outcome.error)
-              return { status: 'failed', detail: outcome.error }
-            }
-            if (outcome.success === false) {
-              const detail = outcome.exitCode === null ? 'the command failed' : `exit ${outcome.exitCode}`
-              job.updateProgress(detail)
-              return { status: 'failed', detail }
-            }
-            job.updateProgress(`exit ${outcome.exitCode === null ? 'unknown' : outcome.exitCode}`)
-            return { status: 'completed' }
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            try { job.append(`${message}\n`) } catch { /* the ring may already be sealed */ }
-            return { status: 'failed', detail: message }
-          }
-        })()
+        const done = runJobExec(engine, alias, command, options, exec, controller, job, () => {})
         return {
-          done,
+          done: done.finally(detach),
           cancel: () => { controller.abort() },
         }
       },
     })
     jobId = handle.id
   } catch (error) {
+    detach()
     // A start refusal (no controller, job limit) is reported plainly, not as
     // the command's failure.
-    return {
-      success: false,
-      exitCode: null,
-      timedOut: false,
-      stdout: '',
-      stderr: '',
-      truncated: false,
-      durationMs: 0,
-      error: `could not start a background job: ${error instanceof Error ? error.message : String(error)}`,
-    }
+    return execErrorResult(`could not start a background job: ${error instanceof Error ? error.message : String(error)}`)
   }
   return {
     success: true,
