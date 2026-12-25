@@ -31,12 +31,11 @@
 
 ## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap，未立项）
 
-来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。立项后按 FF 约定另写任务书。其中 C16 已于 2026-12-24 在分支实现（待真机验收 / 发版），其余仍为候选。
+来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。立项后按 FF 约定另写任务书。其中 C16 已于 2026-12-24 在分支实现（待真机验收 / 发版），C2、C11 已于 2026-12-25 判定不做，其余仍为候选。
 
 | # | 候选功能 | 现状与依据 | 建议形态与成本 |
 | --- | --- | --- | --- |
 | C1 | 跳板机链面板配置 | 引擎与存储已支持 ProxyJump（`src/hosts/hosts.js` 的 `parseJumpChain`、`src/hosts/store.js` 的 `proxyJump: []`），但主机表单没有该字段，只能手改 `dsh-ssh.json` | 主机编辑器加有序「跳板机链」行（选已有别名或填 `user@host:port`），复用 `parseJumpChain` / `checkJumpChain`；卡片显示「经 A → B」。成本低，优先 |
-| C2 | 最近远程目录 | 新建远程工作区每次从登录目录逐级浏览；`recent` 只记主机 `lastUsedAt`，不记远端目录 | 每主机记住最近成功挂载 / 浏览的远端目录（≤5），首屏列「最近」可直接预填 / 挂载，默认浏览从上次目录开始。成本低到中 |
 | C3 | `ssh_workspace_exec` 超时转后台 | `timeoutMs`（默认 60 s）到期直接终止并置 `timedOut`；显式 `run_in_background` 才走 `startBackgroundExec`（`src/surface/tools.js`） | 先把命令登记为后台任务，等待超时不 abort，返回 `jobId` 与 `promoted: true`，交既有 `job_output` / `job_kill`；取消仍可终止；把远端通道 timeout 与本次等待预算分开，不改变「断线结果未知」语义。成本低到中 |
 | C4 | 已存转发行内编辑 + 逐条自动重连 | 已存映射只有开启 / 关闭 / 删除，改端口要删了重建；`forwardSettings.autoStart` 是全局开关（`src/client/forwards/index.js`） | 行内编辑（运行中先 close、保存后按新配置重开，失败保留旧配置）；逐条自动重连并迁移旧全局偏好；反向转发首次勾选加远端监听确认。成本低到中 |
 | C5 | `文件:行号` 与编译诊断跳转 | 预览 / 编辑器有行号与查找，但打开路由无 `line` 参数；`ssh_workspace_exec` 只回 stdout/stderr/exitCode | 打开协议加 `line/col`，编辑器滚到该行并高亮；解析常见诊断格式（gcc/clang、tsc）映射到会话工作区路径。成本中；先确认宿主是否已有 `file:line` 链接入口 |
@@ -45,7 +44,6 @@
 | C8 | 每主机显式选择系统 OpenSSH 后端 | 仅 ssh2；支持直连与 ProxyJump，ProxyCommand 明确拒绝；认证仅 key / password / agent | 每主机显式启用、默认 ssh2，绝不因 `~/.ssh/config` 有 ProxyCommand 自动切系统 ssh（守住「配置是数据」）；先覆盖 exec / shell / terminal，SFTP 与转发二期。需求出现前不做；工程大 |
 | C9 | 面板与工作区小项 | 新建对话框总是从登录目录开始；未归属主机工作区兜底、名称自动跟随目录、主机默认目录可浏览选择、主机别名标签均未做 | 按需逐项评估，每项成本低到中。Windows 远端方向见第二节 3.1 |
 | C10 | 凭据存储升级到 OS 级保险箱 | 凭据密钥与密文同目录（`dsh-ssh.key` 挨着 store），文件加密防「翻文件」不防「读目录」；原 v0.4.6 审查 §2 列为 Medium 设计权衡（Roadmap 1） | Windows DPAPI / macOS Keychain / libsecret 作为可选依赖，失败回退当前文件加密；首次启用时透明迁移现有密文，配 `keychain` / `migrate` 入口。2026-12-24 因确认「会分发给不可信网络用户」由「判定不做」重开为候选（原触发条件「宿主提供统一凭据服务」不再是唯一路径，见 [docs/FF/README.md](./README.md)「判定不做」表）；成本中到高 |
-| C11 | 补丁层的上游化 | `lib/patch/patch-*.js` 六个补丁模块说明宿主缺少这些 seam；已有 [docs/upstream-workarounds.md](../upstream-workarounds.md) 与 `seams.js` 登记；宿主升级即破坏面，是本项目最大架构风险 | 推动 `@deepseek-ai/dsh` 提供官方扩展点，每上游化一个就删一个补丁模块，并用现有 workaround 退役信号验证；成本高（跨仓库，随上游节奏） |
 | C12 | SFTP 多路复用与并发传输 | 当前单连接串行 chunk（256KB）；连接池与 `read-window` / `byte-window` 已存在 | 连接池上开第二条 SFTP 会话专供大文件传输，配合断点续传做真正并行；建议等 3.4 可重复性能基线或真实瓶颈证据出现后再谈；成本中到高 |
 | C13 | OpenSSH 配置兼容性收敛 | 顶部全局段继承已实现；`Include`、`ProxyJump` 多跳语义、与 `ssh -G` 输出对齐未做；保持「明确子集 + 显式报告」 | 实现 `Include`、`ProxyJump` 多跳语义，并用 `ssh -G` 作事实校验器做黄金测试；需求驱动，不追全量 `ssh_config` 语义（见「判定不做」）；成本中 |
 | C14 | 结构化可观测性（OpenTelemetry 风格 span） | 诊断环 40 条 + append-only 命令审计已就位；排障靠读脱敏文本 | 导出 connect / exec / transfer 的 span，让排障从文本升级为结构化检索；本机导出、默认不向外部上报；成本中到高 |
@@ -53,6 +51,8 @@
 | C16 | 编辑工作区并列多远端目录 + 跨根/跨主机写授权 | **已实施（分支，待真机验收 / 发版）**：裸 DSH 的 `Environments.setResources` / `unavailable` 用本机 realpath+stat 拒绝 `ssh://`，但插件三层桥接已让它们对已挂载远端目录生效；真正缺口是 `workspace.dialogs.directoryFlow` 入口、挂载前置与 `workspaceWriteScopeRefusal` 单根限制；本地/远端混用与二选一菜单已判定先不做 | 已按路线 B 落地（方案见 [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md)）：编辑工作区多远端目录、远端图标角标、租约对账与 `workspace-write` 附加授权根 |
 
 不列为候选（与本仓库定位或既有判定冲突）：自建 IDE、镜像副本与 `rw_*` 工具层、工作台产品层（AI 活动视图 / 快照 / 任务与并行工作树 / LSP / DAP）、共享记忆跨机同步与常驻提示词注入、自更新、改写 `~/.ssh/config`、远端 Git 写闭环、断线恢复运行中的命令等。原在这条里的「系统钥匙串」已因 2026-12-24 的答复移出，改为 C10。
+
+2026-12-25 判定不做（不排期、不维护对应方案，见 [docs/FF/README.md](./README.md)「判定不做」）：**C2 最近远程目录**（每主机记住最近挂载 / 浏览的远端目录并在新建对话框首屏列出）、**C11 补丁层的上游化**（推动 `@deepseek-ai/dsh` 提供官方扩展点以逐块退役 `lib/patch/patch-*.js`）。原条目内容与依据已从候选表移出，编号保留不复用。
 
 ## 四、不是待办（避免误读）
 
