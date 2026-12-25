@@ -339,6 +339,9 @@ function mergeEntry (current, patch) {
   return merged
 }
 
+/** Maximum number of tags kept per host; editor save caps to the same count. */
+const MAX_TAGS = 7
+
 /** Maximum note length in Unicode code points; the editor input also caps at 70. */
 const MAX_DESCRIPTION_CHARS = 70
 
@@ -349,13 +352,20 @@ function normalizeDescription (value) {
 /**
  * Normalize a tags list the same way on create and update: string entries only,
  * further split on ASCII or full-width commas so a single pasted `"a，b"` entry
- * cannot stick two tags together; trimmed, blanks dropped and de-duplicated.
- * A non-array non-null value is a caller bug, not an instruction to erase tags.
+ * cannot stick two tags together; trimmed, blanks dropped, de-duplicated and
+ * capped at the first 7 tags. A non-array non-null value is a caller bug, not
+ * an instruction to erase tags.
  */
 function normalizeTags (value) {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value)) throw storeError('tags must be an array of strings', STORE_INVALID)
-  return [...new Set(value.filter(tag => typeof tag === 'string').flatMap(tag => tag.split(/[,，]/u)).map(tag => tag.trim()).filter(tag => tag !== ''))]
+  return [...new Set(
+    value
+      .filter(tag => typeof tag === 'string')
+      .flatMap(tag => tag.split(/[,，]/u))
+      .map(tag => tag.trim())
+      .filter(tag => tag !== ''),
+  )].slice(0, MAX_TAGS)
 }
 
 /**

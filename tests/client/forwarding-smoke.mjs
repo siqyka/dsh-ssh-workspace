@@ -1545,6 +1545,15 @@ try {
     cancelButton?.props?.onClick?.()
     check('the inline editor submits and cancels through its props',
       calls.save === 1 && calls.cancel === 1, JSON.stringify({ save: calls.save, cancel: calls.cancel }))
+    const tail = findAll(editForm, element => element.props?.className === 'sshwsp-forward-edit-tail')[0]
+    check('the inline editor groups status chip, save and cancel in one trailing container',
+      tail !== undefined && textOf(tail).includes('forwards.enabled') &&
+        findAll(tail, element => element.type === 'button').length === 2,
+      JSON.stringify(tail?.props?.children?.length))
+    const cssSource = readFileSync(path.join(pluginRoot, 'src/client/styles/foundation.css.js'), 'utf8')
+    check('the trailing container pushes itself to the row right edge and card info has a 260px basis',
+      /\.sshwsp-forward-edit-tail \{[^}]*margin-left: auto;[^}]*\}/u.test(cssSource) &&
+        cssSource.includes('.sshwsp-host-info { flex: 1 1 260px; min-width: 0; }'))
     check('the inline editor shows the server error',
       textOf(editing).includes('local port 5173 is already in use'), textOf(editing))
 

@@ -782,6 +782,12 @@ console.log('\n[workspace rows for a host that is gone]')
   const body = saveCall?.init?.body === undefined ? null : JSON.parse(saveCall.init.body)
   check('saving the editor splits ASCII and full-width commas into de-duplicated tags',
     JSON.stringify(body?.tags) === JSON.stringify(['789', 'test888', 'prod']), JSON.stringify(body?.tags))
+  await page.act(() => tagInput.props.onChange({ target: { value: 't1，t2, t3，t4, t5，t6, t7，t8，t9' } }))
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const cappedCall = deps.calls.fetch.filter(call => call.url === '/api/hostSave').at(-1)
+  const cappedBody = cappedCall?.init?.body === undefined ? null : JSON.parse(cappedCall.init.body)
+  check('the editor caps tags at the first 7 after splitting and deduplication',
+    JSON.stringify(cappedBody?.tags) === '["t1","t2","t3","t4","t5","t6","t7"]', JSON.stringify(cappedBody?.tags))
 }
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)

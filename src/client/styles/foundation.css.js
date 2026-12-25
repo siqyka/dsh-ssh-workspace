@@ -262,7 +262,12 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
    the red button itself. Only the whole card is dimmed, the way the Host dims a
    disabled row. */
 .sshwsp-host-off { opacity: 0.72; }
-.sshwsp-host-info { flex: 1 1 auto; min-width: 0; }
+/* Basis 260px, not auto: an auto base takes the note's unwrapped max-content
+   width, so a 70-char note plus 5 no-shrink buttons exceeds the card row and
+   wraps the whole button group onto an empty second line. With a 260px base the
+   info column gives up width first (the note wraps inside it) and buttons stay
+   bottom-right in the same row, wrapping below only when the panel is narrow. */
+.sshwsp-host-info { flex: 1 1 260px; min-width: 0; }
 /* The "connect on startup" marker is pinned to the card corner, so the alias
    reserves the width it occupies. 168px is the English label plus the switch;
    the narrow layout puts the marker back in the flow and this padding goes
@@ -302,7 +307,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 /* margin-left:auto keeps the buttons on the right even after the row wraps on a
    half-width panel; align-self:flex-end puts their bottom edge on the card's
    last line of text instead of floating them in the vertical middle. */
-.sshwsp-host-actions { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; align-self: flex-end; margin-left: auto; }
+.sshwsp-host-actions { display: flex; gap: 6px; flex-shrink: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; align-self: flex-end; margin-left: auto; }
 .sshwsp-host-confirm { flex-basis: 100%; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--sshwsp-border-subtle); padding-top: 8px; }
 .sshwsp-host-confirm span { flex: 1; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-faint); }
 .sshwsp-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 22px 0 10px; }
@@ -691,6 +696,9 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-forward-edit .sshwsp-input-port { flex: 0 0 88px; width: 88px; }
 .sshwsp-forward-edit-tag { flex: 0 0 auto; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); white-space: nowrap; }
 .sshwsp-forward-edit-arrow { flex: 0 0 auto; color: var(--sshwsp-faint); }
+/* Status chip plus Save/Cancel sit as one right-aligned group; margin-left:auto
+   keeps them at the row's right edge on a shared line and on a wrapped line. */
+.sshwsp-forward-edit-tail { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; flex-shrink: 0; }
 .sshwsp-forward-row { flex-wrap: wrap; }
 /* A saved mapping with no live listener is dimmed, but stays fully operable:
    the row must still be readable enough to decide whether to turn it on. */
