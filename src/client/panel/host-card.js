@@ -227,7 +227,9 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
     }),
     jsxs('div', { className: 'sshwsp-host-info', children: [
       jsxs('div', { className: 'sshwsp-host-alias', children: [
-        jsx('span', { children: host.alias }),
+        // The alias line has a fixed right padding for the actions; a long
+        // alias is clipped by the card, so the tooltip carries the full value.
+        jsx('span', { title: host.alias, children: host.alias }),
         (conn !== undefined || retry !== undefined) && jsxs('span', { className: 'sshwsp-conn', children: [
           jsx('span', { className: dotClass }),
           // Colour comes from the stylesheet class, not inline `--dsw-*`
@@ -281,7 +283,9 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
       // result seems unexplained on the card.
       Array.isArray(host.tags) && host.tags.length > 0 && jsx('div', {
         className: 'sshwsp-host-tags',
-        children: host.tags.map(tag => jsx('span', { key: tag, className: 'sshwsp-host-tag', children: tag })),
+        // Tags wrap instead of stretching the card, and the tooltip still
+        // carries the whole value when a label is hard to read at card width.
+        children: host.tags.map(tag => jsx('span', { key: tag, className: 'sshwsp-host-tag', title: tag, children: tag })),
       }),
       // Last-used marker explains the recent-first ordering.
       typeof host.lastUsedAt === 'number' && jsx('div', {

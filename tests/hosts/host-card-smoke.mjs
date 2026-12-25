@@ -26,7 +26,8 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { endOfBlock } from '../support/toast-dom.mjs'
-import { clientSource } from '../support/client-source.mjs'
+import { clientPartSource, clientSource } from '../support/client-source.mjs'
+import { compile, findAll, textOf } from '../support/render.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '../..')
@@ -372,6 +373,368 @@ check('...and an ssh-config host asks for hosts.source.sshConfig, not the raw va
   metaTexts(undefined, { host: { source: 'ssh-config' } }).includes('hosts.source.sshConfig') &&
   !metaTexts(undefined, { host: { source: 'ssh-config' } }).includes('hosts.source.ssh-config'),
   JSON.stringify(metaTexts(undefined, { host: { source: 'ssh-config' } })))
+
+// ---------------------------------------------------------------------------
+// Tags and alias on the card: full values in tooltips, never breaking layout
+// ---------------------------------------------------------------------------
+console.log('\n[host card: alias and tag tooltips]')
+{
+  const longTag = 'a-very-long-tag-that-would-overflow-the-card-without-a-tooltip'
+  const tagged = renderCard(undefined, { host: { alias: 'cluster-prod-eu-west-1', tags: ['prod', longTag] } })
+  const tagNodes = [...elementsOf(tagged)].filter(node => node.type === 'span' && node.props?.className === 'sshwsp-host-tag')
+  check('the host card shows every stored tag', tagNodes.length === 2, String(tagNodes.length))
+  check('...each carrying its full value in a tooltip',
+    tagNodes.every(node => node.props.title === node.props.children), JSON.stringify(tagNodes.map(node => node.props.title)))
+  const aliasNode = [...elementsOf(tagged)].find(node =>
+    node.type === 'span' && node.props?.children === 'cluster-prod-eu-west-1')
+  check('the alias carries its full value in a tooltip too',
+    aliasNode?.props?.title === 'cluster-prod-eu-west-1', JSON.stringify(aliasNode?.props))
+}
+
+// ---------------------------------------------------------------------------
+// Host editor: the default directory field, its picker and the save payload
+// ---------------------------------------------------------------------------
+console.log('\n[host editor: default directory]')
+
+const dialogsSource = clientPartSource(pluginRoot, 'client.dialogs.js')
+const panelSource = clientPartSource(pluginRoot, 'client.panel.js')
+const tLabel = (key, params) => (params === undefined ? key : `${key}(${Object.values(params).join(',')})`)
+
+/**
+ * A stateful hook harness (React-shaped, no DOM): enough for the editor and
+ * picker to re-render after a click and to run their mount effects.
+ */
+function createHookPage () {
+  const hooks = []
+  const queue = []
+  let index = 0
+  let dirty = false
+  let component = null
+  let props = null
+  let tree = null
+  const sameDeps = (a, b) => Array.isArray(a) && Array.isArray(b) &&
+    a.length === b.length && a.every((dep, i) => Object.is(dep, b[i]))
+  const slotAt = (make) => {
+    const i = index
+    index += 1
+    if (hooks.length <= i) hooks[i] = make()
+    return hooks[i]
+  }
+  const react = {
+    useState (initial) {
+      const slot = slotAt(() => ({ value: typeof initial === 'function' ? initial() : initial }))
+      const set = (next) => {
+        const value = typeof next === 'function' ? next(slot.value) : next
+        if (!Object.is(value, slot.value)) {
+          slot.value = value
+          dirty = true
+        }
+      }
+      return [slot.value, set]
+    },
+    useRef (initial) { return slotAt(() => ({ current: initial })) },
+    useCallback (fn, deps) {
+      const slot = slotAt(() => ({ value: fn, deps }))
+      if (!sameDeps(slot.deps, deps)) { slot.value = fn; slot.deps = deps }
+      return slot.value
+    },
+    useMemo (fn, deps) {
+      const slot = slotAt(() => ({ value: fn(), deps }))
+      if (!sameDeps(slot.deps, deps)) { slot.value = fn(); slot.deps = deps }
+      return slot.value
+    },
+    useEffect (body, deps) {
+      const slot = slotAt(() => ({ deps: undefined, cleanup: null, body }))
+      const changed = slot.deps === undefined || deps === undefined || !sameDeps(slot.deps, deps)
+      if (!changed) return
+      slot.deps = deps
+      slot.body = body
+      queue.push(slot)
+    },
+    useLayoutEffect (body, deps) { react.useEffect(body, deps) },
+    useId () { return slotAt(() => ({ id: 'r' + hooks.length })).id },
+    createElement (type, elProps) { return { type, props: elProps ?? {} } },
+    Fragment: 'Fragment',
+  }
+  const settle = async () => {
+    for (let pass = 0; pass < 80; pass += 1) {
+      index = 0
+      dirty = false
+      tree = component(props)
+      for (const slot of queue.splice(0)) {
+        if (typeof slot.cleanup === 'function') slot.cleanup()
+        const out = slot.body()
+        slot.cleanup = typeof out === 'function' ? out : null
+      }
+      for (let tick = 0; tick < 60; tick += 1) await Promise.resolve()
+      if (!dirty && queue.length === 0) return tree
+    }
+    throw new Error('the hook page did not settle')
+  }
+  return {
+    react,
+    async mount (nextComponent, nextProps) {
+      component = nextComponent
+      props = nextProps
+      return settle()
+    },
+    async act (fn) {
+      const result = fn()
+      if (result != null && typeof result.then === 'function') await result
+      for (let tick = 0; tick < 60; tick += 1) await Promise.resolve()
+      return settle()
+    },
+    tree: () => tree,
+  }
+}
+
+function editorDeps (page) {
+  const calls = { fetch: [] }
+  const fetchJson = async (url, init) => {
+    calls.fetch.push({ url, init })
+    if (url === '/api/hostSave') return { ok: true, alias: 'box' }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const PickStub = function DirectoryBrowserStub (browserProps) {
+    return { type: 'directory-browser-stub', props: browserProps }
+  }
+  const component = compile(dialogsSource, 'HostEditor', {
+    react: page.react,
+    inject: {
+      API: { hostSave: '/api/hostSave', test: '/api/hostTest' },
+      fetchJson,
+      useDialogA11y: () => ({ bodyRef: { current: null }, props: {}, titleId: 'dialog-title' }),
+      modalLayer: (node) => node,
+      backdropDismiss: () => ({}),
+      CloseIcon: () => null,
+      HostKeyMismatchCard: () => null,
+      HostKeyFirstTrustCard: () => null,
+      forgetHostKeyFor: async () => {},
+      trustHostKeyFor: async () => {},
+      DirectoryBrowser: PickStub,
+    },
+  })
+  return { component, calls, pickStub: PickStub }
+}
+
+function hostRow (overrides = {}) {
+  return {
+    alias: 'box',
+    host: '10.0.0.5',
+    port: 22,
+    user: 'dev',
+    auth: 'key',
+    keyPath: '/home/u/.ssh/id_ed25519',
+    tags: [],
+    description: '',
+    ...overrides,
+  }
+}
+
+function defaultDirInputOf (tree) {
+  return findAll(tree, element => element.type === 'input' && element.props.placeholder === '/')[0]
+}
+
+function saveButtonOf (tree) {
+  return findAll(tree, element => element.type === 'button' && element.props.children === 'editor.save')[0]
+}
+
+{
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  let saved = 0
+  const tree = await page.mount(deps.component, {
+    host: hostRow({ defaultDir: '/srv/app' }),
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => { saved += 1 },
+    onTestResult: () => {},
+  })
+  check('the host editor shows the saved default directory',
+    defaultDirInputOf(tree)?.props?.value === '/srv/app', String(defaultDirInputOf(tree)?.props?.value))
+  const browse = findAll(tree, element => element.type === 'button' && element.props.children === 'editor.defaultDirBrowse')[0]
+  check('the default directory row offers a browse button', browse !== undefined)
+  await page.act(() => browse.props.onClick())
+  const picker = findAll(page.tree(), element => element.type === deps.pickStub)[0]
+  check('browsing opens the directory picker in pick mode, starting at the saved path',
+    picker?.props?.mode === 'pick' && picker?.props?.alias === 'box' &&
+      picker?.props?.initialPath === '/srv/app', JSON.stringify(picker?.props))
+  await page.act(() => picker.props.onPick('/srv/picked'))
+  check('picking a directory fills the default directory field',
+    defaultDirInputOf(page.tree())?.props?.value === '/srv/picked',
+    String(defaultDirInputOf(page.tree())?.props?.value))
+  check('...and closes the picker', findAll(page.tree(), element => element.type === deps.pickStub).length === 0)
+  check('picking never calls a mount or any other endpoint', deps.calls.fetch.length === 0,
+    JSON.stringify(deps.calls.fetch.map(call => call.url)))
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const saveCalls = deps.calls.fetch.filter(call => call.url === '/api/hostSave')
+  const body = saveCalls.length === 1 ? JSON.parse(saveCalls[0].init.body) : {}
+  check('saving posts the picked default directory', body.defaultDir === '/srv/picked', JSON.stringify(body))
+  check('...and still the rest of the editor payload',
+    body.alias === 'box' && body.host === '10.0.0.5' && body.user === 'dev', JSON.stringify(body))
+  check('...calling onSaved once', saved === 1, String(saved))
+  check('...and never touching the mount route', !deps.calls.fetch.some(call => call.url.includes('/api/mount')),
+    JSON.stringify(deps.calls.fetch.map(call => call.url)))
+}
+{
+  // A relative path is refused before any request.
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  await page.mount(deps.component, {
+    host: hostRow(),
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => {},
+    onTestResult: () => {},
+  })
+  await page.act(() => defaultDirInputOf(page.tree()).props.onChange({ target: { value: 'relative/dir' } }))
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  check('a relative default directory is refused with a message',
+    textOf(page.tree()).includes('editor.badDefaultDir'), textOf(page.tree()).slice(0, 200))
+  check('...and the save request is never sent', deps.calls.fetch.length === 0,
+    JSON.stringify(deps.calls.fetch.map(call => call.url)))
+}
+{
+  // Clearing the field sends '' so the store drops the saved directory.
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  await page.mount(deps.component, {
+    host: hostRow({ defaultDir: '/srv/app' }),
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => {},
+    onTestResult: () => {},
+  })
+  await page.act(() => defaultDirInputOf(page.tree()).props.onChange({ target: { value: '' } }))
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const saveCalls = deps.calls.fetch.filter(call => call.url === '/api/hostSave')
+  const body = saveCalls.length === 1 ? JSON.parse(saveCalls[0].init.body) : {}
+  check('clearing the default directory posts an empty string to clear it',
+    body.defaultDir === '', JSON.stringify(body))
+}
+
+// ---------------------------------------------------------------------------
+// Directory browser in pick mode: selecting never mounts a workspace
+// ---------------------------------------------------------------------------
+console.log('\n[directory browser: pick mode]')
+{
+  const page = createHookPage()
+  const calls = { fetch: [], picks: [] }
+  const fetchJson = async (url, init) => {
+    calls.fetch.push({ url, init })
+    if (url.startsWith('/api/ls')) {
+      return { entries: [], path: '/srv/app', writable: true, total: 0, truncated: false }
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  const component = compile(dialogsSource, 'DirectoryBrowser', {
+    react: page.react,
+    inject: {
+      API: { ls: '/api/ls', mount: '/api/mount' },
+      fetchJson,
+      CloseIcon: () => null,
+      FolderIcon: () => null,
+      FileIcon: () => null,
+      pickerShowsFiles: () => false,
+      sortPickerEntries: (entries) => entries ?? [],
+      capabilityNotes: () => [],
+      backdropDismiss: () => ({}),
+      modalLayer: (node) => node,
+      useDialogA11y: () => ({ bodyRef: { current: null }, props: {}, titleId: 'dialog-title' }),
+      PATH_PREVIEW_DEBOUNCE_MS: 200,
+      draftDirectoryTarget: () => null,
+      narrowDirectoryEntries: (rows) => rows ?? [],
+      childDirectoryPath: (parent, name) => `${parent === '/' ? '' : parent}/${name}`,
+      directoryPath: (value) => value,
+      directoryDraft: (value) => value,
+      usePathDraftPreview: () => '',
+      HostKeyMismatchCard: () => null,
+      HostKeyFirstTrustCard: () => null,
+      forgetHostKeyFor: async () => {},
+      trustHostKeyFor: async () => {},
+      BROWSE_LIST_LIMIT: 200,
+    },
+  })
+  const tree = await page.mount(component, {
+    alias: 'box',
+    t: tLabel,
+    onClose: () => {},
+    mode: 'pick',
+    initialPath: '/srv/app',
+    onPick: (picked) => calls.picks.push(picked),
+    onMount: () => { throw new Error('the picker must not mount') },
+  })
+  const lsCalls = calls.fetch.map(call => call.url).filter(url => url.startsWith('/api/ls'))
+  check('the pick-mode browser lists the initial directory first',
+    lsCalls.length === 1 && lsCalls[0].includes('path=%2Fsrv%2Fapp'), JSON.stringify(lsCalls))
+  const primary = findAll(tree, element => element.type === 'button' &&
+    element.props.className === 'sshwsp-btn sshwsp-btn-primary')[0]
+  check('the pick-mode footer button says "select", not "mount"',
+    primary?.props?.children === 'browser.pick', String(primary?.props?.children))
+  await page.act(() => primary.props.onClick())
+  check('selecting hands the listed directory to onPick',
+    JSON.stringify(calls.picks) === JSON.stringify(['/srv/app']), JSON.stringify(calls.picks))
+  check('...without posting any mount request',
+    !calls.fetch.some(call => call.url.includes('/api/mount')), JSON.stringify(calls.fetch.map(call => call.url)))
+}
+
+// ---------------------------------------------------------------------------
+// An ssh:// workspace whose host record is gone: alias, path, actions remain
+// ---------------------------------------------------------------------------
+console.log('\n[workspace rows for a host that is gone]')
+{
+  const helpersText = [
+    ['function workspaceAliasOf (workspacePath) {', 'function TipMark ('],
+    ['function workspaceTitleFor (workspaces, wsPath) {', 'function selfCheckRowsOf (status, checkReports) {'],
+  ].map(([start, end]) => {
+    const from = panelSource.indexOf(start)
+    const to = panelSource.indexOf(end, from + start.length)
+    if (from < 0 || to < 0) throw new Error(`the panel no longer carries ${start}`)
+    return panelSource.slice(from, to)
+  }).join('\n')
+  const workspaceHelpers = new Function('jsx',
+    `${helpersText}\nreturn { workspaceAliasOf, missingHostOf, workspaceTitleFor, MissingHostMark }`
+  )((type, props) => ({ type, props: props ?? {} }))
+
+  check('the alias is parsed out of the ssh:// prefix',
+    workspaceHelpers.workspaceAliasOf('ssh://prod/srv/app') === 'prod' &&
+      workspaceHelpers.workspaceAliasOf('/local/path') === null)
+  check('a complete listing marks a host that is absent, never one that is present',
+    workspaceHelpers.missingHostOf('ssh://prod/srv/app', new Set(), true) === 'prod' &&
+      workspaceHelpers.missingHostOf('ssh://prod/srv/app', new Set(['prod']), true) === null)
+  check('...and an incomplete listing never claims the host is gone',
+    workspaceHelpers.missingHostOf('ssh://prod/srv/app', new Set(), false) === null)
+  check('an untitled orphan workspace is displayed under its alias',
+    panelSource.includes('const workspaceTitleOf = (wsPath, goneHost = null) =>') &&
+      panelSource.includes('if (goneHost !== null) return goneHost'))
+  check('a stored title is still preferred over the alias',
+    workspaceHelpers.workspaceTitleFor([{ path: 'ssh://prod/srv/app', title: 'My App' }], 'ssh://prod/srv/app') === 'My App' &&
+      workspaceHelpers.workspaceTitleFor([], 'ssh://prod/srv/app') === 'app')
+  check('both lists name an orphan row with its alias and keep its path',
+    (panelSource.match(/workspaceTitleOf\(wsPath, goneHost\)/gu) ?? []).length === 2 &&
+      (panelSource.match(/className: 'sshwsp-mount-path', children: wsPath/gu) ?? []).length === 2)
+  check('the orphan marker carries the alias in a tooltip and an accessible label',
+    (() => {
+      const mark = workspaceHelpers.MissingHostMark({ alias: 'prod', text: '主机 {alias} 已不在主机列表里' })
+      return mark.props.title === '主机 prod 已不在主机列表里' && mark.props['aria-label'] === mark.props.title
+    })())
+  const rowSection = panelSource.slice(
+    panelSource.indexOf('const paneWorkspaces = ['),
+    panelSource.indexOf('// ---- Detached workspaces'),
+  )
+  const actionsSection = rowSection.slice(rowSection.indexOf("jsx('button', {"))
+  check('the mounted orphan row keeps its unmount and delete actions',
+    !actionsSection.includes('goneHost') &&
+      actionsSection.includes("t('mounted.unmount')") && actionsSection.includes("t('workspace.delete')"),
+    'the missing host must not gate the row actions')
+  const detachedStart = panelSource.indexOf('// ---- Detached workspaces')
+  const detachedSection = panelSource.slice(detachedStart, panelSource.indexOf('// ---- Per-user preferences', detachedStart))
+  const detachedActions = detachedSection.slice(detachedSection.indexOf("jsx('button', {"))
+  check('...and the detached orphan row keeps its enable and delete actions',
+    detachedSection.length > 0 && !detachedActions.includes('goneHost') &&
+      detachedActions.includes("t('detached.enable')") && detachedActions.includes("t('workspace.delete')"),
+    'the missing host must not gate the detached row actions')
+}
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)
 if (failures.length > 0) {

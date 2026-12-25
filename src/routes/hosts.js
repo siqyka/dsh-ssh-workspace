@@ -114,6 +114,9 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             agentPath: typeof auth.agentPath === 'string' ? auth.agentPath : undefined,
             agentForward: entry.agentForward === true,
             compress: entry.compress === true,
+            // The remote editor and the new-workspace dialog prefill the
+            // host's saved starting directory from here.
+            defaultDir: typeof entry.defaultDir === 'string' ? entry.defaultDir : '',
             // Read live, so the numbers describe the moment the panel asked —
             // a cached count would let the dialog promise to close something
             // already gone.
@@ -172,6 +175,10 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           // field means "off" rather than "keep the previous value".
           agentForward: body?.agentForward === true,
           compress: body?.compress === true,
+          // Only sent when the caller names the field: an older client that
+          // omits it must keep the saved directory instead of clearing it on
+          // every unrelated edit. The store rejects a non-absolute path (400).
+          ...(body?.defaultDir === undefined ? {} : { defaultDir: body.defaultDir }),
         }
         const store = engine.store.entryStore
         try {

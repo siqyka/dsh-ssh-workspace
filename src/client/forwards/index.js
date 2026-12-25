@@ -285,6 +285,7 @@ function ForwardsSection (props) {
                   jsx('input', {
                     type: 'checkbox',
                     className: 'sshwsp-switch',
+                    'aria-label': t('forwards.autoStart'),
                     checked: forward.autoStart === true,
                     disabled: busy,
                     onChange: (event) => handleForwardAutoStart(forward, event.target.checked),

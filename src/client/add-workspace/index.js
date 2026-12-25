@@ -197,6 +197,11 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
   const [hostsError, setHostsError] = React.useState(null)
   const [alias, setAlias] = React.useState('')
   const [name, setName] = React.useState('')
+  // Once the user types a name themselves the directory stops rewriting it.
+  const [nameTouched, setNameTouched] = React.useState(false)
+  // The saved default directory that could not be listed; shown beside the
+  // login-directory fallback the dialog actually opened.
+  const [defaultDirFallback, setDefaultDirFallback] = React.useState(null)
   const [path, setPath] = React.useState(null)
   // The rows the host returned for `path`; what the chooser renders is
   // these narrowed by the typed fragment (same contract as the browser
@@ -276,6 +281,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
     setCreateMismatch(null)
     setCreateUnpinned(null)
     setCreateKeyError(null)
+    setDefaultDirFallback(null)
   }, [alias])
 
   /**
@@ -311,7 +317,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
   }
 
   const loadDir = React.useCallback(async (target, options = {}) => {
-    if (alias === '') return
+    if (alias === '') return 'stale'
     const preview = options.preview === true
     const seq = ++loadSeq.current
     // A new listing invalidates the pick: the row it named may not be in the
@@ -346,7 +352,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
       const listingQuery = pickerShowsFiles() ? '' : '&dirs=1'
       const requestUrl = `${API.ls}?alias=${encodeURIComponent(alias)}${query}&limit=${BROWSE_LIST_LIMIT}${listingQuery}`
       const data = await fetchJson(requestUrl)
-      if (seq !== loadSeq.current) return
+      if (seq !== loadSeq.current) return 'stale'
       setListing(sortPickerEntries(data.entries))
       // Truncation matters MORE here than in the browser dialog: this list
       // is how the user picks the workspace root, and a directory missing
@@ -366,12 +372,13 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
       // on screen are not held back by the probe. A server that already
       // answered a boolean needs no second request.
       if (verdict === null) probeWritable(`${requestUrl}&withWritable=1`, seq)
+      return 'ok'
     } catch (err) {
-      if (seq === loadSeq.current) {
-        setLoadError(err.message)
-        setLoadMismatch(mismatchFrom(err))
-        setLoadUnpinned(unpinnedFrom(err))
-      }
+      if (seq !== loadSeq.current) return 'stale'
+      setLoadError(err.message)
+      setLoadMismatch(mismatchFrom(err))
+      setLoadUnpinned(unpinnedFrom(err))
+      return 'failed'
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }
@@ -380,7 +387,34 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
   const fragment = usePathDraftPreview({ draft: pathDraft, currentDir: path, listing, loadDir })
   const entries = narrowDirectoryEntries(listing, fragment)
 
-  React.useEffect(() => { void loadDir(null) }, [loadDir])
+  // The first directory is the host's saved default when it has one. A stored
+  // path that no longer lists (deleted, unreadable, another account) falls
+  // back to the login directory once, with a note, so it can never strand the
+  // dialog; a host without a default keeps the login-directory start.
+  React.useEffect(() => {
+    let cancelled = false
+    const start = async () => {
+      if (alias === '') return
+      const host = (hosts ?? []).find(item => item.alias === alias)
+      const stored = typeof host?.defaultDir === 'string' ? host.defaultDir.trim() : ''
+      const preferred = stored.startsWith('/') ? stored : ''
+      if (preferred === '') {
+        setDefaultDirFallback(null)
+        await loadDir(null)
+        return
+      }
+      const outcome = await loadDir(preferred)
+      if (cancelled || outcome === 'stale') return
+      if (outcome === 'ok') {
+        setDefaultDirFallback(null)
+        return
+      }
+      setDefaultDirFallback(preferred)
+      await loadDir(null)
+    }
+    void start()
+    return () => { cancelled = true }
+  }, [loadDir, hosts, alias])
 
   const handleEntry = (entry) => {
     if (path == null) return
@@ -391,6 +425,22 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
   // directory being listed. Derived, never stored — a stored root would
   // survive a refresh that removed the row it named.
   const target = picked ?? path
+
+  // The workspace name follows the selected directory until the user types in
+  // the name field; from then on their spelling wins, including across a host
+  // switch. The root has no basename, so it falls back to the host alias.
+  const suggestedName = (() => {
+    if (typeof target !== 'string' || target === '') return ''
+    const trimmed = target.replace(/\/+$/u, '')
+    if (trimmed === '') return alias
+    const cut = trimmed.lastIndexOf('/')
+    const base = cut >= 0 ? trimmed.slice(cut + 1) : trimmed
+    return base === '' ? alias : base
+  })()
+  React.useEffect(() => {
+    if (nameTouched || suggestedName === '') return
+    setName(suggestedName)
+  }, [nameTouched, suggestedName])
 
   const handleUp = () => {
     if (path == null) return
@@ -514,7 +564,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
               value: name,
               placeholder: t('remote.namePlaceholder'),
               disabled: creating,
-              onChange: (e) => setName(e.target.value),
+              onChange: (e) => { setNameTouched(true); setName(e.target.value) },
             }),
           ]}),
           jsxs('div', { className: 'sshwsp-field', children: [
@@ -584,6 +634,7 @@ function RemoteWorkspaceDialog ({ t, busy, onCancel, onCreated }) {
         ]}),
         truncation != null && jsx('div', { className: 'sshwsp-warn', role: 'status', children: t('remote.truncated', { total: truncation.total }) }),
         createError != null && createUnpinned == null && jsx('div', { className: 'sshwsp-warn', children: createError }),
+        defaultDirFallback !== null && jsx('div', { className: 'sshwsp-warn', role: 'status', children: t('remote.defaultDirFallback', { path: defaultDirFallback }) }),
         loadMismatch != null && jsx(HostKeyMismatchCard, {
           mismatch: loadMismatch,
           t,

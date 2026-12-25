@@ -1025,7 +1025,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       })
       if (!result.ok) {
         const message = typeof result.error === 'string' && result.error !== '' ? result.error : t('forwards.editFail')
-        setForwardEditError(message)
+        setForwardEditError(result.restored === true ? `${message} — ${t('forwards.editRestored')}` : message)
         reportToast(toastError(t('forwards.editFail'), result.error, 'SSHWSP-E-FORWARD-EDIT'))
       } else if (result.error !== undefined) {
         setForwardEditError(result.error)
@@ -1055,10 +1055,10 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: row.id, autoStart: next === true }),
       })
-      if (!result.ok) reportToast(toastError(t('forwards.fail'), result.error, 'SSHWSP-E-AUTOSTART'))
+      if (!result.ok) reportToast(toastError(t('forwards.autoStartFail'), result.error, 'SSHWSP-E-AUTOSTART'))
       await refresh()
     } catch (err) {
-      reportToast(toastError(t('forwards.fail'), err, 'SSHWSP-E-AUTOSTART'))
+      reportToast(toastError(t('forwards.autoStartFail'), err, 'SSHWSP-E-AUTOSTART'))
     } finally {
       setForwardRowBusy(null)
     }
@@ -1425,9 +1425,17 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         ]}),
   ]
 
-  // Workspace rows show the stored title alongside the path, falling back
-  // to the last path segment when unregistered or untitled.
-  const workspaceTitleOf = (wsPath) => workspaceTitleFor(status.workspaces, wsPath)
+  // Workspace rows show the stored title alongside the path, falling back to
+  // the last path segment when unregistered or untitled. An orphaned workspace
+  // (its host record is gone) is named by the alias parsed out of its path
+  // instead: that is the one part of the identity the user still recognises.
+  const workspaceTitleOf = (wsPath, goneHost = null) => {
+    const record = (status.workspaces ?? []).find(workspace => workspace.path === wsPath)
+    const stored = typeof record?.title === 'string' ? record.title.trim() : ''
+    if (stored !== '') return stored
+    if (goneHost !== null) return goneHost
+    return workspaceTitleFor(status.workspaces, wsPath)
+  }
 
   const paneWorkspaces = [
     // ---- Mounted workspaces
@@ -1456,7 +1464,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
               jsxs('div', { className: 'sshwsp-mount-titlerow', children: [
                 goneHost !== null && jsx(MissingHostMark, { alias: goneHost, text: t('workspace.hostMissing') }),
                 React.createElement(RemoteMarkIcon, { size: 16, className: 'sshwsp-entry-icon' }),
-                jsx('span', { className: 'sshwsp-mount-title', children: workspaceTitleOf(wsPath) }),
+                jsx('span', { className: 'sshwsp-mount-title', children: workspaceTitleOf(wsPath, goneHost) }),
                 offHost && jsx('span', { className: 'sshwsp-badge', children: t('hosts.powerOffBadge') }),
                 !offHost && keyUnconfirmed && jsx('span', { className: 'sshwsp-badge', children: t('connections.awaitingTrust') }),
               ]}),
@@ -1549,7 +1557,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
                 jsxs('div', { className: 'sshwsp-mount-titlerow', children: [
                   goneHost !== null && jsx(MissingHostMark, { alias: goneHost, text: t('workspace.hostMissing') }),
                   React.createElement(RemoteMarkIcon, { size: 16, className: 'sshwsp-entry-icon' }),
-                  jsx('span', { className: 'sshwsp-mount-title', children: workspaceTitleOf(wsPath) }),
+                  jsx('span', { className: 'sshwsp-mount-title', children: workspaceTitleOf(wsPath, goneHost) }),
                   // State chip on the title line: "detached" qualifies the
                   // workspace, not the path.
                   jsx('span', { className: 'sshwsp-badge', children: t('detached.badge') }),

@@ -303,7 +303,7 @@ function makePicker ({ factory, dir, rows }) {
  * @param {object} options.props - the props the owner passes.
  * @returns {object} the driver.
  */
-function makeDialog ({ name, props }) {
+function makeDialog ({ name, props, hosts = [{ alias: 'box' }, { alias: 'other' }], onList = null }) {
   const hooks = makeHooks()
   const clock = makeClock()
   const requests = []
@@ -345,10 +345,14 @@ function makeDialog ({ name, props }) {
         posts.push(JSON.parse(init.body))
         return { ok: true, workspacePath: 'ssh://box/home/me' }
       }
-      if (url.endsWith('/hosts')) return { hosts: [{ alias: 'box' }, { alias: 'other' }] }
+      if (url.endsWith('/hosts')) return { hosts }
       requests.push(url)
       const match = /[?&]path=([^&]*)/u.exec(url)
       const target = match === null ? '/home/me' : decodeURIComponent(match[1])
+      if (onList !== null) {
+        const custom = await onList(target, url)
+        if (custom !== undefined) return custom
+      }
       if (target === '/home/me/nope') throw new Error('No such file')
       return {
         path: target,
@@ -749,6 +753,121 @@ console.log('[the dialogs]')
   await dialog.settle(4)
   check('...and adopts the new host\'s login directory',
     dialog.input()?.props.value === '/home/me/', String(dialog.input()?.props.value))
+}
+
+// ---- default directory and name following -------------------------------------
+
+console.log('[RemoteWorkspaceDialog: default directory and name following]')
+
+function lsTargets (dialog) {
+  return dialog.requests
+    .filter(url => !url.includes('withWritable='))
+    .map(url => (/[?&]path=([^&]*)/u.exec(url)?.[1] ?? ''))
+    .map(part => decodeURIComponent(part))
+}
+function nameInputOf (dialog) {
+  return dialog.find(node => node.type === 'input' && node.props.placeholder === 'remote.namePlaceholder')
+}
+async function navigateChooser (dialog, dir) {
+  dialog.setDraft(dir)
+  dialog.press('Enter')
+  await dialog.settle(5)
+}
+
+{
+  const dialog = makeDialog({
+    name: 'RemoteWorkspaceDialog',
+    props: { t: (key) => key, busy: false, onCancel () {}, onCreated () {} },
+    hosts: [{ alias: 'box', enabled: true, defaultDir: '/srv/app' }],
+  })
+  await dialog.settle(6)
+  check('a host with defaultDir opens that directory first, not the login directory',
+    lsTargets(dialog)[0] === '/srv/app', JSON.stringify(lsTargets(dialog)))
+  check('...and the workspace name follows its basename',
+    nameInputOf(dialog)?.props.value === 'app', String(nameInputOf(dialog)?.props.value))
+}
+
+{
+  const dialog = makeDialog({
+    name: 'RemoteWorkspaceDialog',
+    props: { t: (key) => key, busy: false, onCancel () {}, onCreated () {} },
+    hosts: [{ alias: 'box', enabled: true, defaultDir: '/missing' }],
+    onList: (dir) => {
+      if (dir === '/missing') throw new Error('No such directory')
+      return undefined
+    },
+  })
+  await dialog.settle(6)
+  check('an unreadable defaultDir falls back to the login directory',
+    lsTargets(dialog)[0] === '/missing' && dialog.input()?.props.value === '/home/me/',
+    JSON.stringify({ calls: lsTargets(dialog), input: dialog.input()?.props.value }))
+  check('...with a note naming the directory it could not open',
+    dialog.texts().includes('remote.defaultDirFallback'), dialog.texts().join(' | '))
+}
+
+{
+  const dialog = makeDialog({
+    name: 'RemoteWorkspaceDialog',
+    props: { t: (key) => key, busy: false, onCancel () {}, onCreated () {} },
+  })
+  await dialog.settle(6)
+  check('a host without defaultDir still starts at the login directory without a fallback note',
+    lsTargets(dialog).length >= 1 && lsTargets(dialog).every(dir => dir === '') && !dialog.texts().includes('remote.defaultDirFallback'),
+    `${lsTargets(dialog).join(',')} / ${dialog.texts().join('|')}`)
+}
+
+{
+  const dialog = makeDialog({
+    name: 'RemoteWorkspaceDialog',
+    props: { t: (key) => key, busy: false, onCancel () {}, onCreated () {} },
+  })
+  await dialog.settle(6)
+  check('an untouched name starts as the login directory basename',
+    nameInputOf(dialog)?.props.value === 'me', String(nameInputOf(dialog)?.props.value))
+  await navigateChooser(dialog, '/srv/app')
+  check('choosing another directory updates an untouched name',
+    nameInputOf(dialog)?.props.value === 'app', String(nameInputOf(dialog)?.props.value))
+  nameInputOf(dialog).props.onChange({ target: { value: 'My App' } })
+  dialog.pump()
+  await navigateChooser(dialog, '/home')
+  check('a name the user typed is never overwritten by a later directory change',
+    nameInputOf(dialog)?.props.value === 'My App', String(nameInputOf(dialog)?.props.value))
+}
+
+{
+  const dialog = makeDialog({
+    name: 'RemoteWorkspaceDialog',
+    props: { t: (key) => key, busy: false, onCancel () {}, onCreated () {} },
+  })
+  await dialog.settle(6)
+  await navigateChooser(dialog, '/')
+  check('at the filesystem root an untouched name falls back to the host alias',
+    nameInputOf(dialog)?.props.value === 'box', String(nameInputOf(dialog)?.props.value))
+}
+
+{
+  const dialog = makeDialog({
+    name: 'RemoteWorkspaceDialog',
+    props: { t: (key) => key, busy: false, onCancel () {}, onCreated () {} },
+    hosts: [
+      { alias: 'box', enabled: true, defaultDir: '/srv/app' },
+      { alias: 'other', enabled: true, defaultDir: '/opt/tools' },
+    ],
+  })
+  await dialog.settle(6)
+  const select = dialog.find(node => node.type === 'select')
+  select.props.onChange({ target: { value: 'other' } })
+  await dialog.settle(6)
+  check('switching to another host with defaultDir opens it',
+    lsTargets(dialog).includes('/opt/tools'), JSON.stringify(lsTargets(dialog)))
+  check('...and an untouched name follows the other host defaultDir',
+    nameInputOf(dialog)?.props.value === 'tools', String(nameInputOf(dialog)?.props.value))
+  nameInputOf(dialog).props.onChange({ target: { value: 'Kept' } })
+  dialog.pump()
+  dialog.find(node => node.type === 'select').props.onChange({ target: { value: 'box' } })
+  await dialog.settle(6)
+  check('...while a typed name survives switching back to another defaultDir',
+    nameInputOf(dialog)?.props.value === 'Kept', String(nameInputOf(dialog)?.props.value))
 }
 
 // ---- the negative control ----------------------------------------------------
