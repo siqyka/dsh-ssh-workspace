@@ -562,6 +562,8 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 面板与预览经 `ctx.fs` 读取，远端由 SFTP 提供。插件只加**一个**控件：`sidebar.right.tab.files.actions` 的托盘箭头，**只在面板显示 `ssh://` 工作区时渲染**（本地目录沿用宿主头部，底面没有 alias 可携带）。它读槽位给的 `absolutePath`，把 alias 与远端路径写在自身属性上供本面板空白菜单定位；点击弹进度浮层。
 
+**聊天正文里的 `ssh://` 文件链接**：宿主 Markdown 只给 `http:` / `https:` 链接绑点击事件，把 `ssh://` 当成不可点的普通 `<a>`。插件在入口侧（`src/client/entry/preview.js` 的 `installChatRemoteLinkBridge`）把正文与文档里的 `a[href^="ssh://"]` 换成 `.sshwsp-chat-file-link` 文件按钮：文件图标（代码扩展名用括号图标，其余用页图标）＋显示文字（自定义链接文字优先，裸 `ssh://` 文字收成路径末段文件名），`title` 显示完整 `ssh://` 路径（带行号后缀时一并显示），不会把 `ssh://` 长链接整串铺在正文里。点击走 `ctx.get('sidebarRight').openResource(dsh-resource://file/session/<sessionId>/<path>, { params: { line } }?)` 在右侧文档预览打开（宿主 `workspaceFiles` 经 `ctx.fs.lstat` / `resolve` / `streamText` 读取，`ssh://` 路径由插件 SFTP 提供）；支持 `#L12`、`#L12-L20` 与 `:12` 行号写法；`sessionId` 优先取 `uiSession` 当前会话、回退右侧栏 `data-sidebar-right-session`，`openResource` 不可用或失败时回退插件会话文件 tab，均不可用只 `console.warn` 不静默吞掉。`.sshwsp-*` 面板内部锚点与 `<pre>` 内的链接不转换。模型侧 `SSH_WORKSPACE_GUIDANCE` 引导回复使用以文件名为链接文字、`ssh://<别名>/<远端绝对路径>` 为链接目标的 Markdown 链接（示例目标 `ssh://build-host/srv/app/src/a.txt`），避免被示例里的主机别名与目录配对带偏。
+
 | 事实 | 判据 |
 | --- | --- |
 | 图标 | 空闲是深色裸箭头；有排队或运行中的项时整枚变蓝并套聚合进度环（按字节加权，数量放在无障碍名称里） |

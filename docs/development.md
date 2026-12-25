@@ -268,7 +268,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `projection-real-smoke` | `DSH_CORE_ROOT` | ※ | 对真实 `SessionProjectionRegistry` 复现缺陷 → 打补丁后通过 → 报告 `broken`（按宿主代次各选读面）。第一节断言**缺陷仍然存在**，红 = 删补丁 |
 | `lifecycle-smoke` | `DSH_CORE_ROOT` | ※ | 真实 Cordis 下 5 种装配顺序的接管 / 路由 / 工具注册 |
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需别名） | ※ | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用 |
-| `agent-scope-smoke` | 无（用生成的替身即可） | 4 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性；三代工具注册路径的本地分组过滤、独立关闭 `entry`、全关与实时切换 |
+| `agent-scope-smoke` | 无（用生成的替身即可） | 5 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性（含可点击文件链接写法与中性示例）；三代工具注册路径的本地分组过滤、独立关闭 `entry`、全关与实时切换 |
 | `tool-schemas-smoke` | `DSH_CORE_ROOT` | ※ | 工具 schema 过真实 `assertSupportedJsonSchema` |
 | `tool-results-smoke` | 无（用生成的替身即可） | 42 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次；`promoted` 字段投影与 render |
 
@@ -354,7 +354,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 135 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 117 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
-| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 267 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱 |
+| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 297 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱；聊天 `ssh://` 链接标签解析、行号与转义、资源地址构造与右侧栏点击/回退桥 |
 | `file-editor-smoke` | 无 | 258 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话 |
 | `commit-history-smoke` | 无 | 164 | 同 key 遮蔽官方 tab、渲染官方组件 + 提交条、**官方文案座位取自官方条目自己的命名空间**、折叠状态写 `localStorage` 且只认 `'1'` |
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |
