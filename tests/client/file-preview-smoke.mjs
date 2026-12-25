@@ -1345,6 +1345,171 @@ console.log('\n[size]')
     /\.sshwsp-docmode \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles))
 }
 
+// ---------------------------------------------------------------------------
+// [client ssh:// links] minimal click takeover into the host right preview
+// ---------------------------------------------------------------------------
+console.log('\n[client ssh:// links]')
+{
+  const bundleText = clientPartSource(pluginRoot, 'client.js')
+  const start = bundleText.indexOf('    function parseChatSshLinkHref')
+  const end = bundleText.indexOf('    export {', start)
+  if (start < 0 || end < 0) {
+    check('the chat ssh:// link bridge block is present in client.js', false, 'markers not found')
+  } else {
+    const region = bundleText.slice(start, end)
+    check('the bridge never rewrites anchor DOM or adds styles',
+      !/\b(?:replaceWith|innerHTML|outerHTML|insertAdjacentHTML|classList\.add)\b/u.test(region), 'DOM rewrite found in bridge block')
+
+    const loadBridge = (fileViewFake, documentFake, consoleFake = { warn: () => {} }) =>
+      new Function('fileView', 'document', 'console',
+        `${region}\nreturn { parseChatSshLinkHref, chatLinkFileAddress, chatLinkSessionId, openChatSshLink, installChatSshLinkBridge }`)(fileViewFake, documentFake, consoleFake)
+
+    const docWithQuery = (id) => ({
+      querySelector: () => (id === null ? null : { getAttribute: () => id }),
+    })
+    const b = loadBridge(undefined, docWithQuery('sidebar-sess'))
+    const p = b.parseChatSshLinkHref
+    check('a plain ssh:// href parses to its canonical remote path',
+      JSON.stringify(p('ssh://test/home/qiyk/test/test.333')) === JSON.stringify({ path: 'ssh://test/home/qiyk/test/test.333' }))
+    check('non-ssh and malformed hrefs are left alone',
+      ['https://example.com/a', 'test.333', 'ssh://nohost', 'ssh:///noalias', 'ssh://bad alias/a', 'ssh://user@host/a', '', null]
+        .every(href => p(href) === null))
+    check('malformed percent escapes or control characters are rejected',
+      p('ssh://box/%E0%A4%A') === null && p('ssh://box/a%00b') === null)
+    check('percent-encoded non-ASCII and spaces decode back to real path characters',
+      p('ssh://box/home/%E6%96%87%20a.md')?.path === 'ssh://box/home/文 a.md')
+    check(':line and #Lline suffixes parse as jump targets and #L wins',
+      p('ssh://box/src/a.ts:12')?.line === 12 && p('ssh://box/src/a.ts:12')?.path === 'ssh://box/src/a.ts' &&
+      p('ssh://box/src/a.ts#L25')?.line === 25 && p('ssh://box/src/a.ts:12#L25')?.line === 25 &&
+      !Object.hasOwn(p('ssh://box/src/a.ts:0') ?? {}, 'line'))
+
+    const addr = b.chatLinkFileAddress('sess-1', 'ssh://qiyk/home/qiyk/sw/test.333')
+    check('file address matches the host sessionFileAddress spelling',
+      addr === 'dsh-resource://file/session/sess-1/ssh://qiyk/home/qiyk/sw/test.333', addr)
+    const round = (address) => {
+      const [scope, ...rest] = address.slice('dsh-resource://file/'.length).split('/')
+      return { scope, sessionId: decodeURIComponent(rest[0]), path: rest.slice(1).map(decodeURIComponent).join('/') }
+    }
+    const special = b.chatLinkFileAddress('s/a b', 'ssh://qiyk/home/文 a.md')
+    check('host parseFileAddress round-trips special session ids and encoded paths',
+      JSON.stringify(round(special)) === JSON.stringify({ scope: 'session', sessionId: 's/a b', path: 'ssh://qiyk/home/文 a.md' }),
+      JSON.stringify(round(special)))
+
+    check('session id prefers the active uiSession and falls back to the sidebar owner',
+      b.chatLinkSessionId({ get: () => ({ adapter: { current: { getSnapshot: () => ({ key: 'ui-sess' }) } } }) }) === 'ui-sess' &&
+      b.chatLinkSessionId({ get: () => { throw new Error('absent') } }) === 'sidebar-sess')
+
+    const makeCtx = (openResourceCalls, openResourceImpl) => ({
+      get: (name) => {
+        if (name === 'uiSession') return { adapter: { current: { getSnapshot: () => ({ key: 'sess-a' }) } } }
+        if (name === 'sidebarRight' && openResourceImpl !== null) {
+          return { openResource: (args0, args1) => {
+            openResourceCalls.push(args1 === undefined ? [args0] : [args0, args1])
+            if (openResourceImpl) return openResourceImpl(args0, args1)
+          } }
+        }
+        return undefined
+      },
+    })
+    const fakeEvent = (href, extra = {}) => {
+      const counts = { prevented: 0, stopped: 0 }
+      const anchor = href === null ? null : { getAttribute: (k) => (k === 'href' ? href : null) }
+      return {
+        event: {
+          defaultPrevented: false,
+          button: 0,
+          ctrlKey: false,
+          metaKey: false,
+          shiftKey: false,
+          altKey: false,
+          target: { closest: () => anchor },
+          preventDefault() { counts.prevented += 1 },
+          stopPropagation() { counts.stopped += 1 },
+          ...extra,
+        },
+        counts,
+      }
+    }
+
+    const adds = []
+    const removes = []
+    const fakeDoc = {
+      querySelector: () => ({ getAttribute: () => 'sidebar-sess' }),
+      addEventListener: (...a) => adds.push(a),
+      removeEventListener: (...a) => removes.push(a),
+    }
+    const opened = []
+    const bLive = loadBridge(undefined, fakeDoc)
+    const dispose = bLive.installChatSshLinkBridge(makeCtx(opened))
+    check('bridge registers one capture click listener and removes that exact listener on dispose',
+      adds.length === 1 && adds[0][0] === 'click' && adds[0][2] === true &&
+      removes.length === 0 && typeof dispose === 'function')
+    const clickFn = adds[0]?.[1]
+    const mainClick = fakeEvent('ssh://qiyk/home/qiyk/sw/test.333')
+    clickFn(mainClick.event)
+    check('a left click on a cross-alias ssh:// link opens THAT alias path via host openResource',
+      opened.length === 1 && opened[0].length === 1 &&
+      opened[0][0] === 'dsh-resource://file/session/sess-a/ssh://qiyk/home/qiyk/sw/test.333' &&
+      mainClick.counts.prevented === 1 && mainClick.counts.stopped === 1,
+      JSON.stringify(opened))
+
+    const lineClick = fakeEvent('ssh://qiyk/src/a.ts#L7')
+    clickFn(lineClick.event)
+    check('a line-suffixed link forwards { params: { line } } to openResource',
+      opened[1]?.[1]?.params?.line === 7)
+
+    const beforeIgnores = opened.length
+    const ignores = [
+      fakeEvent('https://example.com/a').event,
+      { ...fakeEvent('ssh://qiyk/a').event, target: { closest: () => null } },
+      { ...fakeEvent('ssh://qiyk/a').event, ctrlKey: true },
+      { ...fakeEvent('ssh://qiyk/a').event, metaKey: true },
+      { ...fakeEvent('ssh://qiyk/a').event, shiftKey: true },
+      { ...fakeEvent('ssh://qiyk/a').event, button: 2 },
+      { ...fakeEvent('ssh://qiyk/a').event, defaultPrevented: true },
+    ]
+    let ignoredPrevented = 0
+    for (const ev of ignores) {
+      ev.preventDefault = () => { ignoredPrevented += 1 }
+      clickFn(ev)
+    }
+    check('non-ssh links, non-anchor targets and modified/middle clicks pass straight through',
+      opened.length === beforeIgnores && ignoredPrevented === 0)
+
+    const fallbackTabs = []
+    const warns = []
+    const throwAdds = []
+    const throwDoc = { querySelector: fakeDoc.querySelector, addEventListener: (...a) => throwAdds.push(a), removeEventListener: () => {} }
+    const bThrowDoc = loadBridge({ open: (sid, path) => { fallbackTabs.push([sid, path]); return true } }, throwDoc, { warn: (...a) => warns.push(a) })
+    bThrowDoc.installChatSshLinkBridge(makeCtx([], () => { throw new Error('sidebar closed') }))
+    const throwClick = fakeEvent('ssh://qiyk/home/a.md')
+    throwAdds[0][1](throwClick.event)
+    check('a throwing right preview falls back to the plugin file tab without losing the click',
+      fallbackTabs.length === 1 && fallbackTabs[0][1] === 'ssh://qiyk/home/a.md' && throwClick.counts.prevented === 1 && warns.length === 1)
+
+    const noneWarns = []
+    const noneAdds = []
+    const noneDoc = { querySelector: fakeDoc.querySelector, addEventListener: (...a) => noneAdds.push(a), removeEventListener: () => {} }
+    const bNone = loadBridge({ open: () => false }, noneDoc, { warn: (...a) => noneWarns.push(a) })
+    bNone.installChatSshLinkBridge({ get: () => undefined })
+    const noneClick = fakeEvent('ssh://qiyk/home/a.md')
+    noneAdds[0][1](noneClick.event)
+    check('when neither preview surface can open the file, a diagnostic warning is emitted',
+      noneWarns.length === 1 && noneClick.counts.prevented === 1)
+    const noSessionAdds = []
+    const noSessionDoc = { querySelector: () => null, addEventListener: (...a) => noSessionAdds.push(a), removeEventListener: () => {} }
+    const bNoSession = loadBridge(undefined, noSessionDoc, { warn: (...a) => noneWarns.push(a) })
+    bNoSession.installChatSshLinkBridge({ get: () => undefined })
+    const noSessionClick = fakeEvent('ssh://qiyk/home/a.md')
+    noSessionAdds[0][1](noSessionClick.event)
+    check('a link in a non-session view with no session id is not hijacked',
+      noSessionClick.counts.prevented === 0 && noSessionClick.counts.stopped === 0)
+    dispose()
+    check('dispose detaches the exact bridge listener',
+      removes.length === 1 && removes[0][1] === clickFn && removes[0][2] === true)
+  }
+}
+
 console.log(`\n=== file preview smoke: ${passed} passed, ${failures.length} failed ===\n`)
 if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`)
