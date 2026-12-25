@@ -303,6 +303,11 @@ function AuditPane (props) {
     // the commands as they were typed, credentials included, and masking
     // happens only when a bundle leaves the machine.
     jsx('p', { className: 'sshwsp-audit-foot', children: t('audit.footHint') }),
+    status.audit?.file && jsx('p', {
+      className: 'sshwsp-path-note',
+      title: status.audit.file,
+      children: t('audit.filePath', { path: status.audit.file }),
+    }),
     // ---- everything that is not a command
     //
     // A file save, a delete, a dropped connection: none of these is a

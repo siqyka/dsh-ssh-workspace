@@ -350,7 +350,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `routes-smoke` | 无 | 438 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存 |
+| `routes-smoke` | 无 | 442 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/status` 报告真实存储文件与当前审计日志磁盘路径；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存 |
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 135 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 117 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
@@ -383,7 +383,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `client-shape-smoke` | 无 | 478 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯三态不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有；上传冲突改名弹窗与 `targetName` 贯穿分片发送的连线；菜单按实测宽高翻转/夹回视口 |
 | `presentation-tokens-smoke` | 无 | 88 | 样式表切三段断言：令牌块之外**不得有游离色字面量**；根列表由源码反推；死规则（`-busy` 必须在样式表**之外**找到生产者）；`@media` 不加特异性，位置写错就等于没写 |
-| `client-deps-smoke` | 无 | 196 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回 |
+| `client-deps-smoke` | 无 | 198 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回；面板挂载渲染含审计日志路径说明 |
 | `client-chunk-smoke` | 真实 `dsh-client-modules` | ※ | 宿主模块系统能装上、bundle 能 materialize、chunk 能按名取回；真跑一次 `apply`，断言启动集由声明决定 |
 | `remote-mark-smoke` | 无 | 30 | 侧栏标记的**借用时序**：曾经 factory 期解构 `REMOTE_MARK_VIEWBOX`，空字符串让 svg 失去 viewBox，侧栏只剩一小截斜线（用户报过两次）；内核镜像的 `unfoldRemoteSpelling` 与 Node 规则共用同一份向量表 |
 | `panel-ctx-smoke` | 无 | 14 | 缺一个绑定是 `ReferenceError` 不是 `undefined`；失败**不可见**（渲染期 ReferenceError 让宿主卸载整个 slot，页面只剩空白） |

@@ -6,7 +6,7 @@
  * Run: node tests/routes/routes-smoke.mjs
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { routeSource } from '../support/route-source.mjs'
 import { reaches } from '../support/module-graph.mjs'
@@ -1245,6 +1245,8 @@ async function postChunk (route, body, chunks = []) {
           ...engine,
           pool: new Map(),
           unpinnedHostKeyRows: () => [{ alias: 'alpha', keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' }],
+          store: { entryStore: { path: fileURLToPath(import.meta.url) } },
+          commandLog: { file: fileURLToPath(import.meta.url) },
         },
         router: { roots: new Set(['ssh://a/srv']), listRoots: () => [], listDisabled: () => [], assertEnabled () {} },
         forwards,
@@ -1260,6 +1262,10 @@ async function postChunk (route, body, chunks = []) {
         Array.isArray(body.unpinnedHostKeys) && body.unpinnedHostKeys.length === 1 &&
           row?.alias === 'alpha' && row?.keyType === 'ssh-ed25519' && row?.fingerprint === 'SHA256:abc',
         JSON.stringify(body.unpinnedHostKeys))
+      check('status reports the real on-disk paths of the store and the active command log',
+        body.storePath === realpathSync(fileURLToPath(import.meta.url)) &&
+          body.audit?.file === realpathSync(fileURLToPath(import.meta.url)),
+        JSON.stringify({ storePath: body.storePath, file: body.audit?.file }))
     }
     {
       // Hosts without a confirmed key on record (forgotten or only pending)
