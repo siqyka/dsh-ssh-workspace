@@ -1,7 +1,7 @@
 # FF/28 · `ssh_workspace_exec` 超时转后台（候选 C3）
 
-> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：低到中。前置：无。
-> 来源：[FF/24 候选 C3](./24-open-items.md)。对应现行为：`timeoutMs` 到期直接终止远端命令并置 `timedOut`，只有显式 `run_in_background` 才会留下后台任务。
+> 状态：已完成（2026-12-25 构建）。复杂度：低到中。前置：无。
+> 来源：[FF/24 候选 C3](./24-open-items.md)。任务书标题保留 `FF/28` 编号以便追溯，文件名按约定加 `O` 前缀表示已实施。
 
 ## 背景
 
@@ -78,3 +78,9 @@
 - 工具：`src/surface/tools.js` 的 `execTool`、`startBackgroundExec`。
 - 执行与审计：`src/engine/engine.js` 的 `exec`、`CommandAudit`。
 - 测试：`tests/surface/` 下的执行工具套件；`tests/support/` 的 job 替身。
+
+## 实施结果（2026-12-25）
+
+- `src/surface/tools.js`：前台 `ssh_workspace_exec` 在有 jobs 接缝、有 owner 且等待预算为正整数时先经 `jobs.start` 登记 job（job 内 `engine.exec` 传 `timeoutMs: 0`、`channel: 'background'`、`origin: 'background'`）。预算内完成返回原内联字段（不含 `jobId`/`promoted`）；超过预算不中止远端进程，返回 `jobId` 与 `promoted: true`（`timedOut: false`、`exitCode: null`）。无 jobs、无 owner、`timeoutMs` 非正数或 signal 已预先中止时保持原内联与超时终止行为。显式 `run_in_background: true` 不变。`promoted` 已加入 output schema（可选）与 `render` 文案。
+- 取消：等待期间外层 signal 中止会取消 job 控制器并结算本次调用为取消，所有路径清理 timer 与外层 listener；promote 后任务独立运行，改由 `job_kill` 停止；同时修了 `startBackgroundExec` 在 job 结束后未摘外层 listener 的清理。审计只在 job 内记一条 `background` 记录。
+- 验证：`node tests/run.mjs transport tool-results tool-schemas`——`transport` 102 passed（基线 60）、`tool-results` 42 passed（基线 37），`tool-schemas` 因本机无真实 `@deepseek-ai/dsh-tools` peer 按基线 SKIP。`lib/surface/tools.js` 已按统一构建产出。未在真实远端 SSH 主机上跑转后台与 `job_kill`。

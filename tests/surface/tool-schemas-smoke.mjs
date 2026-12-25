@@ -281,6 +281,7 @@ const renderCases = [
   ['ssh_workspace_status', { mounted: [], disabled: [], connections: [], fsPatched: true }],
   ['ssh_workspace_exec', { success: true, exitCode: 0, timedOut: false, stdout: 'out', stderr: '', truncated: false, durationMs: 5 }],
   ['ssh_workspace_exec', { success: false, exitCode: null, timedOut: true, stdout: '', stderr: '', truncated: false, durationMs: 9, error: 'timeout' }],
+  ['ssh_workspace_exec', { success: true, exitCode: null, timedOut: false, stdout: '', stderr: '', truncated: false, durationMs: 12, jobId: 'job-1', promoted: true }],
 ]
 for (const [name, value] of renderCases) {
   const tool = tools.find(candidate => candidate.name === name)

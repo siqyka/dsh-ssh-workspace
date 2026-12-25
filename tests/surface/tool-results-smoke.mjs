@@ -341,6 +341,39 @@ console.log('\n[a finished background job renders too]')
   check('a background job result conforms', errors.length === 0, errors.join('; '))
 }
 
+console.log('\n[a promoted foreground job conforms and renders its promotion]')
+{
+  const execTool = byName.get('ssh_workspace_exec')
+  const promoted = {
+    success: true,
+    exitCode: null,
+    timedOut: false,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    durationMs: 25,
+    jobId: 'bash-promoted',
+    promoted: true,
+  }
+  const errors = validateValue(execTool.output.schema, promoted)
+  check('a promoted foreground result conforms', errors.length === 0, errors.join('; '))
+  const projection = projectValue(execTool.output.schema, promoted)
+  check('a promoted result projects without dropping promoted',
+    projection.dropped.length === 0 && projection.value.promoted === true,
+    JSON.stringify(projection.dropped))
+  const renderedText = execTool.output.render({}, projection.value).map(block => block.text).join('\n')
+  check('a promoted result render names the job and the promotion',
+    renderedText.includes('bash-promoted') && /promoted/i.test(renderedText) && renderedText.includes('job_output'),
+    renderedText)
+  const background = { ...promoted, jobId: 'job-bg', promoted: undefined }
+  const backgroundErrors = validateValue(execTool.output.schema, background)
+  check('the promoted field stays optional for background jobs', backgroundErrors.length === 0, backgroundErrors.join('; '))
+  const backgroundText = execTool.output.render({}, background).map(block => block.text).join('\n')
+  check('an explicit background render does not claim promotion',
+    backgroundText.includes('job-bg') && !/promoted/i.test(backgroundText),
+    backgroundText)
+}
+
 console.log('\n[an undeclared field is caught, not silently shipped]')
 {
   // The suites above read the wrapper's drop RECORD. If that record were never
