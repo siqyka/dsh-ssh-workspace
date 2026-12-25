@@ -46,6 +46,7 @@ import { transferRoutes } from './transfers.js'
 import { viewRoutes } from './view.js'
 import { workspaceRoutes } from './workspaces.js'
 import { forwardRoutes } from './forwards.js'
+import { vaultRoutes } from './vault.js'
 
 import { probeLocalPort } from '../forward/forward.js'
 import { DEFAULT_MAX_BYTES, archiveNameOf, downloadTree, downloadTreeAsArchive, fenceUploadTarget, oversizeMessage, remoteParentOf, sftpUnlink, stagingNameOf, transferFile, uploadTree } from '../transfer/transfer.js'
@@ -194,6 +195,10 @@ export const ROUTES = {
   // How many commands are kept. A POST beside the audit, for the same reason as
   // every other preference: a GET must not mutate the store.
   auditSettings: '/api/dsh-ssh-workspace/audit/settings',
+  // The credential vault: GET reports where the master key lives (never the
+  // key), POST `{ action: 'enable' | 'disable' }` moves it between the key file
+  // and the OS vault. One path for both verbs because they are one resource.
+  vault: '/api/dsh-ssh-workspace/vault',
   // One HTML document, with its relative references rewritten to the download
   // route, so an iframe can paint it without a path-shaped endpoint.
   html: '/api/dsh-ssh-workspace/html',
@@ -505,6 +510,8 @@ export function makeRoutes (deps) {
     ...forwardRoutes({ forwards, reverseForwards, savedForwards, passthroughSettings, guard }),
     // ---- move a file between this machine and a host
     ...transferRoutes({ engine, router, guard, guardRaw, openUploadWindow, ctx }),
+    // ---- credential vault state and migration actions
+    ...vaultRoutes({ engine, guard }),
     // ---- one HTML document for the preview iframe (relative refs rewritten)
     ...viewRoutes({ engine, router, guard, ctx }),
     // ---- remote directory listing, git history, rename / delete / mkdir

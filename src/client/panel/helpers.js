@@ -388,7 +388,7 @@ function selfCheckRowsOf (status, checkReports) {
  * the transfer collision policy and where a clicked file opens. Each control
  * only saves its setting; the panel owns the request and the busy state.
  */
-function PreferenceControls ({ t, status, fileViewBusy, saveFileViewPreference }) {
+function PreferenceControls ({ t, status, fileViewBusy, saveFileViewPreference, vaultBusy, saveVaultAction }) {
   return jsxs(Fragment, { children: [
     // ---- SSH tools in local sessions
     // Grouped opt-in for non-ssh:// sessions only. The entry group is
@@ -535,6 +535,57 @@ function PreferenceControls ({ t, status, fileViewBusy, saveFileViewPreference }
         ]}),
       ],
     }),
+    // ---- Credential vault
+    // Where the master key that protects stored secrets lives. The panel owns
+    // the request and busy state; this only shows the mode and the two actions.
+    jsx(VaultControls, { t, vault: status.vault, vaultBusy, saveVaultAction }),
+  ]})
+}
+
+/**
+ * Credential-vault controls: current mode, backend availability and one action
+ * (enable the OS vault, or move the key back to its file). The destructive half
+ * asks for confirmation first; a missing `window.confirm` (tests, SSR) proceeds.
+ */
+function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
+  const mode = vault?.mode === 'os' ? 'os' : 'file'
+  const available = vault?.available === true
+  const action = mode === 'os' ? 'disable' : 'enable'
+  const blocked = vaultBusy === true || (action === 'enable' && !available)
+  const reason = typeof vault?.reason === 'string' && vault.reason !== '' ? vault.reason : ''
+  const details = [
+    typeof vault?.backend === 'string' && vault.backend !== '' ? `${t('vault.backend')}: ${vault.backend}` : '',
+    available ? '' : `${t('vault.unavailable')}${reason === '' ? '' : ` — ${reason}`}`,
+  ].filter(Boolean).join(' · ')
+  const request = () => {
+    const ask = t(action === 'enable' ? 'vault.enableConfirm' : 'vault.disableConfirm')
+    const confirmed = typeof window === 'undefined' || typeof window.confirm !== 'function' ? true : window.confirm(ask)
+    if (confirmed) saveVaultAction(action)
+  }
+  return jsxs(Fragment, { children: [
+    jsx('div', { className: 'sshwsp-section-head', children: [
+      jsxs('h3', { className: 'sshwsp-field-label-row', children: [
+        jsx('span', { children: t('vault.group') }),
+        jsx(TipMark, { label: t('vault.group'), text: t('vault.hint') }),
+      ]}),
+    ]}),
+    jsxs('div', { className: 'sshwsp-seg-row', children: [
+      jsx('span', { className: 'sshwsp-field-label', children: t('vault.mode') }),
+      jsx('span', {
+        className: available ? 'sshwsp-status sshwsp-status-ok' : 'sshwsp-status sshwsp-status-off',
+        children: t(mode === 'os' ? 'vault.modeOs' : 'vault.modeFile'),
+      }),
+    ]}),
+    details === '' ? null : jsx('div', { className: 'sshwsp-entry-meta', children: details }),
+    jsxs('div', { className: 'sshwsp-seg-row', children: [
+      jsx('button', {
+        type: 'button',
+        className: 'sshwsp-btn',
+        disabled: blocked,
+        onClick: request,
+        children: t(action === 'enable' ? 'vault.enable' : 'vault.disable'),
+      }),
+    ]}),
   ]})
 }
 

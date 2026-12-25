@@ -8,6 +8,14 @@
 import path from 'node:path'
 import { HostStore } from '../../src/hosts/hosts.js'
 import { HostConfigStore, SecretCodec, isEncrypted, keyPath } from '../../src/hosts/store.js'
+import {
+  createLinuxLibsecretVault,
+  createMacKeychainVault,
+  createSecretVault,
+  createWindowsDpapiVault,
+  VAULT_ERROR,
+  VAULT_UNAVAILABLE,
+} from '../../src/hosts/secret-vault.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -766,6 +774,334 @@ for (const cleanup of cleanups.reverse()) {
 
   totalPassed += (typeof passed !== 'undefined' ? passed : (typeof passes !== 'undefined' ? passes : 0))
   totalFailures += (typeof failures !== 'undefined' ? (Array.isArray(failures) ? failures.length : failures) : 0)
+})()
+
+// ---------------------------------------------------------------------------
+// credential-vault smoke: file default, OS migration, fail-closed, adapters
+// ---------------------------------------------------------------------------
+await (async () => {
+console.log('\n=== credential vault smoke ===\n')
+
+let passed = 0
+let failures = 0
+function check (label, ok, detail) {
+  if (ok) {
+    passed += 1
+    console.log(`  PASS  ${label}`)
+  } else {
+    failures += 1
+    console.log(`  FAIL  ${label}${detail === undefined ? '' : ` — ${detail}`}`)
+  }
+}
+
+/** An in-memory OS vault; `fail` switches one operation into throwing. */
+function memoryVault () {
+  const map = new Map()
+  const vault = {
+    backend: 'test-vault',
+    fail: {},
+    availableResult: { ok: true, backend: 'test-vault' },
+    has: () => map.has('key'),
+    peek: () => map.get('key'),
+    available () { return vault.availableResult },
+    get () {
+      if (vault.fail.get !== undefined) throw vault.fail.get
+      const value = map.get('key')
+      if (value === undefined) return undefined
+      return vault.fail.wrongReadBack === true ? Buffer.alloc(32, 9) : Buffer.from(value)
+    },
+    set (key) {
+      if (vault.fail.set !== undefined) throw vault.fail.set
+      map.set('key', Buffer.from(key))
+    },
+    delete () {
+      if (vault.fail.delete !== undefined) throw vault.fail.delete
+      map.delete('key')
+    },
+  }
+  return vault
+}
+
+const vaultHome = mkdtempSync(path.join(tmpdir(), 'dsh-vault-'))
+const savedHome = process.env.DSH_HOME
+process.env.DSH_HOME = vaultHome
+const storeFile = path.join(vaultHome, 'dsh-ssh-workspace', 'dsh-ssh.json')
+const docOf = () => JSON.parse(readFileSync(storeFile, 'utf8'))
+
+try {
+  // -- default file mode and a full enable / restart / disable cycle --------
+  {
+    const vault = memoryVault()
+    const store = new HostConfigStore(undefined, new SecretCodec({ vault }))
+    store.create({ alias: 'alpha', host: 'alpha.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'vault-secret-1' } })
+    check('default mode still writes the key file', existsSync(keyPath()))
+    const status0 = store.vaultStatus()
+    check('default status reports file mode with a reachable backend',
+      status0.mode === 'file' && status0.available === true && status0.backend === 'test-vault', JSON.stringify(status0))
+    check('file mode still stores enc:v1 ciphertext', isEncrypted(docOf().secrets?.alpha?.password))
+    const keyBefore = readFileSync(keyPath(), 'utf8').trim()
+    const cipherBefore = docOf().secrets?.alpha?.password
+    const enabled = store.enableVault()
+    check('enable moves the key into the OS vault', vault.has() && vault.peek().toString('base64') === keyBefore)
+    check('enable deletes the key file', !existsSync(keyPath()))
+    check('enable records OS mode and the backend', docOf().vault?.mode === 'os' && docOf().vault?.backend === 'test-vault', JSON.stringify(docOf().vault))
+    check('enable answers OS mode', enabled.mode === 'os' && enabled.available === true, JSON.stringify(enabled))
+    check('enable leaves the ciphertext untouched', docOf().secrets?.alpha?.password === cipherBefore)
+    check('stored secrets still decrypt after migration', store.secretFor('alpha')?.password === 'vault-secret-1')
+    const restarted = new HostConfigStore(undefined, new SecretCodec({ vault }))
+    check('a restarted store decrypts through the OS vault', restarted.secretFor('alpha')?.password === 'vault-secret-1')
+    check('enable is idempotent', store.enableVault().mode === 'os' && !existsSync(keyPath()))
+    const disabled = store.disableVault()
+    check('disable writes the key back to its file', existsSync(keyPath()) && readFileSync(keyPath(), 'utf8').trim() === keyBefore)
+    if (process.platform !== 'win32') {
+      check('the restored key file is owner-only (0600)', (statSync(keyPath()).mode & 0o777) === 0o600, `mode=${(statSync(keyPath()).mode & 0o777).toString(8)}`)
+    }
+    check('disable removes the OS entry', !vault.has())
+    check('disable records file mode', docOf().vault?.mode === 'file' && disabled.mode === 'file', JSON.stringify(docOf().vault))
+    check('file mode decrypts after the round trip', new HostConfigStore(undefined, new SecretCodec({ vault })).secretFor('alpha')?.password === 'vault-secret-1')
+    check('disable is idempotent', store.disableVault().mode === 'file')
+  }
+
+  // -- enable failure injection: every step leaves file mode and the key file --
+  {
+    const fresh = () => {
+      rmSync(path.join(vaultHome, 'dsh-ssh-workspace'), { recursive: true, force: true })
+      const store = new HostConfigStore(undefined, new SecretCodec({ vault: memoryVault() }))
+      return store
+    }
+    {
+      const store = fresh()
+      store.create({ alias: 'beta', host: 'beta.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'keep-me' } })
+      const vault = store.codec.vault
+      const keyBefore = readFileSync(keyPath(), 'utf8')
+      vault.fail.set = new Error('platform store refused the write')
+      let error
+      try { store.enableVault() } catch (caught) { error = caught }
+      check('a failing vault.set reports the failure', error !== undefined && /platform store refused the write/u.test(error.message), error?.message)
+      check('...keeps file mode', store.vaultStatus().mode === 'file' && docOf().vault?.mode !== 'os')
+      check('...keeps the key file byte-identical', readFileSync(keyPath(), 'utf8') === keyBefore)
+      check('...keeps the stored secret decryptable', store.secretFor('beta')?.password === 'keep-me')
+    }
+    {
+      const store = fresh()
+      store.create({ alias: 'beta', host: 'beta.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'keep-me' } })
+      const vault = store.codec.vault
+      vault.fail.wrongReadBack = true
+      let error
+      try { store.enableVault() } catch (caught) { error = caught }
+      check('a mismatched read-back aborts the migration', error !== undefined && /different key/u.test(error.message), error?.message)
+      check('...leaves file mode and the key file', store.vaultStatus().mode === 'file' && existsSync(keyPath()))
+      check('...removes the unverified OS entry', !vault.has())
+      check('...leaves the secret decryptable', store.secretFor('beta')?.password === 'keep-me')
+    }
+    {
+      const store = fresh()
+      store.create({ alias: 'beta', host: 'beta.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'keep-me' } })
+      const vault = store.codec.vault
+      vault.fail.get = new Error('vault offline')
+      let error
+      try { store.enableVault() } catch (caught) { error = caught }
+      check('a read-back failure reports the vault as the failure point',
+        error !== undefined && error.code === VAULT_UNAVAILABLE && /could not read the key back/u.test(error.message), `${error?.code}: ${error?.message}`)
+      check('...leaves file mode, key file and decryption intact',
+        store.vaultStatus().mode === 'file' && existsSync(keyPath()) && store.secretFor('beta')?.password === 'keep-me')
+      check('...drops the unverified OS copy', !vault.has())
+    }
+    {
+      const store = fresh()
+      store.create({ alias: 'beta', host: 'beta.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'keep-me' } })
+      const vault = store.codec.vault
+      vault.availableResult = { ok: false, backend: 'test-vault', reason: 'no session bus' }
+      let error
+      try { store.enableVault() } catch (caught) { error = caught }
+      check('an unavailable vault refuses the migration with VAULT_UNAVAILABLE',
+        error !== undefined && error.code === VAULT_UNAVAILABLE && /no session bus/u.test(error.message), `${error?.code}: ${error?.message}`)
+      check('...leaves file mode and the key file', store.vaultStatus().mode === 'file' && existsSync(keyPath()))
+    }
+    {
+      const store = fresh()
+      store.create({ alias: 'beta', host: 'beta.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'keep-me' } })
+      const vault = store.codec.vault
+      // A fresh lock file held by another process refuses the migration.
+      writeFileSync(`${storeFile}.lock`, 'other-process')
+      let error
+      try { store.enableVault() } catch (caught) { error = caught }
+      rmSync(`${storeFile}.lock`, { force: true })
+      check('a held store lock refuses the migration with STORE_UNREADABLE',
+        error !== undefined && error.code === 'STORE_UNREADABLE', `${error?.code}: ${error?.message}`)
+      check('...leaves file mode, key file and the OS vault untouched',
+        store.vaultStatus().mode === 'file' && existsSync(keyPath()) && !vault.has() && store.secretFor('beta')?.password === 'keep-me')
+    }
+  }
+
+  // -- fail-closed when the OS vault loses the key ---------------------------
+  {
+    rmSync(path.join(vaultHome, 'dsh-ssh-workspace'), { recursive: true, force: true })
+    const vault = memoryVault()
+    const store = new HostConfigStore(undefined, new SecretCodec({ vault }))
+    store.create({ alias: 'gamma', host: 'gamma.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'lost-key' } })
+    store.enableVault()
+    vault.delete()
+    const cipherBefore = docOf().secrets?.gamma?.password
+    const reloaded = new HostConfigStore(undefined, new SecretCodec({ vault }))
+    let error
+    try { reloaded.secretFor('gamma') } catch (caught) { error = caught }
+    check('a missing OS key fails closed with VAULT_UNAVAILABLE',
+      error !== undefined && error.code === VAULT_UNAVAILABLE && /OS credential vault/u.test(error.message), `${error?.code}: ${error?.message}`)
+    check('...without regenerating a key file', !existsSync(keyPath()))
+    check('...without clearing the stored ciphertext',
+      isEncrypted(cipherBefore) && docOf().secrets?.gamma?.password === cipherBefore && docOf().vault?.mode === 'os')
+    let writeError
+    try {
+      reloaded.create({ alias: 'fresh', host: 'fresh.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'new-secret' } })
+    } catch (caught) { writeError = caught }
+    check('...and a new secret write fails instead of minting a new key',
+      writeError !== undefined && writeError.code === VAULT_UNAVAILABLE && !existsSync(keyPath()), `${writeError?.code}: ${writeError?.message}`)
+    check('...leaving the document untouched', docOf().hosts.every(entry => entry.alias !== 'fresh') && docOf().secrets?.gamma?.password === cipherBefore)
+  }
+
+  // -- disable failure: an undeletable OS entry keeps OS mode ----------------
+  {
+    rmSync(path.join(vaultHome, 'dsh-ssh-workspace'), { recursive: true, force: true })
+    const vault = memoryVault()
+    const store = new HostConfigStore(undefined, new SecretCodec({ vault }))
+    store.create({ alias: 'delta', host: 'delta.example.com', port: 22, user: 'u', auth: { kind: 'password', password: 'stay-in-vault' } })
+    store.enableVault()
+    vault.fail.delete = new Error('keychain is locked')
+    let error
+    try { store.disableVault() } catch (caught) { error = caught }
+    check('a failing vault.delete reports that the store stays on the OS vault',
+      error !== undefined && /keychain is locked/u.test(error.message) && /stays on the OS vault/u.test(error.message), error?.message)
+    check('...keeps OS mode in the document', docOf().vault?.mode === 'os')
+    check('...keeps the OS entry', vault.has())
+    check('...removes the half-restored key file', !existsSync(keyPath()))
+    check('...and decryption still works through the OS vault',
+      new HostConfigStore(undefined, new SecretCodec({ vault })).secretFor('delta')?.password === 'stay-in-vault')
+  }
+} finally {
+  if (savedHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = savedHome
+  rmSync(vaultHome, { recursive: true, force: true })
+}
+
+// -- platform adapters through the injected runner ---------------------------
+{
+  const key = Buffer.from(Array.from({ length: 32 }, (_, index) => index + 1))
+  const b64 = key.toString('base64')
+  const hex = key.toString('hex')
+  const clean = (text) => !String(text).includes(b64) && !String(text).includes(hex)
+
+  // Windows DPAPI
+  {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'dsh-vault-dpapi-'))
+    const calls = []
+    let mode = 'ok'
+    const runner = (spec) => {
+      calls.push(spec)
+      if (mode === 'throw') throw Object.assign(new Error(`spawn failed for ${b64}`), { code: 'ENOENT' })
+      if (mode === 'timeout') return { status: null, stdout: '', stderr: '', error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) }
+      if (mode === 'fail') return { status: 1, stdout: b64, stderr: `refused ${b64}` }
+      const script = spec.args[spec.args.length - 1]
+      if (script === 'exit 0') return { status: 0, stdout: '', stderr: '' }
+      if (script.includes('::Protect(')) return { status: 0, stdout: Buffer.from('protected-blob').toString('base64'), stderr: '' }
+      return { status: 0, stdout: `${b64}\n`, stderr: '' }
+    }
+    try {
+      const win = createWindowsDpapiVault({ dataDir, runner })
+      check('the DPAPI probe succeeds when PowerShell answers', win.available().ok === true)
+      win.set(key)
+      const setCall = calls.at(-1)
+      check('DPAPI set sends the key through stdin only', setCall.input.includes(b64) && setCall.args.every(clean))
+      const blobPath = path.join(dataDir, 'vault', 'dpapi.bin')
+      check('DPAPI stores a protected blob, never the key',
+        existsSync(blobPath) && !readFileSync(blobPath, 'utf8').includes(b64))
+      const got = win.get()
+      check('DPAPI get returns the unprotected key bytes', Buffer.isBuffer(got) && got.equals(key))
+      check('DPAPI get argv never carries the key', calls.at(-1).args.every(clean))
+      mode = 'fail'
+      let failError
+      try { win.set(key) } catch (caught) { failError = caught }
+      check('a non-zero DPAPI exit is a structured VAULT_ERROR', failError?.code === VAULT_ERROR)
+      check('the DPAPI failure message never echoes stdout or the key', failError !== undefined && clean(failError.message), failError?.message)
+      mode = 'timeout'
+      let timeoutError
+      try { win.get() } catch (caught) { timeoutError = caught }
+      check('a timed-out DPAPI command reports the timeout', timeoutError !== undefined && /timed out/u.test(timeoutError.message))
+      mode = 'throw'
+      let throwError
+      try { win.get() } catch (caught) { throwError = caught }
+      check('a throwing runner is wrapped without its message leaking',
+        throwError?.code === VAULT_ERROR && throwError !== undefined && clean(throwError.message), throwError?.message)
+      win.delete()
+      check('DPAPI delete removes the blob file', !existsSync(blobPath))
+      check('platform selection picks the Windows adapter',
+        createSecretVault({ platform: 'win32', runner: () => ({ status: 0, stdout: '', stderr: '' }), dataDir }).backend === 'windows-dpapi')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  }
+
+  // Linux libsecret
+  {
+    const calls = []
+    let lookup = { status: 0, stdout: `${b64}\n`, stderr: '' }
+    const runner = (spec) => {
+      calls.push(spec)
+      if (spec.command === 'sh') return { status: 0, stdout: '', stderr: '' }
+      if (spec.args[0] === 'lookup') return lookup
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const linux = createLinuxLibsecretVault({ runner })
+    check('libsecret reports available when secret-tool resolves', linux.available().ok === true)
+    linux.set(key)
+    const storeCall = calls.at(-1)
+    check('secret-tool store reads the key from stdin', storeCall.input.trim() === b64 && storeCall.args.every(clean))
+    check('secret-tool lookup argv never carries the key',
+      linux.get().equals(key) && calls.at(-1).args.every(clean) && calls.at(-1).args.includes('lookup'))
+    linux.delete()
+    check('secret-tool clear names the attribute, not the key', calls.at(-1).args.includes('clear') && calls.at(-1).args.every(clean))
+    lookup = { status: 1, stdout: '', stderr: '' }
+    check('a missing libsecret entry reads as no key', linux.get() === undefined)
+    lookup = { status: 1, stdout: b64, stderr: 'D-Bus session unavailable' }
+    let error
+    try { linux.get() } catch (caught) { error = caught }
+    check('a libsecret backend error is structured and output-free',
+      error?.code === VAULT_ERROR && error !== undefined && clean(error.message), error?.message)
+  }
+
+  // macOS Keychain
+  {
+    const calls = []
+    let find = { status: 0, stdout: `${b64}\n`, stderr: '' }
+    const runner = (spec) => {
+      calls.push(spec)
+      if (spec.args[0] === 'find-generic-password') return find
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const mac = createMacKeychainVault({ runner })
+    check('the Keychain probe succeeds when security answers', mac.available().ok === true)
+    mac.set(key)
+    const setCall = calls.at(-1)
+    check('macOS set keeps the key out of argv', setCall.args.every(clean) && setCall.input.includes(b64))
+    check('macOS get reads the key from stdout without argv secrets',
+      mac.get().equals(key) && calls.at(-1).args.every(clean))
+    find = { status: 44, stdout: '', stderr: '' }
+    check('a missing Keychain item reads as no key', mac.get() === undefined)
+    mac.delete()
+    check('macOS delete names only the service and account', calls.at(-1).args.every(clean) && calls.at(-1).args.includes('-s'))
+  }
+
+  // Unsupported platform
+  const unsupported = createSecretVault({ platform: 'plan9' })
+  check('an unsupported platform reports unavailable with a reason',
+    unsupported.available().ok === false && /plan9/u.test(unsupported.available().reason ?? ''))
+  let unsupportedError
+  try { unsupported.get() } catch (caught) { unsupportedError = caught }
+  check('an unsupported platform refuses key access with a code', unsupportedError?.code === VAULT_UNAVAILABLE)
+}
+
+  totalPassed += passed
+  totalFailures += failures
 })()
 
 console.log(`\n=== ${totalPassed} passed, ${totalFailures} failed ===`)

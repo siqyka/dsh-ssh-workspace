@@ -34,6 +34,23 @@ function preferencesOfStore (engine) {
 }
 
 /**
+ * Credential-vault state for the status payload.
+ *
+ * Degrades to the historical file mode when the composition has no store, and
+ * never throws: `/status` is polled and a vault probe failure must not take the
+ * whole reply down. The store's own `vaultStatus` never carries key material.
+ */
+function vaultStatusOf (engine) {
+  const store = engine?.store?.entryStore
+  if (typeof store?.vaultStatus !== 'function') return { mode: 'file', available: false, reason: 'credential store unavailable' }
+  try {
+    return store.vaultStatus()
+  } catch (error) {
+    return { mode: 'file', available: false, reason: error instanceof Error ? error.message : 'credential vault status unavailable' }
+  }
+}
+
+/**
  * Build the workspace route descriptors.
  *
  * @param {object} [deps.reverseForwards] - reverse forwards, when enabled.
@@ -203,6 +220,11 @@ export function workspaceRoutes (deps) {
           // the panel as the default rather than as "neither mode". Absent when
           // the composition has no store, which the panel reads as the default.
           ...(preferences === undefined ? {} : { preferences }),
+          // Where the credential master key lives: `file` (historical default)
+          // or `os` (system vault), with the backend and availability. Never the
+          // key or ciphertext. Read through the store's cached probe so a poll
+          // does not spawn a platform command every couple of seconds.
+          vault: vaultStatusOf(engine),
           ...(shells === undefined ? {} : { shells: shells.list() }),
           // Recent connection and watcher events for the panel's status view.
           // The Host has no console exporter, so this is the only history a

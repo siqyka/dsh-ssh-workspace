@@ -3090,6 +3090,140 @@ async function postChunk (route, body, chunks = []) {
   }
   check('no route throws when every dependency is composed', threw.length === 0,
     threw.join(' | '))
+
+  // `/status` carries the credential-vault state; without a credential store it
+  // degrades to file mode with a reason instead of omitting the field.
+  {
+    const { res, state } = fakeRes()
+    const statusRoute = full.find(route => route.path === ROUTES.status)
+    await statusRoute.handler(fakeReq({ url: ROUTES.status, headers: { host: 'localhost:4074' } }), res)
+    const body = JSON.parse(state.body)
+    check('/status ships the vault state', state.status === 200 && body.vault?.mode === 'file' && body.vault?.available === false,
+      `${state.status} ${JSON.stringify(body.vault)}`)
+    check('the vault state carries no key material',
+      Object.keys(body.vault ?? {}).every(field => ['mode', 'backend', 'available', 'reason'].includes(field)),
+      JSON.stringify(body.vault))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Credential vault route: report state, enable/disable, refuse bad actions
+// ---------------------------------------------------------------------------
+
+console.log('\n=== vault route smoke ===\n')
+
+{
+  const calls = []
+  const vaultStore = {
+    state: { mode: 'file', available: true, backend: 'test-vault' },
+    vaultStatus () { return { ...this.state } },
+    enableVault () {
+      calls.push('enable')
+      this.state = { mode: 'os', available: true, backend: 'test-vault' }
+      return this.state
+    },
+    disableVault () {
+      calls.push('disable')
+      this.state = { mode: 'file', available: true, backend: 'test-vault' }
+      return this.state
+    },
+  }
+  const vaultEngine = {
+    store: { entryStore: vaultStore },
+    pool: new Map(),
+    capabilities: new Map(),
+    disabledHosts: new Set(),
+    audit: { list: () => [], capacity: 200 },
+  }
+  const vaultRoutes = makeRoutes({
+    engine: vaultEngine,
+    router: mountedRouter(),
+    forwards,
+    shells,
+    ctx: { get: () => undefined },
+  })
+  const vaultRoute = vaultRoutes.find(route => route.path === ROUTES.vault)
+  check('the credential vault route is registered', vaultRoute !== undefined)
+
+  const get = async () => {
+    const { res, state } = fakeRes()
+    await vaultRoute.handler(fakeReq({ url: ROUTES.vault, headers: { host: 'localhost:4074' } }), res)
+    return state
+  }
+  const post = async (body, headers = {}) => {
+    const { res, state } = fakeRes()
+    await vaultRoute.handler(fakeReq({
+      url: ROUTES.vault,
+      method: 'POST',
+      headers: { host: 'localhost:4074', 'content-type': 'application/json', ...headers },
+      body,
+    }), res)
+    return state
+  }
+
+  const initial = await get()
+  const initialBody = JSON.parse(initial.body)
+  check('GET /vault reports file mode and availability',
+    initial.status === 200 && initialBody.vault?.mode === 'file' && initialBody.vault?.available === true,
+    `${initial.status} ${initial.body}`)
+  check('GET /vault returns only the safe vault fields',
+    Object.keys(initialBody.vault ?? {}).every(field => ['mode', 'backend', 'available', 'reason'].includes(field)),
+    JSON.stringify(initialBody.vault))
+
+  check('a POST with a bogus action is refused as 400', (await post({ action: 'rotate' })).status === 400)
+  check('a POST without an action is refused as 400', (await post({})).status === 400)
+  check('...and neither bogus action reaches the store', calls.length === 0, JSON.stringify(calls))
+
+  const enabled = await post({ action: 'enable' })
+  const enabledBody = JSON.parse(enabled.body)
+  check('POST enable succeeds and answers OS mode',
+    enabled.status === 200 && enabledBody.ok === true && enabledBody.vault?.mode === 'os' && calls.includes('enable'),
+    `${enabled.status} ${enabled.body}`)
+  check('the enable reply carries no key material',
+    Object.keys(enabledBody.vault ?? {}).every(field => ['mode', 'backend', 'available', 'reason'].includes(field)),
+    JSON.stringify(enabledBody.vault))
+
+  const disabled = await post({ action: 'disable' })
+  const disabledBody = JSON.parse(disabled.body)
+  check('POST disable succeeds and answers file mode',
+    disabled.status === 200 && disabledBody.ok === true && disabledBody.vault?.mode === 'file' && calls.includes('disable'),
+    `${disabled.status} ${disabled.body}`)
+
+  // A failing migration: the answer is an error, the message is redacted, and
+  // the current vault state still travels beside it.
+  vaultStore.state = { mode: 'os', available: true, backend: 'test-vault' }
+  const failingDisable = () => {
+    throw Object.assign(new Error('vault rejected password=hunter2'), { code: 'VAULT_UNAVAILABLE' })
+  }
+  vaultStore.disableVault = failingDisable
+  const failed = await post({ action: 'disable' })
+  const failedBody = JSON.parse(failed.body)
+  check('a failed vault action answers ok:false with the failure status',
+    failed.status === 503 && failedBody.ok === false, `${failed.status} ${failed.body}`)
+  check('the failure message is redacted', /password=<redacted>/u.test(failedBody.error ?? '') && !failed.body.includes('hunter2'),
+    failedBody.error)
+  check('the failure reply still carries the current vault state', failedBody.vault?.mode === 'os')
+
+  {
+    const { res, state } = fakeRes()
+    await vaultRoute.handler(fakeReq({ url: ROUTES.vault, remoteAddress: '10.0.0.9', headers: { host: 'localhost:4074' } }), res)
+    check('the vault route refuses a non-loopback request', state.status === 403, String(state.status))
+  }
+  {
+    const { res, state } = fakeRes()
+    await vaultRoute.handler(fakeReq({ url: ROUTES.vault, method: 'PUT', headers: { host: 'localhost:4074' } }), res)
+    check('the vault route refuses an unsupported method', state.status === 405, String(state.status))
+  }
+  {
+    const { res, state } = fakeRes()
+    await vaultRoute.handler(fakeReq({
+      url: ROUTES.vault,
+      method: 'POST',
+      headers: { host: 'localhost:4074', 'content-type': 'text/plain' },
+      body: { action: 'enable' },
+    }), res)
+    check('the vault route refuses a non-JSON POST', state.status === 415, String(state.status))
+  }
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

@@ -61,6 +61,9 @@ const API = {
   // Viewing preferences (where a clicked file opens, composer card
   // visibility): `/status` carries the value, this POST route is the write half.
   preferences: '/api/dsh-ssh-workspace/preferences',
+  // Credential vault: GET reports where the master key lives (never the key),
+  // POST `{ action: 'enable' | 'disable' }` moves it between file and OS vault.
+  vault: '/api/dsh-ssh-workspace/vault',
   // Command audit read whole (the status poll ships only recent failures);
   // `auditSettings` is the retention write half.
   audit: '/api/dsh-ssh-workspace/audit',

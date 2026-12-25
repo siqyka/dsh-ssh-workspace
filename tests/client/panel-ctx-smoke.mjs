@@ -34,6 +34,7 @@
  */
 
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { clientPartSource, clientSource } from '../support/client-source.mjs'
 
@@ -217,6 +218,41 @@ check('ctx is referenced exactly four times in the panel body (signature + local
   ctxUses === 4 &&
     /React\.useEffect\(\(\) => \{[\s\S]{0,260}?locale\.subscribe\([\s\S]{0,120}?\}, \[ctx\]\)/u.test(panelBody),
   `found ${ctxUses} references — a new one needs its own thread, and a stale one outlives its source`)
+
+// ---- credential vault wiring ------------------------------------------------
+//
+// The built client is produced from these sources, so the wiring is asserted
+// where it is authored: the settings section renders the vault controls, the
+// panel owns the request through `API.vault`, and both locales carry the copy.
+{
+  const src = (part) => readFileSync(path.join(pluginRoot, 'src', 'client', part), 'utf8')
+  const helpersSource = src('panel/helpers.js')
+  const panelText = src('panel/panel.js')
+  const kernelText = src('kernel/index.js')
+  const localeText = src('locale/index.js')
+
+  check('settings renders VaultControls from the applied vault status',
+    /function VaultControls \(\{ t, vault, vaultBusy, saveVaultAction \}\)/u.test(helpersSource) &&
+      /jsx\(VaultControls, \{ t, vault: status\.vault, vaultBusy, saveVaultAction \}\)/u.test(helpersSource),
+    'the credential vault section is missing from the settings controls')
+  check('VaultControls offers the enable and disable actions',
+    /vault\.enable/u.test(helpersSource) && /vault\.disable/u.test(helpersSource) &&
+      /saveVaultAction\(action\)/u.test(helpersSource),
+    'the vault controls no longer call the panel action')
+  check('the panel posts to API.vault and updates status.vault',
+    /API\.vault/u.test(panelText) && /setStatus\(\(prev\) => \(\{ \.\.\.prev, vault: result\.vault \}\)\)/u.test(panelText) &&
+      /vaultBusy, saveVaultAction \}\)/u.test(panelText),
+    'the panel does not wire the vault action through API.vault')
+  check('the kernel API constants expose the vault route',
+    /vault: '\/api\/dsh-ssh-workspace\/vault'/u.test(kernelText),
+    'API.vault is missing')
+  const vaultKeys = [...localeText.matchAll(/^ {2}'(vault\.[A-Za-z]+)':/gmu)].map(match => match[1])
+  const counts = new Map()
+  for (const key of vaultKeys) counts.set(key, (counts.get(key) ?? 0) + 1)
+  check('every vault copy key exists in both locales',
+    counts.size >= 15 && [...counts.values()].every(count => count === 2),
+    [...counts.entries()].filter(([, count]) => count !== 2).map(([key, count]) => `${key}=${count}`).join(', '))
+}
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===\n`)
 if (failures.length > 0) {
