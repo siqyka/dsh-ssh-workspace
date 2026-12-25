@@ -63,6 +63,10 @@ console.log('\n[1] the table is complete and every entry is well formed')
 const EXPECTED_SHAPE_KEYS = [
   'fs.writeText.sandboxPolicy',
   'fs.editText.sandboxPolicy',
+  'fs.writeBytes.sandboxPolicy',
+  'fs.patchText.sandboxPolicy',
+  'fs.deleteFile.sandboxPolicy',
+  'fs.moveFile.sandboxPolicy',
   'fs.resolve.cwd',
   'fs.lstat.cwd',
   'sandbox.confine.policy',
@@ -194,6 +198,10 @@ const conforming = {
   fs: {
     writeText (target, content, expected, signal, sandboxPolicy) {},
     editText (target, edit, expected, signal, sandboxPolicy) {},
+    writeBytes (target, data, expected, signal, sandboxPolicy) {},
+    patchText (target, hunks, expected, signal, sandboxPolicy) {},
+    deleteFile (target, expected, signal, sandboxPolicy) {},
+    moveFile (source, destination, options, signal, sandboxPolicy) {},
     resolve (path, options) {},
     lstat (path, options) {},
   },

@@ -24,6 +24,7 @@
 - **面板源码瘦身**：`src/client/panel/panel.js` 把连接行合并、设置区子组件等纯搬运到 `panel/helpers.js`（不新增 chunk，文件降到 2000 行以内）。
 ### 修复
 
+- **远端会话的原生 `apply_patch` 与 `edit` 走远端文件系统**：`ctx.fs` 补接管 `patchText`、`deleteFile`、`moveFile`、`writeBytes`（合计 19 个方法），模型用 `apply_patch` 修改 / 删除 / 移动远端文件不再落到本机后端；补丁匹配与宿主规则一致并保留 CRLF 换行。`deleteFile` 的模式参数位于第 4 个形参，`deleteFile` / `moveFile` 删除源前同样过父目录 `realpath` 围栏。本机与远端之间的 `moveFile` 明确拒绝（跨世界搬文件用 `ssh_workspace_transfer`），远端到远端（含跨主机）移动支持；目标已写入而源删除失败时按宿主契约返回 `sourceDeleted: false`。`editText` 修复把 `{ version }` 版本守卫误当字符串比较导致正常编辑被拒（`FS_STALE_VERSION`）的问题。
 - **修复远端附加目录保存后立即写入报 `FS_OUTSIDE_WORKSPACE`（超出挂载工作区）**：根因是目录选择弹层关闭（`open` 变 false）即卸载内层流程并释放租约，导致刚选中的目录在点击「保存」提交前就提前摘掉挂载根，而保存提交后没有立即补挂对账。改为由外层「编辑工作区」弹窗生命周期的 slot 包装组件统一持有租约 token、在弹窗真正关闭时统一释放一次并触发对账（保存后保留并补挂已提交目录，取消则立即回收未保存目录）；服务端同时监听 `workspace` 域 `domain/changed` 在持久化提交后立刻对账补挂环境 `resources` 中缺失的挂载根，不再依赖浏览器卸载请求或周期清扫。选择并关闭弹层期间目录保持挂载。
 - **主机编辑弹窗的测试结果改为 toast**：表单底部的内联测试状态行改为通过 `reportToast` 弹出（成功绿色「可连通（N ms）」/ 失败红色带服务端原话，校验失败同样以 toast 提示），长表单无需滚动即可看到结果；已记录主机密钥不匹配仍保留表单内的 `HostKeyMismatchCard`，并移除不再使用的 `.sshwsp-probe-*` 样式。端口转发行「待确认指纹」链接改用状态标签的小字号（`--sshwsp-font-2xs`），不再被 `.sshwsp-linktext` 的 `font: inherit` 放大。
 - **测试连接只做测试，不再拦指纹确认；「待确认指纹」可点击弹窗确认**：主机卡片「测试连接」与主机表单「测试」不再因首次主机密钥未确认而拒绝或显示确认卡——`probeDescriptor` 对未记录密钥仅在本次探测接受且不 pin，并把已存主机出示的指纹记为待确认（`pendingHostKeys` / `unpinnedHostKeys`，面板随状态刷新显示「待确认指纹」；忘记密钥后再测试会重新出现），已记录指纹不匹配仍拒绝；`/test` 的已存主机分支改用探测（不池化、不 acquire/forget）。面板主机卡片与端口转发行把「待确认指纹」渲染为下划线可点击文本，点击弹出 `HostKeyTrustDialog` 确认指纹（确认后 pin 并刷新）；诊断 findings「去确认」改为打开该弹窗。

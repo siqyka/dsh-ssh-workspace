@@ -16,7 +16,7 @@
 | HTTP routes | 46 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 119 | recursive listing |
+| modules under `src/` | 120 | recursive listing |
 | test suites | 110 | `tests/run.mjs` |
 | passing assertions (sampled) | 7678 | measured 2026-12-23 |
 

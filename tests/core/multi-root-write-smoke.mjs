@@ -282,6 +282,66 @@ async function outcomeOf (operation) {
     check('editText refuses an unauthorised directory', editDenied === 'FS_SANDBOX_DENIED', String(editDenied))
   }
 
+  {
+    const { router, tree } = routerOver({
+      '/srv/other/patch.txt': 'line one\nline two\n',
+      '/srv/unauthed/patch.txt': 'line one\nline two\n',
+      '/srv/other/del.txt': 'delete me\n',
+      '/srv/unauthed/del.txt': 'delete me\n',
+      '/srv/other/move-src.txt': 'move me\n',
+      '/srv/unauthed/move-src.txt': 'move me\n',
+    })
+    const hunks = [{ lineNumber: 1, oldLines: ['line two'], newLines: ['LINE TWO'], isEndOfFile: false }]
+    const patched = await outcomeOf(() => router.patchText(target('ssh://box/srv/other/patch.txt'), hunks, undefined, undefined, EXTRA_POLICY))
+    check('patchText patches inside a granted extra root',
+      patched.value?.after === 'line one\nLINE TWO\n' && tree.read('/srv/other/patch.txt') === 'line one\nLINE TWO\n',
+      JSON.stringify(patched))
+    const patchDenied = await codeOf(() => router.patchText(target('ssh://box/srv/unauthed/patch.txt'), hunks, undefined, undefined, EXTRA_POLICY))
+    check('patchText refuses an unauthorised directory', patchDenied === 'FS_SANDBOX_DENIED', String(patchDenied))
+    check('...and the unauthorised file is unchanged', tree.read('/srv/unauthed/patch.txt') === 'line one\nline two\n')
+
+    const deleted = await outcomeOf(() => router.deleteFile(target('ssh://box/srv/other/del.txt'), undefined, undefined, EXTRA_POLICY))
+    check('deleteFile deletes inside a granted extra root',
+      deleted.value?.before === 'delete me\n' && !tree.has('/srv/other/del.txt'), JSON.stringify(deleted))
+    const deleteDenied = await codeOf(() => router.deleteFile(target('ssh://box/srv/unauthed/del.txt'), undefined, undefined, EXTRA_POLICY))
+    check('deleteFile refuses an unauthorised directory', deleteDenied === 'FS_SANDBOX_DENIED', String(deleteDenied))
+    check('...and the unauthorised file survives', tree.has('/srv/unauthed/del.txt'))
+
+    const moved = await outcomeOf(() => router.moveFile(
+      target('ssh://box/srv/other/move-src.txt'), target('ssh://box/srv/other/move-dst.txt'), {}, undefined, EXTRA_POLICY))
+    check('moveFile moves inside a granted extra root',
+      moved.value?.sourceDeleted === true && tree.read('/srv/other/move-dst.txt') === 'move me\n' &&
+        !tree.has('/srv/other/move-src.txt'),
+      JSON.stringify(moved))
+    const moveDenied = await codeOf(() => router.moveFile(
+      target('ssh://box/srv/unauthed/move-src.txt'), target('ssh://box/srv/unauthed/move-dst.txt'), {}, undefined, EXTRA_POLICY))
+    check('moveFile refuses an unauthorised source directory', moveDenied === 'FS_SANDBOX_DENIED', String(moveDenied))
+    check('...and leaves the source where it was', tree.has('/srv/unauthed/move-src.txt'))
+
+    tree.write('/srv/other/keep-src.txt', 'keep\n')
+    const targetDenied = await codeOf(() => router.moveFile(
+      target('ssh://box/srv/other/keep-src.txt'), target('ssh://box/srv/unauthed/nope.txt'), {}, undefined, EXTRA_POLICY))
+    check('moveFile refuses a destination in an unauthorised directory', targetDenied === 'FS_SANDBOX_DENIED', String(targetDenied))
+    check('...and the authorised source is untouched', tree.read('/srv/other/keep-src.txt') === 'keep\n')
+    check('...and no destination is created', !tree.has('/srv/unauthed/nope.txt'))
+    const crossDenied = await codeOf(() => router.moveFile(
+      target('ssh://box/srv/other/keep-src.txt'), target('ssh://other/other/denied/moved.txt'), {}, undefined, EXTRA_POLICY))
+    check('moveFile refuses an unauthorised cross-host destination', crossDenied === 'FS_SANDBOX_DENIED', String(crossDenied))
+
+    const readOnlyPolicy = { mode: 'read-only', workspaceRoot: 'ssh://box/srv/ws' }
+    const roPatch = await codeOf(() => router.patchText(target('ssh://box/srv/other/patch.txt'), hunks, undefined, undefined, readOnlyPolicy))
+    const roDelete = await codeOf(() => router.deleteFile(target('ssh://box/srv/other/patch.txt'), undefined, undefined, readOnlyPolicy))
+    const roMove = await codeOf(() => router.moveFile(
+      target('ssh://box/srv/other/keep-src.txt'), target('ssh://box/srv/other/keep-dst.txt'), {}, undefined, readOnlyPolicy))
+    check('a read-only session refuses patchText', roPatch === 'FS_SANDBOX_DENIED', String(roPatch))
+    check('a read-only session refuses deleteFile', roDelete === 'FS_SANDBOX_DENIED', String(roDelete))
+    check('a read-only session refuses moveFile', roMove === 'FS_SANDBOX_DENIED', String(roMove))
+    check('...and the files are unchanged',
+      tree.has('/srv/other/patch.txt') && tree.read('/srv/other/patch.txt') === 'line one\nLINE TWO\n' &&
+        tree.read('/srv/other/keep-src.txt') === 'keep\n' &&
+        !tree.has('/srv/other/keep-dst.txt'))
+  }
+
   // A policy naming a bare alias root must not widen scope after normalisation.
   {
     const { router } = routerOver()

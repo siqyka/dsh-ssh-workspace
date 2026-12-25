@@ -33,6 +33,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { installRemoteFileSystem, uninstallRemoteFileSystem } from '../../src/patch/patch-fs.js'
+import { applyPatchHunks } from '../../src/fs/hunk-apply.js'
 
 /** Methods a dsh-fs backend is expected to answer. */
 const BACKEND_METHODS = [
@@ -49,7 +50,11 @@ const BACKEND_METHODS = [
   'readByteRange',
   'listDir',
   'writeText',
+  'writeBytes',
   'editText',
+  'patchText',
+  'deleteFile',
+  'moveFile',
   'watch',
 ]
 
@@ -65,6 +70,13 @@ function spellingOf (target) {
 function versionOf (stats) {
   const ino = typeof stats.ino === 'number' ? stats.ino : 0
   return String(ino) + ':' + String(stats.size) + ':' + String(Math.floor(stats.mtimeMs))
+}
+
+/** An error carrying one of the seam's `FS_*` codes. */
+function codedError (message, code) {
+  const error = new Error(message)
+  error.code = code
+  return error
 }
 
 /**
@@ -198,6 +210,104 @@ export class LocalBackend {
       throw error
     }
     return this.writeText(target, next)
+  }
+
+  // The same guards and outcome as the Host's byte write: the bytes are stored
+  // verbatim, with no decoding or newline normalization.
+  writeBytes (target, data, expected, _signal, _sandboxPolicy) {
+    const file = spellingOf(target)
+    const before = fs.existsSync(file) ? versionOf(fs.statSync(file)) : null
+    if (expected?.kind === 'createIfAbsent' && before !== null) {
+      throw codedError('the file already exists: ' + file, 'FS_NOT_OBSERVED')
+    }
+    if (expected?.kind === 'replaceIfVersion' && (before === null || before !== expected.version)) {
+      throw codedError('the file changed since it was read: ' + file, 'FS_STALE_VERSION')
+    }
+    const bytes = Buffer.from(data)
+    fs.writeFileSync(file, bytes)
+    this.writes.push({ file, bytes: bytes.length })
+    return { operation: before === null ? 'create' : 'update', version: versionOf(fs.statSync(file)) }
+  }
+
+  // Hunks are applied with the same pure algorithm the router uses, so a suite
+  // driving this double exercises the real matching semantics.
+  patchText (target, hunks, expected, _signal, _sandboxPolicy) {
+    const file = spellingOf(target)
+    if (!fs.existsSync(file)) throw codedError('the file changed since it was read: ' + file, 'FS_STALE_VERSION')
+    const stats = fs.statSync(file)
+    if (!stats.isFile()) throw codedError('not a regular file: ' + file, 'FS_NOT_REGULAR_FILE')
+    if (expected?.version !== undefined && versionOf(stats) !== expected.version) {
+      throw codedError('the file changed since it was read: ' + file, 'FS_STALE_VERSION')
+    }
+    const raw = fs.readFileSync(file, 'utf8')
+    const before = raw.replaceAll('\r\n', '\n')
+    const result = applyPatchHunks(before, hunks)
+    if (!result.ok) {
+      throw codedError(
+        `cannot patch "${file}": hunk at patch line ${result.failure.hunkLineNumber} (${result.failure.stage}) does not match`,
+        'FS_PATCH_MISMATCH',
+      )
+    }
+    const content = raw.includes('\r\n') ? result.after.replaceAll('\n', '\r\n') : result.after
+    fs.writeFileSync(file, content, 'utf8')
+    this.writes.push({ file, bytes: Buffer.byteLength(content) })
+    return { version: versionOf(fs.statSync(file)), before, after: result.after }
+  }
+
+  deleteFile (target, expected, _signal, _sandboxPolicy) {
+    const file = spellingOf(target)
+    if (!fs.existsSync(file)) throw codedError('the file changed since it was read: ' + file, 'FS_STALE_VERSION')
+    const stats = fs.statSync(file)
+    if (!stats.isFile()) throw codedError('not a regular file: ' + file, 'FS_NOT_REGULAR_FILE')
+    if (expected?.version !== undefined && versionOf(stats) !== expected.version) {
+      throw codedError('the file changed since it was read: ' + file, 'FS_STALE_VERSION')
+    }
+    const before = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
+    fs.unlinkSync(file)
+    this.writes.push({ file, deleted: true })
+    return { before }
+  }
+
+  moveFile (source, destination, options, _signal, _sandboxPolicy) {
+    const from = spellingOf(source)
+    const to = spellingOf(destination)
+    if (from === to) throw codedError(`cannot move "${from}" to itself`, 'FS_SAME_TARGET')
+    const fromStats = fs.statSync(from)
+    if (options?.expectedSource?.version !== undefined && versionOf(fromStats) !== options.expectedSource.version) {
+      throw codedError('the file changed since it was read: ' + from, 'FS_STALE_VERSION')
+    }
+    const destExists = fs.existsSync(to)
+    const intent = options?.expectedDestination
+    if (intent?.kind === 'createIfAbsent' && destExists) {
+      throw codedError('the file already exists: ' + to, 'FS_NOT_OBSERVED')
+    }
+    if (intent?.kind === 'replaceIfVersion' && (destExists === false || versionOf(fs.statSync(to)) !== intent.version)) {
+      throw codedError('the file changed since it was read: ' + to, 'FS_STALE_VERSION')
+    }
+    const raw = fs.readFileSync(from, 'utf8')
+    const sourceBefore = raw.replaceAll('\r\n', '\n')
+    const hunks = options?.hunks
+    let after = sourceBefore
+    if (Array.isArray(hunks) && hunks.length > 0) {
+      const result = applyPatchHunks(sourceBefore, hunks)
+      if (!result.ok) {
+        throw codedError(
+          `cannot patch "${from}": hunk at patch line ${result.failure.hunkLineNumber} (${result.failure.stage}) does not match`,
+          'FS_PATCH_MISMATCH',
+        )
+      }
+      after = result.after
+    }
+    const destBefore = destExists ? fs.readFileSync(to, 'utf8').replaceAll('\r\n', '\n') : null
+    const stored = raw.includes('\r\n') ? after.replaceAll('\n', '\r\n') : after
+    fs.writeFileSync(to, stored, 'utf8')
+    fs.unlinkSync(from)
+    this.writes.push({ file: to, bytes: Buffer.byteLength(stored) }, { file: from, deleted: true })
+    return {
+      sourceBefore,
+      destination: { operation: destExists ? 'update' : 'create', version: versionOf(fs.statSync(to)), before: destBefore, after },
+      sourceDeleted: true,
+    }
   }
 
   watch () {
@@ -348,7 +458,10 @@ export function createHost (options = {}) {
       if (remote?.RemoteFileSystem === undefined) throw new Error('plugin-host: installRemote needs a RemoteFileSystem class')
       provide('fs', host.local)
       const router = installRemoteFileSystem(ctx, { engine: remote.engine, passthrough: remote.passthrough }, remote.RemoteFileSystem)
-      ctx.effect(() => () => { uninstallRemoteFileSystem(ctx.get('fs')) }, 'plugin-host: remote fs')
+      // Capture the service now: the effect runs while the host is already
+      // disposed, when `ctx.get()` is refused.
+      const installed = ctx.get('fs')
+      ctx.effect(() => () => { uninstallRemoteFileSystem(installed) }, 'plugin-host: remote fs')
       host.router = router
       return router
     },

@@ -18,6 +18,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { createFakeSftp, fakeSftpEngine, SFTP_STATUS } from '../support/fake-sftp.mjs'
+import { applyPatchHunks } from '../../src/fs/hunk-apply.js'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -496,6 +497,298 @@ const inside = (relative) => `ssh://${ALIAS}/srv/app/${relative}`
   const dead = await codeOf(() => router.readText({ targetKey: inside('d.txt'), displayPath: inside('d.txt') }))
   check('a dead channel surfaces an error rather than hanging', dead !== undefined, String(dead))
   check('the dead-channel error is not a not-found', dead !== 'FS_NOT_FOUND', String(dead))
+}
+
+// ---------------------------------------------------------------------------
+// editText: the Host's `{ version }` guard, plus the legacy bare string
+// ---------------------------------------------------------------------------
+{
+  const { router, tree } = routerOver({ files: { '/srv/app/v.txt': 'alpha\nbeta\n' } })
+  const target = { targetKey: inside('v.txt'), displayPath: inside('v.txt') }
+  const stats = await router.stat(target)
+  const edited = await router.editText(target, { oldString: 'beta', newString: 'BETA', replaceAll: false }, { version: stats.version }, undefined, WRITE_POLICY)
+    .then((value) => value, (error) => error)
+  check('editText accepts a matching { version } object guard',
+    edited?.after === 'alpha\nBETA\n', JSON.stringify(edited))
+  check('...and lands the edit', tree.read('/srv/app/v.txt') === 'alpha\nBETA\n', tree.read('/srv/app/v.txt'))
+
+  const stale = await codeOf(() => router.editText(target, { oldString: 'alpha', newString: 'x' }, { version: stats.version }, undefined, WRITE_POLICY))
+  check('a mismatched { version } object is FS_STALE_VERSION', stale === 'FS_STALE_VERSION', String(stale))
+  check('...and changed nothing', tree.read('/srv/app/v.txt') === 'alpha\nBETA\n', tree.read('/srv/app/v.txt'))
+
+  const current = await router.stat(target)
+  const legacy = await router.editText(target, { oldString: 'alpha', newString: 'ALPHA' }, current.version, undefined, WRITE_POLICY)
+  check('a bare version string guard still works', legacy.after === 'ALPHA\nBETA\n', JSON.stringify(legacy))
+}
+
+// ---------------------------------------------------------------------------
+// writeBytes: exact bytes, the legacy byte write and its guards
+// ---------------------------------------------------------------------------
+{
+  const { router, tree } = routerOver({ files: { '/srv/app/bytes.bin': Buffer.from([1, 2, 3]) } })
+  const target = { targetKey: inside('bytes.bin'), displayPath: inside('bytes.bin') }
+  const before = await router.stat(target)
+  const updated = await router.writeBytes(target, new Uint8Array([9, 8, 7, 6]), { kind: 'replaceIfVersion', version: before.version }, undefined, WRITE_POLICY)
+  check('writeBytes reports an update', updated.operation === 'update', JSON.stringify(updated))
+  check('writeBytes stores the exact bytes',
+    Buffer.compare(tree.bytes('/srv/app/bytes.bin'), Buffer.from([9, 8, 7, 6])) === 0,
+    JSON.stringify([...tree.bytes('/srv/app/bytes.bin')]))
+  check('writeBytes returns the new version',
+    typeof updated.version === 'string' && updated.version !== before.version, String(updated.version))
+
+  const created = await router.writeBytes({ targetKey: inside('new.bin'), displayPath: inside('new.bin') }, new Uint8Array([0, 1, 2]), { kind: 'createIfAbsent' }, undefined, WRITE_POLICY)
+  check('writeBytes reports a create', created.operation === 'create', JSON.stringify(created))
+  check('...and stores the bytes verbatim',
+    tree.bytes('/srv/app/new.bin').length === 3 && tree.bytes('/srv/app/new.bin')[0] === 0,
+    JSON.stringify([...tree.bytes('/srv/app/new.bin')]))
+
+  const stale = await codeOf(() => router.writeBytes(target, new Uint8Array([0]), { kind: 'replaceIfVersion', version: before.version }, undefined, WRITE_POLICY))
+  check('writeBytes refuses a stale version', stale === 'FS_STALE_VERSION', String(stale))
+  check('...and leaves the bytes alone',
+    Buffer.compare(tree.bytes('/srv/app/bytes.bin'), Buffer.from([9, 8, 7, 6])) === 0)
+
+  const clobber = await codeOf(() => router.writeBytes(target, new Uint8Array([0]), { kind: 'createIfAbsent' }, undefined, WRITE_POLICY))
+  check('writeBytes refuses to clobber an existing file', clobber === 'FS_NOT_OBSERVED', String(clobber))
+
+  const readOnly = await codeOf(() => router.writeBytes(target, new Uint8Array([0]), undefined, undefined, { mode: 'read-only', workspaceRoot: ROOT }))
+  check('writeBytes is refused in a read-only session', readOnly === 'FS_SANDBOX_DENIED', String(readOnly))
+}
+
+// ---------------------------------------------------------------------------
+// patchText: hunk application, guards, line endings and the mismatch error
+// ---------------------------------------------------------------------------
+{
+  const { router, tree } = routerOver({ files: { '/srv/app/p.txt': 'one\ntwo\nthree\nfour\n' } })
+  const target = { targetKey: inside('p.txt'), displayPath: inside('p.txt') }
+  const patched = await router.patchText(target, [
+    { lineNumber: 1, oldLines: ['two'], newLines: ['TWO'], isEndOfFile: false },
+    { lineNumber: 4, oldLines: ['four'], newLines: ['FOUR'], isEndOfFile: true },
+  ], undefined, undefined, WRITE_POLICY)
+  check('patchText applies multiple hunks in order',
+    tree.read('/srv/app/p.txt') === 'one\nTWO\nthree\nFOUR\n', JSON.stringify(tree.read('/srv/app/p.txt')))
+  check('patchText reports the LF before text', patched.before === 'one\ntwo\nthree\nfour\n', JSON.stringify(patched.before))
+  check('patchText reports the LF after text', patched.after === 'one\nTWO\nthree\nFOUR\n', JSON.stringify(patched.after))
+  check('patchText returns a fresh version', typeof patched.version === 'string', String(patched.version))
+
+  const inserted = await router.patchText(target, [
+    { lineNumber: 5, oldLines: [], newLines: ['five'], isEndOfFile: true },
+  ], undefined, undefined, WRITE_POLICY)
+  check('patchText inserts at the end when oldLines is empty',
+    tree.read('/srv/app/p.txt') === 'one\nTWO\nthree\nFOUR\nfive\n' && inserted.after.endsWith('five\n'),
+    JSON.stringify(tree.read('/srv/app/p.txt')))
+
+  const stats = await router.stat(target)
+  const guarded = await router.patchText(target, [
+    { lineNumber: 1, oldLines: ['one'], newLines: ['ONE'], isEndOfFile: false },
+  ], { version: stats.version }, undefined, WRITE_POLICY)
+  check('patchText accepts a matching { version } guard', guarded.after.startsWith('ONE\n'), JSON.stringify(guarded.after))
+
+  const beforeMismatch = tree.read('/srv/app/p.txt')
+  let mismatch
+  try {
+    await router.patchText(target, [
+      { lineNumber: 7, oldLines: ['ghost'], newLines: ['ghost'], isEndOfFile: false },
+    ], undefined, undefined, WRITE_POLICY)
+  } catch (error) { mismatch = error }
+  check('an unmatched hunk is FS_PATCH_MISMATCH', mismatch?.code === 'FS_PATCH_MISMATCH', String(mismatch?.code))
+  check('...and the error names the hunk line and stage',
+    /patch line 7/u.test(mismatch?.message ?? '') && /oldLines/u.test(mismatch?.message ?? ''),
+    String(mismatch?.message))
+  check('...and the file is untouched', tree.read('/srv/app/p.txt') === beforeMismatch)
+
+  const staleBeforeHunk = await codeOf(() => router.patchText(target, [
+    { lineNumber: 1, oldLines: ['ghost'], newLines: ['x'], isEndOfFile: false },
+  ], { version: 'stale-token' }, undefined, WRITE_POLICY))
+  check('a stale version is reported before matching hunks', staleBeforeHunk === 'FS_STALE_VERSION', String(staleBeforeHunk))
+
+  tree.write('/srv/app/crlf.txt', 'a\r\nb\r\n')
+  const crlf = await router.patchText({ targetKey: inside('crlf.txt'), displayPath: inside('crlf.txt') }, [
+    { lineNumber: 1, oldLines: ['b'], newLines: ['B'], isEndOfFile: false },
+  ], undefined, undefined, WRITE_POLICY)
+  check('patchText reports LF before/after for a CRLF file',
+    crlf.before === 'a\nb\n' && crlf.after === 'a\nB\n', JSON.stringify([crlf.before, crlf.after]))
+  check('...and keeps CRLF on disk', tree.read('/srv/app/crlf.txt') === 'a\r\nB\r\n', JSON.stringify(tree.read('/srv/app/crlf.txt')))
+
+  tree.write('/srv/app/blob.bin', Buffer.from([0x89, 0x50, 0x00, 0x01]))
+  const binary = await codeOf(() => router.patchText({ targetKey: inside('blob.bin'), displayPath: inside('blob.bin') }, [
+    { lineNumber: 1, oldLines: ['x'], newLines: ['y'], isEndOfFile: false },
+  ], undefined, undefined, WRITE_POLICY))
+  check('patching a binary file is FS_NOT_TEXT', binary === 'FS_NOT_TEXT', String(binary))
+
+  const missingTarget = await codeOf(() => router.patchText({ targetKey: inside('ghost.txt'), displayPath: inside('ghost.txt') }, [
+    { lineNumber: 1, oldLines: ['x'], newLines: ['y'], isEndOfFile: false },
+  ], undefined, undefined, WRITE_POLICY))
+  check('patching an absent file is FS_STALE_VERSION', missingTarget === 'FS_STALE_VERSION', String(missingTarget))
+
+  const directory = await codeOf(() => router.patchText({ targetKey: inside(''), displayPath: inside('') }, [
+    { lineNumber: 1, oldLines: ['x'], newLines: ['y'], isEndOfFile: false },
+  ], undefined, undefined, WRITE_POLICY))
+  check('patching a directory is FS_NOT_REGULAR_FILE', directory === 'FS_NOT_REGULAR_FILE', String(directory))
+}
+
+// ---------------------------------------------------------------------------
+// deleteFile: basis, guards, fence, and a loud unlink failure
+// ---------------------------------------------------------------------------
+{
+  const { router, tree } = routerOver({ files: { '/srv/app/del.txt': 'bye\n', '/srv/app/keep.txt': 'stay\n' } })
+  const deleted = await router.deleteFile({ targetKey: inside('del.txt'), displayPath: inside('del.txt') }, undefined, undefined, WRITE_POLICY)
+  check('deleteFile returns the removed text as its basis', deleted.before === 'bye\n', JSON.stringify(deleted))
+  check('...and the file is gone', !tree.has('/srv/app/del.txt'))
+
+  const keepTarget = { targetKey: inside('keep.txt'), displayPath: inside('keep.txt') }
+  const stats = await router.stat(keepTarget)
+  const stale = await codeOf(() => router.deleteFile(keepTarget, { version: 'other-version' }, undefined, WRITE_POLICY))
+  check('a stale version refuses the delete', stale === 'FS_STALE_VERSION', String(stale))
+  check('...and the file stays', tree.has('/srv/app/keep.txt') && tree.read('/srv/app/keep.txt') === 'stay\n')
+  const gone = await codeOf(() => router.deleteFile({ targetKey: inside('ghost.txt'), displayPath: inside('ghost.txt') }, undefined, undefined, WRITE_POLICY))
+  check('deleting an absent file is FS_STALE_VERSION', gone === 'FS_STALE_VERSION', String(gone))
+  const matched = await router.deleteFile(keepTarget, { version: stats.version }, undefined, WRITE_POLICY)
+    .then((value) => value, (error) => error)
+  check('a matching version guard deletes', matched?.before === 'stay\n' && !tree.has('/srv/app/keep.txt'), JSON.stringify(matched))
+
+  tree.write('/srv/app/ro.txt', 'keep\n')
+  const readOnly = await codeOf(() => router.deleteFile({ targetKey: inside('ro.txt'), displayPath: inside('ro.txt') }, undefined, undefined, { mode: 'read-only', workspaceRoot: ROOT }))
+  check('deleteFile is refused in a read-only session', readOnly === 'FS_SANDBOX_DENIED', String(readOnly))
+  check('...and the file stays', tree.has('/srv/app/ro.txt') && tree.read('/srv/app/ro.txt') === 'keep\n')
+
+  const failing = routerOver({ files: { '/srv/app/stuck.txt': 'x' } })
+  failing.tree.fail({ method: 'unlink', path: '/srv/app/stuck.txt', code: SFTP_STATUS.PERMISSION_DENIED, message: 'permission denied' })
+  const failure = await codeOf(() => failing.router.deleteFile({ targetKey: inside('stuck.txt'), displayPath: inside('stuck.txt') }, undefined, undefined, WRITE_POLICY))
+  check('a failed unlink surfaces an error instead of reporting success', failure === 'FS_PERMISSION_DENIED', String(failure))
+  check('...and the file is still there', failing.tree.read('/srv/app/stuck.txt') === 'x')
+
+  const escaping = routerOver({ files: { '/etc/outside/x.txt': 'secret' }, links: [['/srv/app/out', '/etc/outside']] })
+  const escape = await codeOf(() => escaping.router.deleteFile({ targetKey: inside('out/x.txt'), displayPath: inside('out/x.txt') }, undefined, undefined, WRITE_POLICY))
+  check('deleteFile through a symlinked parent is refused', escape === 'FS_OUTSIDE_WORKSPACE', String(escape))
+  check('...and the outside file survives', escaping.tree.read('/etc/outside/x.txt') === 'secret')
+}
+
+// ---------------------------------------------------------------------------
+// moveFile: publish-then-remove, guards, cross-host and partial failure
+// ---------------------------------------------------------------------------
+{
+  const { router, tree } = routerOver({
+    files: { '/srv/app/src.txt': 'line one\nline two\n', '/srv/app/dest.txt': 'old dest\n' },
+    dirs: ['/other', '/tmp'],
+  })
+  router.addRoot('other', '/other')
+  const source = { targetKey: inside('src.txt'), displayPath: inside('src.txt') }
+  const dest = { targetKey: inside('dest.txt'), displayPath: inside('dest.txt') }
+  const moved = await router.moveFile(source, dest, {}, undefined, WRITE_POLICY)
+  check('moveFile publishes the source text at the destination',
+    moved.destination?.after === 'line one\nline two\n', JSON.stringify(moved))
+  check('...reports an update when the destination existed', moved.destination?.operation === 'update', JSON.stringify(moved.destination))
+  check('...hands back the destination previous text', moved.destination?.before === 'old dest\n', JSON.stringify(moved.destination))
+  check('...reports the source basis', moved.sourceBefore === 'line one\nline two\n', JSON.stringify(moved.sourceBefore))
+  check('...deletes the source', moved.sourceDeleted === true && !tree.has('/srv/app/src.txt'), JSON.stringify(moved))
+  check('...and the destination holds the content', tree.read('/srv/app/dest.txt') === 'line one\nline two\n')
+
+  tree.write('/srv/app/hunk-src.txt', 'alpha\nbeta\n')
+  const hunked = await router.moveFile(
+    { targetKey: inside('hunk-src.txt'), displayPath: inside('hunk-src.txt') },
+    { targetKey: inside('hunk-dst.txt'), displayPath: inside('hunk-dst.txt') },
+    { hunks: [{ lineNumber: 1, oldLines: ['beta'], newLines: ['BETA'], isEndOfFile: false }] },
+    undefined, WRITE_POLICY)
+  check('moveFile applies optional hunks to the destination text',
+    hunked.destination?.after === 'alpha\nBETA\n' && tree.read('/srv/app/hunk-dst.txt') === 'alpha\nBETA\n',
+    JSON.stringify(hunked))
+
+  tree.write('/srv/app/existing.txt', 'there\n')
+  tree.write('/srv/app/from.txt', 'here\n')
+  const existingTarget = { targetKey: inside('existing.txt'), displayPath: inside('existing.txt') }
+  const clobber = await codeOf(() => router.moveFile(
+    { targetKey: inside('from.txt'), displayPath: inside('from.txt') },
+    existingTarget, { expectedDestination: { kind: 'createIfAbsent' } }, undefined, WRITE_POLICY))
+  check('moveFile createIfAbsent refuses an existing destination', clobber === 'FS_NOT_OBSERVED', String(clobber))
+  check('...and the source stays where it was', tree.has('/srv/app/from.txt') && tree.read('/srv/app/from.txt') === 'here\n')
+  check('...and the destination keeps its content', tree.has('/srv/app/existing.txt') && tree.read('/srv/app/existing.txt') === 'there\n')
+
+  tree.write('/srv/app/versioned.txt', 'v\n')
+  const versionedSource = { targetKey: inside('versioned.txt'), displayPath: inside('versioned.txt') }
+  const staleSource = await codeOf(() => router.moveFile(versionedSource, existingTarget, { expectedSource: { version: 'stale' } }, undefined, WRITE_POLICY))
+  check('moveFile refuses a stale source version', staleSource === 'FS_STALE_VERSION', String(staleSource))
+  check('...and the source stays', tree.has('/srv/app/versioned.txt'))
+  const staleDest = await codeOf(() => router.moveFile(versionedSource, existingTarget, { expectedDestination: { kind: 'replaceIfVersion', version: 'stale' } }, undefined, WRITE_POLICY))
+  check('moveFile replaceIfVersion refuses a stale destination', staleDest === 'FS_STALE_VERSION', String(staleDest))
+
+  const same = await codeOf(() => router.moveFile(versionedSource, versionedSource, {}, undefined, WRITE_POLICY))
+  check('moving a file onto itself is FS_SAME_TARGET', same === 'FS_SAME_TARGET', String(same))
+
+  // Restore the source so the cross-host check starts from the same state
+  // whatever the guarded moves above did.
+  tree.write('/srv/app/versioned.txt', 'v\n')
+  const crossSource = { targetKey: inside('versioned.txt'), displayPath: inside('versioned.txt') }
+  const crossDest = { targetKey: 'ssh://other/other/cross.txt', displayPath: 'ssh://other/other/cross.txt' }
+  const cross = await router.moveFile(crossSource, crossDest, {}, undefined, { mode: 'danger-full-access' })
+  check('moveFile crosses hosts between two served roots',
+    cross.sourceDeleted === true && tree.read('/other/cross.txt') === 'v\n' && !tree.has('/srv/app/versioned.txt'),
+    JSON.stringify(cross))
+
+  tree.write('/srv/app/cross-world.txt', 'cw\n')
+  const crossWorld = await codeOf(() => router.moveFile(
+    { targetKey: '/local/x.txt', displayPath: '/local/x.txt' },
+    { targetKey: inside('cross-world.txt'), displayPath: inside('cross-world.txt') },
+    {}, undefined, WRITE_POLICY))
+  check('moveFile across the host/remote boundary is FS_IO_ERROR', crossWorld === 'FS_IO_ERROR', String(crossWorld))
+  check('...and the remote file is untouched', tree.read('/srv/app/cross-world.txt') === 'cw\n')
+
+  const partialRun = routerOver({ files: { '/srv/app/move-src.txt': 'm\n', '/srv/app/io-src.txt': 'io\n' } })
+  partialRun.tree.fail({ method: 'unlink', path: '/srv/app/move-src.txt', code: SFTP_STATUS.PERMISSION_DENIED, message: 'permission denied' })
+  const partial = await partialRun.router.moveFile(
+    { targetKey: inside('move-src.txt'), displayPath: inside('move-src.txt') },
+    { targetKey: inside('move-dst.txt'), displayPath: inside('move-dst.txt') }, {}, undefined, WRITE_POLICY)
+  check('a failed source removal still reports the published destination',
+    partial.sourceDeleted === false && partial.destination?.after === 'm\n' &&
+      partialRun.tree.read('/srv/app/move-dst.txt') === 'm\n',
+    JSON.stringify(partial))
+  check('...with the denial code and a message',
+    partial.sourceFailure?.code === 'FS_PERMISSION_DENIED' && typeof partial.sourceFailure?.message === 'string' &&
+      partial.sourceFailure.message.length > 0,
+    JSON.stringify(partial.sourceFailure))
+  check('...leaving the source in place', partialRun.tree.has('/srv/app/move-src.txt'))
+  partialRun.tree.fail({ method: 'unlink', path: '/srv/app/io-src.txt', code: SFTP_STATUS.FAILURE, message: 'Failure' })
+  const ioPartial = await partialRun.router.moveFile(
+    { targetKey: inside('io-src.txt'), displayPath: inside('io-src.txt') },
+    { targetKey: inside('io-dst.txt'), displayPath: inside('io-dst.txt') }, {}, undefined, WRITE_POLICY)
+  check('a generic source-removal failure is reported as FS_IO_ERROR',
+    ioPartial.sourceDeleted === false && ioPartial.sourceFailure?.code === 'FS_IO_ERROR',
+    JSON.stringify(ioPartial.sourceFailure))
+
+  const escaping = routerOver({ files: { '/etc/outside/x.txt': 'secret' }, links: [['/srv/app/out', '/etc/outside']] })
+  const refused = await codeOf(() => escaping.router.moveFile(
+    { targetKey: inside('out/x.txt'), displayPath: inside('out/x.txt') },
+    { targetKey: inside('out-copy.txt'), displayPath: inside('out-copy.txt') },
+    {}, undefined, WRITE_POLICY))
+  check('moveFile refuses a source under a symlinked parent before publishing',
+    refused === 'FS_OUTSIDE_WORKSPACE', String(refused))
+  check('...and creates no destination', !escaping.tree.has('/srv/app/out-copy.txt'))
+  check('...and leaves the source in place', escaping.tree.read('/etc/outside/x.txt') === 'secret')
+}
+
+// ---------------------------------------------------------------------------
+// applyPatchHunks: the match passes and the EOF search of the host port
+// ---------------------------------------------------------------------------
+{
+  const exact = applyPatchHunks('alpha\nbeta\n', [{ lineNumber: 1, oldLines: ['beta'], newLines: ['BETA'], isEndOfFile: false }])
+  check('applyPatchHunks applies an exact hunk', exact.ok === true && exact.after === 'alpha\nBETA\n', JSON.stringify(exact))
+
+  const trailing = applyPatchHunks('alpha   \nbeta\n', [{ lineNumber: 1, oldLines: ['alpha'], newLines: ['ALPHA'], isEndOfFile: false }])
+  check('applyPatchHunks matches up to trailing whitespace', trailing.ok === true && trailing.after === 'ALPHA\nbeta\n', JSON.stringify(trailing))
+
+  const padded = applyPatchHunks('alpha\nbeta\n', [{ lineNumber: 1, oldLines: ['  alpha  '], newLines: ['ALPHA'], isEndOfFile: false }])
+  check('applyPatchHunks matches after trimming both sides', padded.ok === true && padded.after === 'ALPHA\nbeta\n', JSON.stringify(padded))
+
+  const smart = applyPatchHunks('He said \u201chi\u201d \u2014 done\n', [
+    { lineNumber: 1, oldLines: ['He said "hi" - done'], newLines: ['He said "hi" - DONE'], isEndOfFile: false },
+  ])
+  check('applyPatchHunks normalises punctuation as a last pass', smart.ok === true && smart.after === 'He said "hi" - DONE\n', JSON.stringify(smart))
+
+  const eof = applyPatchHunks('mark\nkeep\nmark\n', [{ lineNumber: 3, oldLines: ['mark'], newLines: ['MARK'], isEndOfFile: true }])
+  check('an EOF hunk targets the last occurrence', eof.ok === true && eof.after === 'mark\nkeep\nMARK\n', JSON.stringify(eof))
+
+  const miss = applyPatchHunks('alpha\n', [{ lineNumber: 9, oldLines: ['ghost'], newLines: ['x'], isEndOfFile: false }])
+  check('applyPatchHunks reports the failing hunk and stage',
+    miss.ok === false && miss.failure.hunkLineNumber === 9 && miss.failure.stage === 'oldLines', JSON.stringify(miss))
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

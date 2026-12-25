@@ -76,6 +76,16 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
 `EXECUTOR_UNAVAILABLE`。"本地进程 + 远端根"是结构性问题，插件不假装覆盖，只在系统提示里
 说明边界与替代入口。
 
+`REMOTE_METHODS` 共接管 19 个方法，覆盖原生 `read` / `write` / `edit` / `apply_patch` 在
+`dsh-tool-fs` 中直调的全部 `ctx.fs` 入口（含 `writeBytes`、`patchText`、`deleteFile`、`moveFile`），
+避免未接管的方法落回宿主本机后端处理 `ssh://` 目标。`patchText` 的文本匹配与宿主
+`dsh-fs-patch` 的 NormalizeToLf 规则一致（源码在 `src/fs/hunk-apply.js`）；`editText` /
+`patchText` / `deleteFile` 的 `expected` 接受宿主 `{ version }` 契约（`editText` 同时兼容旧的裸
+字符串版本）。`moveFile` 支持远端到远端（含跨主机）移动，源与目标都要过写入围栏；一端本机、
+一端远端时拒绝并抛 `FS_IO_ERROR`（跨世界搬字节走 `ssh_workspace_transfer`，不让宿主误触发
+沙箱权限升级提示）；目标已发布而源删除失败时不回滚目标，按契约返回 `sourceDeleted: false`
+与 `sourceFailure`。
+
 ### 写入围栏、沙箱模式与符号链接裁决
 
 | 围栏 | 问的是 | 错误码 |
@@ -87,7 +97,8 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
 - **模式要在远端重做一次**：本机的 `checkedTarget` 是**原型上的方法**，被自有属性覆盖后从不
   执行。少了它 `read-only` 会话照样能改写远端文件，而模型的系统提示还要求它"不要仅凭策略就
   拒绝、先试"，越权在它看来完全合规。
-- 模式取自 `writeText` / `editText` 的**第 5 个参数**，缺席时回落到后端默认——缺席不等于
+- 模式取自 `writeText` / `editText` / `patchText` / `moveFile` 的**第 5 个参数**（`deleteFile` 是
+  **第 4 个**），缺席时回落到后端默认——缺席不等于
   "不限制"。读不懂的模式字符串一律拒绝，只有 `undefined` 才不受限。
 - `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），并核对会话远端附加目录与 policy 的 `additionalWritableRoots`：会话附加目录由 `makeRemoteSessionDirectories()` 从会话跟随的环境 `resources` 现读（读 `environment` 投影，回落工作区 `defaultEnvironmentId`，子代理再回落存活 creator 的环境），按原生 `usableDirectories` 词法规则过滤（只留非 `/` 的 `ssh://`、剔除主根子树与冗余嵌套项），再经 `isUsable` 核对未停用主机、未落入停用目标、仍被 `router.listRoots()` 覆盖；跨主机目标只有显式命中集合才放行（`workspaceWriteScopeRefusal()`，`src/core/mode-gate.js`）。这些 `ssh://` 根**不写进宿主 `sandboxPolicy.resolve()` 的返回值**（避免宿主 `dsh-fs-sandbox` 对额外根跑 `realpathSync` 炸掉本机写）：`#assertWritable` 按第 5 参 `sessionId` 现查会话附加根，供模型 `write` / `edit` 用；`sessionPolicyOf()` 把会话附加根并入其返回值的 `additionalWritableRoots`，供面板文本写 / 改和上传用。附加目录保存进 `resources` 且挂载根在位即生效，不等下一轮；模型上下文由 `dsh-ssh-workspace:other-directories`（序位 `OTHER_DIRECTORIES + 1 = 106`，`required: true`）以原生同款 `Other directories of this session: [...]` 列出，宿主已列出的根去重跳过，cwd 不移动。
 - **词法围栏只是快路径**：写 / 删落盘前还要看目标**父目录**的服务器 `realpath`，否则围栏内

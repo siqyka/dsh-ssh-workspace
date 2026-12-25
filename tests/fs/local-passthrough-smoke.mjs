@@ -6,12 +6,13 @@
  * Run: node tests/fs/local-passthrough-smoke.mjs
  */
 
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import nodePath from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { createHost } from '../support/plugin-host.mjs'
+import { createFakeSftp, fakeSftpEngine } from '../support/fake-sftp.mjs'
 import { routeSource } from '../support/route-source.mjs'
 import { modulePaths } from '../support/lib-modules.mjs'
 
@@ -45,7 +46,7 @@ const { PassthroughSettings } = await import(pathToFileURL(nodePath.join(pluginR
 const { RemoteFileSystem } = await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 const { installBuiltinBridge, uninstallBuiltinBridge } =
   await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/fs-shim.js')).href)
-const { installRemoteFileSystem, uninstallRemoteFileSystem } =
+const { installRemoteFileSystem, uninstallRemoteFileSystem, REMOTE_METHODS } =
   await import(pathToFileURL(nodePath.join(pluginRoot, 'src/patch/patch-fs.js')).href)
 
 const ALIAS = 'passthroughhost'
@@ -1341,6 +1342,120 @@ console.log('\n[11] the scheme rules')
   check('...and it publishes the degraded-value warning beside them',
     /schemeWarning: passthroughSettings\.warning\?\.\(\) \?\? null/u.test(routesSource),
     'the route no longer ships schemeWarning')
+}
+
+// ---- the write-family seams -------------------------------------------------
+// writeBytes, patchText, deleteFile and moveFile existed on the router only:
+// `ctx.fs` handed `ssh://` targets straight to the local backend. These checks
+// pin the takeover list, the routing of each method, and the uninstall restore.
+
+const EXPECTED_REMOTE_METHODS = [
+  'resolve', 'processPath', 'processPathFromHostPath', 'fileUrl', 'contains',
+  'stat', 'lstat', 'readText', 'streamText', 'readBytes', 'readByteRange',
+  'listDir', 'writeText', 'writeBytes', 'editText', 'patchText', 'deleteFile',
+  'moveFile', 'watch',
+]
+
+check('REMOTE_METHODS names exactly the 19 remote-side methods',
+  REMOTE_METHODS.length === EXPECTED_REMOTE_METHODS.length &&
+    EXPECTED_REMOTE_METHODS.every((name) => REMOTE_METHODS.includes(name)),
+  JSON.stringify(REMOTE_METHODS))
+
+{
+  const temp = mkdtempSync(nodePath.join(tmpdir(), 'dsh-ws-patch-seam-'))
+  const remoteTree = createFakeSftp({
+    files: {
+      '/data/patch.txt': 'one\ntwo\n',
+      '/data/bytes.bin': 'old',
+      '/data/del.txt': 'gone\n',
+      '/data/move.txt': 'm\n',
+    },
+    dirs: ['/data', '/tmp'],
+  })
+  const engine = fakeSftpEngine(remoteTree.sftp)
+  const host = createHost({ local: { cwd: temp } })
+  const router = host.installRemote({ engine, RemoteFileSystem })
+  router.addRoot('box', '/data')
+  const ctx = host.ctx
+  const fs = ctx.get('fs')
+  const policy = { mode: 'danger-full-access' }
+  const spelling = (value) => ({ targetKey: value, displayPath: value })
+  try {
+    const missing = REMOTE_METHODS.filter((name) => typeof router[name] !== 'function')
+    check('every REMOTE_METHODS entry is a function on the router', missing.length === 0, missing.join(', '))
+
+    const patched = await (async () => await fs.patchText(spelling('ssh://box/data/patch.txt'),
+      [{ lineNumber: 1, oldLines: ['two'], newLines: ['TWO'], isEndOfFile: false }], undefined, undefined, policy))()
+      .then((value) => value, (error) => error)
+    check('ctx.fs.patchText routes a remote target to the router',
+      patched?.after === 'one\nTWO\n' && remoteTree.tree.read('/data/patch.txt') === 'one\nTWO\n', JSON.stringify(patched))
+
+    const deleted = await fs.deleteFile(spelling('ssh://box/data/del.txt'), undefined, undefined, policy)
+    check('ctx.fs.deleteFile routes a remote target to the router',
+      deleted.before === 'gone\n' && !remoteTree.tree.has('/data/del.txt'), JSON.stringify(deleted))
+
+    const written = await fs.writeBytes(spelling('ssh://box/data/bytes.bin'), new Uint8Array([65, 66]), undefined, undefined, policy)
+    check('ctx.fs.writeBytes routes a remote target to the router',
+      written.operation === 'update' && remoteTree.tree.read('/data/bytes.bin') === 'AB', JSON.stringify(written))
+
+    const moved = await fs.moveFile(
+      spelling('ssh://box/data/move.txt'), spelling('ssh://box/data/moved.txt'), {}, undefined, policy)
+    check('ctx.fs.moveFile routes a remote target to the router',
+      moved.sourceDeleted === true && remoteTree.tree.read('/data/moved.txt') === 'm\n' &&
+        !remoteTree.tree.has('/data/move.txt'), JSON.stringify(moved))
+
+    const localPatch = nodePath.join(temp, 'local.txt')
+    writeFileSync(localPatch, 'local one\nlocal two\n', 'utf8')
+    const localPatched = await fs.patchText(spelling(localPatch),
+      [{ lineNumber: 1, oldLines: ['local two'], newLines: ['LOCAL TWO'], isEndOfFile: false }], undefined, undefined, policy)
+    check('ctx.fs.patchText hands a local target to the local backend',
+      localPatched.after === 'local one\nLOCAL TWO\n' && readFileSync(localPatch, 'utf8') === 'local one\nLOCAL TWO\n',
+      JSON.stringify(localPatched))
+
+    const localDeletedPath = nodePath.join(temp, 'local-del.txt')
+    writeFileSync(localDeletedPath, 'bye\n', 'utf8')
+    const localDeleted = await fs.deleteFile(spelling(localDeletedPath), undefined, undefined, policy)
+    check('ctx.fs.deleteFile hands a local target to the local backend',
+      localDeleted.before === 'bye\n' && !existsSync(localDeletedPath), JSON.stringify(localDeleted))
+
+    const localBytes = nodePath.join(temp, 'local.bin')
+    writeFileSync(localBytes, 'before', 'utf8')
+    const localWritten = await fs.writeBytes(spelling(localBytes), new Uint8Array([1, 2, 3]), undefined, undefined, policy)
+    check('ctx.fs.writeBytes hands a local target to the local backend',
+      localWritten.operation === 'update' && readFileSync(localBytes).length === 3, JSON.stringify(localWritten))
+
+    const localMoveFrom = nodePath.join(temp, 'move-from.txt')
+    const localMoveTo = nodePath.join(temp, 'move-to.txt')
+    writeFileSync(localMoveFrom, 'local move\n', 'utf8')
+    const localMoved = await fs.moveFile(spelling(localMoveFrom), spelling(localMoveTo), {}, undefined, policy)
+    check('ctx.fs.moveFile hands two local targets to the local backend',
+      localMoved.sourceDeleted === true && readFileSync(localMoveTo, 'utf8') === 'local move\n' && !existsSync(localMoveFrom),
+      JSON.stringify(localMoved))
+
+    const localMoveSource = nodePath.join(temp, 'cross-move.txt')
+    writeFileSync(localMoveSource, 'stay local\n', 'utf8')
+    const crossMove = await fs.moveFile(
+      spelling(localMoveSource), spelling('ssh://box/data/landing.txt'), {}, undefined, policy)
+      .then(() => undefined, (error) => error)
+    check('a local-to-remote moveFile routes to the router and fails with FS_IO_ERROR',
+      crossMove?.code === 'FS_IO_ERROR', String(crossMove?.code ?? crossMove))
+    check('...without touching the local file', readFileSync(localMoveSource, 'utf8') === 'stay local\n')
+    check('...and without creating the remote destination', !remoteTree.tree.has('/data/landing.txt'))
+
+    check('remote calls never reached the local backend',
+      host.local.writes.every((entry) => !String(entry.file).startsWith('ssh://')),
+      JSON.stringify(host.local.writes))
+
+    uninstallRemoteFileSystem(fs)
+    const stillOwn = ['writeBytes', 'patchText', 'deleteFile', 'moveFile'].filter((name) => Object.hasOwn(fs, name))
+    check('uninstallRemoteFileSystem removes the four owned overrides', stillOwn.length === 0, stillOwn.join(', '))
+    const notRestored = ['writeBytes', 'patchText', 'deleteFile', 'moveFile'].filter((name) => typeof fs[name] !== 'function')
+    check('...and the local prototype methods answer again', notRestored.length === 0, notRestored.join(', '))
+  } finally {
+    uninstallRemoteFileSystem(ctx.get('fs'))
+    host.dispose()
+    rmSync(temp, { recursive: true, force: true })
+  }
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

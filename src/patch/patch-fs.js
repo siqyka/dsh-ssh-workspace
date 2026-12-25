@@ -19,7 +19,7 @@
  */
 
 /** Methods the remote half implements itself and therefore takes over. */
-const REMOTE_METHODS = [
+export const REMOTE_METHODS = [
   'resolve',
   'processPath',
   'processPathFromHostPath',
@@ -33,7 +33,11 @@ const REMOTE_METHODS = [
   'readByteRange',
   'listDir',
   'writeText',
+  'writeBytes',
   'editText',
+  'patchText',
+  'deleteFile',
+  'moveFile',
   'watch',
 ]
 
@@ -49,6 +53,12 @@ export const INSTALLED = Symbol.for('dsh-ssh-workspace.installed')
  * remote path inherits its remote identity.
  */
 const PATH_METHODS = new Set(['resolve', 'lstat'])
+
+/** The spelling a target-like argument (a path string or an FsTarget) stands for. */
+function targetSpelling (value) {
+  if (typeof value === 'string') return value
+  return String(value?.targetKey ?? value?.displayPath ?? '')
+}
 
 /**
  * The path or target spelling a call should be routed on.
@@ -66,8 +76,15 @@ function routingSpelling (name, args) {
     if (cwdSpelling !== '') return cwdSpelling
     return typeof first === 'string' ? first : ''
   }
-  if (typeof first === 'string') return first
-  return String(first?.targetKey ?? first?.displayPath ?? '')
+  const source = targetSpelling(first)
+  if (name === 'moveFile' && !source.startsWith('ssh://')) {
+    // A local source moved onto a remote destination is still a remote call:
+    // the router must refuse the cross-world move loudly instead of handing it
+    // to the local backend, which would treat `ssh://…` as a host path.
+    const destination = targetSpelling(args[1])
+    if (destination.startsWith('ssh://')) return destination
+  }
+  return source
 }
 
 /**
