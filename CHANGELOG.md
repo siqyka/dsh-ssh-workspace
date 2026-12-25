@@ -19,6 +19,7 @@
 - **文件树支持左键拖动文件或目录到其他目录**：拖到目录行后调用 `POST /rename` 的可选 `toDir` 保留原名移动；目标已存在、越界、只读、移入自身子目录与跨主机由服务端拒绝，批量中部分失败逐项汇总。已在目标目录中的项静默跳过；行菜单 / F2 的重命名仍只改名。
 - **手写源码统一迁入 `src/` 并由统一构建产出 `lib/`**：宿主模块、浏览器 part（入口模块与各 chunk 源码）和编辑器引擎源码都收进 `src/`；`npm run build` 生成并校验整个 `lib/`，`npm run check` 串入 `check:lib`。浏览器 part 改为 esbuild 构建并 minify，CSS 模板串单独压缩；启动顺序由 `@source-order` 清单声明并双向校验。`lib/` 仍是提交入库的发布产物，宿主契约、发布内容与运行时行为不变。
 - **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统；`package.json` / `package-lock.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，两份 README 的许可证标识与徽章同步。该许可为 source-available，非 OSI 开源许可。
+- **引导模型写远端文件优先用原生 `write` / `edit` / `apply_patch` 而非 shell 重定向**：系统提示与 `ssh_workspace_exec` 说明明确写出完整 `ssh://` 路径支持跨主机（已挂载）目标，并说明文件工具保留版本守卫、diff 卡片与 `workspace-write` 目录写入围栏；shell `>` / `tee` / `sed -i` / `rm` 仅用于必须跑命令的场景。工具参数与行为不变。
 - **`allowLan` 主机候选的接口地址列表缓存 30 秒**：`serverHostCandidates` 不再每个请求调用一次 `os.networkInterfaces()`；TTL 内复用采样，过期或时钟回拨时刷新，Host 头校验行为与放行范围不变。
 
 - **面板源码瘦身**：`src/client/panel/panel.js` 把连接行合并、设置区子组件等纯搬运到 `panel/helpers.js`（不新增 chunk，文件降到 2000 行以内）。

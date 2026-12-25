@@ -842,7 +842,7 @@ function execTool (ctx, engine, approvalOf) {
   return defineTool({
     name: 'ssh_workspace_exec',
     host: 'independent',
-    description: 'Run a shell command on a remote SSH host without mounting (discovery, outside mounted roots, setup/build/test). Inside a mounted ssh:// workspace prefer pwsh/bash. run_in_background returns a job id. ' +
+    description: 'Run a shell command on a remote SSH host without mounting (discovery, outside mounted roots, setup/build/test). Inside a mounted ssh:// workspace prefer pwsh/bash, and prefer native write / edit / apply_patch over shell redirection or rm for file writes and deletes (full ssh:// paths work across mounted hosts and keep diff cards and write fences). run_in_background returns a job id. ' +
       'Never replayed after connection loss; outcome "unknown" means check before re-running. Remote commands have the login user\'s full rights and bypass the local sandbox: read-only refuses; workspace-write still runs remotely. ' +
       'Triggers: run on server, remote command, build on server.',
     parameters: {

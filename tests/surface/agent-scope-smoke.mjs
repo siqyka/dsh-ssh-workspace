@@ -45,6 +45,7 @@ function run (version, announceToAgent = true) {
     if (announceToAgent) {
       const guidance = SSH_WORKSPACE_GUIDANCE + '\n\n' + LOCAL_PASSTHROUGH_GUIDANCE
       assert.equal(section.text({ session: remote.session }), guidance)
+      assert.ok(guidance.includes('优先用原生 write / edit / apply_patch'), 'guidance steers file writes to native file tools')
       assert.equal(section.text({ scope: remote }), guidance)
       for (const scope of [local, windows, malformed, undefined]) assert.equal(section.text({ scope }), '')
     } else assert.equal(section, undefined)

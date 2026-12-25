@@ -54,7 +54,7 @@
 
 不依赖挂载，在远端跑**一次全新进程**：`cd`、导出变量、后台任务都不保留，要保留用 `shell`。
 
-`alias` / `command`（必填）、`cwd`、`timeoutMs`（默认 60000，后台忽略）、`run_in_background`（立即返回 job id，任务**无时间上限**，要停只能终止）。返回 `success` `exitCode` `timedOut` `stdout` `stderr` `truncated` `durationMs` `error`；后台另有 `jobId`（`job_output` / `job_kill`）。断连返回 `outcome: 'unknown'`——**可能已跑过**，故不重放。`cwd` 在已停用工作区内被拒；**不带 `cwd`（登录目录）或 cwd 在工作区外照常执行**。
+`alias` / `command`（必填）、`cwd`、`timeoutMs`（默认 60000，后台忽略）、`run_in_background`（立即返回 job id，任务**无时间上限**，要停只能终止）。返回 `success` `exitCode` `timedOut` `stdout` `stderr` `truncated` `durationMs` `error`；后台另有 `jobId`（`job_output` / `job_kill`）。断连返回 `outcome: 'unknown'`——**可能已跑过**，故不重放。`cwd` 在已停用工作区内被拒；**不带 `cwd`（登录目录）或 cwd 在工作区外照常执行**。新建 / 修改 / 删除文件优先用原生 `write` / `edit` / `apply_patch`（传完整 `ssh://` 路径，支持跨主机附加目录），它们过 `workspace-write` 目录写入围栏、带版本守卫并生成 diff 卡片；`exec` 不查目录写入围栏，应留给必须跑进程的构建、测试等任务。
 
 ## ssh_workspace_shell
 
