@@ -1373,7 +1373,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       jsx('button', { className: 'sshwsp-btn', onClick: () => setEditorHost(null), children: t('hosts.add') }),
     ]}),
     status.storePath && jsx('p', {
-      className: 'sshwsp-path-note',
+      className: 'sshwsp-path-note sshwsp-path-note-right',
       title: status.storePath,
       children: t('hosts.storePath', { path: status.storePath }),
     }),
