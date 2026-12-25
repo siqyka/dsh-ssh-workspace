@@ -1,8 +1,17 @@
 /**
- * Take over the live `ctx.shell` so commands whose workdir is `ssh://` run on
- * the remote host. The shell seam allows ONE executor per context, so this
- * patches that instance (`execute` as an own property) and forwards every
- * other spec to the original method.
+ * Take over the live `ctx.shell` so commands whose workdir names a remote
+ * target run on the remote host. The shell seam allows ONE executor per
+ * context, so this patches that instance (`execute` as an own property) and
+ * forwards every other spec to the original method.
+ *
+ * A workdir reaches the seam in one of three shapes:
+ *   - `ssh://<alias>/<abs>`, including the Windows-separator spelling the Host
+ *     produces when it joins a relative path (`ssh://box/ws\sub`), normalised
+ *     to `/` before the remote shell sees it;
+ *   - a bare POSIX absolute path from a remote session, resolved against the
+ *     session host, EXCEPT a tree the configured local passthrough claims;
+ *   - anything else (local Windows paths, relative names, `local:` spellings)
+ *     goes to the local executor untouched.
  *
  * The remote half reuses `engine.acquire()` (the pooled ssh2 connection) and
  * returns a `ShellProcess` handle: live status/exitCode/signal fields,
@@ -23,7 +32,7 @@
  */
 
 import { StringDecoder } from 'node:string_decoder'
-import { isRemotePath, parseRemotePath } from '../core/protocol.js'
+import { isRemotePath, parseRemotePath, resolveRemoteShellWorkdir } from '../core/protocol.js'
 import { learnCaptureSpelling } from '../fs/capture-paths.js'
 import { channelExecOptions } from '../engine/engine.js'
 import { ByteWindow } from '../core/byte-window.js'
@@ -59,6 +68,57 @@ function sessionIdOfSpec (spec) {
     if (typeof value === 'string' && value !== '') return value
   }
   return undefined
+}
+
+/**
+ * The `ssh://` session directory a shell spec belongs to, when one can be read.
+ *
+ * The per-call sandbox policy already carries the session's workspace root,
+ * which for a remote session is the header cwd. A spec that only names its
+ * owner (through `DSH_SESSION_ID` in `env` / `dshEnv`, or
+ * `sandboxPolicy.sessionId`) falls back to the live sessions service, so a
+ * bash / pwsh call still routes to the right host when the policy shape omits
+ * `workspaceRoot` or carries a localised one.
+ *
+ * @param {object} [spec] - the resolved execution spec.
+ * @param {object} [sessions] - the live `sessions` service, when mounted.
+ * @returns {string | undefined} the `ssh://` session cwd, or undefined.
+ */
+function sessionCwdOfSpec (spec, sessions) {
+  const workspaceRoot = spec?.sandboxPolicy?.workspaceRoot
+  if (typeof workspaceRoot === 'string' && isRemotePath(workspaceRoot)) return workspaceRoot
+  const policySessionId = spec?.sandboxPolicy?.sessionId
+  const owner = sessionIdOfSpec(spec) ?? (
+    typeof policySessionId === 'string' && policySessionId !== '' ? policySessionId : undefined
+  )
+  if (owner === undefined || typeof sessions?.get !== 'function') return undefined
+  try {
+    const cwd = sessions.get(owner)?.header?.cwd
+    return typeof cwd === 'string' && isRemotePath(cwd) ? cwd : undefined
+  } catch {
+    // A session that cannot be read (disposed store, malformed record) leaves
+    // the spec to the local executor; a routing decision must not throw.
+    return undefined
+  }
+}
+
+/**
+ * Which executor one shell spec goes to: the local one, or one remote host.
+ * The workdir rules live in {@link resolveRemoteShellWorkdir}; this adds the
+ * parsed remote parts the router needs, so callers (and tests) can assert the
+ * exact target without duplicating the spelling rules.
+ *
+ * @param {object} spec - the resolved execution spec.
+ * @param {{sessionCwd?: string, isLocalPassthrough?: (candidate: string) => boolean}} [options] - routing context.
+ * @returns {{kind: 'local'} | {kind: 'remote', workdir: string, alias: string, remotePath: string}} the target.
+ * @throws {Error} when the workdir is a malformed `ssh://` spelling (see {@link parseRemotePath}).
+ */
+export function resolveShellExecutionTarget (spec, options = {}) {
+  if (spec === null || typeof spec !== 'object') return { kind: 'local' }
+  const verdict = resolveRemoteShellWorkdir(spec.workdir, options)
+  if (verdict.kind !== 'remote') return { kind: 'local' }
+  const parts = parseRemotePath(verdict.workdir)
+  return { kind: 'remote', workdir: verdict.workdir, alias: parts.alias, remotePath: parts.remotePath }
 }
 
 /**
@@ -428,6 +488,8 @@ class RemoteShellRouter {
  * @param {object} options - install options.
  * @param {import('../engine/engine.js').SshWorkspaceEngine} options.engine - live SSH engine.
  * @param {object} [options.logger] - a Cordis logger, when available.
+ * @param {{matches?: (candidate: string) => boolean}} [options.passthrough] - live
+ *   local-path passthrough matcher; a bare POSIX `workdir` it claims stays local.
  * @returns {RemoteShellRouter | undefined} the router, or undefined when no `shell` service is mounted.
  * @throws {Error} when the mounted executor has no `execute()` to wrap.
  */
@@ -443,17 +505,33 @@ export function installRemoteShell (ctx, options) {
   }
   const local = originalExecute.bind(target)
   const router = new RemoteShellRouter(options)
+  // The sessions service is optional: a composition without it still routes
+  // from `sandboxPolicy.workspaceRoot` alone. A throwing `ctx.get` (disposed
+  // fiber, host without service lookup) simply means "no fallback cwd".
+  let sessions
+  try {
+    sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
+  } catch {
+    // A throwing `ctx.get` (disposed fiber, host without service lookup) means
+    // "no sessions fallback"; routing still works from `workspaceRoot` alone.
+    sessions = undefined
+  }
   const execute = function (spec) {
-    if (spec !== null && typeof spec === 'object' && isRemotePath(spec.workdir)) {
+    const target = resolveShellExecutionTarget(spec, {
+      sessionCwd: sessionCwdOfSpec(spec, sessions),
+      isLocalPassthrough: (candidate) => options.passthrough?.matches?.(candidate) === true,
+    })
+    if (target.kind === 'remote') {
       // A command is the moment this session demonstrates where it actually
       // works. Remembering that directory is what lets the Host's own
       // change-tracker capture (a bare remote path, see capture-paths.js) find
       // the file again; nothing here authorizes a read, the shim still checks
       // the mounted root.
-      learnCaptureSpelling(spec.workdir, {
+      const routed = { ...spec, workdir: target.workdir }
+      learnCaptureSpelling(routed.workdir, {
         generationOf: (alias) => options.engine?.generationOf?.(alias)?.generation ?? 0,
       })
-      return router.execute(spec)
+      return router.execute(routed)
     }
     return local(spec)
   }

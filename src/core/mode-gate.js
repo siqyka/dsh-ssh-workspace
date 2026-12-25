@@ -339,7 +339,11 @@ export function workspaceWriteScopeRefusal (mode, scopeRoot, parts, extraRoots =
     }
     return `cannot write "${parts.displayPath}": file access denied under workspace-write mode — ` +
       `this session's workspace is on host "${root.alias}", not on "${parts.alias}". ` +
-      'Switch this session to danger-full-access to write on another host.'
+      'With a tool that accepts `sandbox_permissions` (such as write/edit/apply_patch), retry this exact call once with ' +
+      '`sandbox_permissions: "danger-full-access"` and a `justification` (approved for that one call only; the session stays in workspace-write). ' +
+      `To keep writing here under workspace-write, add a directory on host "${parts.alias}" in Edit workspace and save and mount it. ` +
+      'Either way the target must still be inside a MOUNTED workspace root on that host (mount one with ssh_workspace_mount; ' +
+      'a mount alone is not a workspace-write directory grant).'
   }
   // The host temp area is writable under `workspace-write` even though it is
   // outside the session workspace, mirroring `writableRoots`' constant `/tmp`
@@ -355,10 +359,12 @@ export function workspaceWriteScopeRefusal (mode, scopeRoot, parts, extraRoots =
   }
   return `cannot write "${parts.displayPath}": file access denied under workspace-write mode — ` +
     `the session workspace is "${scopeRoot}", and workspace-write only permits writing inside it. ` +
-      'Switch this session to danger-full-access for paths elsewhere on the host — but only a path that is also ' +
-      'inside a MOUNTED workspace becomes writable then; if this one is not mounted, switching will not help ' +
-      '(mount it with ssh_workspace_mount). ' +
-      'If you just added this directory in Edit workspace, save and mount it for this session to authorise it.'
+    'With a tool that accepts `sandbox_permissions` (such as write/edit/apply_patch), retry this same call once with ' +
+    '`sandbox_permissions: "danger-full-access"` and a `justification` (approved for that one call only; the session stays in workspace-write). ' +
+    'To grant workspace-write access persistently, add this directory in Edit workspace, save and mount it. ' +
+    'Either way the target must still be inside a MOUNTED workspace root ' +
+    '(mount it with ssh_workspace_mount if it is not mounted yet; a mount alone is not a workspace-write directory grant). ' +
+    'If you just added this directory in Edit workspace, save and mount it for this session to authorise it.'
 }
 
 // ---------------------------------------------------------------------------

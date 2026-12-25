@@ -139,6 +139,11 @@ async function outcomeOf (operation) {
     /ssh:\/\/box\/ws/u.test(sibling ?? '') && /danger-full-access/u.test(sibling ?? ''), String(sibling))
   check('the sibling refusal tells the model when an added directory becomes writable',
     (sibling ?? '').includes(REFUSAL_HINT), String(sibling))
+  check('the sibling refusal offers the per-call escalation with a justification',
+    (sibling ?? '').includes('sandbox_permissions') && (sibling ?? '').includes('danger-full-access') &&
+      (sibling ?? '').includes('justification'), String(sibling))
+  check('the sibling refusal does not ask the model to switch the whole session mode',
+    !(sibling ?? '').includes('Switch this session'), String(sibling))
   check('same-host /tmp stays writable',
     workspaceWriteScopeRefusal('workspace-write', 'ssh://box/ws', targetOf('box', '/tmp/build.o')) === undefined)
   check('a granted same-host extra root is in scope',
@@ -150,6 +155,11 @@ async function outcomeOf (operation) {
   check('an unauthorised cross-host target is refused', otherHost !== undefined, String(otherHost))
   check('the cross-host refusal names both hosts',
     /this session's workspace is on host "box", not on "other"/u.test(otherHost ?? ''), String(otherHost))
+  check('the cross-host refusal offers the per-call escalation with a justification',
+    (otherHost ?? '').includes('sandbox_permissions') && (otherHost ?? '').includes('danger-full-access') &&
+      (otherHost ?? '').includes('justification'), String(otherHost))
+  check('the cross-host refusal does not ask the model to switch the whole session mode',
+    !(otherHost ?? '').includes('Switch this session'), String(otherHost))
   check('a granted cross-host extra root is in scope',
     workspaceWriteScopeRefusal('workspace-write', 'ssh://box/ws', targetOf('other', '/srv/app/a.js'), ['ssh://other/srv/app']) === undefined)
   check('a cross-host grant for another host does not cover this one',

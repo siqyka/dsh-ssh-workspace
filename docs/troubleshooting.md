@@ -275,7 +275,7 @@ error: command timed out after 60000 ms
 | 限制 | 判据 / 表现 | 处置 |
 | --- | --- | --- |
 | 远端搜索与变更追踪依赖远端工具 | glob / grep 用远端 `rg`，缺失时远端桥先 `command -v` 再以退出码 **127** 结束并在 stderr 打安装提示（`apt install ripgrep` / `brew install ripgrep`）；变更追踪用远端 `git`，缺失时同样 127 加 `git is not installed on this remote host`，面板「最近提交」显示一条失败行、会话不受影响；目录不是 git 仓库则显示「当前目录不是 Git 仓库」 | 装工具；挂载时能力探测会报出缺项（mount 的 note、主机卡片 `caps.*`、`status` 的 `capabilities`） |
-| shell 命令落点由 `workdir` 决定 | `workdir` 是 `ssh://` 时在远端执行、按 POSIX 语义、不受本机文件沙箱约束；本地 `workdir` 仍在本机、仍受围栏 | 要跑到未挂载路径或确认命令在哪台机器执行，用 `exec` |
+| shell 命令落点由 `workdir` 决定 | `workdir` 是 `ssh://` 时在远端执行、按 POSIX 语义、不受本机文件沙箱约束；远端会话下 `workdir` 为裸 POSIX 绝对路径（如附加目录 `/srv/other`、`/tmp`）也归会话主机，本机直通前缀除外，Windows 反斜杠拼写自动归一为 `/`；盘符、UNC、相对路径与 `local:` 仍在本机、仍受围栏 | 要跑到未挂载路径或确认命令在哪台机器执行，用 `exec` |
 | `workspace-write` 不收窄远端命令 | 文件写入被收窄到会话工作区、会话 `additionalWritableRoots`（剔除 `/`）与该主机 `/tmp`，命令没有——限制进程需要内核边界，跨不过 SSH | 远端命令以登录用户完整权限运行 |
 | 变更监视：优先事件推送，否则轮询 | 有 `inotifywait` 时走 `-m` 事件流；没有时回落轮询（基础约 2 秒、空闲目录退避到 5–10 秒、任一变更立即回到 2 秒，读路径另有 1.5 秒元数据缓存）。轮询下 SFTP 元数据没有亚秒时间戳——同一秒内等长的连续改写可能不触发刷新（增、删、改名总能感知） | 推送通道意外中断会自动重新挂上轮询 |
 | 终端的 shell 偏好是全局单值 | 浏览器只记一个路径、不区分主机，切换主机时偏好路径在另一台不存在，菜单回落到那台发现列表的第一项；菜单列的是该主机上真的存在的 shell，主机不可达时显示 failed 并可重试、不会退回本机列表；没选 shell 直接开时宿主给的 `shellPath` 来自本机 `resolveShell`，插件按家族换成该主机发现到的那一支，没有该家族才回落 `sh -l` | 清单只在重连时重探。默认 80×24，并发数受 `maxTerminals` 上限 |

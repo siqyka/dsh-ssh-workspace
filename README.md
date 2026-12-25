@@ -290,8 +290,10 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
   直连去试。
 - **shell 命令的落点由 `workdir` 决定**。会话工作区为 `ssh://` 时，
   `pwsh` / `bash` 的命令在远端主机执行——按 POSIX shell 语义、不受本机文件
-  沙箱约束（以远端登录用户的完整权限运行）；本地 `workdir` 的命令仍在本机
-  沙箱内。未挂载的路径、主机巡检等场景仍用 `ssh_workspace_exec`。
+  沙箱约束（以远端登录用户的完整权限运行）；此时传附加目录的裸 POSIX 绝对
+  `workdir`（如 `/srv/other`）也归会话主机，本机直通前缀除外，含 Windows
+  反斜杠的拼写会自动归一。盘符 / UNC / 相对 `workdir` 的命令仍在本机沙箱内。
+  未挂载的路径、主机巡检等场景仍用 `ssh_workspace_exec`。
 
 ## 实现要点
 

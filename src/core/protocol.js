@@ -108,6 +108,63 @@ export function formatRemotePath (alias, remotePath) {
 }
 
 /**
+ * Decide which world one shell spec's `workdir` runs in.
+ *
+ * The Host's bash / pwsh tools resolve the model-supplied `workdir` in the
+ * Host's own platform dialect before the shell seam ever sees it: a bare POSIX
+ * absolute path such as `/srv/other` stays `/srv/other`, and a relative path is
+ * joined with `node:path.sep`, so on a Windows Host `sub` under `ssh://box/ws`
+ * arrives as `ssh://box/ws\sub`. An executor that only recognised an `ssh://`
+ * prefix would send both to the LOCAL machine: the first would run on Windows
+ * against a remote path, the second would fail inside the remote shell on the
+ * literal backslash, even though the session works on `sessionCwd`'s host.
+ *
+ * Rules, in order:
+ *   1. no string `workdir` → local (the Host tools always resolve `undefined`
+ *      first; a direct caller passing nothing keeps the previous behaviour);
+ *   2. an `ssh://` spelling → remote, after folding Windows separators (`\` →
+ *      `/`); a malformed `ssh://` still throws from `parseRemotePath`;
+ *   3. no `ssh://` `sessionCwd` → local (a local session, or an unowned call);
+ *   4. only a bare POSIX absolute path (leading `/`, no `\`) can name a remote
+ *      directory: relative names, drive letters, UNC and `local:` spellings
+ *      stay local;
+ *   5. a configured local-passthrough prefix wins over the session host — the
+ *      user explicitly asked for that tree to be served locally;
+ *   6. everything else is the same absolute path on the session's host, with
+ *      `.` / `..` resolved lexically.
+ *
+ * @param {unknown} workdir - the spec's resolved workdir.
+ * @param {{sessionCwd?: string, isLocalPassthrough?: (candidate: string) => boolean}} [options]
+ *   - `sessionCwd`: the session header cwd (`ssh://` for a remote session);
+ *   - `isLocalPassthrough`: the live passthrough matcher (`buildPassthrough().matches`).
+ * @returns {{kind: 'local'} | {kind: 'remote', workdir: string}} the verdict.
+ */
+export function resolveRemoteShellWorkdir (workdir, options = {}) {
+  if (typeof workdir !== 'string' || workdir === '') return { kind: 'local' }
+  if (isRemotePath(workdir)) {
+    const parts = parseRemotePath(workdir.replace(/\\/gu, '/'))
+    return { kind: 'remote', workdir: formatRemotePath(parts.alias, parts.remotePath) }
+  }
+  const sessionCwd = options?.sessionCwd
+  if (typeof sessionCwd !== 'string' || !isRemotePath(sessionCwd)) return { kind: 'local' }
+  if (!workdir.startsWith('/') || workdir.includes('\\')) return { kind: 'local' }
+  if (typeof options.isLocalPassthrough === 'function') {
+    let passthrough
+    try {
+      passthrough = options.isLocalPassthrough(workdir) === true
+    } catch {
+      // A matcher that cannot answer must not reroute a tree the user may have
+      // configured as local; the conservative reading is "local", matching the
+      // matcher's own fail-closed default.
+      return { kind: 'local' }
+    }
+    if (passthrough) return { kind: 'local' }
+  }
+  const session = parseRemotePath(sessionCwd)
+  return { kind: 'remote', workdir: formatRemotePath(session.alias, normalizeRemotePath(workdir)) }
+}
+
+/**
  * Encode one remote path as the canonical `file:` URI of the remote world
  * (POSIX `pathToFileURL`: separators literal, other reserved/non-ASCII
  * characters percent-encoded), so `new URL(url).pathname` yields `/`-joined

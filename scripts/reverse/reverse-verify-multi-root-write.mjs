@@ -13,6 +13,7 @@
  *   E  sessionExtraRemoteRootsOf answers [] (session other directories never grant)
  *   F  the otherRemoteDirectoriesOf main-subtree filter is removed
  *   G  the prompt context provider never emits text
+ *   H  the workspace-write refusal goes back to "Switch this session ..."
  *
  * Run: node scripts/reverse/reverse-verify-multi-root-write.mjs
  */
@@ -67,6 +68,12 @@ const MUTATIONS = [
     file: 'src/core/mode-gate.js',
     find: "  return missing.length === 0 ? '' : `Other directories of this session: ${JSON.stringify(missing)}.`",
     replace: "return ''",
+  },
+  {
+    name: 'the workspace-write refusal asks the model to switch the whole session mode',
+    file: 'src/core/mode-gate.js',
+    find: "      '`sandbox_permissions: \"danger-full-access\"` and a `justification` (approved for that one call only; the session stays in workspace-write). ' +\n",
+    replace: "    'Switch this session to danger-full-access for paths elsewhere on the host. ' +\n",
   },
 ]
 

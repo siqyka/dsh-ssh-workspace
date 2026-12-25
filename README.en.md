@@ -313,8 +313,11 @@ Explicitly **not supported**:
   time with the reason stated, rather than silently attempted as a direct connection.
 - **Where a shell command runs follows `workdir`.** With an `ssh://` session workspace,
   `pwsh` / `bash` commands run on the remote host — POSIX shell semantics, outside the
-  local file sandbox (full permissions of the remote login user); local `workdir`
-  commands stay on this machine inside the sandbox. For unmounted paths or host
+  local file sandbox (full permissions of the remote login user). A bare POSIX absolute
+  `workdir` (such as an extra directory `/srv/other`) also runs on the session host,
+  except trees claimed by local passthrough; Windows-separator spellings are normalised.
+  Local drive / UNC / relative `workdir` commands stay on this machine inside the
+  sandbox. For unmounted paths or host
   inspection, keep using `ssh_workspace_exec`.
 
 ## Implementation notes
