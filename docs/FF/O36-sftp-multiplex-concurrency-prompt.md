@@ -1,6 +1,6 @@
 # FF/36 · SFTP 多路复用与并发传输（候选 C12）
 
-> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：中到高。前置：建议先有 FF/22 阶段 3 的可重复性能基线（3.4）或真实瓶颈证据。
+> 状态：已完成（2026-12-25 构建）。优先级：未定。复杂度：中到高。前置说明：尚无性能基线数据，因此 `transferConcurrency` 默认保持 1（串行），并发需显式开启。
 > 来源：[FF/24 候选 C12](./24-open-items.md)。对应现行为：单连接串行 256 KiB 分片；连接池与 `read-window` / `byte-window` 已存在。
 
 ## 背景
@@ -81,3 +81,9 @@
 - 传输：`src/transfer/transfer.js` 的 `transferFile`、`sftpReadHandle`、`sftpWriteHandle`。
 - 字节窗口：`src/core/byte-window.js`、`src/fs/read-window.js`。
 - 测试：`tests/support/fake-sftp.mjs`、`tests/transfer/`。
+
+## 实施结果（2026-12-25）
+
+- 双 lane：`withSftp(alias, operation, { lane: 'transfer' })` 使用惰性单飞打开的 `record.transferSftp`，失败发 `degraded` 诊断并抛错，不回退 control；连接断开/`closeRecord` 同时清理两条会话。
+- 单文件上传/下载字节流走 transfer lane，元数据、暂存发布与探测走 control lane。`transferConcurrency`（顶层或 `engine.transferConcurrency` 或 `transferFile` options）默认 1，范围 1–4；`>1` 时按偏移不重叠读写，进度与续传只按连续完成前缀推进（并发 sidecar 增加 `contiguousBytes`），失败收缩暂存至连续前缀，写分片不自动重放。
+- 验证：`connection-lifecycle` 77（基线 51，+26）、`transfer` 256（基线 213，+43）及 retry/packed/incremental/conflict 回归全绿；未在真实 SSH 主机上测第二会话吞吐收益。

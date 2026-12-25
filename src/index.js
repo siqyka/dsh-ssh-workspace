@@ -318,6 +318,8 @@ export async function probeEnvironmentBridge ({ router, environments, realpath }
  *   `sweepIntervalMs`, `sftpOpenTimeoutMs`, `sftpOperationTimeoutMs`,
  *   and `reconnect` (background-retry policy, or `false`);
  *   see {@link SshWorkspaceEngine}.
+ * @param {number} [config.transferConcurrency] - parallel chunks per
+ *   single-file transfer, clamped to 1–4 (default 1, the serial path).
  */
 export function apply (ctx, config = {}) {
   if (config.enabled === false) return
@@ -335,7 +337,11 @@ export function apply (ctx, config = {}) {
     ctx.logger?.info?.(`ssh-workspace: local passthrough enabled for ${passthrough.prefixes.join(', ')}`)
   }
 
-  const engine = new SshWorkspaceEngine({ logger: ctx.logger, ...(config.engine ?? {}) })
+  const engine = new SshWorkspaceEngine({
+    logger: ctx.logger,
+    ...(config.engine ?? {}),
+    ...(config.transferConcurrency === undefined ? {} : { transferConcurrency: config.transferConcurrency }),
+  })
   let fsCleanupInstalled = false
 
   // The command audit outlives a restart. The ring is seeded from the retention

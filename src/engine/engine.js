@@ -77,10 +77,12 @@ export class SshWorkspaceEngine {
   /**
    * @param {object} [options.logger] - a Cordis logger, when available.
    * @param {object} [options.reconnect] - background-reconnect policy overrides, or `false` to disable background retry.
+   * @param {number} [options.transferConcurrency] - parallel chunks per single-file transfer, clamped to 1–4 (default 1).
    */
   constructor (options = {}) {
     this.store = options.store ?? new HostStore()
     this.logger = options.logger
+    const rawTransferConcurrency = Number(options.transferConcurrency)
     this.tuning = {
       idleTimeoutMs: tuningOf(options.idleTimeoutMs, DEFAULTS.idleTimeoutMs),
       connectTimeoutMs: tuningOf(options.connectTimeoutMs, DEFAULTS.connectTimeoutMs),
@@ -89,6 +91,10 @@ export class SshWorkspaceEngine {
       sweepIntervalMs: tuningOf(options.sweepIntervalMs, DEFAULTS.sweepIntervalMs),
       sftpOpenTimeoutMs: tuningOf(options.sftpOpenTimeoutMs, DEFAULTS.sftpOpenTimeoutMs),
       sftpOperationTimeoutMs: tuningOf(options.sftpOperationTimeoutMs, DEFAULTS.sftpOperationTimeoutMs),
+      // One is the historical serial path; four is the hard parallel ceiling.
+      transferConcurrency: Number.isFinite(rawTransferConcurrency)
+        ? Math.min(4, Math.max(1, Math.floor(rawTransferConcurrency)))
+        : 1,
     }
     /** @type {Map<string, object>} alias → live connection record. */
     this.pool = new Map()
@@ -741,12 +747,15 @@ export class SshWorkspaceEngine {
     }
     const sftp = record.sftp
     const streamSftp = record.streamSftp
+    const transferSftp = record.transferSftp
     // Clear before ending so the lifecycle listeners see a stale channel and
     // do not re-enter closeRecord for this deliberate teardown.
     record.sftp = undefined
     record.streamSftp = undefined
+    record.transferSftp = undefined
     try { sftp?.end?.() } catch { /* channel already gone */ }
     try { streamSftp?.end?.() } catch { /* channel already gone */ }
+    try { transferSftp?.end?.() } catch { /* channel already gone */ }
     try { record.client.end() } catch { /* socket already gone */ }
     // Hops are separate connections; closing the target does not close them.
     try { record.jumpChain?.close?.() } catch { /* already gone */ }
@@ -1373,7 +1382,7 @@ export class SshWorkspaceEngine {
     this.generations.set(alias, (this.generations.get(alias) ?? 0) + 1)
     // Mirror the host's forwarding wish for per-channel opens; SFTP stays
     // without it.
-    const record = { alias, client, sftp: undefined, streamSftp: undefined, idleAt: Date.now(), inFlight: 0, holds: 0, broken: false, jumpChain: chain, generation: this.generations.get(alias), createdAt: Date.now(), agentForward: resolved.agentForward === true,
+    const record = { alias, client, sftp: undefined, streamSftp: undefined, transferSftp: undefined, idleAt: Date.now(), inFlight: 0, holds: 0, broken: false, jumpChain: chain, generation: this.generations.get(alias), createdAt: Date.now(), agentForward: resolved.agentForward === true,
       // Stamp taken after `resolve()` so a file changing between the two steps
       // cannot leave the record believing it is current.
       configStamp: this.store.configStamp() }
@@ -1582,16 +1591,24 @@ export class SshWorkspaceEngine {
    * with the outcome marked unknown.
    * @template T
    * @param {'read'|'write'} [options.kind] - replay class; 'read' by default.
+   * @param {'control'|'transfer'} [options.lane] - which SFTP session to use:
+   *   the shared control session (default) or the lazily opened transfer
+   *   session reserved for large byte streams.
    */
   async withSftp (alias, operation, options = {}) {
     const replayable = options.kind !== 'write'
+    if (options.lane !== undefined && options.lane !== 'control' && options.lane !== 'transfer') {
+      throw new Error(`unknown SFTP lane ${JSON.stringify(options.lane)}; expected "control" or "transfer"`)
+    }
+    const lane = options.lane === 'transfer' ? 'transfer' : 'control'
     let lastError
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const record = await this.acquire(alias)
       record.idleAt = Date.now()
       record.inFlight += 1
       try {
-        return await operation(record.sftp, record)
+        const sftp = lane === 'transfer' ? await this.transferChannel(record) : record.sftp
+        return await operation(sftp, record)
       } catch (error) {
         lastError = error
         // Replay only when the transport died, never for a logic error on a
@@ -1611,6 +1628,65 @@ export class SshWorkspaceEngine {
       }
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError))
+  }
+
+  /**
+   * The record's dedicated transfer-lane SFTP session, opened lazily.
+   *
+   * Unlike `streamChannel`, a failing open never degrades to the control
+   * session: a byte transfer must not quietly share the browse/control
+   * session, so the failure is reported and thrown. The session is reused by
+   * later transfers on the same connection; an error or unexpected close
+   * invalidates the whole record (and with it both lanes), so a write whose
+   * reply was lost keeps the "outcome unknown" classification.
+   */
+  async transferChannel (record) {
+    if (record.transferSftp !== undefined) return record.transferSftp
+    // Single-flight: concurrent transfers open and share exactly one channel.
+    let opening = record.transferOpening
+    if (opening === undefined) {
+      opening = openSftpChannel(record.client, this.tuning.sftpOpenTimeoutMs)
+      record.transferOpening = opening
+    }
+    let channel
+    try {
+      channel = await opening
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      this.diagnostics.record(KINDS.degraded, `transfer channel unavailable: ${reason}`, { alias: record.alias })
+      const wrapped = new Error(`host ${JSON.stringify(record.alias)}: could not open the transfer SFTP channel: ${reason}`)
+      if (typeof error?.code === 'string') wrapped.code = error.code
+      throw wrapped
+    } finally {
+      if (record.transferOpening === opening) record.transferOpening = undefined
+    }
+    // The record may have been closed or marked broken while the open was in
+    // flight; never hand out a channel belonging to a dead connection.
+    if (record.broken || this.pool.get(record.alias) !== record) {
+      try { channel.end?.() } catch { /* channel already gone */ }
+      throw new Error(`host ${JSON.stringify(record.alias)}: the connection closed while the transfer SFTP channel was opening`)
+    }
+    channel.dshSshWorkspaceOperationTimeoutMs = this.tuning.sftpOperationTimeoutMs
+    const drop = () => {
+      if (record.transferSftp !== channel) return
+      record.transferSftp = undefined
+      record.broken = true
+      this.closeRecord(record.alias, record)
+    }
+    channel.on?.('error', (error) => {
+      if (record.transferSftp !== channel) return
+      const message = error instanceof Error ? error.message : String(error)
+      this.diagnostics.record(KINDS.degraded, `SFTP transfer channel error: ${message}`, { alias: record.alias })
+      drop()
+    })
+    channel.on?.('end', drop)
+    channel.on?.('close', () => {
+      if (record.transferSftp !== channel) return
+      this.diagnostics.record(KINDS.degraded, 'SFTP transfer channel closed unexpectedly', { alias: record.alias })
+      drop()
+    })
+    record.transferSftp = channel
+    return channel
   }
 
   /**
