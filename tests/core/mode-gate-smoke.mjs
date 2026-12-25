@@ -55,7 +55,7 @@ process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean
 const gate = await import(pathToFileURL(path.join(pluginRoot, 'src/core/mode-gate.js')).href)
 const { workspaceTools } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
 const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
-const { installRemoteShell } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-shell.js')).href)
+const { installRemoteShell, resolveShellExecutionTarget } = await import(pathToFileURL(path.join(pluginRoot, 'src/patch/patch-shell.js')).href)
 
 const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMessage } = gate
 
@@ -689,6 +689,135 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
   installRemoteShell({ get: () => localTarget }, { engine: new SshWorkspaceEngine({}) })
   await localTarget.execute({ workdir: 'C:/local', command: 'echo hi', sandboxPolicy: { mode: 'read-only' } })
   check('a local workdir is forwarded, not gated', localSeen?.workdir === 'C:/local', JSON.stringify(localSeen))
+}
+
+// ---------------------------------------------------------------------------
+// Shell workdir routing: the Host resolves `workdir` in its own platform
+// dialect, so a remote session sees bare POSIX absolute paths (extra
+// directories) and Windows-separator `ssh://` spellings. Both must route to
+// the session's host instead of falling back to the local executor.
+// ---------------------------------------------------------------------------
+{
+  const remoteCwd = 'ssh://box/ws'
+  const targetOf = (workdir, options) => resolveShellExecutionTarget({ workdir }, options)
+
+  const folded = targetOf('ssh://box/ws\\sub')
+  check('a Windows-separator ssh:// workdir is folded to forward slashes',
+    folded.kind === 'remote' && folded.workdir === 'ssh://box/ws/sub' && folded.alias === 'box' && folded.remotePath === '/ws/sub',
+    JSON.stringify(folded))
+
+  const extraDir = targetOf('/srv/other', { sessionCwd: remoteCwd })
+  check('a bare POSIX absolute workdir under a remote session routes to the session host',
+    extraDir.kind === 'remote' && extraDir.workdir === 'ssh://box/srv/other' && extraDir.alias === 'box' && extraDir.remotePath === '/srv/other',
+    JSON.stringify(extraDir))
+
+  const tmp = targetOf('/tmp', { sessionCwd: remoteCwd })
+  check('a bare /tmp workdir routes to the session host too',
+    tmp.kind === 'remote' && tmp.workdir === 'ssh://box/tmp', JSON.stringify(tmp))
+
+  const normalized = targetOf('/ws/../srv/other', { sessionCwd: remoteCwd })
+  check('a bare POSIX workdir resolves dot segments lexically',
+    normalized.kind === 'remote' && normalized.remotePath === '/srv/other', JSON.stringify(normalized))
+
+  check('a bare POSIX workdir without a remote sessionCwd stays local',
+    targetOf('/srv/other').kind === 'local')
+  check('a bare POSIX workdir under a local sessionCwd stays local',
+    targetOf('/srv/other', { sessionCwd: 'F:\\local' }).kind === 'local')
+  check('no workdir at all stays local',
+    targetOf(undefined, { sessionCwd: remoteCwd }).kind === 'local' &&
+      targetOf('', { sessionCwd: remoteCwd }).kind === 'local')
+
+  for (const spelling of ['C:/local', 'C:\\local', '\\\\server\\share', 'local:/srv/other']) {
+    const verdict = targetOf(spelling, { sessionCwd: remoteCwd })
+    check(`"${spelling}" is not a bare POSIX path and stays local`, verdict.kind === 'local', JSON.stringify(verdict))
+  }
+
+  const claimed = targetOf('/localdir/x', { sessionCwd: remoteCwd, isLocalPassthrough: (p) => p.startsWith('/localdir') })
+  check('a bare POSIX workdir claimed by the local passthrough matcher stays local',
+    claimed.kind === 'local', JSON.stringify(claimed))
+  const notClaimed = targetOf('/srv/other', { sessionCwd: remoteCwd, isLocalPassthrough: (p) => p.startsWith('/localdir') })
+  check('a bare POSIX workdir the passthrough matcher does not claim still routes remotely',
+    notClaimed.kind === 'remote', JSON.stringify(notClaimed))
+  check('a throwing passthrough matcher falls back to local',
+    targetOf('/srv/other', { sessionCwd: remoteCwd, isLocalPassthrough: () => { throw new Error('matcher broken') } }).kind === 'local')
+}
+
+// The seam must act on that verdict: a bare POSIX workdir under a remote
+// workspace reaches the SSH engine (not the local executor), a Windows
+// separator spelling reaches it normalised, a session id alone resolves the
+// host through `sessions`, and local spellings / passthrough trees still go
+// to the original executor unchanged.
+{
+  const reachedCalls = []
+  const engine = new SshWorkspaceEngine({})
+  engine.assertNotDisabled = (alias, remotePath) => { reachedCalls.push({ alias, remotePath }) }
+  engine.acquire = async () => { throw new Error('reached the connection layer') }
+
+  const localCalls = []
+  const target = { execute: async (s) => { localCalls.push(s); return { status: 'completed', exitCode: 0 } } }
+  const session = { id: 's-1', header: { cwd: 'ssh://beta/root' } }
+  const host = createHost({
+    services: {
+      shell: target,
+      sessions: { get: (id) => (id === 's-1' ? session : undefined) },
+    },
+  })
+  const router = installRemoteShell(host.ctx, { engine })
+  check('the shell seam installs a router for workdir routing checks', router !== undefined)
+
+  const run = async (spec) => {
+    try {
+      await target.execute(spec)
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    return ''
+  }
+
+  const remotePolicy = { mode: 'workspace-write', workspaceRoot: 'ssh://alpha/home/dev/proj' }
+  const before = reachedCalls.length
+  await run({ workdir: '/srv/other', command: 'echo hi', timeoutMs: 0, onExpiry: 'none', sandboxPolicy: remotePolicy })
+  check('a bare POSIX workdir under a remote workspace reaches the SSH engine, not the local executor',
+    localCalls.length === 0 && reachedCalls.length === before + 1 &&
+      reachedCalls[before]?.alias === 'alpha' && reachedCalls[before]?.remotePath === '/srv/other',
+    JSON.stringify({ localCalls: localCalls.length, reachedCalls }))
+
+  const beforeFolded = reachedCalls.length
+  await run({ workdir: 'ssh://alpha/ws\\sub', command: 'echo hi', timeoutMs: 0, onExpiry: 'none' })
+  check('a Windows-separator ssh:// workdir reaches the SSH engine with the POSIX path',
+    localCalls.length === 0 && reachedCalls.length === beforeFolded + 1 &&
+      reachedCalls[beforeFolded]?.alias === 'alpha' && reachedCalls[beforeFolded]?.remotePath === '/ws/sub',
+    JSON.stringify({ localCalls: localCalls.length, reachedCalls }))
+
+  const beforeSession = reachedCalls.length
+  await run({
+    workdir: '/srv/other',
+    command: 'echo hi',
+    timeoutMs: 0,
+    onExpiry: 'none',
+    env: { DSH_SESSION_ID: 's-1' },
+    sandboxPolicy: { mode: 'workspace-write' },
+  })
+  check('a bare POSIX workdir with only a session id resolves its host through the sessions service',
+    localCalls.length === 0 && reachedCalls.length === beforeSession + 1 &&
+      reachedCalls[beforeSession]?.alias === 'beta' && reachedCalls[beforeSession]?.remotePath === '/srv/other',
+    JSON.stringify({ localCalls: localCalls.length, reachedCalls }))
+
+  await run({ workdir: 'C:/local', command: 'echo hi', timeoutMs: 0, onExpiry: 'none', sandboxPolicy: remotePolicy })
+  check('a local drive path under a remote workspace still goes to the local executor',
+    localCalls.length === 1 && localCalls[0]?.workdir === 'C:/local', JSON.stringify(localCalls))
+
+  const passthroughLocalCalls = []
+  const passthroughTarget = { execute: async (s) => { passthroughLocalCalls.push(s); return { status: 'completed', exitCode: 0 } } }
+  installRemoteShell(createHost({ services: { shell: passthroughTarget } }).ctx, {
+    engine,
+    passthrough: { matches: (candidate) => candidate === '/local' },
+  })
+  await passthroughTarget.execute({ workdir: '/local', command: 'echo hi', timeoutMs: 0, onExpiry: 'none', sandboxPolicy: remotePolicy })
+  check('a local-passthrough workdir under a remote workspace goes to the local executor',
+    passthroughLocalCalls.length === 1 && passthroughLocalCalls[0]?.workdir === '/local',
+    JSON.stringify(passthroughLocalCalls))
+  host.dispose()
 }
 
 // ---------------------------------------------------------------------------
