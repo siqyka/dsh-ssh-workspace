@@ -386,14 +386,32 @@ export default `/* ---- file editor --------------------------------------------
 /* One-line switch rows (the passthrough fallback): the switch sits beside its
    label, at the start of the line, the same way the stacked ones do. */
 .sshwsp-check.sshwsp-passthrough-fallback { justify-content: flex-start; margin-top: 8px; }
-/* Local-session SSH tool groups: five compact switches in one row on a
-   normal-width pane (wrapping only when the pane is genuinely narrow). Each
-   hint lives in the TipMark ? after its label; all five switches are live,
-   including the entry group. */
-.sshwsp-toolgroups { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
-.sshwsp-check.sshwsp-toolgroup { flex: 0 0 auto; align-items: center; justify-content: flex-start; gap: 6px; margin-top: 0; white-space: nowrap; }
-.sshwsp-toolgroup-name { color: var(--sshwsp-text); font-size: var(--sshwsp-font-xs); }
-.sshwsp-toolgroup:last-child .sshwsp-tip { left: auto; right: -6px; }
+/* Local-session SSH tool groups: compact switch chips in a two-column grid on
+   the settings card. Each hint lives in the TipMark ? after its label; all five
+   switches are live, including the entry group. */
+.sshwsp-toolgroups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 6px 14px; }
+.sshwsp-check.sshwsp-toolgroup { display: flex; width: fit-content; max-width: 100%; align-items: center; justify-content: flex-start; gap: 6px; margin-top: 0; white-space: nowrap; }
+.sshwsp-toolgroup-name { display: inline-flex; align-items: center; gap: 4px; color: var(--sshwsp-text); font-size: var(--sshwsp-font-xs); }
+.sshwsp-toolgroup:last-child .sshwsp-tip, .sshwsp-toolgroup:nth-child(even) .sshwsp-tip { left: auto; right: -6px; }
+/* Settings tab: four cards on a two-column grid inside the shared 980px
+   panel-inner (932px content width), so controls stay near their labels
+   instead of drifting to the far edge of a full-width row. All tokens come
+   from the shared panel theme so this tab matches hosts/workspaces. */
+.sshwsp-settings-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 12px 14px; margin-top: 14px; }
+.sshwsp-pref-card { display: flex; flex-direction: column; box-sizing: border-box; margin-bottom: 0; padding: 12px 16px; background: var(--sshwsp-surface); }
+.sshwsp-pref-card .sshwsp-section-head { margin: 0 0 10px; }
+.sshwsp-pref-card .sshwsp-section-head h3 { margin: 0; }
+.sshwsp-pref-card .sshwsp-field-label-row { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.sshwsp-pref-divider { height: 1px; margin: 10px 0; background: var(--sshwsp-border); }
+.sshwsp-pref-line.sshwsp-check { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; margin-top: 0; padding: 4px 0; white-space: normal; }
+.sshwsp-pref-line .sshwsp-switch { flex: 0 0 auto; }
+.sshwsp-pref-seg.sshwsp-seg-row { flex-wrap: nowrap; justify-content: space-between; gap: 10px; margin: 4px 0 0; }
+.sshwsp-pref-seg > .sshwsp-seg { margin-left: auto; }
+.sshwsp-passthrough-field .sshwsp-passthrough-row { margin: 6px 0 2px; }
+.sshwsp-passthrough-field .sshwsp-passthrough-row .sshwsp-input { flex: 1 1 auto; width: auto; max-width: none; }
+@media (max-width: 760px) {
+  .sshwsp-settings-cards { grid-template-columns: minmax(0, 1fr); }
+}
 /* ---- short windows, last in the sheet ----------------------------------
    A media or container query adds NO specificity: it only decides whether its
    declarations are considered. A base rule for the same selector and property

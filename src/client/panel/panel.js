@@ -1442,6 +1442,52 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           listingGaps.skipped.length > 0 &&
             jsx('div', { className: 'sshwsp-empty-detail', children: t('panel.skipped').replace('{n}', String(listingGaps.skipped.length)) }),
         ]}),
+    // ---- Port forwards
+    // Tunnels belong to one host: placing them under the host cards keeps the
+    // mapping form next to the machines it targets instead of settings.
+    // The list form lives in `client.forwards.js`; writes stay here because
+    // the panel owns the status poll the handlers call.
+    jsx(React.Suspense, { fallback: null, children: jsx(LazyForwardsSection, {
+      t,
+      status,
+      hosts,
+      enabledHosts,
+      forwardAlias,
+      forwardRemotePort,
+      forwardLocalPort,
+      forwardBusy,
+      portCheck,
+      forwardRowBusy,
+      forwardDeleteId,
+      forwardEdit,
+      forwardEditError,
+      setForwardAlias,
+      setForwardRemotePort,
+      setForwardLocalPort,
+      setPortCheck,
+      setForwardDeleteId,
+      startForwardEdit,
+      cancelForwardEdit,
+      changeForwardEdit,
+      handleForwardUpdate,
+      handleForwardAutoStart,
+      handleForward,
+      checkForwardPort,
+      handleForwardToggle,
+      handleForwardRemember,
+      handleForwardDelete,
+      handleUnforward,
+      onShowTrust: showTrustDialog,
+      CappedList,
+    }) }),
+    forwardUnpinned != null && jsx(HostKeyFirstTrustCard, {
+      alias: forwardUnpinned.alias,
+      unpinned: forwardUnpinned.unpinned,
+      t,
+      busy: forwardUnpinnedBusy,
+      error: forwardUnpinnedError,
+      onConfirm: () => { void handleForwardTrustConfirm() },
+    }),
   ]
 
   // Workspace rows show the stored title alongside the path, falling back to
@@ -1642,50 +1688,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           jsx('span', { children: t('settings.restartRequiredHint') }),
         ] })
       : null,
-    // ---- Port forwards
-    // The list form lives in `client.forwards.js`; writes stay here because
-    // the panel owns the status poll the handlers call.
-    jsx(React.Suspense, { fallback: null, children: jsx(LazyForwardsSection, {
-      t,
-      status,
-      hosts,
-      enabledHosts,
-      forwardAlias,
-      forwardRemotePort,
-      forwardLocalPort,
-      forwardBusy,
-      portCheck,
-      forwardRowBusy,
-      forwardDeleteId,
-      forwardEdit,
-      forwardEditError,
-      setForwardAlias,
-      setForwardRemotePort,
-      setForwardLocalPort,
-      setPortCheck,
-      setForwardDeleteId,
-      startForwardEdit,
-      cancelForwardEdit,
-      changeForwardEdit,
-      handleForwardUpdate,
-      handleForwardAutoStart,
-      handleForward,
-      checkForwardPort,
-      handleForwardToggle,
-      handleForwardRemember,
-      handleForwardDelete,
-      handleUnforward,
-      onShowTrust: showTrustDialog,
-      CappedList,
-    }) }),
-    forwardUnpinned != null && jsx(HostKeyFirstTrustCard, {
-      alias: forwardUnpinned.alias,
-      unpinned: forwardUnpinned.unpinned,
-      t,
-      busy: forwardUnpinnedBusy,
-      error: forwardUnpinnedError,
-      onConfirm: () => { void handleForwardTrustConfirm() },
-    }),
     // ---- Persistent remote shells
     // Shown only once the agent has opened one.
     (status.shells ?? []).length > 0 && jsxs('div', { children: [
@@ -1702,83 +1704,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         ],
       })),
     ]}),
-    // ---- File references (host paths inside an ssh:// session)
-    // One title over the zone; both controls write straight to the live
-    // matcher (no Apply). The zone renders even when passthrough is off so
-    // settings can be prepared for later.
-    jsx('div', { className: 'sshwsp-section-head', children: [
-      jsx('h3', { children: t('passthrough.group') }),
-    ]}),
-    !loading && status.passthrough?.enabled === false &&
-      jsx('div', { className: 'sshwsp-passthrough-off', children: t('passthrough.disabled') }),
-    // A stored value may be degraded (illegal for this build) and is not
-    // rewritten; say which value is stored, which is in force, and that a
-    // save confirms the change.
-    !loading && status.passthrough?.schemeWarning != null &&
-      jsx('div', {
-        className: 'sshwsp-passthrough-off sshwsp-passthrough-stale',
-        children: (() => {
-          const warning = status.passthrough.schemeWarning
-          return t('passthrough.schemeWarning')
-            .replace('{stored}', String(warning.stored))
-            .replace('{effective}', String(warning.effective))
-            .replace('{message}', String(warning.message))
-        })(),
-      }),
-    // A real label makes the rule tip reachable without hover; the input
-    // keeps `passthrough.scheme` as its own accessible name.
-    jsxs('div', { className: 'sshwsp-field', children: [
-      jsxs('div', { className: 'sshwsp-field-label-row', children: [
-        jsx('span', { className: 'sshwsp-field-label', children: t('passthrough.schemeLabel') }),
-        jsx(TipMark, { label: t('passthrough.schemeLabel'), text: t('passthrough.schemeHint') }),
-      ]}),
-      jsxs('div', { className: 'sshwsp-passthrough-row', children: [
-        jsx('input', {
-          className: 'sshwsp-input',
-          type: 'text',
-          // Not `spellCheck` alone: a one-word scheme field must not trigger
-          // autocorrect or OS credential suggestions.
-          autoComplete: 'off',
-          spellCheck: false,
-          value: passthroughSchemeValue,
-          placeholder: t('passthrough.schemePlaceholder'),
-          // Comfort bound only; the server publishes the real syntax and
-          // minimum through `schemeRules`.
-          maxLength: 32,
-          'aria-label': t('passthrough.scheme'),
-          disabled: passthroughBusy,
-          onChange: (event) => setPassthroughScheme(event.target.value),
-          onKeyDown: (event) => { if (event.key === 'Enter') savePassthroughScheme() },
-        }),
-        jsx('button', {
-          className: 'sshwsp-btn',
-          disabled: passthroughBusy,
-          onClick: () => savePassthroughScheme(),
-          children: t('passthrough.schemeSave'),
-        }),
-      ]}),
-    ]}),
-    jsx('label', {
-      className: 'sshwsp-check sshwsp-passthrough-fallback',
-      children: [
-        jsx('input', {
-          type: 'checkbox',
-          className: 'sshwsp-switch',
-          checked: status.passthrough?.remoteMissFallback === true,
-          disabled: passthroughBusy,
-          onChange: (event) => savePassthroughFallback(event.target.checked),
-        }),
-        jsx('span', { className: 'sshwsp-check-text', children: jsxs('span', {
-          className: 'sshwsp-field-label-row',
-          children: [
-            jsx('span', { className: 'sshwsp-field-label', children: t('passthrough.fallback') }),
-            jsx(TipMark, { label: t('passthrough.fallback'), text: t('passthrough.fallbackHint') }),
-          ],
-        }) }),
-      ],
-    }),
-    // ---- Per-user preferences (tool groups, browser files, transfers, file viewing)
-    jsx(PreferenceControls, { t, status, fileViewBusy, saveFileViewPreference, vaultBusy, saveVaultAction }),
     // ---- Remote environment self-check
     // Rendered even when empty so a missing tool is discoverable; both
     // halves are gated off by SHOW_SELF_CHECK_SECTION.
@@ -1842,6 +1767,22 @@ function RemoteWorkspacePanel ({ t, ctx }) {
             })
           }),
         })),
+
+    // ---- File references
+    // ---- Per-user preferences
+    jsx(PreferenceControls, {
+      t,
+      status,
+      loading,
+      fileViewBusy,
+      saveFileViewPreference,
+      vaultBusy, saveVaultAction,
+      passthroughSchemeValue,
+      setPassthroughScheme,
+      savePassthroughScheme,
+      passthroughBusy,
+      savePassthroughFallback,
+      supportCard: jsxs(Fragment, { children: [
     // ---- Diagnostic report
     // The one artifact meant to be pasted publicly; the hint says what it
     // contains and that it is already masked.
@@ -1923,7 +1864,8 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       })),
       (diagnosis.notes ?? []).length > 12 && jsx('div', { className: 'sshwsp-entry-meta', children: t('audit.more', { n: diagnosis.notes.length }) }),
     ]}),
-
+      ] }),
+    }),
     // ---- About: the ask and the three exits
     // Last on the page: questions about the plugin, not settings.
     // `target="_blank"` lets the Host's window-open hook hand http/https to
@@ -1983,8 +1925,8 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     workspaceTitleOf,
     CappedList,
   }) })
-  // Four tabs; forwarding, file references and diagnostics are sections of
-  // settings rather than destinations of their own.
+  // Four tabs; port forwards live under the host cards, while file references,
+  // preferences and diagnostics are sections of settings.
   const panes = {
     hosts: paneHosts,
     workspaces: paneWorkspaces,

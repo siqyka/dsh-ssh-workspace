@@ -241,7 +241,7 @@ check('ctx is referenced exactly four times in the panel body (signature + local
     'the vault controls no longer call the panel action')
   check('the panel posts to API.vault and updates status.vault',
     /API\.vault/u.test(panelText) && /setStatus\(\(prev\) => \(\{ \.\.\.prev, vault: result\.vault \}\)\)/u.test(panelText) &&
-      /vaultBusy, saveVaultAction \}\)/u.test(panelText),
+      /vaultBusy, saveVaultAction/u.test(panelText),
     'the panel does not wire the vault action through API.vault')
   check('the kernel API constants expose the vault route',
     /vault: '\/api\/dsh-ssh-workspace\/vault'/u.test(kernelText),

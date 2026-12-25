@@ -46,11 +46,14 @@ function check (name, condition, detail) {
 function isLive (source, re) {
   const anchor = source.indexOf('function RemoteWorkspacePanel')
   const match = re.exec(source)
-  if (match === null || anchor < 0 || match.index < anchor) return false
+  if (match === null) return false
+  // Helpers in helpers.js sit ahead of RemoteWorkspacePanel in the chunk; only
+  // scope block-comment balance to the component anchor when inside it.
+  const scopeStart = anchor >= 0 && match.index >= anchor ? anchor : 0
   const before = source.slice(0, match.index)
   const lineStart = before.lastIndexOf('\n') + 1
   if (before.slice(lineStart).includes('//')) return false
-  const region = source.slice(anchor, match.index)
+  const region = source.slice(scopeStart, match.index)
   const opens = (region.match(/\/\*/gu) ?? []).length
   const closes = (region.match(/\*\//gu) ?? []).length
   return opens <= closes
@@ -1122,19 +1125,29 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('every section lives in exactly one pane',
     doubleParked.length === 0,
     doubleParked.join(' | '))
-  // Grouping: workspaces = mounted + detached; settings merges forwards, file
-  // references and the report, which is only correct if all three really moved.
+  // Grouping: hosts owns host cards and port forwards; settings merges file
+  // references, preferences, the vault and the report in its four-card grid.
   check('the panes group the sections the way the tabs promise',
     paneBodyOf.Workspaces.includes('// ---- Mounted workspaces') && paneBodyOf.Workspaces.includes('// ---- Detached workspaces') &&
       paneBodyOf.Audit.includes("className: 'sshwsp-audit sshwsp-audit-full'") &&
       !paneBodyOf.Audit.includes('// ---- Diagnostic report') &&
-      paneBodyOf.Settings.includes('// ---- Port forwards') && paneBodyOf.Settings.includes('// ---- Persistent remote shells') &&
+      paneBodyOf.Hosts.includes('// ---- Port forwards') &&
+      paneBodyOf.Hosts.indexOf('// ---- Port forwards') > paneBodyOf.Hosts.indexOf('sshwsp-hosts') &&
+      !paneBodyOf.Settings.includes('// ---- Port forwards') &&
+      !paneBodyOf.Settings.includes('forwardUnpinned') &&
+      paneBodyOf.Settings.includes('// ---- Persistent remote shells') &&
       paneBodyOf.Settings.includes('// ---- File references') &&
+      paneBodyOf.Settings.includes('// ---- Per-user preferences') &&
+      /jsx\(PreferenceControls, \{/u.test(paneBodyOf.Settings) &&
       // The settings pane no longer repeats the command log: one ring, one table; the old marker must be GONE.
       !paneBodyOf.Settings.includes('// ---- Recent remote commands') &&
       !paneBodyOf.Settings.includes('sshwsp-cmdrow') &&
       paneBodyOf.Settings.includes('// ---- Diagnostic report'),
     'a tab shows a section another tab already owns')
+  check('the settings preferences render as four two-column cards with a support card slot',
+    paneBodyOf.Settings.includes('supportCard:') &&
+      /className: 'sshwsp-settings-cards'/u.test(client) &&
+      (client.match(/className: 'sshwsp-card sshwsp-pref-card'/gu) ?? []).length === 4)
   // Only the selected pane renders; display: none would keep all sections' effects alive.
   check('only the selected pane is rendered',
     /const visiblePane = panes\[panelTab\] \?\? paneHosts/u.test(client) &&
@@ -1935,8 +1948,8 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
     /transfer\.renamedNote/u.test(client) && /parsed\.remotePath !== expected/u.test(client),
     'a queue row that still names the source hides where the bytes went')
   check('the settings panel offers the two-state policy through the shared save',
-    /saveFileViewPreference\(\{ transferPolicy: mode \}\)/u.test(client) &&
-      /\['overwrite', 'ask'\]/u.test(client),
+    /onPick: \(transferPolicy\) => saveFileViewPreference\(\{ transferPolicy \}\)/u.test(client) &&
+      /\{ value: 'overwrite', text: t\('transfer\.policyOverwrite'\) \},\s*\{ value: 'ask', text: t\('transfer\.policyAsk'\) \}/u.test(client),
     'a third state or a second save path would drift from the host store')
   check('the row menu\'s subtitle follows the stored policy',
     /transferPolicyOf\(\) === 'overwrite' \? 'queue\.overwrite' : 'queue\.ask'/u.test(client),
