@@ -6,7 +6,8 @@
  * Run: node tests/fs/local-passthrough-smoke.mjs
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import nodePath from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -15,6 +16,7 @@ import { createHost } from '../support/plugin-host.mjs'
 import { createFakeSftp, fakeSftpEngine } from '../support/fake-sftp.mjs'
 import { routeSource } from '../support/route-source.mjs'
 import { modulePaths } from '../support/lib-modules.mjs'
+import { diffFileSystemInterface, parseFileSystemMethodNames, readDshFsInterface } from '../support/fs-interface.mjs'
 
 const pluginRoot = nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -48,6 +50,47 @@ const { installBuiltinBridge, uninstallBuiltinBridge } =
   await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/fs-shim.js')).href)
 const { installRemoteFileSystem, uninstallRemoteFileSystem, REMOTE_METHODS } =
   await import(pathToFileURL(nodePath.join(pluginRoot, 'src/patch/patch-fs.js')).href)
+
+/**
+ * Compare the takeover list with the host's own `FileSystem` interface.
+ *
+ * Prints its verdicts through `check` (so they count toward the suite) and a
+ * `SKIP` line when there is no host declaration to compare against. Probe mode
+ * calls only this function, which is how the child-process drift scenarios
+ * below prove the check turns red on real drift.
+ */
+async function checkHostInterfaceDiff () {
+  const result = readDshFsInterface(process.env.DSH_CORE_ROOT)
+  if (result.state === 'real') {
+    check('the host FileSystem declaration yields public instance methods',
+      Array.isArray(result.methods) && result.methods.length > 0,
+      'the declaration parsed to an empty method list')
+    const diff = diffFileSystemInterface(result.methods, REMOTE_METHODS)
+    check('REMOTE_METHODS covers every method the host FileSystem declares',
+      diff.missingFromTakeover.length === 0,
+      diff.missingFromTakeover.length === 0
+        ? undefined
+        : `host FileSystem added method(s) not in REMOTE_METHODS: ${diff.missingFromTakeover.join(', ')} — implement on RemoteFileSystem and add to REMOTE_METHODS, or explicitly justify exclusion`)
+    check('REMOTE_METHODS has no entry the host FileSystem no longer declares',
+      diff.staleInTakeover.length === 0,
+      diff.staleInTakeover.length === 0
+        ? undefined
+        : `host FileSystem no longer declares: ${diff.staleInTakeover.join(', ')} — remove stale entries from REMOTE_METHODS (runtime already tolerates missing local methods)`)
+    return result
+  }
+  if (result.state === 'broken') {
+    check('host FileSystem interface diff', false, result.reason)
+    return result
+  }
+  console.log(`  SKIP  host FileSystem interface diff (${result.reason})`)
+  return result
+}
+
+if (process.env.DSH_LOCAL_PASSTHROUGH_PROBE_ONLY === '1') {
+  await checkHostInterfaceDiff()
+  console.log(`\n=== ${passed} passed, ${failures} failed ===`)
+  process.exit(failures === 0 ? 0 : 1)
+}
 
 const ALIAS = 'passthroughhost'
 const REMOTE_ROOT = '/home/dev/proj'
@@ -1347,19 +1390,129 @@ console.log('\n[11] the scheme rules')
 // ---- the write-family seams -------------------------------------------------
 // writeBytes, patchText, deleteFile and moveFile existed on the router only:
 // `ctx.fs` handed `ssh://` targets straight to the local backend. These checks
-// pin the takeover list, the routing of each method, and the uninstall restore.
+// check the takeover list against the host's own FileSystem declaration, the
+// routing of each method, and the uninstall restore.
+//
+// A hard-coded list of host method names is blind to the host adding a method
+// and turns a harmless host removal into a false alarm. The only fixed list
+// left is the contract the plugin owes the native file tools: the write
+// primitives `edit` and `apply_patch` call must be taken over.
 
-const EXPECTED_REMOTE_METHODS = [
-  'resolve', 'processPath', 'processPathFromHostPath', 'fileUrl', 'contains',
-  'stat', 'lstat', 'readText', 'streamText', 'readBytes', 'readByteRange',
-  'listDir', 'writeText', 'writeBytes', 'editText', 'patchText', 'deleteFile',
-  'moveFile', 'watch',
-]
+const NATIVE_WRITE_PRIMITIVES = ['writeText', 'editText', 'patchText', 'deleteFile', 'moveFile']
 
-check('REMOTE_METHODS names exactly the 19 remote-side methods',
-  REMOTE_METHODS.length === EXPECTED_REMOTE_METHODS.length &&
-    EXPECTED_REMOTE_METHODS.every((name) => REMOTE_METHODS.includes(name)),
+check('REMOTE_METHODS is non-empty and names each method once',
+  REMOTE_METHODS.length > 0 && new Set(REMOTE_METHODS).size === REMOTE_METHODS.length,
   JSON.stringify(REMOTE_METHODS))
+
+const uncoveredWritePrimitives = NATIVE_WRITE_PRIMITIVES.filter((name) => !REMOTE_METHODS.includes(name))
+check('REMOTE_METHODS covers the write primitives the native edit and apply_patch tools call',
+  uncoveredWritePrimitives.length === 0,
+  `missing write primitive(s): ${uncoveredWritePrimitives.join(', ')}`)
+
+// ---- the interface detector's own sensitivity (offline) ---------------------
+{
+  const sample = [
+    'export abstract class FileSystem extends Service {',
+    '  /** @deprecated use writeText — readFile( in prose is not a member */',
+    '  constructor(ctx: Context) {',
+    '    super(ctx)',
+    '  }',
+    '',
+    '  get sandboxMode(): SandboxMode {',
+    '    return this.mode',
+    '  }',
+    '',
+    '  private secretHelper(target: unknown): void {',
+    '    void target',
+    '  }',
+    '',
+    '  abstract resolve(path: string, opts?: { cwd?: string }): Promise<string>',
+    '  abstract stat(',
+    '    target: FsTarget,',
+    '    opts?: { follow?: boolean },',
+    '  ): Promise<Stats>',
+    '  writeText(target: FsTarget, text: string): Promise<void> {',
+    '    return Promise.resolve()',
+    '  }',
+    '  abstract patchText(target: FsTarget): Promise<void>',
+    '}',
+  ].join('\n')
+  const parsed = parseFileSystemMethodNames(sample)
+  check('the FileSystem declaration parser finds exactly the public instance methods',
+    JSON.stringify(parsed) === JSON.stringify(['patchText', 'resolve', 'stat', 'writeText']),
+    JSON.stringify(parsed))
+}
+{
+  const added = diffFileSystemInterface(['resolve', 'futureMethod', 'watch'], ['resolve', 'watch'])
+  check('the interface diff reports a host method the takeover does not implement',
+    JSON.stringify(added) === JSON.stringify({ missingFromTakeover: ['futureMethod'], staleInTakeover: [] }),
+    JSON.stringify(added))
+  const dropped = diffFileSystemInterface(['resolve'], ['resolve', 'watch'])
+  check('the interface diff reports a takeover method the host no longer declares',
+    JSON.stringify(dropped) === JSON.stringify({ missingFromTakeover: [], staleInTakeover: ['watch'] }),
+    JSON.stringify(dropped))
+  const same = diffFileSystemInterface(['resolve', 'watch'], ['watch', 'resolve'])
+  check('the interface diff is empty when both sides agree',
+    same.missingFromTakeover.length === 0 && same.staleInTakeover.length === 0,
+    JSON.stringify(same))
+}
+
+// ---- end-to-end proof that real drift turns the probe red -------------------
+{
+  const selfPath = fileURLToPath(import.meta.url)
+  const probeRoot = mkdtempSync(nodePath.join(tmpdir(), 'dsh-ws-fs-interface-'))
+  const baselineTs = 'export abstract class FileSystem {\n' +
+    '  get sandboxMode() { return undefined }\n' +
+    REMOTE_METHODS.map((name) => `  abstract ${name}(a: unknown): Promise<unknown>`).join('\n') +
+    '\n}\n'
+  const writeSyntheticRoot = (label, declaration) => {
+    const root = nodePath.join(probeRoot, label, 'node_modules')
+    const packageDir = nodePath.join(root, '@deepseek-ai', 'dsh-fs')
+    mkdirSync(nodePath.join(packageDir, 'src'), { recursive: true })
+    writeFileSync(nodePath.join(packageDir, 'package.json'), JSON.stringify({
+      name: '@deepseek-ai/dsh-fs',
+      version: '9.9.9',
+      type: 'module',
+      main: 'index.mjs',
+      exports: { '.': './index.mjs', './package.json': './package.json' },
+    }, null, 2), 'utf8')
+    writeFileSync(nodePath.join(packageDir, 'index.mjs'), '', 'utf8')
+    writeFileSync(nodePath.join(packageDir, 'src', 'index.ts'), declaration, 'utf8')
+    return root
+  }
+  const runProbe = (root) => spawnSync(process.execPath, [selfPath], {
+    cwd: pluginRoot,
+    encoding: 'utf8',
+    env: { ...process.env, DSH_CORE_ROOT: root, DSH_LOCAL_PASSTHROUGH_PROBE_ONLY: '1' },
+  })
+  const tail = (result) => `${result.stdout ?? ''}${result.stderr ?? ''}`
+    .trim().split(/\r?\n/u).slice(-4).join(' | ')
+  try {
+    const hostAdded = baselineTs.replace('\n}\n', '\n  abstract futureFsOp(target: unknown): Promise<void>\n}\n')
+    const resultAdded = runProbe(writeSyntheticRoot('host-added', hostAdded))
+    const outAdded = `${resultAdded.stdout ?? ''}${resultAdded.stderr ?? ''}`
+    check('a host FileSystem that adds a method turns the interface probe red',
+      resultAdded.status !== 0 && outAdded.includes('futureFsOp') && outAdded.includes('FAIL'),
+      `status=${resultAdded.status} out=${tail(resultAdded)}`)
+
+    const hostDropped = baselineTs.replace('  abstract moveFile(a: unknown): Promise<unknown>\n', '')
+    const resultDropped = runProbe(writeSyntheticRoot('host-dropped', hostDropped))
+    const outDropped = `${resultDropped.stdout ?? ''}${resultDropped.stderr ?? ''}`
+    check('a host FileSystem that drops a method turns the interface probe red',
+      resultDropped.status !== 0 && outDropped.includes('moveFile') && outDropped.includes('FAIL'),
+      `status=${resultDropped.status} out=${tail(resultDropped)}`)
+
+    const resultSame = runProbe(writeSyntheticRoot('host-same', baselineTs))
+    const outSame = tail(resultSame)
+    check('a host FileSystem matching the takeover list passes the interface probe without a SKIP',
+      resultSame.status === 0 && outSame.includes('PASS') && !/^\s*SKIP\s/mu.test(`${resultSame.stdout ?? ''}${resultSame.stderr ?? ''}`),
+      `status=${resultSame.status} out=${outSame}`)
+  } finally {
+    rmSync(probeRoot, { recursive: true, force: true })
+  }
+}
+
+await checkHostInterfaceDiff()
 
 {
   const temp = mkdtempSync(nodePath.join(tmpdir(), 'dsh-ws-patch-seam-'))
