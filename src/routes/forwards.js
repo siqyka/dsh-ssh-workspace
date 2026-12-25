@@ -146,6 +146,7 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
         const body = await readJsonBody(req)
         if (refuseJsonBody(res, body)) return
         const alias = typeof body?.alias === 'string' ? body.alias.trim() : ''
+        const id = typeof body?.id === 'string' ? body.id.trim() : ''
         const asPort = (value, label) => {
           const numeric = typeof value === 'number' ? value : (typeof value === 'string' && value.trim() !== '' ? Number(value) : undefined)
           return numeric === undefined ? undefined : requireStoredPort(numeric, label)
@@ -154,6 +155,27 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
           const remotePort = asPort(body?.remotePort, 'remotePort')
           const rawLocal = asPort(body?.localPort, 'localPort')
           if (remotePort === undefined) throw new Error('remotePort is required (1-65535)')
+          // A request carrying `id` edits the stored row in place: the manager
+          // closes the old listener, saves the new ports and reopens it, rolling
+          // back to the previous configuration when the new one cannot bind.
+          if (id !== '') {
+            const row = await savedForwards.update(id, {
+              alias,
+              remotePort,
+              ...(rawLocal === undefined ? {} : { localPort: rawLocal }),
+              ...(typeof body?.remoteHost === 'string' ? { remoteHost: body.remoteHost } : {}),
+              ...(typeof body?.localHost === 'string' ? { localHost: body.localHost } : {}),
+              ...(typeof body?.open === 'boolean' ? { open: body.open } : {}),
+              ...(typeof body?.autoStart === 'boolean' ? { autoStart: body.autoStart } : {}),
+            })
+            writeJson(res, 200, {
+              ok: row.error === undefined,
+              forward: row,
+              ...(row.error === undefined ? {} : { error: row.error }),
+              ...hostKeyUnpinnedFields(savedForwards.failureOf?.(row.id)),
+            })
+            return
+          }
           // A saved mapping pins its local port; "same as remote" is resolved
           // here, in the request, so the stored row records a real number.
           const localPort = rawLocal ?? remotePort
@@ -164,6 +186,7 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
             ...(typeof body?.remoteHost === 'string' && body.remoteHost.trim() !== '' ? { remoteHost: body.remoteHost.trim() } : {}),
             ...(typeof body?.localHost === 'string' && body.localHost.trim() !== '' ? { localHost: body.localHost.trim() } : {}),
             open: body?.open !== false,
+            autoStart: body?.autoStart === true,
           })
           writeJson(res, 200, {
             ok: true,
@@ -172,9 +195,16 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
             ...hostKeyUnpinnedFields(savedForwards.failureOf?.(row.id)),
           })
         } catch (error) {
-          writeJson(res, statusForActionError(error, 500), {
+          const forward = error?.forward ?? (id === '' ? undefined : savedForwards.rowById?.(id))
+          const status = error?.code === 'FORWARD_NOT_FOUND'
+            ? 404
+            : error?.rolledBack === true ? 409 : statusForActionError(error, 500)
+          writeJson(res, status, {
             ok: false,
             error: error instanceof Error ? error.message : String(error),
+            ...(forward === undefined ? {} : { forward }),
+            ...(error?.restored === undefined ? {} : { restored: error.restored }),
+            ...(error?.restoreError === undefined ? {} : { restoreError: error.restoreError }),
             ...hostKeyUnpinnedFields(error),
           })
         }
@@ -190,12 +220,24 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
         if (refuseJsonBody(res, body)) return
         const id = typeof body?.id === 'string' ? body.id.trim() : ''
         if (id === '') { writeJson(res, 400, { error: 'id is required' }); return }
-        const enabled = body?.enabled === true
+        const hasEnabled = typeof body?.enabled === 'boolean'
+        const hasAutoStart = typeof body?.autoStart === 'boolean'
+        if (!hasEnabled && !hasAutoStart) {
+          writeJson(res, 400, { error: 'enabled or autoStart is required' })
+          return
+        }
         try {
+          // `autoStart` is a per-row flag: it changes what comes back after a
+          // restart or reconnect without touching the listener that exists now.
+          if (hasAutoStart) savedForwards.setRowAutoStart(id, body.autoStart)
+          if (!hasEnabled) {
+            writeJson(res, 200, { ok: true, forward: savedForwards.rowById(id) })
+            return
+          }
           // The toggle follows the requested state, and the row it returns
           // reports the runtime truth: an `enabled: true` request that could
           // not bind comes back with `live: false` and an `error`.
-          const row = enabled ? await savedForwards.openById(id) : savedForwards.closeById(id)
+          const row = body.enabled === true ? await savedForwards.openById(id) : savedForwards.closeById(id)
           writeJson(res, 200, {
             ok: row.error === undefined,
             forward: row,
@@ -283,8 +325,10 @@ export function forwardRoutes ({ forwards, reverseForwards, savedForwards, passt
         const body = await readJsonBody(req)
         if (refuseJsonBody(res, body)) return
         try {
-          // Only `autoStart` is settable today; anything else in the body is
-          // ignored so a stale browser cannot rewrite unrelated settings.
+          // Kept for older browsers: the old global `autoStart` is still stored
+          // and returned, but startup and reconnect read each row's own flag.
+          // Anything else in the body is ignored so a stale browser cannot
+          // rewrite unrelated settings.
           const settings = savedForwards.setAutoStart(body?.autoStart === true)
           writeJson(res, 200, { ok: true, settings })
         } catch (error) {

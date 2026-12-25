@@ -739,6 +739,35 @@ function requireSavedPort (value, label) {
   return value
 }
 
+/** An error that says the saved mapping the caller named does not exist. */
+function savedForwardMissing (id) {
+  return Object.assign(new Error(`saved forward ${JSON.stringify(id)} does not exist`), { code: 'FORWARD_NOT_FOUND' })
+}
+
+/**
+ * Build the replacement record for one saved mapping from a partial input.
+ *
+ * Omitted properties keep their stored value, so changing one port cannot
+ * silently reset hosts, intent or the per-row auto-start flag. `id` and
+ * `createdAt` are never taken from the request.
+ */
+function savedUpdateEntry (previous, input) {
+  const alias = typeof input?.alias === 'string' && input.alias.trim() !== '' ? input.alias.trim() : previous.alias
+  const remotePort = input?.remotePort === undefined ? previous.remotePort : requireSavedPort(input.remotePort, 'remotePort')
+  const localPort = input?.localPort === undefined ? previous.localPort : requireSavedPort(input.localPort, 'localPort')
+  return {
+    id: previous.id,
+    alias,
+    remoteHost: input?.remoteHost === undefined ? previous.remoteHost : normalizedHost(input.remoteHost, '127.0.0.1'),
+    remotePort,
+    localHost: input?.localHost === undefined ? previous.localHost : normalizedHost(input.localHost, '127.0.0.1'),
+    localPort,
+    enabled: input?.open === undefined ? previous.enabled === true : input.open !== false,
+    autoStart: input?.autoStart === undefined ? previous.autoStart === true : input.autoStart === true,
+    ...(previous.createdAt === undefined ? {} : { createdAt: previous.createdAt }),
+  }
+}
+
 /**
  * The saved-forward controller.
  *
@@ -771,6 +800,8 @@ export class SavedForwardManager {
      */
     this.failureDetails = new Map()
     this.autoStaring = false
+    /** Saved ids whose update is in flight, so two edits cannot interleave. */
+    this.updating = new Set()
   }
 
   /** Every forward row: saved mappings joined with live listeners. */
@@ -781,6 +812,9 @@ export class SavedForwardManager {
     } catch (error) {
       this.logger?.warn?.(`ssh-workspace: could not read saved forwards: ${error instanceof Error ? error.message : String(error)}`)
       saved = { settings: { autoStart: false }, items: [] }
+    }
+    if (typeof saved.settings?.migrationError === 'string') {
+      this.logger?.warn?.(`ssh-workspace: could not persist the one-time forward autoStart migration: ${saved.settings.migrationError}`)
     }
     const rows = joinForwards(saved, this.forwards.list())
     return rows.map((row) => {
@@ -808,6 +842,20 @@ export class SavedForwardManager {
   }
 
   /**
+   * Change one mapping's per-row auto-start flag without touching its listener.
+   *
+   * @param {string} id - the saved mapping id.
+   * @param {boolean} autoStart - open this row on startup and reconnect.
+   * @returns {object} the row after the write.
+   */
+  setRowAutoStart (id, autoStart) {
+    const target = typeof id === 'string' ? id.trim() : ''
+    if (target === '' || this.#savedEntry(target) === undefined) throw savedForwardMissing(id)
+    this.store.setForwardAutoStartOf(target, autoStart === true)
+    return this.rowById(target)
+  }
+
+  /**
    * Save a new mapping, optionally opening it immediately.
    *
    * The local port is checked before anything is written: a mapping that cannot
@@ -829,6 +877,7 @@ export class SavedForwardManager {
       localPort,
       localHost: typeof input?.localHost === 'string' && input.localHost.trim() !== '' ? input.localHost.trim() : '127.0.0.1',
       enabled: input?.open !== false,
+      autoStart: input?.autoStart === true,
       createdAt: Date.now(),
     }
     // The local port is checked BEFORE anything is written. A mapping that
@@ -858,6 +907,61 @@ export class SavedForwardManager {
       }
     }
     return this.rowById(entry.id)
+  }
+
+  /**
+   * Replace one saved mapping in a small transaction: close, probe, save, reopen.
+   *
+   * The stored intent decides whether the new configuration is opened unless
+   * the request names `open`. When the new configuration cannot bind, the old
+   * row is restored and its tunnel reopened where it was running; both failures
+   * stay on the thrown error so the caller can report them honestly.
+   *
+   * @param {string} id - the saved mapping id.
+   * @param {object} input - replacement fields; omitted fields keep their old value.
+   * @returns {Promise<object>} the row after the update.
+   * @throws {Error} carrying `forward`, `restored` and `restoreError` on rollback.
+   */
+  async update (id, input) {
+    const target = typeof id === 'string' ? id.trim() : ''
+    const previous = this.#savedEntry(target)
+    if (previous === undefined) throw savedForwardMissing(id)
+    if (this.updating.has(target)) {
+      throw Object.assign(new Error(`saved forward ${JSON.stringify(target)} is already being updated`), { code: 'FORWARD_BUSY' })
+    }
+    this.updating.add(target)
+    try {
+      const next = savedUpdateEntry(previous, input)
+      const wasLive = this.forwards.list().some(entry => entry.id === previous.id)
+      if (wasLive) this.forwards.close(previous.id)
+      const probe = await probeLocalPort(next.localHost, next.localPort)
+      if (!probe.ok) {
+        const reason = probe.code === 'EADDRINUSE'
+          ? `local port ${next.localPort} on ${next.localHost} is already in use`
+          : `local port ${next.localPort} on ${next.localHost} cannot be bound (${probe.code ?? 'unknown error'})`
+        throw await this.#oldConfigRestored(previous, wasLive, false, new Error(reason))
+      }
+      try {
+        this.store.putForward(next)
+      } catch (error) {
+        // The old listener is already closed; put the old row back (the failed
+        // write may have left it untouched) and try to reopen it.
+        throw await this.#oldConfigRestored(previous, wasLive, false, error)
+      }
+      if (next.enabled) {
+        try {
+          await this.openById(next.id, { strict: true })
+        } catch (error) {
+          throw await this.#oldConfigRestored(previous, wasLive, true, error)
+        }
+      } else {
+        this.failures.delete(next.id)
+        this.failureDetails.delete(next.id)
+      }
+      return this.rowById(next.id)
+    } finally {
+      this.updating.delete(target)
+    }
   }
 
   /**
@@ -994,7 +1098,7 @@ export class SavedForwardManager {
   }
 
   /**
-   * Open every saved mapping whose intent is "on".
+   * Open every saved mapping marked auto-start whose intent is "on".
    *
    * Runs serially and never throws: a startup that failed because one host is
    * unreachable would be worse than a tunnel that did not come back. Each
@@ -1003,15 +1107,15 @@ export class SavedForwardManager {
    */
   async autoStart () {
     if (this.autoStaring) return { opened: 0, failed: [] }
-    const settings = this.settings()
-    if (settings.autoStart !== true) return { opened: 0, failed: [] }
     let saved
     try {
       saved = this.store.forwards()
     } catch {
       return { opened: 0, failed: [] }
     }
-    const wanted = saved.items.filter(entry => entry.enabled)
+    // Per-row opt-in replaced the old global switch; a row must be both wanted
+    // by the user (`enabled`) and marked to come back on its own (`autoStart`).
+    const wanted = saved.items.filter(entry => entry.enabled && entry.autoStart === true)
     if (wanted.length === 0) return { opened: 0, failed: [] }
     this.autoStaring = true
     let opened = 0
@@ -1065,9 +1169,10 @@ export class SavedForwardManager {
    * clicked each one — the reconnect would have fixed the transport and nothing
    * they were actually using.
    *
-   * Only rows whose intent is still "on" are opened, serial like `autoStart`
-   * (several tunnels share one pooled connection), and a failure is recorded on
-   * the row rather than thrown: the connection itself is up and must stay up.
+   * Only rows whose intent is still "on" and that opted into auto-start are
+   * opened, serial like `autoStart` (several tunnels share one pooled
+   * connection), and a failure is recorded on the row rather than thrown: the
+   * connection itself is up and must stay up.
    *
    */
   async reopenEnabled (alias) {
@@ -1079,7 +1184,7 @@ export class SavedForwardManager {
     } catch {
       return { opened: 0, failed: [] }
     }
-    const wanted = saved.items.filter(entry => entry.alias === target && entry.enabled)
+    const wanted = saved.items.filter(entry => entry.alias === target && entry.enabled && entry.autoStart === true)
     if (wanted.length === 0) return { opened: 0, failed: [] }
     const open = this.forwards.list()
     let opened = 0
@@ -1117,6 +1222,51 @@ export class SavedForwardManager {
         this.failureDetails.delete(entry.id)
       }
     } catch { /* an unreadable store cannot be annotated */ }
+  }
+
+  /**
+   * Put the previous record back after a failed update and try to reopen it.
+   *
+   * @param {object} previous - the row as it was before the update.
+   * @param {boolean} wasLive - whether its listener existed before the update.
+   * @param {boolean} stored - whether the new record reached the store.
+   * @param {Error} failure - the error that triggered the rollback.
+   * @returns {Promise<Error>} the error to throw, carrying both outcomes.
+   */
+  async #oldConfigRestored (previous, wasLive, stored, failure) {
+    let restored = true
+    let restoreError
+    if (stored) {
+      try {
+        this.store.putForward({ ...previous })
+      } catch (error) {
+        restored = false
+        restoreError = error instanceof Error ? error.message : String(error)
+      }
+    }
+    if (restored && (previous.enabled === true || wasLive)) {
+      try {
+        await this.openById(previous.id, { strict: true })
+      } catch (error) {
+        restoreError = error instanceof Error ? error.message : String(error)
+      }
+    } else if (restored) {
+      this.failures.delete(previous.id)
+      this.failureDetails.delete(previous.id)
+    }
+    let message = failure instanceof Error ? failure.message : String(failure)
+    if (!restored) message += `; the previous configuration could not be restored (${restoreError ?? 'unknown error'})`
+    else if (restoreError !== undefined) message += `; the previous configuration was restored but its tunnel could not be reopened: ${restoreError}`
+    else message += '; the previous configuration was restored'
+    const error = new Error(message)
+    if (failure?.code !== undefined) error.code = failure.code
+    if (failure?.unpinned !== undefined) error.unpinned = failure.unpinned
+    error.cause = failure
+    error.forward = this.rowById(previous.id)
+    error.restored = restored
+    error.rolledBack = true
+    if (restoreError !== undefined) error.restoreError = restoreError
+    return error
   }
 
   /** One saved entry straight from the store, or undefined. */

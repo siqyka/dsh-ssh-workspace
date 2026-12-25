@@ -240,7 +240,7 @@ export function workspaceTools (ctx, engine, router, forwards, shells, reverseFo
     forwardTool(forwards),
     unforwardTool(forwards, reverseForwards),
     // Same rule for reverse forwards: no manager means the feature is not wired.
-    ...(reverseForwards === undefined ? [] : [reverseForwardTool(reverseForwards)]),
+    ...(reverseForwards === undefined ? [] : [reverseForwardTool(reverseForwards, approvalOf)]),
   ]
 }
 
@@ -1627,7 +1627,9 @@ function shellTool (ctx, shells, approvalOf) {
  * binding that matters differ: non-loopback `remoteHost` exposes the tunnel to
  * anyone who can route to the host.
  */
-function reverseForwardTool (reverseForwards) {
+function reverseForwardTool (reverseForwards, approvalOf) {
+  /** Host/port pairs this process has already confirmed for a remote listener. */
+  const confirmed = new Set()
   return defineTool({
     name: 'ssh_workspace_reverse_forward',
     host: 'independent',
@@ -1667,8 +1669,39 @@ function reverseForwardTool (reverseForwards) {
           ].join('\n')
         : `reverse forward failed: ${value.error ?? 'unknown error'}`),
     },
-    async execute (args) {
+    async execute (args, exec) {
       const alias = String(args.alias ?? '').trim()
+      const remoteHost = typeof args.remoteHost === 'string' && args.remoteHost.trim() !== ''
+        ? args.remoteHost.trim()
+        : '127.0.0.1'
+      const confirmKey = `${alias}\u0000${remoteHost}\u0000${String(args.remotePort ?? '')}`
+      if (!confirmed.has(confirmKey)) {
+        // A reverse listener is remote server state: confirm the first time this
+        // host/port is opened, even when the remote-command policy is off.
+        const refusal = await confirmRemoteCommand({
+          approval: approvalOf?.(),
+          policyFor: () => ({ mode: 'all', rules: [] }),
+          toolName: 'ssh_workspace_reverse_forward',
+          command: `ssh -R ${remoteHost}:${String(args.remotePort ?? '')}:${typeof args.localHost === 'string' && args.localHost !== '' ? args.localHost : '127.0.0.1'}:${String(args.localPort ?? '')} ${alias}`,
+          exec,
+          action: 'open a reverse port forward',
+          target: `ssh://${alias} (the remote host will listen on ${remoteHost}:${String(args.remotePort ?? '')}; anyone who can reach it may connect)`,
+        })
+        if (refusal !== undefined) {
+          return {
+            ok: false,
+            id: '',
+            alias,
+            localHost: '',
+            localPort: 0,
+            remoteHost: '',
+            remotePort: 0,
+            requestedRemotePort: 0,
+            exposed: false,
+            error: refusal,
+          }
+        }
+      }
       try {
         const forward = await reverseForwards.open(alias, {
           localPort: args.localPort,
@@ -1676,6 +1709,7 @@ function reverseForwardTool (reverseForwards) {
           ...(typeof args.remoteHost === 'string' ? { remoteHost: args.remoteHost } : {}),
           ...(typeof args.localHost === 'string' ? { localHost: args.localHost } : {}),
         })
+        confirmed.add(confirmKey)
         return {
           ok: true,
           id: forward.id,
@@ -1985,7 +2019,7 @@ export async function confirmRemoteCommand (options) {
   try {
     outcome = await approval.request({
       agent: options.exec?.agent,
-      toolName: 'ssh_workspace_exec',
+      toolName: options.toolName ?? 'ssh_workspace_exec',
       callId: options.exec?.callId,
       reason: `remote command on ${options.target}: ${verdict.reason}`,
       signal: options.exec?.signal,

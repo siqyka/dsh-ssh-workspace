@@ -146,6 +146,10 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // Which saved row is mid-toggle, so only that row's button shows progress.
   const [forwardRowBusy, setForwardRowBusy] = React.useState(null)
   const [forwardDeleteId, setForwardDeleteId] = React.useState(null)
+  // The inline edit draft for one saved row, plus the last server-side save
+  // error so the form can keep the user's values while explaining the refusal.
+  const [forwardEdit, setForwardEdit] = React.useState(null)
+  const [forwardEditError, setForwardEditError] = React.useState(null)
   // First-trust refusal from saving or toggling a saved forward: the card
   // collects the user's confirmation instead of a failure toast.
   const [forwardUnpinned, setForwardUnpinned] = React.useState(null)
@@ -964,22 +968,99 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     }
   }
 
-  /** Persist the auto-start preference. Optimistic, rolled back on failure. */
-  const handleAutoStart = async (next) => {
-    setStatus((prev) => ({ ...prev, forwardSettings: { ...(prev.forwardSettings ?? {}), autoStart: next } }))
+  /** Open the inline editor with the row's current values as the draft. */
+  const startForwardEdit = (row) => {
+    setForwardDeleteId(null)
+    setForwardEditError(null)
+    setForwardEdit({
+      id: row.id,
+      alias: row.alias,
+      localPort: String(row.localPort ?? ''),
+      remotePort: String(row.remotePort ?? ''),
+      remoteHost: row.remoteHost ?? '',
+      localHost: row.localHost ?? '',
+      autoStart: row.autoStart === true,
+    })
+  }
+
+  const cancelForwardEdit = () => {
+    setForwardEdit(null)
+    setForwardEditError(null)
+  }
+
+  const changeForwardEdit = (patch) => {
+    setForwardEdit((prev) => (prev === null ? prev : { ...prev, ...patch }))
+  }
+
+  /**
+   * Save the inline edit as an update of the same row. The server closes and
+   * reopens a running tunnel and restores the old configuration on failure, so
+   * a refusal keeps the form open with the returned row refreshed underneath.
+   */
+  const handleForwardUpdate = async () => {
+    const draft = forwardEdit
+    if (draft === null) return
+    const remotePort = Number.parseInt(String(draft.remotePort).trim(), 10)
+    const localPort = Number.parseInt(String(draft.localPort).trim(), 10)
+    const validPort = (value) => Number.isInteger(value) && value >= 1 && value <= 65535
+    if (!validPort(remotePort) || !validPort(localPort)) {
+      reportToast(toastError(t('editor.badPort'), `remotePort=${draft.remotePort} localPort=${draft.localPort}`, 'SSHWSP-E-BAD-PORT'))
+      return
+    }
+    setForwardRowBusy(draft.id)
+    setForwardEditError(null)
     try {
-      const result = await fetchJson(API.forwardSettings, {
+      const result = await fetchJson(API.forwardSave, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ autoStart: next }),
+        body: JSON.stringify({
+          id: draft.id,
+          alias: draft.alias,
+          remotePort,
+          localPort,
+          remoteHost: draft.remoteHost,
+          localHost: draft.localHost,
+          autoStart: draft.autoStart === true,
+        }),
       })
       if (!result.ok) {
-        setStatus((prev) => ({ ...prev, forwardSettings: { ...(prev.forwardSettings ?? {}), autoStart: !next } }))
-        reportToast(toastError(t('forwards.autoStartFail'), result.error, 'SSHWSP-E-AUTOSTART'))
+        const message = typeof result.error === 'string' && result.error !== '' ? result.error : t('forwards.editFail')
+        setForwardEditError(message)
+        reportToast(toastError(t('forwards.editFail'), result.error, 'SSHWSP-E-FORWARD-EDIT'))
+      } else if (result.error !== undefined) {
+        setForwardEditError(result.error)
+        reportToast(toastError(t('forwards.editFail'), result.error, 'SSHWSP-E-FORWARD-EDIT'))
+      } else {
+        setForwardEdit(null)
+        setForwardEditError(null)
       }
+      await refresh()
     } catch (err) {
-      setStatus((prev) => ({ ...prev, forwardSettings: { ...(prev.forwardSettings ?? {}), autoStart: !next } }))
-      reportToast(toastError(t('forwards.autoStartFail'), err, 'SSHWSP-E-AUTOSTART'))
+      setForwardEditError(err instanceof Error ? err.message : String(err))
+      reportToast(toastError(t('forwards.editFail'), err, 'SSHWSP-E-FORWARD-EDIT'))
+      // A 409 carries the restored row in the body fetchJson discards on error;
+      // re-read status so the row shows the old configuration it fell back to.
+      await refresh()
+    } finally {
+      setForwardRowBusy(null)
+    }
+  }
+
+  /** Persist one row's auto-start flag; the listener itself is untouched. */
+  const handleForwardAutoStart = async (row, next) => {
+    setForwardRowBusy(row.id)
+    try {
+      const result = await fetchJson(API.forwardToggle, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: row.id, autoStart: next === true }),
+      })
+      if (!result.ok) reportToast(toastError(t('forwards.fail'), result.error, 'SSHWSP-E-AUTOSTART'))
+      await refresh()
+    } catch (err) {
+      reportToast(toastError(t('forwards.fail'), err, 'SSHWSP-E-AUTOSTART'))
+    } finally {
+      setForwardRowBusy(null)
     }
   }
 
@@ -1549,12 +1630,18 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       portCheck,
       forwardRowBusy,
       forwardDeleteId,
+      forwardEdit,
+      forwardEditError,
       setForwardAlias,
       setForwardRemotePort,
       setForwardLocalPort,
       setPortCheck,
       setForwardDeleteId,
-      handleAutoStart,
+      startForwardEdit,
+      cancelForwardEdit,
+      changeForwardEdit,
+      handleForwardUpdate,
+      handleForwardAutoStart,
       handleForward,
       checkForwardPort,
       handleForwardToggle,
