@@ -138,10 +138,10 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
     auth: { kind: authKind, keyPath: keyPath.trim(), passphrase, password, agentPath: agentPath.trim() },
     description: description.trim(),
     defaultDir: defaultDir.trim(),
-    // Split on ASCII or full-width commas, trim, drop blanks, de-duplicate — the same
-    // normalization the store applies, done here so the saved entity
+    // Split on ASCII or full-width commas, trim, drop blanks, de-duplicate and cap at 7 —
+    // the same normalization the store applies, done here so the saved entity
     // and the reopened editor agree without a round trip.
-    tags: [...new Set(tags.split(/[,，]/u).map(tag => tag.trim()).filter(tag => tag !== ''))],
+    tags: [...new Set(tags.split(/[,，]/u).map(tag => tag.trim()).filter(tag => tag !== ''))].slice(0, 7),
     agentForward,
     compress,
   })

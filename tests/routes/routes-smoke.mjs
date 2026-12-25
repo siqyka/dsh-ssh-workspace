@@ -2275,6 +2275,17 @@ async function postChunk (route, body, chunks = []) {
         JSON.stringify(normalized?.tags) === '["789","test888","prod","db"]', JSON.stringify(normalized?.tags))
       check('a note longer than 70 characters is trimmed and capped to 70 code points',
         normalized?.description === '备'.repeat(70), String(normalized?.description?.length))
+      await findRoute(ROUTES.hostSave).handler(fakeReq({
+        method: 'POST',
+        headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+        body: {
+          originalAlias: 'gamma', alias: 'gamma', host: '10.0.0.3', user: 'dev',
+          auth: { kind: 'agent' }, tags: ['t1', 't2，t3', 't4', 't5', 't6', 't7', 't8', 't9'],
+        },
+      }), fakeRes().res)
+      const capped = contractEngine.store.entryStore.load().find(row => row.alias === 'gamma')
+      check('tags are capped at the first 7 unique values on save',
+        JSON.stringify(capped?.tags) === '["t1","t2","t3","t4","t5","t6","t7"]', JSON.stringify(capped?.tags))
     }
 
     // Saving a host captures the presented fingerprint (handshake only) so the

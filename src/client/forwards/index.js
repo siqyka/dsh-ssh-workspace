@@ -226,18 +226,23 @@ function ForwardsSection (props) {
                     onChange: (event) => changeForwardEdit({ remotePort: event.target.value }),
                     onKeyDown: (event) => { if (event.key === 'Enter') handleForwardUpdate() },
                   }),
-                  stateChip,
-                  jsx('button', {
-                    className: 'sshwsp-btn sshwsp-btn-primary',
-                    disabled: busy,
-                    onClick: handleForwardUpdate,
-                    children: busy ? t('forwards.saving') : t('forwards.editSave'),
-                  }),
-                  jsx('button', {
-                    className: 'sshwsp-btn',
-                    disabled: busy,
-                    onClick: cancelForwardEdit,
-                    children: t('editor.cancel'),
+                  jsxs('div', {
+                    className: 'sshwsp-forward-edit-tail',
+                    children: [
+                      stateChip,
+                      jsx('button', {
+                        className: 'sshwsp-btn sshwsp-btn-primary',
+                        disabled: busy,
+                        onClick: handleForwardUpdate,
+                        children: busy ? t('forwards.saving') : t('forwards.editSave'),
+                      }),
+                      jsx('button', {
+                        className: 'sshwsp-btn',
+                        disabled: busy,
+                        onClick: cancelForwardEdit,
+                        children: t('editor.cancel'),
+                      }),
+                    ],
                   }),
                 ]}),
                 typeof forwardEditError === 'string' && forwardEditError !== '' && jsx('div', {
