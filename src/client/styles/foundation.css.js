@@ -441,6 +441,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-audit-count { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sshwsp-audit-foot { margin: 10px 0 0; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); line-height: 1.55; }
 .sshwsp-path-note { margin: 4px 0 6px; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); line-height: 1.55; font-family: var(--sshwsp-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sshwsp-path-note-right { text-align: right; }
 /* The settings page shows the tail of the command log as three facts on one
    line. It is NOT the audit table and must not take its grid: six columns with
    two of them empty would push the command into a 84px cell. */
