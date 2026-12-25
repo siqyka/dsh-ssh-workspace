@@ -20,6 +20,7 @@ export {
   filterHostsByQuery,
   findingToneOf,
   missingHostOf,
+  osVaultName,
   panelTabIdOf,
   selfCheckSummary,
   selfCheckRowsOf,
@@ -564,8 +565,19 @@ function PreferenceControls ({ t, status, fileViewBusy, saveFileViewPreference, 
   ]})
 }
 
+/** Display name of the OS vault on THIS machine, picked from the backend name (browser OS as fallback). */
+function osVaultName (t, backend) {
+  if (backend === 'windows-dpapi') return t('vault.nameWindows')
+  if (backend === 'macos-keychain') return t('vault.nameMac')
+  if (backend === 'linux-libsecret') return t('vault.nameLinux')
+  const ua = typeof navigator === 'undefined' ? '' : String(navigator.userAgent || navigator.platform || '')
+  if (/win/iu.test(ua)) return t('vault.nameWindows')
+  if (/mac/iu.test(ua)) return t('vault.nameMac')
+  return t('vault.nameLinux')
+}
+
 /**
- * Credential-vault controls: current mode, backend availability and one action
+ * Credential-vault controls: current mode, OS vault availability and one action
  * (enable the OS vault, or move the key back to its file). The destructive half
  * asks for confirmation first; a missing `window.confirm` (tests, SSR) proceeds.
  */
@@ -575,10 +587,9 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
   const action = mode === 'os' ? 'disable' : 'enable'
   const blocked = vaultBusy === true || (action === 'enable' && !available)
   const reason = typeof vault?.reason === 'string' && vault.reason !== '' ? vault.reason : ''
-  const details = [
-    typeof vault?.backend === 'string' && vault.backend !== '' ? `${t('vault.backend')}: ${vault.backend}` : '',
-    available ? t('vault.available') : `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}`,
-  ].filter(Boolean).join(' · ')
+  const details = available
+    ? t('vault.available')
+    : `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}`
   const request = () => {
     const ask = t(action === 'enable' ? 'vault.enableConfirm' : 'vault.disableConfirm')
     const confirmed = typeof window === 'undefined' || typeof window.confirm !== 'function' ? true : window.confirm(ask)
@@ -588,7 +599,7 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
     jsx('div', { className: 'sshwsp-section-head', children: [
       jsxs('h3', { className: 'sshwsp-field-label-row', children: [
         jsx('span', { children: t('vault.group') }),
-        jsx(TipMark, { label: t('vault.group'), text: t('vault.hint') }),
+        jsx(TipMark, { label: t('vault.group'), text: t('vault.hint', { vault: osVaultName(t, vault?.backend) }) }),
       ]}),
     ]}),
     jsxs('div', { className: 'sshwsp-seg-row', children: [

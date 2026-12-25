@@ -252,6 +252,60 @@ check('ctx is referenced exactly four times in the panel body (signature + local
   check('every vault copy key exists in both locales',
     counts.size >= 15 && [...counts.values()].every(count => count === 2),
     [...counts.entries()].filter(([, count]) => count !== 2).map(([key, count]) => `${key}=${count}`).join(', '))
+
+  // Execute the real VaultControls component (plain function, no hooks) and
+  // inspect its element tree rather than grepping for the removal.
+  const fnStart = helpersSource.indexOf('function osVaultName (')
+  const fnEnd = helpersSource.indexOf('// ---- Panel tabs', fnStart)
+  if (fnStart < 0 || fnEnd < 0) throw new Error('VaultControls source slice missing')
+  const slice = helpersSource.slice(fnStart, fnEnd)
+  const node = (type, props) => ({ type, props: props ?? {} })
+  const jsxStub = (type, props) => node(typeof type === 'function' ? 'TipMark' : type, props)
+  const VaultControls = new Function(
+    'jsx', 'jsxs', 'Fragment', 'TipMark', `${slice}; return VaultControls`,
+  )(jsxStub, jsxStub, 'Fragment', function TipMarkStub () {})
+  const makeT = (zh) => (key, params) => {
+    const text = localeDictValue(zh, key)
+    return params && typeof params.vault === 'string' ? text.replace('{vault}', params.vault) : text
+  }
+  function localeDictValue (zh, key) {
+    const re = new RegExp(`^  '${key.replace('.', '\\.')}': '((?:[^'\\\\]|\\\\.)*)',`, 'm')
+    const matches = [...localeText.matchAll(new RegExp(re.source, 'gm'))]
+    const hit = matches[zh ? 0 : 1]
+    return hit ? hit[1] : key
+  }
+  for (const [backend, zhWant, enWant, othersZh] of [
+    ['windows-dpapi', 'Windows DPAPI', 'Windows DPAPI', ['macOS', 'Linux libsecret']],
+    ['macos-keychain', 'macOS 钥匙串', 'macOS Keychain', ['Windows DPAPI', 'Linux libsecret']],
+    ['linux-libsecret', 'Linux libsecret', 'Linux libsecret', ['Windows DPAPI', 'macOS']],
+  ]) {
+    for (const zh of [true, false]) {
+      const t = makeT(zh)
+      const tree = VaultControls({ t, vault: { mode: 'file', backend, available: true }, vaultBusy: false, saveVaultAction: () => {} })
+      const flat = JSON.stringify(tree)
+      const textOfNode = (n) => {
+        if (n === null || n === undefined || typeof n !== 'object') return ''
+        const kids = Array.isArray(n.props?.children) ? n.props.children : [n.props?.children]
+        return `${typeof n.props?.children === 'string' ? n.props.children : ''}${kids.map(textOfNode).join('')}${n.type === 'TipMark' ? n.props.text : ''}`
+      }
+      const allText = textOfNode(tree)
+      check(`vault hint names only ${backend} (${zh ? 'zh' : 'en'}) and no backend line`,
+        allText.includes(t(zh === true ? 'vault.hint' : 'vault.hint', { vault: zh ? zhWant : enWant })) &&
+          othersZh.every(other => !allText.includes(other)) &&
+          !allText.includes('{vault}') && !allText.includes('vault.backend') &&
+          (zh ? !allText.includes('后端') : !allText.includes('Backend')) &&
+          allText.includes(t('vault.available')),
+        allText.slice(0, 260))
+      void flat
+    }
+  }
+  const unavailableTree = VaultControls({
+    t: makeT(true), vault: { mode: 'file', backend: 'windows-dpapi', available: false, reason: 'secret-tool missing' },
+    vaultBusy: false, saveVaultAction: () => {},
+  })
+  check('unavailable vault still shows its reason without backend label',
+    JSON.stringify(unavailableTree).includes('secret-tool missing') && !JSON.stringify(unavailableTree).includes('后端'),
+    JSON.stringify(unavailableTree).slice(0, 200))
 }
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===\n`)
