@@ -562,6 +562,8 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 
 面板与预览经 `ctx.fs` 读取，远端由 SFTP 提供。插件只加**一个**控件：`sidebar.right.tab.files.actions` 的托盘箭头，**只在面板显示 `ssh://` 工作区时渲染**（本地目录沿用宿主头部，底面没有 alias 可携带）。它读槽位给的 `absolutePath`，把 alias 与远端路径写在自身属性上供本面板空白菜单定位；点击弹进度浮层。
 
+**聊天正文里的 `ssh://` 文件链接**：宿主 Markdown 把 `ssh://` 当网址渲染成普通链接，但只给 `http:` / `https:` 绑点击事件，默认点不开。插件只做**点击接管、不做外观改写**（不换标签、不加图标、不加样式）：`src/client/entry/preview.js` 的 `installChatSshLinkBridge`（随 `installComposerBridges` 安装并在卸载时移除）在捕获阶段监听普通左键（无修饰键、未被其它处理器 `preventDefault`），对 `href` 以 `ssh://` 开头的 `<a>` 解析出准确别名与路径（支持末尾 `:12` 或 `#L12` 行号），用当前 `uiSession`（回退右侧栏 `data-sidebar-right-session`）的会话 id 生成宿主原生的会话文件资源地址 `dsh-resource://file/session/<id>/<path>`，调用宿主 `sidebarRight.openResource` 在右侧文档预览打开；预览经 `ctx.fs` 走 SFTP 读取，因此链接里写哪个主机别名就打开哪个主机的文件，不会错落到会话默认主机。`openResource` 不可用或抛错时回退插件会话文件 tab；两边都打不开记一条 `console.warn`，拿不到会话 id 则不拦截点击。
+
 | 事实 | 判据 |
 | --- | --- |
 | 图标 | 空闲是深色裸箭头；有排队或运行中的项时整枚变蓝并套聚合进度环（按字节加权，数量放在无障碍名称里） |
