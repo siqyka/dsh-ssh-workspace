@@ -45,56 +45,56 @@ if (!path.isAbsolute(coreRoot)) {
 const MUTATIONS = [
   {
     name: 'the tar size field is written in DECIMAL (the bug a real reader caught)',
-    file: 'lib/transfer/archive.js',
+    file: 'src/transfer/archive.js',
     find: '  const digits = Math.max(0, Math.trunc(value)).toString(8)',
     replace: '  const digits = String(Math.max(0, Math.trunc(value)))',
     suite: 'archive',
   },
   {
     name: 'the tar mtime is written in decimal',
-    file: 'lib/transfer/archive.js',
+    file: 'src/transfer/archive.js',
     find: '  writeOctal(header, 136, 12, Math.max(0, Math.trunc(entry.mtime ?? 0)))',
     replace: "  header.write(String(Math.max(0, Math.trunc(entry.mtime ?? 0))).padStart(11, '0') + '\\0', 136, 12, 'ascii')",
     suite: 'archive',
   },
   {
     name: 'a short entry is emitted instead of refused',
-    file: 'lib/transfer/archive.js',
+    file: 'src/transfer/archive.js',
     find: '    if (written !== size) {',
     replace: '    if (false) {',
     suite: 'archive',
   },
   {
     name: 'a file past 100 bytes is silently truncated instead of split',
-    file: 'lib/transfer/archive.js',
+    file: 'src/transfer/archive.js',
     find: "  if (name <= 100) return { prefix: '', name: path }",
     replace: "  return { prefix: '', name: path.slice(0, 100) }",
     suite: 'archive',
   },
   {
     name: 'the exclusion rules become first-match-wins (a re-include stops working)',
-    file: 'lib/transfer/transfer-rules.js',
+    file: 'src/transfer/transfer-rules.js',
     find: '      let verdict\n      for (const rule of compiled) {\n        if (rule.test(path, isDir)) verdict = !rule.include\n      }\n      return verdict === true',
     replace: '      return compiled.some(rule => !rule.include && rule.test(path, isDir))',
     suite: 'archive',
   },
   {
     name: "an anchored rule stops matching its own path",
-    file: 'lib/transfer/transfer-rules.js',
+    file: 'src/transfer/transfer-rules.js',
     find: "        if (pattern.test(clean)) return true\n        let cut = clean.lastIndexOf('/')",
     replace: "        if (pattern.test(clean)) return false\n        let cut = clean.lastIndexOf('/')",
     suite: 'archive',
   },
   {
     name: 'the glob compiles to a substring match instead of an anchored one',
-    file: 'lib/transfer/transfer-rules.js',
+    file: 'src/transfer/transfer-rules.js',
     find: "  return new RegExp(`^${out}$`, 'u')",
     replace: "  return new RegExp(out, 'u')",
     suite: 'archive',
   },
   {
     name: 'the tar walk ignores the exclude rules',
-    file: 'lib/transfer/transfer.js',
+    file: 'src/transfer/transfer.js',
     // The anchor extends past the filter into the tar walk's own `yield`, and
     // that matters: `downloadTree`'s walk contains the SAME filter lines, so a
     // shorter anchor is replaced in the wrong function — the mutation then
@@ -106,23 +106,51 @@ const MUTATIONS = [
   },
   {
     name: 'the archive silently omits the skips instead of reporting them',
-    file: 'lib/transfer/transfer.js',
+    file: 'src/transfer/transfer.js',
     find: '    if (links.length === 0 && excluded === 0) return',
     replace: '    if (true) return',
     suite: 'archive',
   },
   {
     name: 'downloadTreeAsTar returns RAW ENTRIES instead of archive bytes',
-    file: 'lib/transfer/transfer.js',
+    file: 'src/transfer/transfer.js',
     find: "  return { stream: format === 'tar' ? tarStream(archiveEntries()) : zipStream(archiveEntries()), format }",
     replace: "  return { stream: archiveEntries(), format }",
     suite: 'archive',
   },
   {
     name: 'a symlink inside the tree is followed into the archive',
-    file: 'lib/transfer/transfer.js',
+    file: 'src/transfer/transfer.js',
     find: "      if (typeof attrs.isSymbolicLink === 'function' && attrs.isSymbolicLink() === true) {\n        links.push(source)\n        continue\n      }\n      const isDirectory = typeof attrs.isDirectory === 'function' && attrs.isDirectory() === true\n      if (filter.excluded(relativeForRule(remotePath, source), isDirectory)) {",
     replace: "      const isDirectory = typeof attrs.isDirectory === 'function' && attrs.isDirectory() === true\n      if (filter.excluded(relativeForRule(remotePath, source), isDirectory)) {",
+    suite: 'archive',
+  },
+  {
+    name: 'the data descriptor loses its optional signature',
+    file: 'src/transfer/archive.js',
+    find: '  header.writeUInt32LE(DESCRIPTOR_SIG, 0)',
+    replace: '  header.writeUInt32LE(0, 0)',
+    suite: 'archive',
+  },
+  {
+    name: 'the data descriptor carries a corrupted CRC',
+    file: 'src/transfer/archive.js',
+    find: '  header.writeUInt32LE(crc >>> 0, 4)',
+    replace: '  header.writeUInt32LE((crc + 1) >>> 0, 4)',
+    suite: 'archive',
+  },
+  {
+    name: 'the data descriptor reports a compressed size one byte too large',
+    file: 'src/transfer/archive.js',
+    find: '    header.writeUInt32LE(compressed >>> 0, 8)',
+    replace: '    header.writeUInt32LE((compressed + 1) >>> 0, 8)',
+    suite: 'archive',
+  },
+  {
+    name: 'the local header stops announcing the data descriptor (bit 3)',
+    file: 'src/transfer/archive.js',
+    find: '  header.writeUInt16LE(FLAG_UTF8 | (options.descriptor === true ? FLAG_DESCRIPTOR : 0), 6)',
+    replace: '  header.writeUInt16LE(FLAG_UTF8, 6)',
     suite: 'archive',
   },
   {
@@ -134,30 +162,30 @@ const MUTATIONS = [
     // DOM to run. Saying that plainly beats pretending the behavioural test
     // covers a wiring change it cannot see.
     name: 'the tree-row upload goes back to two separate toasts',
-    file: 'lib/client/client.js',
-    find: "      transferQueueNotice = { handle: transferNotice(line), ids: new Set(items.map(item => item.id)), line, note: tail }",
-    replace: "      notifyUser(toastError(line))\n      transferQueueNotice = null",
+    file: 'src/client/entry/queue.js',
+    find: "  transferQueueNotice = { handle: transferNotice(line), ids: new Set(items.map(item => item.id)), line, note: tail }",
+    replace: "  notifyUser(toastError(line))\n  transferQueueNotice = null",
     suite: 'archive',
   },
   {
     name: 'a completion notice survives navigation',
-    file: 'lib/client/client.transfer-queue.js',
-    find: "function TransferQueuePanel ({ anchor, onClose, t }) {\n      const queue = useTransferQueue()",
-    replace: "function TransferQueuePanel ({ anchor, onClose, t }) {\n      const queue = transferQueueState",
+    file: 'src/client/transfer-queue/index.js',
+    find: "function TransferQueuePanel ({ anchor, onClose, t }) {\n  const queue = useTransferQueue()",
+    replace: "function TransferQueuePanel ({ anchor, onClose, t }) {\n  const queue = transferQueueState",
     suite: 'archive',
   },
   {
     name: 'the upload reports the LOCAL file size instead of what landed',
-    file: 'lib/client/client.js',
-    find: "        const landed = typeof parsed?.bytes === 'number' && Number.isFinite(parsed.bytes) ? parsed.bytes : file.size",
-    replace: "        const landed = file.size",
+    file: 'src/client/entry/queue.js',
+    find: "    const landed = typeof parsed?.bytes === 'number' && Number.isFinite(parsed.bytes) ? parsed.bytes : file.size",
+    replace: "    const landed = file.size",
     suite: 'archive',
   },
   {
     name: 'the completion line is moved behind the modal backdrop as a toast',
-    file: 'lib/client/client.transfer-queue.js',
-    find: "    function TransferQueuePanel ({ anchor, onClose, t }) {",
-    replace: "    function TransferQueueInline () {}\n    function TransferQueuePanel ({ anchor, onClose, t }) {",
+    file: 'src/client/transfer-queue/index.js',
+    find: "function TransferQueuePanel ({ anchor, onClose, t }) {",
+    replace: "function TransferQueueInline () {}\nfunction TransferQueuePanel ({ anchor, onClose, t }) {",
     suite: 'archive',
   },
   {
@@ -165,39 +193,39 @@ const MUTATIONS = [
     // round trip, so a picker asked for afterwards fails exactly on the large
     // transfers where a destination matters.
     name: 'the destination is chosen AFTER the bytes arrive',
-    file: 'lib/client/client.js',
-    find: "      const target = await pickFileTarget(suggested)\n      if (target.kind === 'canceled') return",
-    replace: "      await Promise.resolve()\n      const target = await pickFileTarget(suggested)\n      if (target.kind === 'canceled') return",
+    file: 'src/client/entry/selection.js',
+    find: "  const target = await pickFileTarget(suggested)\n  if (target.kind === 'canceled') return",
+    replace: "  await Promise.resolve()\n  const target = await pickFileTarget(suggested)\n  if (target.kind === 'canceled') return",
     suite: 'archive',
   },
   {
     name: 'a cancelled picker still fetches the file',
-    file: 'lib/client/client.js',
-    find: "      const target = await pickFileTarget(suggested)\n      if (target.kind === 'canceled') return",
-    replace: "      const target = await pickFileTarget(suggested)",
+    file: 'src/client/entry/selection.js',
+    find: "  const target = await pickFileTarget(suggested)\n  if (target.kind === 'canceled') return",
+    replace: "  const target = await pickFileTarget(suggested)",
     suite: 'archive',
   },
   {
     // Closing instead of aborting publishes a truncated file under the name the
     // user chose, which reads as a successful download.
     name: 'a failed write CLOSES the file instead of aborting it',
-    file: 'lib/client/client.kernel.js',
-    find: '        try { await writable.abort() } catch { /* already closed */ }',
-    replace: '        try { await writable.close() } catch { /* already closed */ }',
+    file: 'src/client/kernel/index.js',
+    find: '    try { await writable.abort() } catch { /* already closed */ }',
+    replace: '    try { await writable.close() } catch { /* already closed */ }',
     suite: 'archive',
   },
   {
     name: 'the fallback claims a save it cannot observe',
-    file: 'lib/client/client.locale.js',
-    find: "      'transfer.downloadStarted': '已开始下载 {name}（{size}），保存位置由浏览器决定',",
-    replace: "      'transfer.downloadStarted': '已下载 {name}（{size}）',",
+    file: 'src/client/locale/index.js',
+    find: "  'transfer.downloadStarted': '已开始下载 {name}（{size}），保存位置由浏览器决定',",
+    replace: "  'transfer.downloadStarted': '已下载 {name}（{size}）',",
     suite: 'archive',
   },
   {
     name: 'a picker refusal is collapsed into a cancel',
-    file: 'lib/client/client.kernel.js',
-    find: "        if (err?.name === 'AbortError') return { kind: 'canceled' }\n        return { kind: 'unsupported' }",
-    replace: "        return { kind: 'canceled' }",
+    file: 'src/client/kernel/index.js',
+    find: "    if (err?.name === 'AbortError') return { kind: 'canceled' }\n    return { kind: 'unsupported' }",
+    replace: "    return { kind: 'canceled' }",
     suite: 'archive',
   },
 ]
@@ -252,7 +280,7 @@ for (const mutation of MUTATIONS) {
   }
 }
 
-const after = ['lib/transfer/archive.js', 'lib/transfer/transfer-rules.js', 'lib/transfer/transfer.js', 'lib/client/client.js']
+const after = [...new Set(MUTATIONS.map(mutation => mutation.file))]
   .map(name => [name, damagedCount(readFileSync(path.join(root, name), 'utf8'))])
   .filter(([, count]) => count > 0)
 if (after.length > 0) {

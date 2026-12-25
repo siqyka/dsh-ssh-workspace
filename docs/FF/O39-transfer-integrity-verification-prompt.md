@@ -1,7 +1,7 @@
 # FF/39 · 传输完整性校验（候选 C15）
 
-> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：中。前置：无；CI 需要系统 `unzip` 或 Python `zipfile` 作外部读者。
-> 来源：[FF/24 候选 C15](./24-open-items.md)。对应现行为：手写 tar/zip 靠测试 fixture 钉住字节格式；zip 使用 data descriptor；分片传输依赖 TCP 与 SFTP 的完整性。
+> 状态：已完成（2026-12-25 构建）。复杂度：中。前置：无；CI 已显式安装 `unzip`。
+> 来源：[FF/24 候选 C15](./24-open-items.md)。任务书标题保留 `FF/39` 编号以便追溯，文件名按约定加 `O` 前缀表示已实施。
 
 ## 背景
 
@@ -76,3 +76,10 @@
 - 测试：`tests/transfer/archive-smoke.mjs`。
 - 反向验证：`scripts/reverse/reverse-verify-archive.mjs`。
 - CI：`.github/workflows/ci.yml`。
+
+## 实施结果（2026-12-25）
+
+- `tests/transfer/archive-smoke.mjs`（128 → 159 项）：新增 data descriptor 字节级断言（bit 3、本地头 CRC/大小置零、`0x08074b50` 签名、CRC/大小与源字节及中央目录一致、非 ZIP64 16 字节、紧接下一本地头或正中中央目录）、ZIP64 形状（版本 45、24 字节描述符、8 字节大小字段与 `0xffffffff` 哨兵，不创建大文件）、剥离可选签名后的合法描述符由 Python `zipfile` 读取通过、多文件完整 ZIP 经 Python `zipfile.testzip()` 与逐条 sha256 核验、系统 `unzip -t` 外部校验。本机无 `unzip` 时明确 `SKIP`（套件记 partial），`CI=true` 下缺 `unzip` 直接 FAIL（本地已用 `CI=true` 实测确认会 FAIL）。
+- `scripts/reverse/reverse-verify-archive.mjs`：把过时的 `lib/transfer/*` 变异目标改为测试实际读取的 `src/transfer/*`，浏览器 mutation 对齐到 `src/client/<part>/` 的真实源码锚点；新增 4 个 data descriptor 变异（丢签名、错 CRC、错压缩大小、去掉 bit 3）。实跑 **24/24 变异全部 RED** 且还原后无 UTF-8 损坏。
+- `.github/workflows/ci.yml`：在 `npm test` 前增加确保 `unzip` 存在的步骤（`command -v unzip || (sudo apt-get update && sudo apt-get install -y unzip)`）。
+- 未改动 `src/` 运行时逻辑；传输层 SHA-256 `verify` 保持不变。文件 `tests/transfer/archive-smoke.mjs` 因把字节布局断言与外部读者集中在同一扁平套件超过 1000 行软上限（约 1179 行），按职责边界保留在一处。
