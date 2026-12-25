@@ -686,6 +686,11 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
    drop it. */
 .sshwsp-forward-new .sshwsp-input-port::-webkit-outer-spin-button,
 .sshwsp-forward-new .sshwsp-input-port::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.sshwsp-forward-edit { width: 100%; margin: 0; }
+.sshwsp-forward-edit .sshwsp-input { flex: 0 1 136px; width: 136px; min-width: 96px; max-width: 136px; }
+.sshwsp-forward-edit .sshwsp-input-port { flex: 0 0 88px; width: 88px; }
+.sshwsp-forward-edit-tag { flex: 0 0 auto; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); white-space: nowrap; }
+.sshwsp-forward-edit-arrow { flex: 0 0 auto; color: var(--sshwsp-faint); }
 .sshwsp-forward-row { flex-wrap: wrap; }
 /* A saved mapping with no live listener is dimmed, but stays fully operable:
    the row must still be readable enough to decide whether to turn it on. */

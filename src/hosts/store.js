@@ -271,9 +271,7 @@ function buildEntry (payload) {
     // become two entries that show as one label. Trimmed, blank-dropped and
     // de-duplicated here — the save route normalizes too, and this is the half
     // that also covers a store file written by hand.
-    tags: Array.isArray(payload?.tags)
-      ? [...new Set(payload.tags.filter(tag => typeof tag === 'string').map(tag => tag.trim()).filter(tag => tag !== ''))]
-      : [],
+    tags: normalizeTags(payload?.tags),
     createdAt: now,
     updatedAt: now,
   }
@@ -327,6 +325,9 @@ function mergeEntry (current, patch) {
     if (defaultDir === '') delete merged.defaultDir
     else merged.defaultDir = defaultDir
   }
+  // Absent keeps the stored tags (an unrelated edit must not wipe them);
+  // an explicit array replaces and normalizes them, [] clears them.
+  if (patch?.tags !== undefined) merged.tags = normalizeTags(patch.tags)
   // The editor always posts a boolean, so an unchecked box clears the flag
   // rather than leaving the previous value behind.
   for (const flag of ['agentForward', 'compress']) {
@@ -336,6 +337,17 @@ function mergeEntry (current, patch) {
     }
   }
   return merged
+}
+
+/**
+ * Normalize a tags list the same way on create and update: string entries only,
+ * trimmed, blanks dropped and de-duplicated. A non-array non-null value is a
+ * caller bug, not an instruction to erase tags.
+ */
+function normalizeTags (value) {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw storeError('tags must be an array of strings', STORE_INVALID)
+  return [...new Set(value.filter(tag => typeof tag === 'string').map(tag => tag.trim()).filter(tag => tag !== ''))]
 }
 
 /**
