@@ -15,6 +15,61 @@ import { hostKeyMismatchFields, hostKeyUnpinnedFields, queryParam, readJsonBody,
 import { ROUTES } from './routes.js'
 import { isValidHostKeyType } from '../core/shared.js'
 import { KINDS } from '../core/diagnostics.js'
+import path from 'node:path'
+import { homedir } from 'node:os'
+import { readdir, stat } from 'node:fs/promises'
+
+const LOCAL_BROWSE_MAX_ENTRIES = 2000
+
+/**
+ * Read-only listing of a LOCAL directory for the private-key picker. Includes
+ * dot-directories because ~/.ssh is where keys live, and never reads contents.
+ * A file path (or trailing key filename) opens its containing folder instead.
+ */
+export async function listLocalDirectory (requested) {
+  const raw = typeof requested === 'string' ? requested.trim() : ''
+  const expanded = raw === '' || raw === '~'
+    ? homedir()
+    : raw.startsWith('~/') || raw.startsWith('~\\')
+      ? path.join(homedir(), raw.slice(2))
+      : raw
+  if (!path.isAbsolute(expanded)) throw new Error(`path must be absolute: ${JSON.stringify(raw)}`)
+  let dir = path.resolve(expanded)
+  let dirents
+  try {
+    dirents = await readdir(dir, { withFileTypes: true })
+  } catch (error) {
+    if (error?.code !== 'ENOTDIR') throw error
+    dir = path.dirname(dir)
+    dirents = await readdir(dir, { withFileTypes: true })
+  }
+  const rows = []
+  for (const entry of dirents) {
+    const full = path.join(dir, entry.name)
+    let directory = entry.isDirectory()
+    if (!directory && entry.isSymbolicLink()) {
+      try {
+        directory = (await stat(full)).isDirectory()
+      } catch {
+        // A dangling symlink points at nothing a picker can open or choose.
+        continue
+      }
+    }
+    rows.push({ name: entry.name, path: full, directory })
+  }
+  rows.sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
+  const truncated = rows.length > LOCAL_BROWSE_MAX_ENTRIES
+  return {
+    ok: true,
+    path: dir,
+    home: homedir(),
+    parent: path.dirname(dir),
+    sep: path.sep,
+    total: rows.length,
+    truncated,
+    entries: truncated ? rows.slice(0, LOCAL_BROWSE_MAX_ENTRIES) : rows,
+  }
+}
 
 /**
  * How long `/hosts/save` waits for the optional fingerprint capture before
@@ -640,6 +695,20 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             ...hostKeyMismatchFields(error),
             ...hostKeyUnpinnedFields(error),
           })
+        }
+      },
+    },
+    {
+      // Private key paths name files on THIS machine, not on the remote host.
+      kind: 'exact',
+      path: ROUTES.localBrowse,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        try {
+          writeJson(res, 200, await listLocalDirectory(queryParam(url, 'path') ?? ''))
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
         }
       },
     },

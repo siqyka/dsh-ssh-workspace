@@ -677,7 +677,7 @@ console.log('\n[a11y: the dialog contract]')
   // Pinned by name because a count cannot say WHICH dialog is unwired. The next sibling
   // declaration is a literal so no escape processing can turn it into a newline.
   const NEXT_COMPONENT = 'function '
-  for (const name of ['HostEditor', 'DirectoryBrowser', 'ReportDialog', 'RemoteWorkspaceDialog']) {
+  for (const name of ['HostEditor', 'LocalKeyBrowser', 'DirectoryBrowser', 'ReportDialog', 'RemoteWorkspaceDialog']) {
     // Search FORWARD from the declaration: the hook call comes after local state.
     const start = source.indexOf('function ' + name + ' (')
     const next = start < 0 ? -1 : source.indexOf(NEXT_COMPONENT, start + 1)
@@ -1076,10 +1076,11 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('the answer is dropped once the form changes',
     /probeLive = probe !== null && probe\.for === JSON\.stringify\(buildPayload\(\)\)/u.test(editorSource),
     'a green tick would survive the edit that invalidated it')
-  check('the test outcome is surfaced as a toast instead of a status line at the form bottom',
-    /onTestResult\?\.\(\{ kind: 'ok', text: t\('editor\.testOk'/u.test(editorSource) &&
-    /onTestResult\?\.\(\{ kind: 'err', text: t\('editor\.testFail'/u.test(editorSource) &&
-    /onTestResult: reportToast/u.test(client) &&
+  check('the test outcome is surfaced inline at the left of the dialog footer instead of a toast',
+    /setTestLine\(\{ kind: 'ok', text: t\('editor\.testOk'/u.test(editorSource) &&
+    /setTestLine\(\{ kind: 'err', text: t\('editor\.testFail'/u.test(editorSource) &&
+    /className: 'sshwsp-dialog-footer', children: \[\s*testLine !== null/u.test(editorSource) &&
+    !/onTestResult/u.test(editorSource) && !/onTestResult: reportToast/u.test(client) &&
     !/sshwsp-probe-ok/u.test(editorSource) && !/sshwsp-probe-err/u.test(editorSource))
 
   // ---- panel tabs
@@ -1459,9 +1460,9 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
   check('...and every dialog opens with a title AND a close button',
     !/sshwsp-dialog-title/u.test(clientPartSource(packageRoot, 'client.dialogs.js')) &&
       !/title\.className = 'sshwsp-dialog-title'/u.test(source) &&
-      // Five in the dialog chunk (host editor, directory browser, report,
-      // power-off, host-key trust), plus the new-workspace wizard chunk.
-      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 6,
+      // Six in the dialog chunk (host editor, directory browser, local key browser,
+      // report, power-off, host-key trust), plus the new-workspace wizard chunk.
+      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 7,
     'a plain title bar left the picker and the host editor with the footer button as their only exit')
 
   // The menu: focus moves in, arrows navigate, Escape/Tab close, and it opens without a mouse.

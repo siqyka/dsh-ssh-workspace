@@ -502,18 +502,23 @@ function createHookPage () {
 
 function editorDeps (page) {
   const calls = { fetch: [] }
+  let testReply = { ok: true, durationMs: 42 }
   const fetchJson = async (url, init) => {
     calls.fetch.push({ url, init })
+    if (url === '/api/hostTest') return testReply
     if (url === '/api/hostSave') return { ok: true, alias: 'box' }
     throw new Error(`unexpected fetch: ${url}`)
   }
   const PickStub = function DirectoryBrowserStub (browserProps) {
     return { type: 'directory-browser-stub', props: browserProps }
   }
+  const KeyPickStub = function LocalKeyBrowserStub (keyProps) {
+    return { type: 'local-key-picker-stub', props: keyProps }
+  }
   const component = compile(dialogsSource, 'HostEditor', {
     react: page.react,
     inject: {
-      API: { hostSave: '/api/hostSave', test: '/api/hostTest' },
+      API: { hostSave: '/api/hostSave', test: '/api/hostTest', localBrowse: '/api/localBrowse' },
       fetchJson,
       useDialogA11y: () => ({ bodyRef: { current: null }, props: {}, titleId: 'dialog-title' }),
       modalLayer: (node) => node,
@@ -524,9 +529,10 @@ function editorDeps (page) {
       forgetHostKeyFor: async () => {},
       trustHostKeyFor: async () => {},
       DirectoryBrowser: PickStub,
+      LocalKeyBrowser: KeyPickStub,
     },
   })
-  return { component, calls, pickStub: PickStub }
+  return { component, calls, pickStub: PickStub, keyPickStub: KeyPickStub, setTestReply: (v) => { testReply = v } }
 }
 
 function hostRow (overrides = {}) {
@@ -551,6 +557,14 @@ function saveButtonOf (tree) {
   return findAll(tree, element => element.type === 'button' && element.props.children === 'editor.save')[0]
 }
 
+function advancedToggleOf (tree) {
+  return findAll(tree, element => element.type === 'button' && element.props.className === 'sshwsp-host-adv-toggle')[0]
+}
+
+function rowLabelsOf (tree) {
+  return findAll(tree, element => element.type === 'span' && element.props.className === 'sshwsp-host-row-label').map(textOf).map(label => label.replace(/^\*/u, ''))
+}
+
 {
   const page = createHookPage()
   const deps = editorDeps(page)
@@ -564,6 +578,8 @@ function saveButtonOf (tree) {
   })
   check('the host editor shows the saved default directory',
     defaultDirInputOf(tree)?.props?.value === '/srv/app', String(defaultDirInputOf(tree)?.props?.value))
+  check('...and opens the advanced section automatically because it holds a saved value',
+    advancedToggleOf(tree)?.props['aria-expanded'] === true, String(advancedToggleOf(tree)?.props['aria-expanded']))
   const browse = findAll(tree, element => element.type === 'button' && element.props.children === 'editor.defaultDirBrowse')[0]
   check('the default directory row offers a browse button', browse !== undefined)
   await page.act(() => browse.props.onClick())
@@ -599,6 +615,11 @@ function saveButtonOf (tree) {
     onSaved: () => {},
     onTestResult: () => {},
   })
+  check('a host without advanced values starts with the advanced section collapsed',
+    advancedToggleOf(page.tree())?.props['aria-expanded'] === false && defaultDirInputOf(page.tree()) === undefined)
+  await page.act(() => advancedToggleOf(page.tree()).props.onClick())
+  check('the advanced toggle reveals the default directory input',
+    advancedToggleOf(page.tree())?.props['aria-expanded'] === true && defaultDirInputOf(page.tree()) !== undefined)
   await page.act(() => defaultDirInputOf(page.tree()).props.onChange({ target: { value: 'relative/dir' } }))
   await page.act(() => saveButtonOf(page.tree()).props.onClick())
   check('a relative default directory is refused with a message',
@@ -623,6 +644,119 @@ function saveButtonOf (tree) {
   const body = saveCalls.length === 1 ? JSON.parse(saveCalls[0].init.body) : {}
   check('clearing the default directory posts an empty string to clear it',
     body.defaultDir === '', JSON.stringify(body))
+}
+
+console.log('\n[host editor: wide layout, auth segments, inline test line and key browser]')
+{
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  await page.mount(deps.component, {
+    host: hostRow(),
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => {},
+  })
+  const labels = rowLabelsOf(page.tree())
+  const expected = ['editor.alias', 'editor.host', 'editor.auth', 'editor.user', 'editor.keyPath', 'editor.passphrase', 'editor.description', 'editor.tags']
+  check('wide rows sit in order with 认证方式 immediately before 用户名',
+    JSON.stringify(labels) === JSON.stringify(expected), JSON.stringify(labels))
+  check('the dialog uses the wide host-editor shell',
+    findAll(page.tree(), el => el.type === 'div' && el.props.className === 'sshwsp-dialog sshwsp-host-dialog').length === 1)
+  check('authentication is a segmented radiogroup, not a dropdown',
+    findAll(page.tree(), el => el.type === 'select').length === 0 &&
+      findAll(page.tree(), el => el.props?.role === 'radio').length === 3)
+  const radios = findAll(page.tree(), el => el.props?.role === 'radio')
+  check('key file is selected by default', radios[0].props['aria-checked'] === true)
+  await page.act(() => radios[1].props.onClick())
+  check('choosing 密码 shows the password field and hides key fields',
+    rowLabelsOf(page.tree()).includes('editor.password') && !rowLabelsOf(page.tree()).includes('editor.keyPath') &&
+      findAll(page.tree(), el => el.type === 'input' && el.props.type === 'password').length === 1)
+  await page.act(() => findAll(page.tree(), el => el.props?.role === 'radio')[2].props.onClick())
+  check('choosing SSH Agent shows the agent endpoint field',
+    rowLabelsOf(page.tree()).includes('editor.agentPath'), JSON.stringify(rowLabelsOf(page.tree())))
+  await page.act(() => findAll(page.tree(), el => el.props?.role === 'radio')[0].props.onClick())
+
+  const keyBtn = findAll(page.tree(), el => el.type === 'button' && el.props.className?.includes('sshwsp-key-btn'))[0]
+  check('the private-key row offers a key icon browse button', keyBtn !== undefined)
+  await page.act(() => keyBtn.props.onClick())
+  const pickerEl = findAll(page.tree(), el => el.type === deps.keyPickStub)[0]
+  check('the key button opens the local key file browser', pickerEl !== undefined)
+  await page.act(() => pickerEl.props.onPick('/home/dev/.ssh/id_ed25519_other'))
+  const keyInput = findAll(page.tree(), el => el.type === 'input' && el.props['aria-label'] === 'editor.keyPath')[0]
+  check('picking a local key file fills 私钥路径 and closes the chooser',
+    keyInput?.props.value === '/home/dev/.ssh/id_ed25519_other' &&
+      findAll(page.tree(), el => el.type === deps.keyPickStub).length === 0, String(keyInput?.props.value))
+}
+{
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  let toastCalls = 0
+  await page.mount(deps.component, {
+    host: hostRow(),
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => {},
+    onTestResult: () => { toastCalls += 1 },
+  })
+  const testBtnOf = (tree) => findAll(tree, el => el.type === 'button' && el.props.children === 'editor.test')[0]
+  const lineOf = (tree) => findAll(tree, el => el.type === 'div' && el.props.className?.startsWith('sshwsp-host-test-line'))[0]
+  check('the footer shows no test status line before any test', lineOf(page.tree()) === undefined)
+  await page.act(() => testBtnOf(page.tree()).props.onClick())
+  check('a passing test writes 可连通 to the footer-left status line',
+    lineOf(page.tree())?.props.className.includes('sshwsp-host-test-ok') && textOf(lineOf(page.tree())).includes('editor.testOk(42)'),
+    textOf(lineOf(page.tree())))
+  check('...without popping a toast', toastCalls === 0, `${toastCalls} toast(s)`)
+  const hostInput = findAll(page.tree(), el => el.type === 'input' && el.props['aria-label'] === 'editor.host')[0]
+  await page.act(() => hostInput.props.onChange({ target: { value: '10.0.0.99' } }))
+  check('editing the form marks the previous test result stale and asks to re-test',
+    lineOf(page.tree())?.props.className.includes('sshwsp-host-test-stale') && textOf(lineOf(page.tree())).includes('editor.testDirty'),
+    textOf(lineOf(page.tree())))
+  deps.setTestReply({ ok: false, error: 'handshake timed out' })
+  await page.act(() => testBtnOf(page.tree()).props.onClick())
+  check('a failed test shows the server reason in red in the footer-left status line',
+    lineOf(page.tree())?.props.className.includes('sshwsp-host-test-err') && textOf(lineOf(page.tree())).includes('handshake timed out'),
+    textOf(lineOf(page.tree())))
+  check('...still without a toast', toastCalls === 0, `${toastCalls} toast(s)`)
+}
+{
+  const page = createHookPage()
+  const urls = []
+  const fakeFetch = async (url) => {
+    urls.push(url)
+    const target = decodeURIComponent(new URL(url, 'http://localhost').searchParams.get('path'))
+    if (target.endsWith('.ssh')) {
+      return { path: '/home/dev/.ssh', parent: '/home/dev', entries: [{ name: 'id_ed25519', path: '/home/dev/.ssh/id_ed25519', directory: false }] }
+    }
+    return { path: '/home/dev', parent: '/home', entries: [{ name: '.ssh', path: '/home/dev/.ssh', directory: true }] }
+  }
+  const picker = compile(dialogsSource, 'LocalKeyBrowser', {
+    react: page.react,
+    inject: {
+      API: { localBrowse: '/api/localBrowse' },
+      fetchJson: fakeFetch,
+      useDialogA11y: () => ({ bodyRef: { current: null }, props: {}, titleId: 'key-title' }),
+      modalLayer: (node) => node,
+      backdropDismiss: () => ({}),
+      CloseIcon: () => null,
+      FolderIcon: () => null,
+      FileIcon: () => null,
+    },
+  })
+  let picked = null
+  await page.mount(picker, { initialPath: '/home/dev', onPick: (value) => { picked = value }, onClose: () => {}, t: tLabel })
+  check('the local key browser loads its starting directory from /local-browse',
+    urls[0] === '/api/localBrowse?path=%2Fhome%2Fdev', JSON.stringify(urls))
+  const dirBtn = findAll(page.tree(), el => el.type === 'button' && textOf(el) === '.ssh')[0]
+  check('a dot-directory such as .ssh is listed as an enterable directory row', dirBtn !== undefined)
+  await page.act(() => dirBtn.props.onClick())
+  const fileBtn = findAll(page.tree(), el => el.type === 'button' && textOf(el) === 'id_ed25519')[0]
+  check('entering .ssh lists the key file row', fileBtn !== undefined)
+  await page.act(() => fileBtn.props.onClick())
+  const confirmBtn = findAll(page.tree(), el => el.type === 'button' && el.props.children === 'keyPicker.pick')[0]
+  check('picking the file is only enabled once a file is selected', confirmBtn?.props.disabled === false)
+  await page.act(() => confirmBtn.props.onClick())
+  check('confirming the file chooser hands the full local path back to the editor',
+    picked === '/home/dev/.ssh/id_ed25519', String(picked))
 }
 
 // ---------------------------------------------------------------------------

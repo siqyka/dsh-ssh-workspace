@@ -104,6 +104,7 @@ export const ROUTES = {
   hostToggle: '/api/dsh-ssh-workspace/hosts/toggle',
   test: '/api/dsh-ssh-workspace/test',
   ls: '/api/dsh-ssh-workspace/ls',
+  localBrowse: '/api/dsh-ssh-workspace/local-browse',
   gitHistory: '/api/dsh-ssh-workspace/git-history',
   status: '/api/dsh-ssh-workspace/status',
   mount: '/api/dsh-ssh-workspace/mount',

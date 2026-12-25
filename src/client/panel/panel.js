@@ -2062,7 +2062,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       t,
       onClose: () => setEditorHost(undefined),
       onSaved: () => { setEditorHost(undefined); refresh() },
-      onTestResult: reportToast,
     }),
 
     // ---- Host power-off confirmation

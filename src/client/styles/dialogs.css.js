@@ -13,6 +13,56 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
 .sshwsp-field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .sshwsp-field-label { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); }
 .sshwsp-field-hint { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); }
+/* Host editor wide form. Scoped to host-prefixed classes so the other dialogs
+   sharing form, field and check classes keep their own stacked layout. */
+.sshwsp-host-dialog { width: 840px; }
+.sshwsp-form.sshwsp-host-form { padding: 20px 26px 18px; gap: 11px; }
+.sshwsp-host-row { display: flex; align-items: flex-start; gap: 16px; }
+.sshwsp-host-row-label { flex: 0 0 92px; padding-top: 6px; font-size: var(--sshwsp-font-sm); color: var(--sshwsp-muted); text-align: right; line-height: 1.45; }
+.sshwsp-req-mark { color: var(--sshwsp-danger-text); margin-right: 3px; }
+.sshwsp-host-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.sshwsp-host-addr { display: flex; align-items: center; gap: 10px; }
+.sshwsp-host-addr-sep { color: var(--sshwsp-faint); font-weight: 600; }
+.sshwsp-host-port { flex: 0 0 112px; }
+.sshwsp-host-seg { align-self: flex-start; }
+.sshwsp-host-seg .sshwsp-seg-btn { padding: 5px 18px; font-size: var(--sshwsp-font-sm); }
+.sshwsp-host-adv { margin-top: 2px; border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-sm); background: var(--sshwsp-surface); }
+.sshwsp-host-adv-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 14px; border: 0; background: transparent; color: var(--sshwsp-text); font: inherit; font-size: var(--sshwsp-font-sm); font-weight: 500; cursor: pointer; text-align: left; border-radius: var(--sshwsp-radius-sm); }
+.sshwsp-host-adv-toggle:hover { background: var(--sshwsp-hover); }
+.sshwsp-host-adv-toggle:focus-visible { outline: var(--sshwsp-focus-width) solid var(--sshwsp-accent); outline-offset: 1px; }
+.sshwsp-host-adv-caret { display: inline-block; width: 0; height: 0; border-left: 5px solid var(--sshwsp-muted); border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform 120ms ease-out; }
+.sshwsp-host-adv-caret-on { transform: rotate(90deg); }
+.sshwsp-host-adv-body { padding: 12px 14px 14px; border-top: 1px solid var(--sshwsp-border-subtle); display: flex; flex-direction: column; gap: 12px; }
+.sshwsp-host-dir { display: flex; gap: 8px; align-items: center; }
+.sshwsp-host-browse-btn { flex: 0 0 auto; min-height: 30px; padding: 5px 14px; }
+.sshwsp-host-switches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; }
+.sshwsp-check.sshwsp-host-switch { display: flex; width: 100%; justify-content: space-between; gap: 12px; white-space: normal; padding: 2px 0; text-align: left; }
+.sshwsp-host-switch-title { font-size: var(--sshwsp-font-sm); color: var(--sshwsp-text); }
+.sshwsp-keypath { display: flex; align-items: stretch; gap: 8px; }
+.sshwsp-btn.sshwsp-key-btn { flex: 0 0 auto; width: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.sshwsp-host-test-line { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); min-width: 0; line-height: 1.4; }
+.sshwsp-host-test-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: var(--sshwsp-radius-round); background: var(--sshwsp-faint); }
+.sshwsp-host-test-ok .sshwsp-host-test-dot { background: var(--sshwsp-success); }
+.sshwsp-host-test-ok { color: var(--sshwsp-text); }
+.sshwsp-host-test-err .sshwsp-host-test-dot { background: var(--sshwsp-danger); }
+.sshwsp-host-test-err { color: var(--sshwsp-danger-text); }
+.sshwsp-host-test-text { overflow-wrap: anywhere; }
+.sshwsp-key-dialog { width: 560px; }
+.sshwsp-key-body { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 14px; flex: 1; min-height: 0; }
+.sshwsp-key-bar { display: flex; gap: 8px; align-items: center; }
+.sshwsp-key-quick { display: flex; gap: 8px; }
+.sshwsp-key-list { max-height: min(46vh, 360px); min-height: 140px; border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-sm); }
+.sshwsp-key-list .sshwsp-entry { cursor: pointer; user-select: none; padding: 7px 12px; }
+.sshwsp-key-list .sshwsp-entry:hover { background: var(--sshwsp-hover); }
+.sshwsp-key-empty { padding: 24px 12px; text-align: center; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-xs); }
+.sshwsp-key-picked { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); }
+.sshwsp-key-btns { display: flex; gap: 8px; flex: 0 0 auto; }
+@media (max-width: 680px) {
+  .sshwsp-form.sshwsp-host-form { padding: 14px 16px; }
+  .sshwsp-host-row { flex-direction: column; gap: 5px; }
+  .sshwsp-host-row-label { flex: 0 0 auto; padding-top: 0; text-align: left; }
+  .sshwsp-host-switches { grid-template-columns: 1fr; }
+}
 
 /* The host select's leading glyph is decoration, so it is positioned out of the
    layout instead of sitting in it; the select carries the padding that clears it.

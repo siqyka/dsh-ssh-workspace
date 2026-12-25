@@ -75,7 +75,7 @@ const CHUNK = Object.freeze({
 // =========================================================================
 // Host editor dialog (create / edit a store entry)
 // =========================================================================
-function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
+function HostEditor ({ host, t, onClose, onSaved }) {
   const editing = host !== null
   const [alias, setAlias] = React.useState(editing ? host.alias : '')
   const [hostName, setHostName] = React.useState(editing ? host.host : '')
@@ -101,6 +101,13 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
   const [tags, setTags] = React.useState(editing ? (host.tags ?? []).join(', ') : '')
   const [agentForward, setAgentForward] = React.useState(editing && host.agentForward === true)
   const [compress, setCompress] = React.useState(editing && host.compress === true)
+  // Collapsed by default, except when a saved non-default setting inside it
+  // would otherwise be hidden from the user on open.
+  const [advancedOpen, setAdvancedOpen] = React.useState(editing && (defaultDir !== '' || host.agentForward === true || host.compress === true))
+  // Inline test outcome shown at the left of the footer (never a toast): `for`
+  // is the payload snapshot it measured, so an edit invalidates it visually.
+  const [testLine, setTestLine] = React.useState(null)
+  const [browsingKey, setBrowsingKey] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState(null)
   // The probe: `null` until the user tests, then the answer plus the form it
@@ -168,9 +175,9 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
   const test = async () => {
     const problem = validate()
     if (problem !== null) {
-      setError(problem)
+      setError(null)
       setProbe(null)
-      onTestResult?.({ kind: 'err', text: problem })
+      setTestLine({ kind: 'err', text: problem, for: JSON.stringify(buildPayload()) })
       return
     }
     const payload = buildPayload()
@@ -178,6 +185,7 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
     setTesting(true)
     setError(null)
     setProbe(null)
+    setTestLine(null)
     setTestKeyError(null)
     try {
       const result = await fetchJson(API.test, {
@@ -186,31 +194,26 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
         body: JSON.stringify({ form: payload }),
       })
       if (result.ok) {
-        onTestResult?.({ kind: 'ok', text: t('editor.testOk', { ms: result.durationMs ?? 0 }) })
+        setTestLine({ kind: 'ok', text: t('editor.testOk', { ms: result.durationMs ?? 0 }), for: forKey })
       } else {
         const mismatch = mismatchFrom(result)
-        // Only a recorded-key mismatch needs an inline recovery card; plain
-        // outcomes go to the toast so a tall form never hides the answer.
+        // A recorded-key mismatch also gets the recovery card in the form; the
+        // outcome itself always lands in the footer's left status line.
         setProbe(mismatch == null ? null : { ok: false, error: '', for: forKey, mismatch })
-        onTestResult?.({ kind: 'err', text: t('editor.testFail', { error: result.error ?? t('editor.testFail') }) })
+        setTestLine({ kind: 'err', text: t('editor.testFail', { error: result.error ?? t('editor.testFail') }), for: forKey })
       }
     } catch (err) {
       const mismatch = mismatchFrom(err)
       setProbe(mismatch == null ? null : { ok: false, error: '', for: forKey, mismatch })
-      onTestResult?.({ kind: 'err', text: t('editor.testFail', { error: err.message }) })
+      setTestLine({ kind: 'err', text: t('editor.testFail', { error: err.message }), for: forKey })
     } finally {
       setTesting(false)
     }
   }
   // Shown only while the form still says what was tested.
   const probeLive = probe !== null && probe.for === JSON.stringify(buildPayload())
+  const testLineLive = testLine !== null && testLine.for === JSON.stringify(buildPayload())
   const busy = saving || testing
-
-  const field = (label, hint, input) => jsxs('label', { className: 'sshwsp-field', children: [
-    jsx('span', { className: 'sshwsp-field-label', children: label }),
-    input,
-    hint != null && jsx('span', { className: 'sshwsp-field-hint', children: hint }),
-  ]})
 
   const input = (value, onChange, options = {}) => jsx('input', {
     className: 'sshwsp-input',
@@ -220,15 +223,30 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
     ...options,
   })
 
-  // A checkbox row: label on the left, the box on the right, with an
-  // optional hint underneath that explains the tradeoff.
-  const checkbox = (label, hint, checked, onChange) => jsxs('label', { className: 'sshwsp-field sshwsp-check', children: [
+  // Wide row: label on the left, control plus its hint on the right. Multi-input
+  // and radiogroup rows pass labelFor: false so no single label wraps them.
+  const row = (label, control, hint = null, options = {}) => {
+    const labelNode = jsxs('span', { className: 'sshwsp-host-row-label', children: [
+      options.required === true && jsx('span', { className: 'sshwsp-req-mark', 'aria-hidden': true, children: '*' }),
+      label,
+    ]})
+    const body = jsxs('div', { className: 'sshwsp-host-row-body', children: [
+      control,
+      hint != null && jsx('span', { className: 'sshwsp-field-hint', children: hint }),
+    ]})
+    return options.labelFor === false
+      ? jsxs('div', { className: 'sshwsp-host-row', children: [labelNode, body] })
+      : jsxs('label', { className: 'sshwsp-host-row', children: [labelNode, body] })
+  }
+
+  const switchRow = (label, hint, checked, onChange) => jsxs('label', { className: 'sshwsp-field sshwsp-check sshwsp-host-switch', children: [
     jsxs('span', { className: 'sshwsp-check-text', children: [
-      jsx('span', { className: 'sshwsp-field-label', children: label }),
+      jsx('span', { className: 'sshwsp-host-switch-title', children: label }),
       hint != null && jsx('span', { className: 'sshwsp-field-hint', children: hint }),
     ]}),
     jsx('input', {
       type: 'checkbox',
+      className: 'sshwsp-switch',
       checked,
       onChange: (event) => onChange(event.target.checked),
     }),
@@ -320,6 +338,7 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
   // the document capture path, so the editor must not disappear under it.
   const closeOrPicker = () => {
     if (browsingDir) { setBrowsingDir(false); return }
+    if (browsingKey) { setBrowsingKey(false); return }
     onClose()
   }
   const dialog = useDialogA11y({
@@ -329,7 +348,7 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
   })
 
   return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(dismissBackdrop), children: [
-    jsxs('div', { className: 'sshwsp-dialog sshwsp-dialog-narrow', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (event) => event.stopPropagation(), children: [
+    jsxs('div', { className: 'sshwsp-dialog sshwsp-host-dialog', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (event) => event.stopPropagation(), children: [
       jsxs('div', { className: 'sshwsp-dlg-head', children: [
         jsx('h2', { id: dialog.titleId, children: editing ? t('editor.title.edit') : t('editor.title.create') }),
         jsx('button', {
@@ -340,50 +359,80 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
           children: React.createElement(CloseIcon, { size: 14 }),
         }),
       ]}),
-      jsx('div', { className: 'sshwsp-dialog-body', children: jsx('div', { className: 'sshwsp-dialog-scroll', children: jsxs('div', { className: 'sshwsp-form', children: [
-        field(t('editor.alias'), editing ? t('editor.aliasHintEdit') : t('editor.aliasHint'), input(alias, setAlias)),
-        jsxs('div', { className: 'sshwsp-form-row', children: [
-          field(t('editor.host'), null, input(hostName, setHostName)),
-          jsxs('label', { className: 'sshwsp-field', style: { flex: '0 0 110px' }, children: [
-            jsx('span', { className: 'sshwsp-field-label', children: t('editor.port') }),
-            input(port, setPort, { inputMode: 'numeric' }),
-          ]}),
-        ]}),
-        field(t('editor.user'), null, input(user, setUser)),
-        field(t('editor.auth'), null,
-          jsxs('select', {
-            className: 'sshwsp-select',
-            value: authKind,
-            onChange: (event) => setAuthKind(event.target.value),
-            children: [
-              jsx('option', { value: 'key', children: t('editor.authKind.key') }),
-              jsx('option', { value: 'password', children: t('editor.authKind.password') }),
-              jsx('option', { value: 'agent', children: t('editor.authKind.agent') }),
-            ],
-          })),
-        authKind === 'key' && field(t('editor.keyPath'), t('editor.keyPathHint'), input(keyPath, setKeyPath)),
-        authKind === 'key' && field(t('editor.passphrase'), keepPassphrase ? t('editor.secretKeep') : null, input(passphrase, setPassphrase, { type: 'password' })),
-        authKind === 'password' && field(t('editor.password'), keepPassword ? t('editor.secretKeep') : null, input(password, setPassword, { type: 'password' })),
-        authKind === 'agent' && field(t('editor.agentPath'), t('editor.agentPathHint'), input(agentPath, setAgentPath)),
-        field(t('editor.description'), t('editor.descriptionHint'), input(description, setDescription, { maxLength: 70 })),
-        field(t('editor.tags'), t('editor.tagsHint'), input(tags, setTags)),
-        jsxs('div', { className: 'sshwsp-field', children: [
-          jsx('span', { className: 'sshwsp-field-label', children: t('editor.defaultDir') }),
-          jsxs('div', { className: 'sshwsp-form-row', children: [
-            input(defaultDir, setDefaultDir, { placeholder: '/' }),
-            jsx('button', {
-              className: 'sshwsp-btn',
+      jsx('div', { className: 'sshwsp-dialog-body', children: jsx('div', { className: 'sshwsp-dialog-scroll', children: jsxs('div', { className: 'sshwsp-form sshwsp-host-form', children: [
+        row(t('editor.alias'), input(alias, setAlias), editing ? t('editor.aliasHintEdit') : t('editor.aliasHint'), { required: true }),
+        row(t('editor.host'), jsxs('div', { className: 'sshwsp-host-addr', children: [
+          input(hostName, setHostName, { 'aria-label': t('editor.host') }),
+          jsx('span', { className: 'sshwsp-host-addr-sep', children: ':' }),
+          jsx('div', { className: 'sshwsp-host-port', children: input(port, setPort, { inputMode: 'numeric', 'aria-label': t('editor.port') }) }),
+        ] }), null, { required: true, labelFor: false }),
+        row(t('editor.auth'), jsx('div', {
+          className: 'sshwsp-seg sshwsp-host-seg',
+          role: 'radiogroup',
+          'aria-label': t('editor.auth'),
+          children: ['key', 'password', 'agent'].map((kind) => {
+            const on = authKind === kind
+            return jsx('button', {
+              key: kind,
               type: 'button',
-              disabled: busy || alias.trim() === '',
-              title: alias.trim() === '' ? t('editor.defaultDirNeedAlias') : undefined,
-              onClick: () => setBrowsingDir(true),
-              children: t('editor.defaultDirBrowse'),
-            }),
+              role: 'radio',
+              'aria-checked': on,
+              className: on ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn',
+              onClick: () => setAuthKind(kind),
+              children: t(kind === 'key' ? 'editor.authKind.key' : kind === 'password' ? 'editor.authKind.password' : 'editor.authKind.agent'),
+            })
+          }),
+        }), null, { labelFor: false }),
+        row(t('editor.user'), input(user, setUser), null, { required: true }),
+        authKind === 'key' && row(t('editor.keyPath'), jsxs('div', { className: 'sshwsp-keypath', children: [
+          input(keyPath, setKeyPath, { 'aria-label': t('editor.keyPath') }),
+          jsx('button', {
+            type: 'button',
+            className: 'sshwsp-btn sshwsp-key-btn',
+            disabled: busy,
+            title: t('keyPicker.open'),
+            'aria-label': t('keyPicker.open'),
+            onClick: () => setBrowsingKey(true),
+            children: jsxs('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, children: [
+              jsx('circle', { cx: 8, cy: 15, r: 4 }, 'ring'),
+              jsx('path', { d: 'M11 12l9-9m-3 3l3 3' }, 'stem'),
+            ] }),
+          }),
+        ] }), t('editor.keyPathHint'), { required: true, labelFor: false }),
+        authKind === 'key' && row(t('editor.passphrase'), input(passphrase, setPassphrase, { type: 'password' }), keepPassphrase ? t('editor.secretKeep') : null),
+        authKind === 'password' && row(t('editor.password'), input(password, setPassword, { type: 'password' }), keepPassword ? t('editor.secretKeep') : null, { required: true }),
+        authKind === 'agent' && row(t('editor.agentPath'), input(agentPath, setAgentPath), t('editor.agentPathHint')),
+        row(t('editor.description'), input(description, setDescription, { maxLength: 70 }), t('editor.descriptionHint')),
+        row(t('editor.tags'), input(tags, setTags), t('editor.tagsHint')),
+        jsxs('div', { className: 'sshwsp-host-adv', children: [
+          jsxs('button', {
+            type: 'button',
+            className: 'sshwsp-host-adv-toggle',
+            'aria-expanded': advancedOpen,
+            onClick: () => setAdvancedOpen(!advancedOpen),
+            children: [
+              jsx('span', { className: advancedOpen ? 'sshwsp-host-adv-caret sshwsp-host-adv-caret-on' : 'sshwsp-host-adv-caret', 'aria-hidden': true }),
+              t('editor.advanced'),
+            ],
+          }),
+          advancedOpen && jsxs('div', { className: 'sshwsp-host-adv-body', children: [
+            row(t('editor.defaultDir'), jsxs('div', { className: 'sshwsp-host-dir', children: [
+              input(defaultDir, setDefaultDir, { placeholder: '/' }),
+              jsx('button', {
+                className: 'sshwsp-btn sshwsp-host-browse-btn',
+                type: 'button',
+                disabled: busy || alias.trim() === '',
+                title: alias.trim() === '' ? t('editor.defaultDirNeedAlias') : undefined,
+                onClick: () => setBrowsingDir(true),
+                children: t('editor.defaultDirBrowse'),
+              }),
+            ] }), t('editor.defaultDirHint'), { labelFor: false }),
+            jsxs('div', { className: 'sshwsp-host-switches', children: [
+              switchRow(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),
+              switchRow(t('editor.compress'), t('editor.compressHint'), compress, setCompress),
+            ]}),
           ]}),
-          jsx('span', { className: 'sshwsp-field-hint', children: t('editor.defaultDirHint') }),
         ]}),
-        checkbox(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),
-        checkbox(t('editor.compress'), t('editor.compressHint'), compress, setCompress),
         error && jsx('div', { className: 'sshwsp-error', children: error }),
         probeLive && probe.mismatch != null && jsx(HostKeyMismatchCard, {
           mismatch: probe.mismatch,
@@ -409,6 +458,14 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
         }),
       ]}) }) }),
       jsxs('div', { className: 'sshwsp-dialog-footer', children: [
+        testLine !== null && jsx('div', {
+          className: testLineLive ? `sshwsp-host-test-line sshwsp-host-test-${testLine.kind}` : 'sshwsp-host-test-line sshwsp-host-test-stale',
+          role: testLineLive && testLine.kind === 'err' ? 'alert' : 'status',
+          children: [
+            jsx('span', { className: 'sshwsp-host-test-dot', 'aria-hidden': true }, 'dot'),
+            jsx('span', { className: 'sshwsp-host-test-text', children: testLineLive ? testLine.text : t('editor.testDirty') }, 'text'),
+          ],
+        }),
         jsx('button', { className: 'sshwsp-btn', onClick: onClose, disabled: busy, children: t('editor.cancel') }),
         // Between the two verbs, where the question it answers sits: "is
         // this host right?" is what you ask BEFORE committing the form.
@@ -428,6 +485,12 @@ function HostEditor ({ host, t, onClose, onSaved, onTestResult }) {
       initialPath: defaultDir.trim() !== '' ? defaultDir.trim() : null,
       onPick: (picked) => { setDefaultDir(picked); setBrowsingDir(false) },
       onClose: () => setBrowsingDir(false),
+      t,
+    }),
+    browsingKey && jsx(LocalKeyBrowser, {
+      initialPath: keyPath,
+      onPick: (picked) => { setKeyPath(picked); setBrowsingKey(false) },
+      onClose: () => setBrowsingKey(false),
       t,
     }),
   ]}))
@@ -917,6 +980,95 @@ function DirectoryBrowser ({ alias, onClose, onMount, ctx, t, mode = 'mount', in
  * not be read. An unconfirmed first-connection host key is `warn`, the
  * same amber as its finding badge; everything else is information.
  */
+/**
+ * Local private-key file chooser (keyPath names a file on THIS machine). Lists
+ * directories and files through /local-browse; picking returns a full path
+ * into the editor's input — saving still happens only when 保存 is clicked.
+ */
+function LocalKeyBrowser ({ initialPath = '', onPick, onClose, t }) {
+  const [dir, setDir] = React.useState('')
+  const [draft, setDraft] = React.useState(initialPath)
+  const [parent, setParent] = React.useState('')
+  const [entries, setEntries] = React.useState([])
+  const [selected, setSelected] = React.useState('')
+  const [loading, setLoading] = React.useState(true)
+  const [error, setError] = React.useState(null)
+  const requestRef = React.useRef(0)
+
+  const load = async (target) => {
+    const requestId = ++requestRef.current
+    setLoading(true)
+    setError(null)
+    try {
+      const result = await fetchJson(`${API.localBrowse}?path=${encodeURIComponent(target)}`)
+      if (requestId !== requestRef.current) return
+      setDir(result.path ?? '')
+      setDraft(result.path ?? '')
+      setParent(result.parent ?? '')
+      setEntries(result.entries ?? [])
+      setSelected('')
+    } catch (err) {
+      if (requestId !== requestRef.current) return
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (requestId === requestRef.current) setLoading(false)
+    }
+  }
+
+  React.useEffect(() => {
+    void load(initialPath.trim() !== '' ? initialPath : '~')
+    return () => { requestRef.current += 1 }
+    // Starting folder only; later loads come from explicit user navigation.
+  }, [])
+
+  const dialog = useDialogA11y({ onClose, busy: false, label: t('keyPicker.title') })
+  const goParent = () => { if (parent !== '' && parent !== dir) void load(parent) }
+
+  return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(onClose), children: [
+    jsxs('div', { className: 'sshwsp-dialog sshwsp-key-dialog', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (event) => event.stopPropagation(), children: [
+      jsxs('div', { className: 'sshwsp-dlg-head', children: [
+        jsx('h2', { id: dialog.titleId, children: t('keyPicker.title') }),
+        jsx('button', { className: 'sshwsp-icon-btn', 'aria-label': t('dialog.close'), onClick: onClose, children: React.createElement(CloseIcon, { size: 14 }) }),
+      ]}),
+      jsx('div', { className: 'sshwsp-dialog-body', children: jsxs('div', { className: 'sshwsp-key-body', children: [
+        jsxs('div', { className: 'sshwsp-key-bar', children: [
+          jsx('button', { type: 'button', className: 'sshwsp-btn', disabled: loading || parent === '' || parent === dir, onClick: goParent, children: t('keyPicker.up') }),
+          jsx('input', { className: 'sshwsp-input', value: draft, spellCheck: false, 'aria-label': t('keyPicker.pathLabel'), onChange: (event) => setDraft(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); void load(draft) } } }),
+          jsx('button', { type: 'button', className: 'sshwsp-btn', disabled: loading || draft.trim() === '', onClick: () => { void load(draft) }, children: t('keyPicker.openDir') }),
+        ]}),
+        jsxs('div', { className: 'sshwsp-key-quick', children: [
+          jsx('button', { type: 'button', className: 'sshwsp-btn', disabled: loading, onClick: () => { void load('~/.ssh') }, children: t('keyPicker.sshDir') }),
+          jsx('button', { type: 'button', className: 'sshwsp-btn', disabled: loading, onClick: () => { void load('~') }, children: t('keyPicker.home') }),
+        ]}),
+        error != null && jsx('div', { className: 'sshwsp-error', children: error }),
+        jsx('div', { className: 'sshwsp-dialog-scroll sshwsp-key-list', children: loading
+          ? jsx('div', { className: 'sshwsp-key-empty', children: t('keyPicker.loading') })
+          : entries.length === 0
+            ? jsx('div', { className: 'sshwsp-key-empty', children: t('keyPicker.empty') })
+            : entries.map((entry) => jsx('button', {
+                key: entry.path,
+                type: 'button',
+                className: selected === entry.path ? 'sshwsp-entry sshwsp-entry-picked' : entry.directory ? 'sshwsp-entry sshwsp-entry-dir' : 'sshwsp-entry',
+                'aria-current': selected === entry.path ? 'true' : undefined,
+                onClick: () => { if (entry.directory) { void load(entry.path) } else setSelected(entry.path) },
+                onDoubleClick: () => { if (!entry.directory) onPick(entry.path) },
+                children: [
+                  jsx('span', { className: 'sshwsp-entry-icon', children: React.createElement(entry.directory ? FolderIcon : FileIcon) }),
+                  jsx('span', { className: 'sshwsp-entry-name', children: entry.name }),
+                ],
+              })) }),
+      ]}) }),
+      jsxs('div', { className: 'sshwsp-dialog-footer', children: [
+        jsx('span', { className: 'sshwsp-key-picked', title: selected, children: selected !== '' ? selected : t('keyPicker.pickHint') }),
+        jsxs('div', { className: 'sshwsp-key-btns', children: [
+          jsx('button', { type: 'button', className: 'sshwsp-btn', onClick: onClose, children: t('editor.cancel') }),
+          jsx('button', { type: 'button', className: 'sshwsp-btn sshwsp-btn-primary', disabled: selected === '', onClick: () => onPick(selected), children: t('keyPicker.pick') }),
+        ]}),
+      ]}),
+    ]}),
+  ]}))
+}
+
 function reportLineTone (line) {
   if (/^#{1,6} /u.test(line)) return 'head'
   // An unconfirmed first-connection key is a warning awaiting confirmation,
