@@ -242,7 +242,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
   const switchRow = (label, hint, checked, onChange) => jsxs('label', { className: 'sshwsp-field sshwsp-check sshwsp-host-switch', children: [
     jsxs('span', { className: 'sshwsp-host-switch-title', children: [
       label,
-      hint != null && jsxs('span', { className: 'sshwsp-tipwrap', children: [
+      hint != null && jsxs('span', { className: 'sshwsp-tipwrap sshwsp-tip-up', children: [
         jsx('span', {
           className: 'sshwsp-tipmark',
           tabIndex: 0,
@@ -436,10 +436,10 @@ function HostEditor ({ host, t, onClose, onSaved }) {
                 children: t('editor.defaultDirBrowse'),
               }),
             ] }), { labelFor: false }),
-            jsxs('div', { className: 'sshwsp-host-switches', children: [
+            row('', jsxs('div', { className: 'sshwsp-host-switches', children: [
               switchRow(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),
               switchRow(t('editor.compress'), t('editor.compressHint'), compress, setCompress),
-            ]}),
+            ] }), { labelFor: false }),
           ]}),
         ]}),
         error && jsx('div', { className: 'sshwsp-error', children: error }),

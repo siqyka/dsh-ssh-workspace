@@ -35,9 +35,11 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
 .sshwsp-host-adv-body { padding: 12px 14px 14px; border-top: 1px solid var(--sshwsp-border-subtle); display: flex; flex-direction: column; gap: 12px; }
 .sshwsp-host-dir { display: flex; gap: 8px; align-items: center; }
 .sshwsp-host-browse-btn { flex: 0 0 auto; min-height: 30px; padding: 5px 14px; }
-.sshwsp-host-switches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; }
-.sshwsp-check.sshwsp-host-switch { display: flex; align-items: center; width: 100%; justify-content: space-between; gap: 12px; white-space: normal; padding: 2px 0; text-align: left; }
+.sshwsp-host-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 52px; }
+.sshwsp-check.sshwsp-host-switch { display: inline-flex; align-items: center; width: auto; justify-content: flex-start; gap: 10px; white-space: nowrap; padding: 2px 0; text-align: left; }
 .sshwsp-host-switch-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--sshwsp-font-sm); color: var(--sshwsp-text); }
+/* Switch tooltips open upward so they never drop below the dialog / viewport. */
+.sshwsp-tip-up .sshwsp-tip { top: auto; bottom: calc(100% + 8px); }
 .sshwsp-keypath { display: flex; align-items: stretch; gap: 8px; }
 .sshwsp-btn.sshwsp-key-btn { flex: 0 0 auto; width: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .sshwsp-host-test-line { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); min-width: 0; line-height: 1.4; }
@@ -61,7 +63,7 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
   .sshwsp-form.sshwsp-host-form { padding: 14px 16px; }
   .sshwsp-host-row { flex-direction: column; gap: 5px; }
   .sshwsp-host-row-label { flex: 0 0 auto; padding-top: 0; text-align: left; }
-  .sshwsp-host-switches { grid-template-columns: 1fr; }
+  .sshwsp-host-switches { flex-direction: column; align-items: flex-start; gap: 10px; }
 }
 
 /* The host select's leading glyph is decoration, so it is positioned out of the

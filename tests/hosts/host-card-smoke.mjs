@@ -686,6 +686,11 @@ console.log('\n[host editor: wide layout, auth segments, inline test line and ke
     tipTexts.includes('editor.agentForwardHint') && tipTexts.includes('editor.compressHint') &&
       findAll(page.tree(), el => el.type === 'span' && el.props.className === 'sshwsp-tipmark' && el.props.children === '?').length === 2,
     JSON.stringify(tipTexts))
+  check('the switches row shares the default-directory input column so the first switch aligns under the input box',
+    findAll(page.tree(), el => el.props.className === 'sshwsp-host-row-body')
+      .some(body => findAll(body, el => el.props.className === 'sshwsp-host-switches').length === 1))
+  check('switch ? tooltips open upward instead of dropping below the dialog edge',
+    findAll(page.tree(), el => el.props.className === 'sshwsp-tipwrap sshwsp-tip-up').length === 2)
 
   const keyBtn = findAll(page.tree(), el => el.type === 'button' && el.props.className?.includes('sshwsp-key-btn'))[0]
   check('the private-key row offers a key icon browse button', keyBtn !== undefined)
