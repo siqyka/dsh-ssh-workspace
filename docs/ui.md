@@ -344,7 +344,7 @@ toast 提示（绿色「可连通（N ms）」/ 红色「连不上：…」带�
 `preventDefault`（三处之一住在 `<label>` 里，不拦就会顺手把勾选框翻过去）。**动态文案不进来**：端口探测结果
 （`.sshwsp-porthint`）与一次保存的结果必须常驻，藏起来等于让人看见后果而看不见原因。
 
-**凭据保险箱（设置 tab，「文件查看」之后）**：显示主密钥当前位置（本机文件加密 `dsh-ssh.key` 或系统保险箱）及系统保险箱是否可用（不显示「后端：…」原始后端标识）；标题旁 `?` 提示中的系统保险箱名按当前 `vault.backend` 只写当前机器对应的那一个（`windows-dpapi` → Windows DPAPI、`macos-keychain` → macOS 钥匙串/Keychain、`linux-libsecret` → Linux libsecret；后端字段缺失时按浏览器 UA 平台推断），不再三个系统并列。「启用系统保险箱」与「改用文件密钥」均先弹确认再调 `POST /vault`（`{ action: 'enable' | 'disable' }`），结果写回面板状态并用 toast 报告。系统保险箱不可用时启用按钮置灰并给出原因；OS 模式下读不到主密钥时接口报错而不清空已存凭据。
+**凭据保险箱（设置 tab，「文件查看」之后）**：标题行左侧为「凭据保险箱 + `?`」，右侧靠右直接放主操作按钮「启用系统保险箱」或「改用文件密钥」；标题下只保留「当前模式」（本机文件加密 `dsh-ssh.key` 或系统保险箱）一行，不显示「后端：…」原始后端标识与「系统保险箱可用」状态行，仅当系统保险箱不可用时在下方显示不可用与原因（「启用系统保险箱」按钮置灰）。标题旁 `?` 提示中的系统保险箱名按当前 `vault.backend` 只写当前机器对应的那一个（`windows-dpapi` → Windows DPAPI、`macos-keychain` → macOS 钥匙串/Keychain、`linux-libsecret` → Linux libsecret；后端字段缺失时按浏览器 UA 平台推断），不再三个系统并列。两个动作均先弹确认再调 `POST /vault`（`{ action: 'enable' | 'disable' }`），结果写回面板状态并用 toast 报告。OS 模式下读不到主密钥时接口报错而不清空已存凭据。
 
 ## 十四、诊断报告
 

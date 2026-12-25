@@ -577,9 +577,9 @@ function osVaultName (t, backend) {
 }
 
 /**
- * Credential-vault controls: current mode, OS vault availability and one action
- * (enable the OS vault, or move the key back to its file). The destructive half
- * asks for confirmation first; a missing `window.confirm` (tests, SSR) proceeds.
+ * Credential-vault controls: section-head title plus right-aligned action button,
+ * then the current mode row. Only an unavailable OS vault adds a reason line;
+ * the action asks for confirmation first (missing `window.confirm` proceeds).
  */
 function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
   const mode = vault?.mode === 'os' ? 'os' : 'file'
@@ -587,30 +587,17 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
   const action = mode === 'os' ? 'disable' : 'enable'
   const blocked = vaultBusy === true || (action === 'enable' && !available)
   const reason = typeof vault?.reason === 'string' && vault.reason !== '' ? vault.reason : ''
-  const details = available
-    ? t('vault.available')
-    : `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}`
   const request = () => {
     const ask = t(action === 'enable' ? 'vault.enableConfirm' : 'vault.disableConfirm')
     const confirmed = typeof window === 'undefined' || typeof window.confirm !== 'function' ? true : window.confirm(ask)
     if (confirmed) saveVaultAction(action)
   }
   return jsxs(Fragment, { children: [
-    jsx('div', { className: 'sshwsp-section-head', children: [
+    jsxs('div', { className: 'sshwsp-section-head', children: [
       jsxs('h3', { className: 'sshwsp-field-label-row', children: [
         jsx('span', { children: t('vault.group') }),
         jsx(TipMark, { label: t('vault.group'), text: t('vault.hint', { vault: osVaultName(t, vault?.backend) }) }),
       ]}),
-    ]}),
-    jsxs('div', { className: 'sshwsp-seg-row', children: [
-      jsx('span', { className: 'sshwsp-field-label', children: t('vault.mode') }),
-      jsx('span', {
-        className: available ? 'sshwsp-status sshwsp-status-ok' : 'sshwsp-status sshwsp-status-off',
-        children: t(mode === 'os' ? 'vault.modeOs' : 'vault.modeFile'),
-      }),
-    ]}),
-    details === '' ? null : jsx('div', { className: 'sshwsp-entry-meta', children: details }),
-    jsxs('div', { className: 'sshwsp-seg-row', children: [
       jsx('button', {
         type: 'button',
         className: 'sshwsp-btn',
@@ -619,6 +606,14 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
         children: t(action === 'enable' ? 'vault.enable' : 'vault.disable'),
       }),
     ]}),
+    jsxs('div', { className: 'sshwsp-seg-row', children: [
+      jsx('span', { className: 'sshwsp-field-label', children: t('vault.mode') }),
+      jsx('span', {
+        className: available ? 'sshwsp-status sshwsp-status-ok' : 'sshwsp-status sshwsp-status-off',
+        children: t(mode === 'os' ? 'vault.modeOs' : 'vault.modeFile'),
+      }),
+    ]}),
+    available ? null : jsx('div', { className: 'sshwsp-entry-meta', children: `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}` }),
   ]})
 }
 
