@@ -411,8 +411,54 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-pref-seg > .sshwsp-seg { margin-left: auto; }
 .sshwsp-passthrough-field .sshwsp-passthrough-row { margin: 6px 0 2px; }
 .sshwsp-passthrough-field .sshwsp-passthrough-row .sshwsp-input { flex: 1 1 auto; width: auto; max-width: none; }
+/* Vault master-key block (option 1): one quiet key-identity box inside the card. */
+.sshwsp-vault-box { margin: 6px 0 8px; padding: 11px 12px; border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-sm); background: var(--sshwsp-surface-2); }
+.sshwsp-vault-box-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-text); }
+.sshwsp-vault-where { display: inline-flex; align-items: center; gap: 6px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); }
+.sshwsp-vault-code { padding: 1px 6px; border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-xs); background: var(--sshwsp-surface); color: var(--sshwsp-text); font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-2xs); }
+.sshwsp-vault-sub { margin-top: 5px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; }
+.sshwsp-vault-footnote { color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; }
+/* Diagnostic count pills card: the whole summary block opens the issue list. */
+.sshwsp-diag-summary { display: block; width: 100%; box-sizing: border-box; margin: 2px 0 4px; padding: 12px; text-align: left; font: inherit; color: var(--sshwsp-text); background: var(--sshwsp-surface-2); border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-sm); cursor: pointer; }
+.sshwsp-diag-summary:hover { border-color: var(--sshwsp-border-strong); background: var(--sshwsp-hover); }
+.sshwsp-diag-summary:focus-visible { outline: var(--sshwsp-focus-width) solid var(--sshwsp-accent); outline-offset: 1px; }
+.sshwsp-diag-summary-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sshwsp-diag-pill { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 10px; border-radius: var(--sshwsp-radius-pill); font-size: var(--sshwsp-font-xs); font-weight: 500; white-space: nowrap; }
+.sshwsp-diag-pill b { font-size: var(--sshwsp-font-md); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sshwsp-diag-pill-err { color: var(--sshwsp-danger-text); background: var(--sshwsp-danger-soft); }
+.sshwsp-diag-pill-warn { color: var(--sshwsp-warn-text); background: var(--sshwsp-warn-soft); }
+.sshwsp-diag-pill-ok { color: var(--sshwsp-success); background: var(--sshwsp-success-soft); }
+.sshwsp-diag-more { margin-left: auto; color: var(--sshwsp-accent); font-size: var(--sshwsp-font-xs); white-space: nowrap; }
+.sshwsp-diag-summary-sub { margin-top: 8px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two-tab diagnostic dialog: structured issue list + full report text. */
+.sshwsp-diag-dialog { width: 680px; max-width: 92vw; }
+.sshwsp-diag-tabs { display: flex; align-items: center; gap: 20px; padding: 0 18px; border-bottom: 1px solid var(--sshwsp-border); }
+.sshwsp-diag-tab { appearance: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 2px 9px; background: none; color: var(--sshwsp-muted); font: inherit; font-size: var(--sshwsp-font-xs); cursor: pointer; }
+.sshwsp-diag-tab:hover { color: var(--sshwsp-text); }
+.sshwsp-diag-tab:focus-visible { outline: var(--sshwsp-focus-width) solid var(--sshwsp-accent); outline-offset: -2px; }
+.sshwsp-diag-tab-on { color: var(--sshwsp-accent); border-bottom-color: var(--sshwsp-accent); font-weight: 500; }
+.sshwsp-diag-filterbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px 10px; flex: 0 0 auto; }
+.sshwsp-diag-scroll { padding: 0 18px 14px; }
+.sshwsp-diag-issue { margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--sshwsp-border); border-left-width: 3px; border-radius: var(--sshwsp-radius-sm); background: var(--sshwsp-surface); }
+.sshwsp-diag-issue-err { border-left-color: var(--sshwsp-danger); }
+.sshwsp-diag-issue-warn { border-left-color: var(--sshwsp-warn); }
+.sshwsp-diag-issue-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sshwsp-diag-issue-title { font-size: var(--sshwsp-font-xs); font-weight: 600; color: var(--sshwsp-text); }
+.sshwsp-diag-issue-alias { padding: 1px 7px; border-radius: var(--sshwsp-radius-xs); background: var(--sshwsp-surface-2); color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sshwsp-diag-confirm { margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
+.sshwsp-diag-issue-detail { margin-top: 6px; padding-left: 44px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.sshwsp-diag-empty { padding: 24px 0; text-align: center; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-xs); }
+.sshwsp-diag-report-status { padding: 36px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.sshwsp-diag-dialog .sshwsp-report-body { flex: 1 1 auto; min-height: 320px; max-height: 58vh; border-radius: var(--sshwsp-radius-none); }
+.sshwsp-diagnosis-notes { margin: 10px 0 0; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-muted); }
+.sshwsp-diagnosis-notes summary { cursor: pointer; padding: 4px 0; }
+.sshwsp-diag-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sshwsp-diag-foothint { color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); }
+.sshwsp-diag-footbtns { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 @media (max-width: 760px) {
   .sshwsp-settings-cards { grid-template-columns: minmax(0, 1fr); }
+  .sshwsp-diag-footer { flex-wrap: wrap; }
+  .sshwsp-diag-issue-detail { padding-left: 0; }
 }
 /* ---- short windows, last in the sheet ----------------------------------
    A media or container query adds NO specificity: it only decides whether its

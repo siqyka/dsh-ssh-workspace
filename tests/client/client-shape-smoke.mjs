@@ -791,14 +791,14 @@ console.log('\n[a11y: the menu contract]')
 // ---------------------------------------------------------------------------
 {
   const source = clientSource(packageRoot)
-  check('the panel renders the advisory rows', /\(diagnosis\.notes \?\? \[\]\)\.length > 0/u.test(source),
+  check('the panel renders the advisory rows', /\(notes \?\? \[\]\)\.length > 0/u.test(source) && /jsx\(DiagnosisNotesBlock, \{ notes, t \}\)/u.test(source),
     'notes are not rendered at all')
   check('...under their own heading', /t\('diagnosis\.notes', \{ n: /u.test(source),
     'no label separating notes from findings')
   check('...collapsed behind a disclosure, not competing with the findings',
     /jsxs\('details', \{ className: 'sshwsp-diagnosis-notes'/u.test(source), 'notes rendered as a plain block')
   check('...and the two lists are read from different fields',
-    /\(diagnosis\.findings \?\? \[\]\)/u.test(source) && /\(diagnosis\.notes \?\? \[\]\)/u.test(source),
+    /findings: diagnosis\.findings \?\? \[\]/u.test(source) && /notes: diagnosis\.notes \?\? \[\]/u.test(source),
     'one of the two lists is missing')
   check('the advisory rows carry no severity badge',
     // Findings render a badge; notes deliberately do not, because badges read as verdicts.
@@ -808,13 +808,37 @@ console.log('\n[a11y: the menu contract]')
     /\.sshwsp-diagnosis-notes \{/u.test(source), 'no style for the advisory block')
   // A badge takes the colour of its verdict: WARN is yellow, red is reserved for broken
   // findings; previously every WARN wore the danger tone.
-  check('a finding badge is yellow for a warning and red for a broken thing',
-    /function findingToneOf \(finding\) \{/u.test(source) &&
-      source.includes(String.raw`\bfailed\b`) &&
-      !source.includes(String.raw`\bfailed\b|NOT PINNED`) &&
-      /findingToneOf\(finding\) === 'bad' \? 'sshwsp-status-err'/u.test(source) &&
-      /: findingToneOf\(finding\) === 'warn' \? 'sshwsp-status-warn'/u.test(source),
-    'the badge must agree with the report line for the same finding')
+  check('a finding badge is yellow for a warning and red for an error',
+    /function findingLevelOf \(finding\) \{/u.test(source) &&
+      /level === 'error' \? 'sshwsp-status-err' : 'sshwsp-status-warn'/u.test(source) &&
+      /level === 'error' \? t\('diagnosis\.errorBadge'\) : t\('diagnosis\.warnBadge'\)/u.test(source),
+    'an error badge is red and a warning badge is yellow, by level')
+  const levelStart = source.indexOf('function findingLevelOf (')
+  const levelEnd = source.indexOf('function findingTitleOf (', levelStart)
+  const findingLevelOf = new Function(source.slice(levelStart, levelEnd) + '\nreturn findingLevelOf')()
+  check('error level covers host-key, connection, host-store and failed seams only',
+    levelStart >= 0 && levelEnd > levelStart &&
+      ['host-key', 'connection', 'host-store', 'seam:fs'].every(id => findingLevelOf({ id }) === 'error') &&
+      ['reconnect', 'forward', 'upstream:x', 'workspace-ownership'].every(id => findingLevelOf({ id }) === 'warn'),
+    'severity bucketing drifted')
+  const orderStart = source.indexOf('function orderDiagnosisFindings (')
+  const orderEnd = source.indexOf('function DiagnosisTabsBar (', orderStart)
+  const orderDiagnosisFindings = new Function(source.slice(orderStart, orderEnd) + '\nreturn orderDiagnosisFindings')()
+  const sample = [
+    { id: 'forward', detail: 'w1' },
+    { id: 'host-key', alias: 'a', detail: 'e1' },
+    { id: 'connection', alias: 'b', detail: 'e2' },
+    { id: 'reconnect', detail: 'w2' },
+  ]
+  const counted = orderStart >= 0 && orderEnd > orderStart
+    ? orderDiagnosisFindings(sample, findingLevelOf, 'all')
+    : null
+  check('the issue list sorts errors first and counts errors and warnings',
+    counted !== null && counted.errorCount === 2 && counted.warnCount === 2 &&
+      counted.sorted[0].id !== 'forward' && counted.sorted[3].id === 'reconnect' &&
+      orderDiagnosisFindings(sample, findingLevelOf, 'error').visible.length === 2 &&
+      orderDiagnosisFindings(sample, findingLevelOf, 'warn').visible.length === 2,
+    'counting, ordering or severity filtering is wrong')
 }
 
 // ---------------------------------------------------------------------------
@@ -848,7 +872,7 @@ console.log('\n[a11y: the menu contract]')
     'the list is still built on every poll while nothing renders it')
   // Hiding the section must not hide the facts: these three paths must still reach the rows.
   check('the advisory notes still reach the panel',
-    /\(diagnosis\.notes \?\? \[\]\)\.length > 0 && jsxs\('details'/u.test(source),
+    /\(notes \?\? \[\]\)\.length > 0 && jsxs\('details'/u.test(source) && /jsx\(DiagnosisNotesBlock, \{ notes, t \}\)/u.test(source),
     'the section was the only place these rows were visible')
   check('the on-demand route is still served',
     /path: ROUTES\.selfCheck/u.test(routeSource(packageRoot)),
@@ -969,17 +993,35 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('...and the only place the settings view opens a tab is the About links',
     (section.match(/target: '_blank'/gu) ?? []).length === (aboutStart > start ? 2 : 0),
     'a stray target=_blank sits outside the About strip')
-  check('the report section renders the open control plus the per-finding confirm action',
-    countIn(/jsx\('button', \{/gu) === 2 &&
-      /onClick: openSupportBundle/u.test(reportSection) &&
-      /selectPanelTab\('hosts'\); showTrustDialog\(finding\.alias\)/u.test(reportSection),
-    `${countIn(/jsx\('button', \{/gu)} button(s) — copy moved into the dialog`)
+  check('the report card offers both the issue-list entry and the report-text entry',
+    /jsx\(DiagnosisSummary, \{/u.test(reportSection) &&
+      /onOpenList: openDiagnosisList/u.test(reportSection) &&
+      /onOpenReport: openSupportBundle/u.test(reportSection),
+    'DiagnosisSummary is not wired to both openers in the settings report slot')
+  check('the two entries open their respective tabs of one shared dialog',
+    /const openDiagnosisList = \(\) => \{\s*setReportTab\('list'\)\s*setReportOpen\(true\)/u.test(client) &&
+      /const openSupportBundle = \(\) => \{\s*setReportTab\('text'\)\s*setReportOpen\(true\)/u.test(client),
+    'an entry does not select its tab when opening the dialog')
+  check('go-confirm routes back to the host card that asks for the fingerprint',
+    /onConfirmKey: confirmFindingKey/u.test(client) &&
+      /selectPanelTab\('hosts'\); showTrustDialog\(alias\)/u.test(client),
+    'go-confirm is not wired to the hosts tab trust dialog')
 
   // The dialog replaces the window; it must exist, be mounted by the panel, and be dismissible.
   check('a report dialog component exists',
-    /function ReportDialog \(\{ text, onClose, onCopy, t \}\) \{/u.test(client), 'ReportDialog not defined')
-  check('the panel mounts it from fetched text, not from a URL',
-    /reportText !== null && jsx\(DialogSlot, \{[\s\S]{0,120}?component: ReportDialog/u.test(client), 'dialog not mounted')
+    /function ReportDialog \(\{ text, onClose, onCopy, t,/u.test(dialogs), 'ReportDialog not defined')
+  check('the report dialog has issue-list and report-text tabs plus a severity filter',
+    /t\('diagnosis\.tabList', \{ n: total \}\)/u.test(dialogs) &&
+      /t\('diagnosis\.tabText'\)/u.test(dialogs) &&
+      /function DiagnosisFilterBar \(/u.test(dialogs) &&
+      /jsx\(DiagnosisIssueRow, \{/u.test(dialogs) &&
+      /jsx\(ReportTextPane, \{ text, loading, error, onReload, t \}\)/u.test(dialogs),
+    'the two-tab / filter structure is incomplete')
+  check('the panel mounts it while open, before report text has finished loading',
+    /reportOpen && jsx\(DialogSlot, \{\s*component: ReportDialog,/u.test(client) &&
+      /text: reportText,/u.test(client) &&
+      /levelOf: findingLevelOf/u.test(client) &&
+      !/reportText !== null && jsx\(DialogSlot/u.test(client), 'dialog not mounted on reportOpen')
   check('the report text comes from a fetch of the route',
     /await fetch\(API\.supportBundle\)/u.test(client), 'no fetch of the report route')
   check('the dialog renders the report as one selectable element per line',
@@ -1204,36 +1246,41 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   // ---- the status dot
   // This pins the SHAPE of the verdict's rendering, not "a dot exists": an always-green
   // dot asserts health it never checked.
+  const cardAt = client.indexOf('function DiagnosisSummary (')
+  const cardEnd = cardAt >= 0 ? client.indexOf('\nfunction ', cardAt + 10) : -1
+  const diagCard = cardAt >= 0 ? client.slice(cardAt, cardEnd > cardAt ? cardEnd : undefined) : ''
   check('the report title carries a status dot',
-    /className: 'sshwsp-report-title'/u.test(section) && /sshwsp-dot sshwsp-dot-/u.test(section),
+    /className: 'sshwsp-report-title'/u.test(diagCard) && /sshwsp-dot sshwsp-dot-\$\{dotTone\}/u.test(diagCard),
     'the verdict needs a mark beside the title, not another sentence')
-  check('the dot distinguishes all three states',
-    /\$\{diagnosis\.state === 'ok' \? 'ok' : diagnosis\.state === 'warn' \? 'warn' : 'off'\}/u.test(section),
-    'ok / warn / unknown must not collapse into two colours — "could not judge" is neither')
+  check('the dot distinguishes all three states from the server verdict',
+    /const dotTone = diagnosis\?\.state === 'ok' \? 'ok' : diagnosis\?\.state === 'warn' \? 'warn' : 'off'/u.test(diagCard) &&
+      !/const dotTone = [^\n]*errorCount/u.test(diagCard),
+    'ok / warn / unknown must follow the server verdict so the dot agrees with the pasted report')
   check('...with amber for warn and a neutral grey for unknown',
     /\.sshwsp-dot-off \{ background: var\(--sshwsp-muted\)/u.test(stylesText) &&
       /\.sshwsp-dot-warn \{ background: var\(--sshwsp-warn\)/u.test(stylesText),
     'a warning must not wear the danger colour and unknown needs its own neutral')
   check('the dot is not hardcoded to a single state',
-    !/className: 'sshwsp-dot sshwsp-dot-ok'/u.test(section),
+    !/className: 'sshwsp-dot sshwsp-dot-ok'/u.test(diagCard),
     'a literal green dot asserts health nothing checked')
   check('the dot has a role and a label for screen readers',
-    /role: 'img'/u.test(section) && /'aria-label': diagnosis\.state === 'ok'/u.test(section),
+    /role: 'img'/u.test(diagCard) && /'aria-label': dotLabel/u.test(diagCard) && /title: dotLabel/u.test(diagCard),
     'colour alone carries no information for a reader who cannot see it')
-  // Findings must be reachable in the panel, not only in the pasted report; the
-  // assertions pin the GUARD, since .length > 99 would leave source and rendering intact.
-  check('the findings are listed in the panel',
-    /\(diagnosis\.findings \?\? \[\]\)\.length > 0 && jsxs\('div', \{ className: 'sshwsp-diagnosis'/u.test(section) &&
-      /finding\.detail/u.test(section),
-    'the dot must be actionable without opening the report')
-  check('...and the list is not truncated to nothing',
-    !/\(diagnosis\.findings \?\? \[\]\)\.slice\(0, 0\)/u.test(section) &&
-      !/\(diagnosis\.findings \?\? \[\]\)\.length > [2-9][0-9]/u.test(section),
-    'a list that renders nothing is the same as no list')
+  check('the findings are listed in the issue list opened from the card',
+    /onClick: onOpenList/u.test(diagCard) && /jsx\(DiagnosisIssueRow, \{/u.test(dialogs) &&
+      /children: finding\.detail/u.test(dialogs) &&
+      /findingTitleOf\(first, t\)/u.test(client),
+    'the count card must open an actionable issue list without reading raw report lines')
+  check('...and the card shows error and warning counts with a healthy fallback',
+    /sshwsp-diag-pill-err/u.test(diagCard) && /sshwsp-diag-pill-warn/u.test(diagCard) &&
+      /sshwsp-diag-pill-ok/u.test(diagCard) &&
+      !/\.slice\(0, 0\)/u.test(diagCard),
+    'counts or healthy state are missing')
   check('...and a host-key finding offers the go-confirm action',
-    /finding\.id === 'host-key' && typeof finding\.alias === 'string' && jsx\('button'/u.test(section) &&
-      /selectPanelTab\('hosts'\); showTrustDialog\(finding\.alias\)/u.test(section) &&
-      /t\('diagnosis\.confirmKey'\)/u.test(section),
+    /finding\.id === 'host-key' && typeof finding\.alias === 'string' && jsx\('button'/u.test(dialogs) &&
+      /onConfirmKey\(finding\.alias\)/u.test(dialogs) &&
+      /selectPanelTab\('hosts'\); showTrustDialog\(alias\)/u.test(client) &&
+      /t\('diagnosis\.confirmKey'\)/u.test(dialogs),
     'the warning must lead to the card that asks for the fingerprint confirmation')
   // The verdict is computed on the server from the same fields the report prints.
   check('the dot reads the server verdict rather than deriving its own',

@@ -4,6 +4,7 @@ import { jsx, jsxs, Fragment } from 'react/jsx-runtime'
 export {
   ABOUT_LINKS,
   CappedList,
+  DiagnosisSummary,
   DiscardChoices,
   LOCAL_TOOL_GROUPS,
   LazyAuditPane,
@@ -18,7 +19,8 @@ export {
   TipMark,
   connectionRowsOf,
   filterHostsByQuery,
-  findingToneOf,
+  findingLevelOf,
+  findingTitleOf,
   missingHostOf,
   osVaultName,
   panelTabIdOf,
@@ -642,9 +644,11 @@ function osVaultName (t, backend) {
 }
 
 /**
- * Credential-vault controls: section-head title plus right-aligned action button,
- * then the current mode row. Only an unavailable OS vault adds a reason line;
- * the action asks for confirmation first (missing `window.confirm` proceeds).
+ * Credential-vault controls: section-head title plus right-aligned action
+ * button, then the master-key summary box (mode badge, key location, scope)
+ * and a footnote. Self-contained on purpose: panel-ctx executes this function
+ * with only jsx/jsxs/Fragment/TipMark/osVaultName in scope. Only an unavailable
+ * OS vault replaces the footnote with its reason line.
  */
 function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
   const mode = vault?.mode === 'os' ? 'os' : 'file'
@@ -671,14 +675,27 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
         children: t(action === 'enable' ? 'vault.enable' : 'vault.disable'),
       }),
     ]}),
-    jsxs('div', { className: 'sshwsp-seg-row', children: [
-      jsx('span', { className: 'sshwsp-field-label', children: t('vault.mode') }),
-      jsx('span', {
-        className: available ? 'sshwsp-status sshwsp-status-ok' : 'sshwsp-status sshwsp-status-off',
-        children: t(mode === 'os' ? 'vault.modeOs' : 'vault.modeFile'),
+    jsxs('div', { className: 'sshwsp-vault-box', children: [
+      jsxs('div', { className: 'sshwsp-vault-box-head', children: [
+        jsx('span', {
+          className: mode === 'os' || available ? 'sshwsp-status sshwsp-status-ok' : 'sshwsp-status sshwsp-status-off',
+          children: mode === 'os' ? t('vault.modeOs') : t('vault.modeFile'),
+        }),
+        mode === 'os'
+          ? jsx('span', { className: 'sshwsp-vault-where', children: t('vault.storedIn', { vault: osVaultName(t, vault?.backend) }) })
+          : jsxs('span', { className: 'sshwsp-vault-where', children: [
+              t('vault.keyFileLabel') + ' ',
+              jsx('code', { className: 'sshwsp-vault-code', children: 'dsh-ssh.key' }),
+            ] }),
+      ] }),
+      jsx('div', {
+        className: 'sshwsp-vault-sub',
+        children: mode === 'os' ? t('vault.osScope') : t('vault.fileScope'),
       }),
-    ]}),
-    available ? null : jsx('div', { className: 'sshwsp-entry-meta', children: `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}` }),
+    ] }),
+    !available
+      ? jsx('div', { className: 'sshwsp-vault-footnote', children: `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}` })
+      : jsx('div', { className: 'sshwsp-vault-footnote', children: mode === 'os' ? t('vault.osNote') : t('vault.fileNote') }),
   ]})
 }
 
@@ -699,16 +716,95 @@ const PANEL_TAB_KEYS = {
 const PANEL_TABPANEL_ID = 'sshwsp-panel-body'
 const panelTabIdOf = (id) => `sshwsp-tab-${id}`
 /**
- * The tone of one finding, for its badge.
- * Shared with the report's `reportLineTone`: WARN is amber, only text
- * naming something broken is red, and "could not be judged" is quiet, so
- * badge and report cannot describe one finding differently. An unconfirmed
- * host key is a WARN awaiting confirmation, not a broken thing.
+ * Severity bucket for the settings summary card and the detail dialog.
+ * Judged by the structured finding id rather than an English word inside the
+ * prose: an unconfirmed host key, a dead connection, an unreadable host store
+ * and a failed seam takeover are errors; everything else (including
+ * `unknown`-state findings) groups under warnings so there are two counts.
  */
-function findingToneOf (finding) {
-  const detail = String(finding?.detail ?? '')
-  if (/\bfailed\b/u.test(detail)) return 'bad'
-  return finding?.state === 'warn' ? 'warn' : 'unknown'
+function findingLevelOf (finding) {
+  const id = String(finding?.id ?? '')
+  return id === 'host-key' || id === 'connection' || id === 'host-store' || id.startsWith('seam:') ? 'error' : 'warn'
+}
+
+/** Short localized title per finding family; the full prose stays in `detail`. */
+function findingTitleOf (finding, t) {
+  const id = String(finding?.id ?? '')
+  if (id.startsWith('seam:')) return t('diagnosis.item.seam')
+  if (id.startsWith('upstream:')) return t('diagnosis.item.upstream')
+  switch (id) {
+    case 'host-key': return t('diagnosis.item.hostKey')
+    case 'connection': return t('diagnosis.item.connection')
+    case 'reconnect': return t('diagnosis.item.reconnect')
+    case 'host-store': return t('diagnosis.item.hostStore')
+    case 'host-skipped': return t('diagnosis.item.hostSkipped')
+    case 'workspace-ownership': return t('diagnosis.item.ownership')
+    case 'forward': return t('diagnosis.item.forward')
+    case 'command': return t('diagnosis.item.command')
+    case 'version': return t('diagnosis.item.version')
+    default: return t('diagnosis.item.other')
+  }
+}
+
+/** One-line summary under the count pills: the leading (error-first) item plus how many remain. */
+function diagnosisSummaryLine (items, t) {
+  if (!Array.isArray(items) || items.length === 0) return t('diagnosis.healthyLine')
+  const first = items[0]
+  const head = (typeof first.alias === 'string' && first.alias !== '' ? `${first.alias} · ` : '') + findingTitleOf(first, t)
+  return items.length > 1 ? `${head} · ${t('diagnosis.moreItems', { n: items.length - 1 })}` : head
+}
+
+/** Pure ordering shared by the card summary and the dialog list: errors before warnings. */
+function sortFindingsForDisplay (findings) {
+  const list = Array.isArray(findings) ? [...findings] : []
+  return list.sort((a, b) => (findingLevelOf(a) === 'error' ? 0 : 1) - (findingLevelOf(b) === 'error' ? 0 : 1))
+}
+
+/**
+ * Settings card content for diagnostics: count pills that open the issue list
+ * on click, plus the existing report button which opens the text report tab.
+ */
+function DiagnosisSummary ({ t, diagnosis, supportBusy, slotMissing, onOpenList, onOpenReport }) {
+  const sorted = sortFindingsForDisplay(diagnosis?.findings)
+  const errorCount = sorted.filter(item => findingLevelOf(item) === 'error').length
+  const warnCount = sorted.length - errorCount
+  const dotTone = diagnosis?.state === 'ok' ? 'ok' : diagnosis?.state === 'warn' ? 'warn' : 'off'
+  const dotLabel = sorted.length > 0 ? t('diagnosis.summaryTitle', { err: errorCount, warn: warnCount }) : t('diagnosis.ok')
+  return jsxs(Fragment, { children: [
+    jsxs('div', { className: 'sshwsp-section-head', children: [
+      jsxs('h3', { className: 'sshwsp-report-title', children: [
+        jsx('span', { children: t('support.title') }),
+        jsx('span', { className: `sshwsp-dot sshwsp-dot-${dotTone}`, role: 'img', title: dotLabel, 'aria-label': dotLabel }),
+      ] }),
+      jsx('button', {
+        type: 'button',
+        className: 'sshwsp-btn',
+        disabled: supportBusy,
+        title: t('support.hint'),
+        onClick: onOpenReport,
+        children: supportBusy ? t('check.running') : t('support.open'),
+      }),
+    ] }),
+    jsxs('button', { type: 'button', className: 'sshwsp-diag-summary', onClick: onOpenList, children: [
+      jsxs('div', { className: 'sshwsp-diag-summary-row', children: [
+        sorted.length === 0 && jsx('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-ok', children: `✓ ${t('diagnosis.ok')}` }),
+        errorCount > 0 && jsxs('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-err', children: [
+          jsx('b', { children: errorCount }), t('diagnosis.errorBadge'),
+        ] }),
+        warnCount > 0 && jsxs('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-warn', children: [
+          jsx('b', { children: warnCount }), t('diagnosis.warnBadge'),
+        ] }),
+        jsx('span', { className: 'sshwsp-diag-more', children: t('diagnosis.viewDetail') }),
+      ] }),
+      jsx('div', { className: 'sshwsp-diag-summary-sub', children: diagnosisSummaryLine(sorted, t) }),
+    ] }),
+    slotMissing && jsx('div', {
+      className: 'sshwsp-status sshwsp-status-warn',
+      style: { marginTop: 8, padding: '8px 12px', borderRadius: 6, display: 'inline-block' },
+      role: 'status',
+      children: t('queue.slotMissing'),
+    }),
+  ] })
 }
 
 

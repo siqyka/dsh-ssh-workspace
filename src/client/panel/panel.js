@@ -41,9 +41,11 @@ import {
   SHOW_SELF_CHECK_SECTION,
   SelfCheckList,
   TipMark,
+  DiagnosisSummary,
   connectionRowsOf,
   filterHostsByQuery,
-  findingToneOf,
+  findingLevelOf,
+  findingTitleOf,
   missingHostOf,
   panelTabIdOf,
   selfCheckSummary,
@@ -193,8 +195,12 @@ function RemoteWorkspacePanel ({ t, ctx }) {
    */
   const [expandedChecks, setExpandedChecks] = React.useState({})
   const [supportBusy, setSupportBusy] = React.useState(false)
-  // null = the report dialog is closed; a string = its text is on screen.
+  // reportOpen controls visibility; reportTab is 'list' or 'text'. reportText
+  // is null until the report route has answered (list tab needs only /status).
   const [reportText, setReportText] = React.useState(null)
+  const [reportOpen, setReportOpen] = React.useState(false)
+  const [reportTab, setReportTab] = React.useState('text')
+  const [reportError, setReportError] = React.useState(false)
   // undefined = closed, a host row = its switch-off confirmation. Switching
   // on needs no dialog (interrupts nothing, dials nothing), so only "off" here.
   const [powerHost, setPowerHost] = React.useState(undefined)
@@ -320,32 +326,45 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   }
 
   /**
-   * Show the diagnostic report inside the panel. A `target="_blank"` link
-   * to the report URL fails in the Desktop app (`dsh-app://` origin makes
-   * the relative href denied by the window-open policy, and an external
-   * browser lacks the Host session -> 401). Fetching the bytes through the
-   * panel's credentials and rendering a dialog works in both shells.
+   * Fetch the diagnostic report bytes through the panel's credentials (a
+   * relative `<a target="_blank">` fails under `dsh-app://` and an external
+   * browser lacks the session cookie). `withToast` toasts a failure for the
+   * explicit report button; background loads report it inside the dialog tab.
    */
-  const supportBundleAction = async () => {
+  const loadSupportText = async (withToast = false) => {
     setSupportBusy(true)
-    setReportText(null)
     try {
       const text = await fetchReportText()
       setReportText(text)
+      setReportError(false)
       return { kind: 'ok', text: t('support.opened') }
     } catch (err) {
-      return toastError(t('support.fail'), err, 'SSHWSP-E-SUPPORT-BUNDLE', () => supportBundleAction())
+      setReportError(true)
+      const failure = toastError(t('support.fail'), err, 'SSHWSP-E-SUPPORT-BUNDLE', () => { void loadSupportText(false) })
+      if (withToast) reportToast(failure)
+      return failure
     } finally {
       setSupportBusy(false)
     }
   }
 
-  /**
-   * Open the report; failures can be replayed from the toast.
-   */
-  const openSupportBundle = async () => {
-    const result = await supportBundleAction()
-    if (result.kind === 'err') reportToast(result)
+  const openSupportBundle = () => {
+    setReportTab('text')
+    setReportOpen(true)
+    void loadSupportText(true)
+  }
+
+  // Summary-card click opens the issue list immediately from /status findings,
+  // and fetches the text in the background so tab 2 and Copy are ready.
+  const openDiagnosisList = () => {
+    setReportTab('list')
+    setReportOpen(true)
+    if (reportText === null) void loadSupportText(false)
+  }
+
+  const confirmFindingKey = (alias) => {
+    setReportOpen(false)
+    selectPanelTab('hosts'); showTrustDialog(alias)
   }
 
   /**
@@ -1785,89 +1804,18 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       passthroughBusy,
       savePassthroughFallback,
       supportCard: jsxs(Fragment, { children: [
-    // ---- Diagnostic report
-    // The one artifact meant to be pasted publicly; the hint says what it
-    // contains and that it is already masked.
-    // The dot beside the title is the server-derived verdict (green fine,
-    // amber warning, grey unknown) from the same fields the report prints,
-    // so dot and paste cannot disagree.
-    // "Copy" lives inside the report window, where a report exists to copy.
-    jsxs('div', { className: 'sshwsp-section-head', children: [
-      jsxs('h3', { className: 'sshwsp-report-title', children: [
-        jsx('span', { children: t('support.title') }),
-        diagnosis !== undefined && jsx('span', {
-          className: `sshwsp-dot sshwsp-dot-${diagnosis.state === 'ok' ? 'ok' : diagnosis.state === 'warn' ? 'warn' : 'off'}`,
-          role: 'img',
-          title: diagnosis.state === 'ok'
-            ? t('diagnosis.ok')
-            : diagnosis.state === 'warn'
-              ? t('diagnosis.warn', { n: diagnosis.warn })
-              : t('diagnosis.unknown', { n: diagnosis.unknown }),
-          'aria-label': diagnosis.state === 'ok'
-            ? t('diagnosis.ok')
-            : diagnosis.state === 'warn'
-              ? t('diagnosis.warn', { n: diagnosis.warn })
-              : t('diagnosis.unknown', { n: diagnosis.unknown }),
+        // ---- Diagnostic report
+        jsx(DiagnosisSummary, {
+          t,
+          diagnosis,
+          supportBusy,
+          slotMissing: transferActionsSlot === 'missing',
+          onOpenList: openDiagnosisList,
+          onOpenReport: openSupportBundle,
         }),
-      ]}),
-      // A button, not an `<a href>`: under the Desktop app's `dsh-app://`
-      // origin a relative href is denied by the window-open policy.
-      // `openSupportBundle` fetches through the panel's credentials.
-      jsx('button', {
-        className: 'sshwsp-btn',
-        disabled: supportBusy,
-        title: t('support.hint'),
-        onClick: openSupportBundle,
-        children: supportBusy ? t('check.running') : t('support.open'),
-      }),
-    ]}),
-    jsx('div', { className: 'sshwsp-entry-meta', children: t('support.hint') }),
-    transferActionsSlot === 'missing' && jsx('div', {
-      className: 'sshwsp-status sshwsp-status-warn',
-      style: { marginTop: 8, padding: '8px 12px', borderRadius: 6, display: 'inline-block' },
-      role: 'status',
-      children: t('queue.slotMissing'),
-    }),
-    // Findings shown inline so a red dot is actionable without opening the
-    // report. Badge tone follows the report rule (WARN amber, broken red,
-    // unknown quiet), keeping badge and report consistent.
-    (diagnosis.findings ?? []).length > 0 && jsxs('div', { className: 'sshwsp-diagnosis', children: [
-      ...(diagnosis.findings ?? []).slice(0, 8).map(finding => jsxs('div', {
-        key: `${finding.id}:${finding.alias ?? ''}:${finding.detail}`,
-        className: 'sshwsp-diagnosis-row',
-        children: [
-          jsx('span', {
-            className: `sshwsp-status ${findingToneOf(finding) === 'bad' ? 'sshwsp-status-err' : findingToneOf(finding) === 'warn' ? 'sshwsp-status-warn' : 'sshwsp-status-off'}`,
-            children: finding.state === 'warn' ? t('diagnosis.warnLabel') : t('diagnosis.unknownLabel'),
-          }),
-          finding.alias !== undefined && jsx('span', { className: 'sshwsp-entry-meta', children: finding.alias }),
-          jsx('span', { className: 'sshwsp-diagnosis-detail', children: finding.detail }),
-          finding.id === 'host-key' && typeof finding.alias === 'string' && jsx('button', {
-            className: 'sshwsp-btn',
-            onClick: () => { selectPanelTab('hosts'); showTrustDialog(finding.alias) },
-            children: t('diagnosis.confirmKey'),
-          }),
-        ],
-      })),
-      (diagnosis.findings ?? []).length > 8 && jsx('div', { className: 'sshwsp-entry-meta', children: t('audit.more', { n: diagnosis.findings.length }) }),
-    ]}),
-
-    // Advisory rows beside the findings, visually quieter: a missing
-    // optional tool degrades a feature but is not why the dot is coloured.
-    (diagnosis.notes ?? []).length > 0 && jsxs('details', { className: 'sshwsp-diagnosis-notes', children: [
-      jsx('summary', { children: t('diagnosis.notes', { n: (diagnosis.notes ?? []).length }) }),
-      ...(diagnosis.notes ?? []).slice(0, 12).map(note => jsxs('div', {
-        key: `${note.id}:${note.alias ?? ''}:${note.detail}`,
-        className: 'sshwsp-diagnosis-row',
-        children: [
-          note.alias !== undefined && jsx('span', { className: 'sshwsp-entry-meta', children: note.alias }),
-          jsx('span', { className: 'sshwsp-diagnosis-detail', children: note.detail }),
-        ],
-      })),
-      (diagnosis.notes ?? []).length > 12 && jsx('div', { className: 'sshwsp-entry-meta', children: t('audit.more', { n: diagnosis.notes.length }) }),
-    ]}),
       ] }),
     }),
+
     // ---- About: the ask and the three exits
     // Last on the page: questions about the plugin, not settings.
     // `target="_blank"` lets the Host's window-open hook hand http/https to
@@ -1981,12 +1929,22 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       }),
     ]}),
     // ---- Diagnostic report dialog
-    reportText !== null && jsx(DialogSlot, {
+    reportOpen && jsx(DialogSlot, {
       component: ReportDialog,
       text: reportText,
-      onClose: () => setReportText(null),
+      onClose: () => setReportOpen(false),
       onCopy: copyOpenReport,
       t,
+      findings: diagnosis.findings ?? [],
+      notes: diagnosis.notes ?? [],
+      tab: reportTab,
+      onTabChange: setReportTab,
+      onConfirmKey: confirmFindingKey,
+      onReload: () => { void loadSupportText(false) },
+      levelOf: findingLevelOf,
+      titleOf: findingTitleOf,
+      loading: supportBusy,
+      error: reportError,
     }),
 
     // ---- Browser dialog
