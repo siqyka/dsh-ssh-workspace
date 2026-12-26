@@ -613,18 +613,20 @@ function LocalToolsCard ({ t, status, fileViewBusy, saveFileViewPreference }) {
         ],
       })
     }) }),
-    jsx('div', { className: 'sshwsp-pref-divider' }),
-    jsx(PrefSegmentRow, {
-      label: t('transfer.policy'),
-      tip: t('transfer.policyHint'),
-      value: status.preferences?.transferPolicy ?? 'ask',
-      options: [
-        { value: 'overwrite', text: t('transfer.policyOverwrite') },
-        { value: 'ask', text: t('transfer.policyAsk') },
-      ],
-      disabled: fileViewBusy,
-      onPick: (transferPolicy) => saveFileViewPreference({ transferPolicy }),
-    }),
+    jsxs('div', { className: 'sshwsp-pref-foot', children: [
+      jsx('div', { className: 'sshwsp-pref-divider' }),
+      jsx(PrefSegmentRow, {
+        label: t('transfer.policy'),
+        tip: t('transfer.policyHint'),
+        value: status.preferences?.transferPolicy ?? 'ask',
+        options: [
+          { value: 'overwrite', text: t('transfer.policyOverwrite') },
+          { value: 'ask', text: t('transfer.policyAsk') },
+        ],
+        disabled: fileViewBusy,
+        onPick: (transferPolicy) => saveFileViewPreference({ transferPolicy }),
+      }),
+    ] }),
   ] })
 }
 
