@@ -521,7 +521,6 @@ function FileReferenceCard (props) {
       jsx('h3', { children: t('passthrough.group') }),
     ]}),
     jsx(PassthroughFields, { ...props }),
-    // Visible rule separating the file-reference controls from viewing & transfer.
     jsx('div', { className: 'sshwsp-pref-divider' }),
     jsxs('label', { className: 'sshwsp-check sshwsp-pref-line', children: [
       jsxs('span', { className: 'sshwsp-field-label-row', children: [
@@ -536,6 +535,7 @@ function FileReferenceCard (props) {
         onChange: (event) => saveFileViewPreference({ showFiles: event.target.checked }),
       }),
     ] }),
+    jsx('div', { className: 'sshwsp-pref-divider' }),
     jsx(PrefSegmentRow, {
       label: t('fileview.target'),
       value: status.preferences?.fileView ?? 'sidebar',

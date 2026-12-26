@@ -2166,15 +2166,19 @@ console.log('\n[the file-reference zone: two titles, and they are not interchang
       return head >= 0 && field > head
     })(),
     'the field renders above the zone it belongs to')
-  check('a horizontal divider separates the passthrough fields from the viewing rows',
+  check('horizontal dividers separate the passthrough, show-files, view-target and transfer rows',
     (() => {
       const card = source.slice(source.indexOf('function FileReferenceCard (props) {'), source.indexOf('function PassthroughFields'))
+      const rule = "jsx('div', { className: 'sshwsp-pref-divider' })"
       const fields = card.indexOf('jsx(PassthroughFields,')
-      const rule = card.indexOf("jsx('div', { className: 'sshwsp-pref-divider' })")
-      const view = card.indexOf("t('fileview.showFiles')")
-      return fields >= 0 && rule > fields && view > rule
+      const r1 = card.indexOf(rule, fields)
+      const showFiles = card.indexOf("t('fileview.showFiles')")
+      const r2 = card.indexOf(rule, showFiles)
+      const viewTarget = card.indexOf("label: t('fileview.target')")
+      const r3 = card.lastIndexOf(rule, card.indexOf("label: t('transfer.policy')"))
+      return fields >= 0 && r1 > fields && showFiles > r1 && r2 > showFiles && viewTarget > r2 && r3 > viewTarget
     })(),
-    'the divider between file-reference fields and viewing settings is missing')
+    'a divider between the file-reference, show-files, view-target and transfer groups is missing')
   check('the scheme box keeps its own accessible name',
     source.includes("'aria-label': t('passthrough.scheme')") &&
       source.includes("'passthrough.scheme': '本机路径前缀'"),
