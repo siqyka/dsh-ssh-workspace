@@ -2,59 +2,42 @@
 
 本文件记录 dsh-ssh-workspace 0.4.0 及之后的版本变更；更早的版本见 [docs/CHANGELOG_OLD.md](./docs/CHANGELOG_OLD.md)。
 
-## [未发布]
+## [0.4.8] - 2026-12-26
 
 ### 新增
 
-- **`ssh_workspace_exec` 超时转后台而不终止远端进程**：`timeoutMs`（默认 60000 ms）改为等待预算；非 `run_in_background` 调用在预算到期仍未跑完时，若宿主提供后台任务注册表，命令继续运行并提升为后台任务，返回 `promoted: true` 与 `jobId`（附已产出的部分输出，之后用 `job_output` 收取、`job_kill` 终止）；没有后台任务注册表时才在预算到期终止并置 `timedOut`。`run_in_background: true` 立即返回 `jobId` 并忽略 `timeoutMs`；断连 `outcome: 'unknown'` 语义与不重放边界不变。
-- **凭据主密钥可迁入系统保险箱**：新增 `GET` / `POST /api/dsh-ssh-workspace/vault` 与「设置」页的凭据保险箱卡。`POST { action: 'enable' | 'disable' }` 在文件锁内于 `dsh-ssh.key`（0600 文件密钥）与系统保险箱（Windows DPAPI / macOS Keychain / Linux libsecret）之间迁移 32 字节主密钥，迁移前后读回逐字节校验；凭据密文 `enc:v1:` 格式不变。任一步失败都保持原模式与数据可读（删除钥匙文件或系统保险箱条目失败同样回退并报告），OS 模式下读不到主密钥时报错而**不清空已存凭据**；接口只返回模式、后端与可用状态，从不返回密钥。默认仍为文件密钥。
-- **主机默认目录、标签规范与面板搜索**：主机新增可选 `defaultDir`（必须以 `/` 开头，否则 `STORE_INVALID` 400；`POST /hosts/save` 未携带保留原值、空串清除），编辑器可手输或用只选目录的目录选择器回填（浏览不触发挂载）；新建远程工作区优先打开 `defaultDir`，不可列时只回退一次到登录目录并给出提示，工作区名称在用户手改前跟随目录末段（根目录回退别名）。标签支持中英文逗号分隔、最多 7 个；备注最多 70 个 Unicode 字符；「主机」页新增搜索框（多词全部命中才列出），`ssh_workspace_hosts` 的 `query` 与 `GET /hosts?query=` 同步匹配别名、地址、用户、备注和标签。未归属主机的无标题工作区在列表中以主机别名兜底显示。
-- **面板显示存储与审计日志真实路径**：`GET /status` 新增 `storePath`（`dsh-ssh.json` 真实磁盘路径）与 `audit.file`（当前审计段 `dsh-ssh-commands.jsonl` 真实绝对路径），分别在「主机」页配置路径行与「审计」页底部说明下方展示，悬停可看完整路径。
-
-- **保存主机即取出示指纹并跨重启保留待确认记录**：`POST /hosts/save` 成功后对尚未固定指纹的主机做一次只到 `hostVerifier` 为止的拨号（不认证、不发凭据、不池化），把出示的 `{ keyType, fingerprint }` 写入 `pendingHostKeys`（`dsh-ssh.json`）与 `unpinnedHostKeys`，响应带 `hostKey: { state: 'pending', keyType, fingerprint }`；面板无需点「测试连接」即可显示可点击的「待确认指纹」，DSH 重启后从 `pendingHostKeys` 恢复。确认指纹（`/hosts/trust-key`）、忘记主机密钥、删除、改名、改 host/port 都会清理待确认记录；主机不可达或握手失败不阻止保存。
-- **首次连接主机密钥改为人工确认**：未记录的主机密钥不再自动 pin，引擎拒绝握手并返回 `code: 'hostKeyUnpinned'` 与出示的 `{ keyType, fingerprint }`（不写存储、不发已保存密码、不武装重连）；用户在面板核对指纹后经 `POST /api/dsh-ssh-workspace/hosts/trust-key` 固定用户看到的指纹并重放原操作，之后指纹变化仍走 `hostKeyMismatch`；测试（probe）同样不 pin。`/ls`、`/mount` 等路由的错误体透传 `code` 与 `unpinned`，`unpinnedHostKeys` 表示已尝试连接但指纹尚未确认的主机。
-- **主机密钥未确认时名下工作区置灰**：`/status.unconfirmedHosts` 列出没有已确认 `knownHosts` 记录的主机（尚未确认的与已「忘记主机密钥」的都算）；面板的已挂载工作区行与 DSH 侧栏的工作区 / 会话行随之变暗（`data-sshwsp-hostoff`，与已停用主机同一通道），主机卡与工作区行显示「待确认指纹」小标，只置灰不拦点击；确认指纹后自动恢复，忘记或确认后立即刷新、不等下一次轮询。
+- **`ssh_workspace_exec` 超时转后台而不终止远端进程**：`timeoutMs`（默认 60000 ms）改为等待预算；非 `run_in_background` 调用预算到期未跑完且宿主提供后台任务注册表时，命令继续运行并返回 `promoted: true` 与 `jobId`（可用 `job_output` 收取、`job_kill` 终止）；无任务注册表时才在预算到期终止并置 `timedOut`。`run_in_background: true` 立即返回 `jobId` 并忽略 `timeoutMs`；断连 `outcome: 'unknown'` 不重放的边界不变。
+- **凭据主密钥可迁入系统保险箱**：新增 `GET` / `POST /api/dsh-ssh-workspace/vault` 与设置页保险箱卡，在 `dsh-ssh.key`（0600 文件密钥）与 Windows DPAPI / macOS Keychain / Linux libsecret 之间迁移主密钥并逐字节读回校验；`enc:v1:` 密文格式不变，任一步失败保持原模式与数据可读，OS 模式读不到主密钥时报错而不覆盖密文，接口从不返回密钥。默认仍为文件密钥。
+- **首次连接主机密钥改为人工确认并持久化待确认记录**：未记录的主机密钥不再自动 pin；保存主机即做一次只到 `hostVerifier` 的拨号取出示指纹（不认证、不发凭据），写入 `pendingHostKeys` 并跨重启保留；用户在面板核对指纹后经 `POST /api/dsh-ssh-workspace/hosts/trust-key` 确认并 pin（只接受与当前待确认记录一致的指纹，支持证书与 FIDO 密钥类型）。未确认指纹的主机名下工作区与会话在面板和侧栏置灰提示（不拦点击），确认后自动恢复；忘记、改名或删除会清理待确认记录。
+- **主机默认目录、标签规范与面板搜索**：主机支持可选 `defaultDir`（必须以 `/` 开头且不含控制字符，否则返回 `STORE_INVALID`；未携带保留原值、空串清除），编辑器可手输或用只选目录的浏览器回填（不触发挂载），新建远程工作区优先打开、不可列时回退登录目录并提示，名称在用户手改前跟随目录末段；标签支持中英文逗号、最多 7 个，备注最多 70 个 Unicode 字符；主机页新增多词搜索框，`ssh_workspace_hosts` 的 `query` 与 `GET /hosts?query=` 同步匹配别名、地址、用户、备注和标签。未归属主机的无标题工作区以主机别名兜底显示。
+- **面板显示存储与审计日志真实路径**：`GET /status` 新增 `storePath` 与 `audit.file`（真实磁盘路径），分别展示在主机页配置路径行与审计页说明下方，悬停可看完整路径。
 
 ### 变更
 
-- **凭据保险箱卡与诊断报告卡改为摘要展示，诊断弹窗改为双 tab**：凭据保险箱卡在标题按钮下平铺主密钥信息（第一行左为模式徽章、右为 `dsh-ssh.key` 位置说明，下一行写保护范围，OS 模式显示当前系统保险箱名与本地钥匙文件已删除说明），不带内层外框与迁移注记，仅在系统保险箱不可用时保留原因说明。诊断报告卡不再在卡内铺开原始英文 findings，改为无外框且不可点击的计数胶囊区（按 `finding.id` 分「错误」`host-key`/`connection`/`host-store`/`seam:*` 与「警告」其余项，无问题显示绿色正常胶囊）加一行首条摘要；标题圆点仍按服务端 `diagnosis.state` 三态着色，与报告判定一致。卡片唯一入口是右上「打开诊断报告」（不再放「查看详情」文字，点击落在「报告全文」tab 的「诊断详情」弹窗）：弹窗顶部可切换「问题列表」tab（支持全部/错误/警告筛选、中文短标题与别名标签，`host-key` 保留「去确认」直达指纹确认弹窗，`notes` 收在底部折叠区且不计入计数）与「报告全文」tab（保留逐行着色与换行）；两个 tab 共用底部「复制」（仅在剪贴板写入失败时选中正文）。
-- **端口转发移入「主机」页，设置页改为双列四卡布局**：端口转发表单、已存映射与转发用的首连指纹确认卡移到「主机」tab 列表下方（与主机列表之间以细分隔线和额外留白隔开）；「设置」tab 在宽面板内左侧跨两行放「文件引用设置」（含查看位置、浏览展示文件开关与底部传输同名策略分段），右列依次放「凭据保险箱」与「本地会话的 SSH 工具」，最下通栏放「诊断报告」（窄面板 ≤760px 按 DOM 顺序收成单列），持久远端会话、环境自检与页脚仍在卡片之外。
-- **已存端口转发行内编辑与逐条自动开启**：已存映射新增行内「编辑」，走 `POST /forward/save`（带 `id`）原地更新；运行中的隧道先关后开，新配置失败恢复旧配置并保留行内错误（回滚也失败返回 409，未知 id 404）。每行新增「自动开启」复选框（`POST /forward/toggle` 传 `{ id, autoStart }`），只决定启动与断线重连是否拉起该条，不立即开关当前 listener；`dsh-ssh.json` 的 `forwards.settings.autoStart` 旧全局偏好首次读取时在锁内折算进已有条目并记 `autoStartMigrated` 后不再控制启动。模型调用 `ssh_workspace_reverse_forward` 首次对某主机端口监听前须确认远端监听风险。
-- **主机编辑器改横向宽表单与本机私钥浏览**：弹窗改为 840px 横向两列布局（≤680px 回退单列），认证方式改分段按钮并移到用户名之前，默认目录与转发/压缩开关收进「高级选项」折叠区（存在非默认值时自动展开）；私钥路径旁提供只读本机目录浏览 `GET /local-browse`（只列名称、路径与是否目录、不读文件内容）。表单底栏左侧内联显示测试结果（绿点可连通毫秒数 / 红点原因 / 校验提示），不再弹 toast，表单改动后旧结果置灰提示需重测；输入说明改为占位提示、开关说明收进 `?` 气泡。主机卡「最近使用」移到「开机自动连接」开关同一行，就绪元信息垂直居中，标签与按钮间距微调。
+- **端口转发移入「主机」页，设置页改为非对称四卡布局**：端口转发表单、已存映射与首连指纹确认卡移到「主机」tab 列表下方（带分隔线与留白）；「设置」页左列跨两行放「文件引用设置」（含底部传输同名策略分段），右列依次为「凭据保险箱」与「本地会话的 SSH 工具」，最下通栏放「诊断报告」（窄面板 ≤760px 按 DOM 顺序收成单列），持久远端会话、环境自检与页脚仍在卡片之外。
+- **凭据保险箱卡与诊断报告卡改为摘要展示，诊断弹窗改为双 tab**：保险箱卡在标题按钮下平铺模式徽章与密钥位置、保护范围，不带内层外框与迁移小注，标题 `?` 只写当前系统对应的保险箱名；诊断卡改为无外框且不可点击的错误/警告计数胶囊（`host-key`/`connection`/`host-store`/`seam:*` 计为错误，其余计为警告，健康时显示未发现问题）加一行首条摘要，标题圆点仍按服务端 `diagnosis.state` 三态着色。唯一入口为右上「打开诊断报告」，打开「诊断详情」弹窗（含「问题列表」与「报告全文」两个 tab：问题列表支持全部/错误/警告筛选、中文短标题、`host-key`「去确认」按钮与底部折叠自检提示，报告全文逐行着色换行，共用底部复制）。
+- **测试连接改为握手级探测且不拦指纹确认**：`POST /test` 只完成 TCP + SSH 握手与主机密钥校验后断开，不发送密码、私钥或 agent 凭据，也不触碰连接池（ProxyJump 跳板仍需用已确认跳板的凭据认证）；未确认指纹只记为待确认而不 pin，卡片与转发行上的「待确认指纹」可点击弹出确认对话框；测试成功不代表凭据有效。
+- **已存端口转发行内编辑与逐条自动开启**：带 `id` 调 `POST /forward/save` 原地更新，运行中的隧道先关后开、新配置失败时恢复旧配置（回滚也失败返回 409，未知 id 404）；每行独立 `autoStart`（`POST /forward/toggle` 传 `{ id, autoStart }`）只决定启动与断线重连是否拉起该条，旧全局 `forwards.settings.autoStart` 首次读取时一次性迁移后不再控制启动；`ssh_workspace_reverse_forward` 首次对某主机端口监听前须确认远端监听风险。
+- **主机编辑器改横向宽表单与本机私钥浏览**：弹窗宽 840px 横向两列（≤680px 回退单列），认证方式改分段按钮，默认目录与连接开关收进「高级选项」折叠区；输入说明改为占位提示、开关说明收进 `?` 气泡；私钥路径支持通过只读 `GET /local-browse` 浏览本机目录回填；测试结果在底栏左侧内联显示（绿点可连通毫秒数 / 红点原因），表单改动后提示需重测。主机卡「最近使用」移到「开机自动连接」开关同一行。
+- **文件树支持左键拖动文件或目录到其他目录**：拖到目录行调用 `POST /rename` 的可选 `toDir` 保留原名移动；越界、只读、目标已存在或跨主机由服务端拒绝并逐项汇总，已在目标目录中的项静默跳过；重命名仍只改名。
+- **手写源码统一迁入 `src/` 并由统一构建产出 `lib/`**：宿主模块、浏览器 part 与编辑器引擎源码收进 `src/`，`npm run build` 生成并校验 `lib/`（浏览器 part 经 esbuild 压缩、CSS 模板串单独压缩，启动顺序由 `@source-order` 清单声明并校验）；`lib/` 仍为提交入库的发布产物，对外契约不变。
+- **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统，属 source-available 而非 OSI 开源许可；`package.json` 与两份 README 的许可证标识同步。
+- **`allowLan` 主机候选的网卡地址列表缓存 30 秒**：TTL 内复用 `os.networkInterfaces()` 采样，过期或时钟回拨时刷新，Host 头校验行为与放行范围不变。
 
-- **文件树支持左键拖动文件或目录到其他目录**：拖到目录行后调用 `POST /rename` 的可选 `toDir` 保留原名移动；目标已存在、越界、只读、移入自身子目录与跨主机由服务端拒绝，批量中部分失败逐项汇总。已在目标目录中的项静默跳过；行菜单 / F2 的重命名仍只改名。
-- **手写源码统一迁入 `src/` 并由统一构建产出 `lib/`**：宿主模块、浏览器 part（入口模块与各 chunk 源码）和编辑器引擎源码都收进 `src/`；`npm run build` 生成并校验整个 `lib/`，`npm run check` 串入 `check:lib`。浏览器 part 改为 esbuild 构建并 minify，CSS 模板串单独压缩；启动顺序由 `@source-order` 清单声明并双向校验。`lib/` 仍是提交入库的发布产物，宿主契约、发布内容与运行时行为不变。
-- **许可证更换为 MITNC-1.0（MIT + NO CLAUDE）**：在 MIT 条款基础上排除 Anthropic, PBC 及其关联方、代表其行事的人员与自动化系统；`package.json` / `package-lock.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，两份 README 的许可证标识与徽章同步。该许可为 source-available，非 OSI 开源许可。
-- **`allowLan` 主机候选的接口地址列表缓存 30 秒**：`serverHostCandidates` 不再每个请求调用一次 `os.networkInterfaces()`；TTL 内复用采样，过期或时钟回拨时刷新，Host 头校验行为与放行范围不变。
-
-- **面板源码瘦身**：`src/client/panel/panel.js` 把连接行合并、设置区子组件等纯搬运到 `panel/helpers.js`（不新增 chunk，文件降到 2000 行以内）。
 ### 修复
 
-- **远端 shell 的 `workdir` 落点与 Windows 拼写还原**：远端 `ssh://` 会话里传裸 POSIX 绝对 `workdir`（如 `/srv/other`、`/tmp`）现在归会话主机执行（本机直通前缀命中仍留本机），Windows 反斜杠 `ssh://` 拼写折成 `/`；并解包 Windows 宿主把完整 `ssh://` 二次拼成 `sessionCwd\ssh://…` 的路径、还原 `pwsh` 用 `path.resolve` 拼出的含独立 `ssh:/` 段本机盘符路径。盘符、UNC、相对路径与 `local:` 仍在本机执行。
-- **写越界拒绝指引改为单次升权**：`workspace-write` 拒绝写越界时的提示不再要求把整个会话切到 `danger-full-access`，改为提示支持 `sandbox_permissions` 的工具（如 write/edit/apply_patch）以 `danger-full-access` 加 `justification` 单次审批重试（会话模式不变）；目标仍须落在已挂载工作区根内这一边界不变。
-- **标签保存不落盘或被误清空**：`POST /hosts/save` 与存储层统一标签规范化：面板编辑标签现在真正写入存储；请求未携带 `tags` 时保留已存标签不覆盖，显式传数组时去空白、去重并截到 7 个，非数组报 `STORE_INVALID`。
+- **远端 shell 的 `workdir` 落点与 Windows 拼写还原**：远端 `ssh://` 会话里传裸 POSIX 绝对 `workdir`（如 `/srv/other`、`/tmp`）归会话主机执行（本机直通前缀命中仍留本机），并还原 Windows 反斜杠拼写与宿主二次拼成的 `sessionCwd\ssh://…` / `pwsh` 盘符路径；盘符、UNC、相对路径与 `local:` 仍在本机执行。
+- **写越界拒绝指引改为单次升权**：`workspace-write` 拒绝写越界时提示支持 `sandbox_permissions` 的工具以 `danger-full-access` 加 `justification` 单次审批重试（会话模式不变），目标仍须落在已挂载工作区根内。
+- **标签保存不落盘或被误清空**：`POST /hosts/save` 与存储层统一标签规范化：编辑标签真正写入存储，请求未携带 `tags` 时保留已存值，显式数组去空白、去重并截到 7 个，非数组报 `STORE_INVALID`。
+- **诊断 WARN 不再显示为红色**：诊断圆点固定为 `ok` 绿、`warn` 黄、`unknown` 灰（按服务端判定），`NOT PINNED` 行随 WARN 变黄并指引确认指纹，指纹不匹配仍为红色。
+- **SFTP 错误分类以错误 `code` 为准**：`fsCodeOf` 先按 SFTP 状态码与 errno 字符串查表映射，消息文本正则仅作末级回退，非英文 locale 的 sshd 下不再把「不存在 / 权限不足」误归为 `FS_IO_ERROR`。
+- **兼容 DSH 0.4.0-alpha.1 的 workspace domain v3 与执行宿主工具契约**：`workspaceEntityPath` 同时解析 v2 `entity.path` 与 v3 环境主目录，启动恢复、会话归属与挂载操作不再静默失效；11 个 `ssh_workspace_*` 工具声明 `host: 'independent'`，执行宿主会话下不再被 `HOST_UNSUPPORTED` 拒绝。
+- **主机密钥与重连边界修正**：`POST /hosts/reconnect` 失败体恢复 `code` 与 `unpinned` / `mismatch` 字段以便面板弹出确认卡；过期指纹捕获结果按代际丢弃，信任决策与捕获异常记入诊断环；行菜单「挂载为工作区」在指纹未确认时给出确认指引。
 
-- **测试连接只做测试，不再拦指纹确认；「待确认指纹」可点击弹窗确认**：主机卡片「测试连接」与主机表单「测试」不再因首次主机密钥未确认而拒绝或显示确认卡——`probeDescriptor` 对未记录密钥仅在本次探测接受且不 pin，并把已存主机出示的指纹记为待确认（`pendingHostKeys` / `unpinnedHostKeys`，面板随状态刷新显示「待确认指纹」；忘记密钥后再测试会重新出现），已记录指纹不匹配仍拒绝；`/test` 的已存主机分支改用探测（不池化、不 acquire/forget）。面板主机卡片与端口转发行把「待确认指纹」渲染为下划线可点击文本，点击弹出 `HostKeyTrustDialog` 确认指纹（确认后 pin 并刷新）；诊断 findings「去确认」改为打开该弹窗。
-- **首连确认卡片不再被弹窗裁掉，面板「待确认指纹」真正生效**：`HostEditor` 的表单放进独立的 `.sshwsp-dialog-scroll` 滚动容器，首次连接主机密钥确认卡片在窗口高度不足时可滚动到达；`/status` 补发 `unpinnedHostKeys`，面板对尚无连接记录的主机也建行并标记「待确认指纹」，从而隐藏红色拒绝原文（此前字段缺失，卡片仍显示英文失败文本）。补 `routes-smoke` 与 `hostkey-recovery-smoke` 断言。
-- **首连主机密钥未确认只显示指纹确认卡片**：测试连接、保存、目录浏览 / 挂载、新建远程工作区、已存端口转发的保存与开启、主机卡片立即重连、启用已停用工作区遇 `hostKeyUnpinned` 时只显示 `HostKeyFirstTrustCard`，不再并列显示红色失败文本或错误 toast；面板主机卡片与转发行显示「待确认指纹」并隐藏拒绝原文，确认后 pin 并重放原操作。文件树行菜单「挂载为工作区」只给出去面板确认指纹的指引（保留重试）；指纹不匹配仍保留原错误文案与错误提示。`/hosts/reconnect`、`/forward`、`/forward/save`、`/forward/toggle` 及数据面路由的失败响应同步透传 `code` 与 `unpinned` / `mismatch` 字段（状态码与错误消息不变）。
-- **诊断 WARN 不再显示为红色**：诊断圆点固定为 `ok` 绿、`warn` 黄、`unknown` 灰（服务端判定），报告里 `NOT PINNED` 行随 WARN 变黄，`host-key` 告警文案改为说明首连被拒并指引确认指纹，问题列表中的「去确认」按钮跳转主机页并打开指纹确认弹窗，`ssh_workspace_status` 的告警文本同步；指纹不匹配（`failed`）在报告里仍为红色（面板问题列表的「错误/警告」分级见上方「变更」条目）。
-- **SFTP 错误分类以错误 `code` 为准**：`fsCodeOf` 先按 SFTP 状态码（2 / 3）与 errno 字符串（ENOENT / ENOTDIR / EACCES / EPERM / EROFS）查表映射，消息文本正则仅作未识别 code 时的末级回退；非英文 locale 的 sshd 下不再把「不存在 / 权限不足」退化为 `FS_IO_ERROR`。
-- **兼容 DSH 0.4.0-alpha.1 的 workspace domain v3 与执行宿主工具契约**：`workspaceEntityPath` 同时解析 v2 `entity.path` 与 v3 `defaultEnvironmentId` 指向的环境主目录，启动恢复挂载、会话归属回收、面板工作区列表与挂载/卸载/启用、工具查重及 `domain/changed` 重播不再静默失效；11 个 `ssh_workspace_*` 工具声明 `host: 'independent'`，执行宿主会话下不再被 `HOST_UNSUPPORTED` 提前拒绝。
-
-- **测试连接改为握手级探测，不再发送凭据**：`POST /test` 只完成 TCP + SSH 握手与主机密钥校验后立刻断开，不做 SSH 认证、不发送密码 / 私钥及其口令 / agent、不回答 keyboard-interactive，也不触碰连接池；未确认指纹仍接受且不 pin，已存主机把出示的指纹记为待确认（表单草稿不建记录），已记录指纹不匹配仍返回 `hostKeyMismatch`。测试成功只证明可达与主机密钥状态，不证明密码或私钥有效（凭据错误或缺失不会让测试失败，实际连接才报认证失败）。ProxyJump 跳板仍需用跳板凭据认证：未确认跳板指纹在握手阶段拒绝并返回 `hostKeyUnpinned`、不发送跳板凭据，并把跳板出示的指纹记为待确认，已确认跳板才建立隧道，目标仍不发送凭据。
-- **主机密钥类型校验接受证书与 FIDO 名称**：`trustHostKey`、待确认记录写入与 `POST /hosts/trust-key` 共用 `isValidHostKeyType`，允许 OpenSSH 证书（如 `ssh-ed25519-cert-v01@openssh.com`）与 FIDO（如 `sk-ssh-ed25519@openssh.com`）等含 `@ . + _ -` 的算法名；空白、控制字符、`/`、`..` 与超长名称仍拒绝。
-- **确认指纹只接受当前待确认的那一个**：`POST /hosts/trust-key` / `trustHostKey` 要求该别名存在待确认记录且 `keyType`、`fingerprint` 都与记录一致，否则返回 `409`（`HOST_KEY_NOT_PENDING` / `HOST_KEY_PENDING_MISMATCH`）并记 `host-key` 诊断；不能再 pin 一个服务器从未出示过的指纹。别名解析失败仍允许 pin，但原因写入诊断。
-- **保存主机等待指纹捕获最多 1 秒**：`POST /hosts/save` 最多等 1 s 就返回，超时后捕获继续在后台完成并把指纹写入待确认（下一次状态刷新可见）；不可达、指纹与记录不一致、已有记录等原因写入诊断环（`host-key` / `degraded`）而不再静默丢弃。捕获完成前若该别名已被确认、忘记或删除/改地址，过期结果按代际丢弃并记诊断。
-- **重连失败恢复主机密钥字段**：`retryNow` 失败返回原始错误，`POST /hosts/reconnect` 的失败体重新并入 `code` 与 `unpinned` / `mismatch`，面板立即显示指纹确认卡片；`reconnectAction` 收到待确认拒绝时立即刷新状态，「待确认指纹」不再等轮询。
-- **面板指纹流程清理**：删除 `pendingTrust` 的 `reconnect` 死分支与无人读取的 `conn.unpinned`；`HostKeyTrustDialog` 确认后清掉该主机过期的首连卡片；`showTrustDialog` 查不到待确认行时提示「该主机当前没有待确认的主机指纹」而不是无反应。
-- **文件树提示对齐**：行菜单「挂载为工作区」在指纹未确认时提示「连接或挂载该主机并确认指纹」；拖动移动全部为无操作时提示「已在该位置，无需移动」。
-- **信任决策记入诊断环**：新增 `host-key` 诊断种类记录指纹捕获、确认、确认被拒与忘记等决策（不进入 `degraded`，不改变诊断 verdict 颜色）；待确认写失败仍记 `degraded`。
-- **发布工作流补齐入口检查**：`release.yml` 发布前运行 `check:lib` 与 `check:client-map`。
 ### 测试
 
-- **补边界单测与首连确认覆盖**：新增 `tests/core/shared-smoke.mjs`（`shellQuote` 经 `sh printf` 往返、`escapeRegExp` 等）；`protocol-smoke` 补 `/../..`、`/a/./b/../`、`//` 与不完整尾拼写；`ssh-config-smoke` 补 `Match all` 归属、`Host a !a` 全否定与含正则元字符 alias；`remote-fs-smoke` 补 `fsCodeOf` 表驱动；`hostkey-recovery-smoke`、`host-intent-smoke`、`jump-tunnels-smoke`、`fake-transport-smoke`、`routes-smoke` 补首连确认、trust-key 路由与缓存断言；`hostkey-recovery-smoke` 另补 `pendingHostKeys` 持久化、重启恢复、确认清理与畸形记录丢弃，`routes-smoke` 补保存时捕获待确认指纹及其响应形状。
-- **补齐审查遗留的边界 / 属性 / 故障注入测试**：`protocol-smoke` 补路径归一化定种幂等属性与 `isDetachedTarget` 嵌套矩阵；`ssh-config-smoke` 补 `Match` 表驱动组合（多值空白分隔、逗号速记含否定、`exec` 拒绝）并钉住 `Host a,b` 的空白切分现状；`reconnect-smoke` 补 jitter 上下界与 `maxDelayMs < baseDelayMs` 修正；`connection-lifecycle-smoke` 补恰好 4 MiB body 与谎报 `Content-Length`；`exec-stream-smoke` 补 2 MiB 多字节字符截断（尾字符冲成 `U+FFFD`）与传输中途死亡的 `outcomeUnknown` 传播；`store-secrets-smoke` 补 store 文件原子写入后 0600 保持（win32 跳过）。
-- **补主机密钥与探测覆盖**：断言证书/FIDO 类型可确认并重连、`trust-key` 仅在待确认指纹匹配时成功（`409`）、重连失败体带主机密钥字段、保存捕获超时与过期捕获竞态、忘记密钥后测试重新记录待确认指纹（跳板未确认时测试拒绝并记录跳板待确认），以及测试连接对未确认/已确认/密码错/私钥口令/跳板各场景的认证尝试数均为 0；`client-shape` 两处易碎源码切片加固。
+- **补首连确认、标签/保险箱与执行超时覆盖**：新增 `tests/core/shared-smoke.mjs` 及首连确认、标签规范化、`/vault` 迁移回滚、默认目录、本机私钥浏览、行内转发编辑与超时转后台的套件断言，扩展 `protocol`、`ssh-config`、`remote-fs`、`store-secrets` 边界与故障注入用例。
+- **发布工作流补齐入口检查**：`release.yml` 发布前运行 `check:lib` 与 `check:client-map`，确保发布产物与源码一致。
 
 ## [0.4.7] - 2026-12-22
 
