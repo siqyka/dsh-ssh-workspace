@@ -143,10 +143,11 @@ export function writeModeDenialReason (mode) {
  *   session says "view only".
  *
  * @param {object} [session] - the calling agent's session, when there is one.
+ * @param {symbol} [parent] - enclosing execution token carrying an approved escalation, when nested.
  * @returns {string | undefined} the effective mode, `undefined` when unconfined.
  */
-export function sessionModeOf (ctx, session) {
-  return sessionPolicyOf(ctx, session)?.mode
+export function sessionModeOf (ctx, session, parent) {
+  return sessionPolicyOf(ctx, session, parent)?.mode
 }
 
 /**
@@ -193,15 +194,24 @@ function resolvePolicyService (ctx) {
  * "absolute" because `fs-shim.js` patches `node:path`; if that patch is missing
  * every remote session throws here — a wiring bug that must read as one.
  *
+ * `parent` is the enclosing PTC execution token (`exec.parent.token`). The host
+ * registers an approved one-shot escalation under that token and resolves it
+ * ahead of the session's standing mode; hosts that predate token escalation
+ * ignore the extra `parent` key on the request.
+ *
  * @param {object} [session] - the calling agent's session, when there is one.
+ * @param {symbol} [parent] - enclosing execution token carrying an approved escalation, when nested.
  * @returns {{mode: string, workspaceRoot?: string, additionalWritableRoots?: string[], unresolved?: true, reason?: string} | undefined}
  *   `undefined` when the composition has no sandbox policy at all.
  */
-export function sessionPolicyOf (ctx, session) {
+export function sessionPolicyOf (ctx, session, parent) {
   const policy = resolvePolicyService(ctx)
   if (policy === undefined || policy === null || typeof policy.resolve !== 'function') return undefined
   try {
-    const resolved = policy.resolve(session === undefined || session === null ? {} : { session })
+    const request = {}
+    if (session !== undefined && session !== null) request.session = session
+    if (typeof parent === 'symbol') request.parent = parent
+    const resolved = policy.resolve(request)
     const mode = typeof resolved?.mode === 'string' ? resolved.mode : READ_ONLY
     const root = typeof resolved?.workspaceRoot === 'string' && resolved.workspaceRoot !== '' ? resolved.workspaceRoot : undefined
     // Session-granted extra directories travel with the policy: the write fence
