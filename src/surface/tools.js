@@ -1266,13 +1266,14 @@ async function startBackgroundExec (ctx, engine, alias, command, options, exec) 
 /**
  * The session's resolved sandbox policy for tools that mutate outside `ctx.fs`.
  * Returns the whole policy because upload/download also need `workspaceRoot`
- * and the `unresolved` mark.
+ * and the `unresolved` mark. `exec.parent.token` is forwarded so a nested call
+ * inside PTC inherits an execution escalation approved on the outer call.
  *
  * @returns {{mode: string, workspaceRoot?: string, additionalWritableRoots?: string[], unresolved?: true, reason?: string} | undefined}
  *   the policy, `undefined` when the composition confines nothing.
  */
 function sessionSandboxPolicy (ctx, exec) {
-  return sessionPolicyOf(ctx, exec?.agent?.session)
+  return sessionPolicyOf(ctx, exec?.agent?.session, exec?.parent?.token)
 }
 
 /**
