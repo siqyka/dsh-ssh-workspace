@@ -113,6 +113,8 @@ export class SshWorkspaceEngine {
     this.generations = new Map()
     /** @type {Map<string, Promise<object>>} alias → in-flight acquire. */
     this.acquiring = new Map()
+    /** @type {Map<string, {controller: AbortController, timer: object}>} alias → cancel handle for `acquiring`. */
+    this.acquiringControls = new Map()
     /**
      * Aliases the boot auto-connect restore queued or is dialing, so `/status`
      * reports "connecting" from the first poll.
@@ -683,6 +685,8 @@ export class SshWorkspaceEngine {
     if (this.disposed) return
     this.disposed = true
     clearInterval(this.sweeper)
+    for (const alias of [...this.acquiringControls.keys()]) this.abortAcquire(alias)
+    this.autoConnectPending?.clear?.()
     this.reconnector?.dispose()
     for (const [alias, record] of this.pool) this.closeRecord(alias, record)
     this.pool.clear()
@@ -761,10 +765,36 @@ export class SshWorkspaceEngine {
     try { record.jumpChain?.close?.() } catch { /* already gone */ }
   }
 
+  /**
+   * Cancel an in-flight pooled dial (or a boot auto-connect entry still queued
+   * behind an earlier dial) for one alias, without touching its pool record.
+   * Slots are removed BEFORE aborting so the dying attempt's `finally` cannot
+   * clear a newer slot and a later acquire dials fresh settings immediately.
+   *
+   * @param {string} alias - host alias.
+   * @returns {boolean} true when an in-flight dial or queued entry was present.
+   */
+  abortAcquire (alias) {
+    const target = String(alias)
+    const hadPending = this.acquiring.has(target) || this.autoConnectPending?.has(target) === true
+    this.autoConnectPending?.delete(target)
+    this.acquiring.delete(target)
+    const control = this.acquiringControls.get(target)
+    this.acquiringControls.delete(target)
+    if (control !== undefined) {
+      clearTimeout(control.timer)
+      try { control.controller.abort() } catch { /* teardown must not throw on abort */ }
+    }
+    return hadPending
+  }
+
   /** Drop the pooled connection because its configuration changed; next use reconnects. */
   forget (alias) {
     // A host edit or delete invalidates any fingerprint capture still in flight.
     this.#bumpHostKeyEpoch(String(alias))
+    // A dial started under the OLD descriptor must not keep holding the
+    // `connecting` badge or make future acquires join its stale socket.
+    this.abortAcquire(alias)
     // A deliberate disconnect / config edit cancels background retry: retrying
     // the old descriptor would fight the edit, and the close handler is
     // identity-guarded.
@@ -1231,30 +1261,74 @@ export class SshWorkspaceEngine {
       this.closeRecord(alias, existing)
     }
     const pending = this.acquiring.get(alias)
-    if (pending !== undefined) return await pending
-    const task = this.#connect(alias, options.signal)
+    if (pending !== undefined) return await this.#joinAcquire(pending, options.signal)
+    const { controller, timer, forwardAbort } = this.#acquireController(alias, options.signal)
+    const task = this.#connect(alias, controller.signal)
     this.acquiring.set(alias, task)
+    this.acquiringControls.set(alias, { controller, timer })
     try {
       return await task
     } catch (error) {
-      // Remember the failure before any retry decision: it is the only status
-      // channel for a fatal failure that arms no loop row.
-      this.failures.set(alias, error instanceof Error ? error.message : String(error))
-      // Foreground failures are a status transition; background attempts and
-      // caller aborts are handled elsewhere.
-      if (options.background !== true && error?.name !== 'AbortError' && options.signal?.aborted !== true) {
-        const kind = typeof error?.kind === 'string' ? error.kind : 'unknown'
-        const headline = String(error instanceof Error ? error.message : error).split('\n')[0]
-        this.diagnostics.record(KINDS.connectFailed, `connect failed (${kind}): ${headline}`, { alias })
-      }
-      // Hand a failed foreground acquire to the background loop so recovery
-      // does not depend on the next user action; never retry fatal failures.
-      if (options.background !== true && this.reconnector !== undefined && error?.fatal !== true) {
-        this.reconnector.noteLost(alias, error instanceof Error ? error.message : String(error))
-      }
+      this.#acquireFailed(alias, error, options.background === true)
       throw error
     } finally {
+      clearTimeout(timer)
+      options.signal?.removeEventListener?.('abort', forwardAbort)
       if (this.acquiring.get(alias) === task) this.acquiring.delete(alias)
+      if (this.acquiringControls.get(alias)?.controller === controller) this.acquiringControls.delete(alias)
+    }
+  }
+
+  /** Await an existing in-flight acquire while still honouring this caller's abort signal. */
+  async #joinAcquire (pending, signal) {
+    if (signal === undefined || typeof signal.addEventListener !== 'function') return await pending
+    return await new Promise((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort)
+        reject(signal.reason ?? Object.assign(new Error('connection attempt aborted'), { name: 'AbortError' }))
+      }
+      if (signal.aborted === true) { onAbort(); return }
+      signal.addEventListener('abort', onAbort, { once: true })
+      pending.then(
+        (value) => { signal.removeEventListener('abort', onAbort); resolve(value) },
+        (error) => { signal.removeEventListener('abort', onAbort); reject(error) },
+      )
+    })
+  }
+
+  /** Build the engine-owned controller and overall deadline for one fresh acquire task. */
+  #acquireController (alias, externalSignal) {
+    const controller = new AbortController()
+    const forwardAbort = () => { controller.abort(externalSignal?.reason) }
+    if (externalSignal !== undefined) {
+      if (externalSignal.aborted === true) forwardAbort()
+      else externalSignal.addEventListener?.('abort', forwardAbort, { once: true })
+    }
+    // Bounds multi-hop chains whose per-hop timeouts alone could add up (and
+    // callers that pass no signal/deadline of their own at all).
+    const budgetMs = Math.max(this.tuning.connectTimeoutMs * 4, 60_000)
+    const timer = setTimeout(() => {
+      const timeout = new Error(`connection attempt to ${JSON.stringify(alias)} timed out after ${budgetMs} ms`)
+      timeout.code = 'ETIMEDOUT'
+      controller.abort(timeout)
+    }, budgetMs)
+    if (typeof timer.unref === 'function') timer.unref()
+    return { controller, timer, forwardAbort }
+  }
+
+  /** Record a real acquire failure (never a deliberate abort) and arm background recovery. */
+  #acquireFailed (alias, error, background) {
+    // Deliberate cancellation is not a failure and must not paint the card red.
+    if (error?.name === 'AbortError') return
+    this.failures.set(alias, error instanceof Error ? error.message : String(error))
+    if (background) return
+    const kind = typeof error?.kind === 'string' ? error.kind : 'unknown'
+    const headline = String(error instanceof Error ? error.message : error).split('\n')[0]
+    this.diagnostics.record(KINDS.connectFailed, `connect failed (${kind}): ${headline}`, { alias })
+    // Hand a failed foreground acquire to the background loop so recovery
+    // does not depend on the next user action; never retry fatal failures.
+    if (this.reconnector !== undefined && error?.fatal !== true) {
+      this.reconnector.noteLost(alias, error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -1303,6 +1377,12 @@ export class SshWorkspaceEngine {
         reject(enrichConnectError(resolved.alias, resolved, error, this.tuning.connectTimeoutMs))
       }
       const onAbort = () => {
+        // Preserve an explicit abort reason (e.g. overall budget timeout with
+        // code ETIMEDOUT); a plain abort() carries the default AbortError.
+        if (signal?.reason instanceof Error) {
+          fail(signal.reason)
+          return
+        }
         const aborted = new Error(`connection attempt to ${JSON.stringify(resolved.alias)} was aborted`)
         aborted.name = 'AbortError'
         fail(aborted)
@@ -1631,7 +1711,17 @@ export class SshWorkspaceEngine {
         }
         reject(error)
       }
-      const onAbort = () => fail('aborted', 'ABORT_ERR')
+      const onAbort = () => {
+        const reason = signal?.reason
+        if (reason instanceof Error && reason.name !== 'AbortError') {
+          if (settled) return
+          settled = true
+          cleanup()
+          reject(reason)
+          return
+        }
+        fail('aborted', 'ABORT_ERR')
+      }
       const onClose = () => fail('the hop connection closed before the tunnel opened')
       const onError = () => { /* the close event or callback reports the failure */ }
       const timer = setTimeout(() => {

@@ -2556,10 +2556,37 @@ async function postChunk (route, body, chunks = []) {
       check('...without opening a connection (no dial, no pool record)',
         contractEngine.pool.size === 0, String(contractEngine.pool.size))
 
+      contractEngine.autoConnectPending = new Set(['alpha-store'])
       const off = await mark({ alias: 'alpha-store', enabled: false })
       check('clearing the mark answers 200 and clears the intent',
         off.status === 200 && JSON.stringify(contractEngine.store.entryStore.autoConnectHosts()) === '[]',
         `${off.status} ${JSON.stringify(contractEngine.store.entryStore.autoConnectHosts())}`)
+      check('...and drops a queued boot auto-connect entry from status.connecting',
+        contractEngine.autoConnectPending.has('alpha-store') === false)
+      delete contractEngine.autoConnectPending
+
+      {
+        // Disconnecting a host with NO pooled socket yet must also tear down any
+        // in-flight dial / boot-queue slot via engine.forget(), or it stays
+        // showing 连接中… forever after the user disconnected it.
+        let forgetCalls = 0
+        const realForget = contractEngine.forget
+        contractEngine.forget = () => { forgetCalls += 1 }
+        try {
+          const { res, state } = fakeRes()
+          await findRoute(ROUTES.hostDisconnect).handler(fakeReq({
+            method: 'POST',
+            headers: { host: 'localhost:4074', 'content-type': 'application/json' },
+            body: { alias: 'alpha-store' },
+          }), res)
+          const body = JSON.parse(state.body)
+          check('disconnecting a not-yet-pooled host answers ok and calls engine.forget to cancel in-flight dials',
+            state.status === 200 && body.ok === true && body.disconnected === false && forgetCalls === 1,
+            `${state.status} ${state.body} forgetCalls=${forgetCalls}`)
+        } finally {
+          contractEngine.forget = realForget
+        }
+      }
 
       // Enabling an alias nothing defines would fail on every start; the route refuses it.
       const unknown = await mark({ alias: 'nobody', enabled: true })

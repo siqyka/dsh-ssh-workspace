@@ -18,7 +18,7 @@
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
 | modules under `src/` | 123 | recursive listing |
 | test suites | 112 | `tests/run.mjs` |
-| passing assertions (sampled) | 9824 | measured 2026-12-26 |
+| passing assertions (sampled) | 9842 | measured 2026-12-26 |
 
 <!-- doc-numbers:end -->
 
@@ -306,7 +306,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
 | `forwarding-smoke` | 无 | 240 | 正 / 反向字节往返与已存映射不变量（意图 `enabled` 与事实 `live` 分离）；逐条 `autoStart` 一次性迁移与只开 opted-in 行；行内更新回滚（旧配置恢复/重开失败如实返回）与路由 409/404；行内编辑渲染与反向转发首次监听确认 |
-| `jump-tunnels-smoke` | 真 ssh2（假服务器） | 109 | `ProxyJump` 解析与拒绝（多跳顺序、IPv6、>8 跳与自引用），加真隧道逐跳核对 `direct-tcpip`、源端口证明走 bastion、拒绝转发时目标零连接；某跳首连未确认时拒绝并带该跳 alias，确认后通过、跳板机或目标换键均走 mismatch；未登记 `user@host:port` 跳点按 agent 直连、`user@host` 默认端口 22、缺 user 明确报错；隧道开通挂起/跳板中途断开/取消信号均在限时内 settle 并清空 `acquiring`、不残留跳板连接，目标握手失败也关闭已开跳板 |
+| `jump-tunnels-smoke` | 真 ssh2（假服务器） | 121 | `ProxyJump` 解析与拒绝（多跳顺序、IPv6、>8 跳与自引用），加真隧道逐跳核对 `direct-tcpip`、源端口证明走 bastion、拒绝转发时目标零连接；某跳首连未确认时拒绝并带该跳 alias，确认后通过、跳板机或目标换键均走 mismatch；未登记 `user@host:port` 跳点按 agent 直连、`user@host` 默认端口 22、缺 user 明确报错；隧道开通挂起/跳板中途断开/取消信号均在限时内 settle 并清空 `acquiring`、不残留跳板连接，forget 中止旧配置拨号不记失败且立释槽位、加入者在途取消不误杀共享拨号，目标握手失败也关闭已开跳板 |
 | `transport-smoke` | 无 | 102 | 传输路由与流式通道；**逐主机开关**：未勾选的主机必须产生与它们出现之前逐字节相同的配置；`agentForward` 绝不能写在连接级（ssh2 在无 agent 时于 `connect()` 同步抛错）；`run_in_background` 与 `timeoutMs` 等待预算转后台的 job 契约、取消与回退 |
 | `terminal-smoke` | 无 | 88 | 持久 shell 的 marker 分帧（退出码回收、`cd` 跨调用、会话死亡失败挂起调用）与 `spawnTerminal` 接缝 |
 | `remote-shells-smoke` | 无 | 83 | `shells()` 只报主机上真实存在的 shell、扫描没完成必须抛错而不是报空；三个 ssh2 陷阱：`setWindow` 无回调、关态 `_write` 吞回调、静默 peer 只发 close |
@@ -315,7 +315,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `reconnect-smoke` | 无 | 86 | 断线后的后台重连（纯逻辑、注入时钟）：退避 1s → 60s 封顶、**抖动只向下**因此上限是真上限、只对「还有人要」的主机启动、消费者全没了就报 `gave-up`、`cancel` 之后**永不拨号**（「断开」是终态）、`isWanted` 抛错不得被当成「要」；手动 `retryNow` 在途时状态暴露 `phase: 'connecting'` 且完成后清除，`cancel` 能中止在途手动重连且不写回条目 |
+| `reconnect-smoke` | 无 | 90 | 断线后的后台重连（纯逻辑、注入时钟）：退避 1s → 60s 封顶、**抖动只向下**因此上限是真上限、只对「还有人要」的主机启动、消费者全没了就报 `gave-up`、`cancel` 之后**永不拨号**（「断开」是终态）、`isWanted` 抛错不得被当成「要」；手动 `retryNow` 在途时状态暴露 `phase: 'connecting'` 且完成后清除，`cancel` 能中止在途手动重连且不写回条目，新 `retryNow` 顶掉上一轮在途重试并中止其信号且不删新条目 |
 | `fake-transport-smoke` | 真实 `ssh2` | 60 | **触发，而不是分支**。前三个套件只证明「代码知道连接死了之后做什么」，没有一个证明「连接会被报告为死了」。这个对着真实 TCP 的假服务器跑引擎：硬断 → 后台循环自行启动 → 自动连回；`forget` 与空闲回收**不**触发；换密钥 → 阶梯终止于 `gave-up`；**命令通道的参数袋**——ssh2 只在第二个参数是函数时才替换成 `{}`，传别的会让每条命令都 reject 而能力探测吞掉后报全 unknown；首连未确认指纹不自动 pin |
 | `connect-errors-smoke` | 真实 `ssh2` | 35 | 连接失败分类与富化：各 errno / 消息形态映射、未知兜底、主机密钥优先、超时带等待秒数、原始错误留 `cause`；真实引擎拨关闭的回环端口，诊断环留一条 `connect-failed` |
 | `replay-smoke` | 无 | 34 | 写类 SFTP 操作失败后**不重放**（第一次可能已在服务器落地，重放就是执行两次），改标 `outcome: 'unknown'` 并保留原始报错；远端命令走显式 `replay: 'safe'` 才重试 |
@@ -352,7 +352,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `routes-smoke` | 无 | 462 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/status` 报告真实存储文件与当前审计日志磁盘路径；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存；保险箱 `/vault`、`defaultDir` 与 `proxyJump` 校验透传（创建/更新同校验、非数组 400、清空与保留）及本机私钥只读浏览 `/local-browse`；上传落盘与分片最终发布向 `noteWrite` 上报而中间分片不报 |
+| `routes-smoke` | 无 | 464 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发、无池内连接的断开也调 `forget` 取消在途拨号、关闭开机自动连接清排队标记；`/status` 报告真实存储文件与当前审计日志磁盘路径；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存；保险箱 `/vault`、`defaultDir` 与 `proxyJump` 校验透传（创建/更新同校验、非数组 400、清空与保留）及本机私钥只读浏览 `/local-browse`；上传落盘与分片最终发布向 `noteWrite` 上报而中间分片不报 |
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 142 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝；远端成功分支向 `noteWrite` 上报新旧两个拼写、被拒分支不上报 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 121 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存；远端保存与编辑落盘后向 `noteWrite` 上报（带主机别名）、被拒不上报 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |

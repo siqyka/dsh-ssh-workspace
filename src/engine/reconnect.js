@@ -228,6 +228,9 @@ export class ReconnectScheduler {
     if (previous !== undefined) {
       if (previous.timer !== undefined) this.clearTimer(previous.timer)
       this.entries.delete(target)
+      // A previous attempt already in flight must stop dialing too; its
+      // handlers are identity-guarded so its late result cannot overwrite us.
+      try { previous.controller?.abort() } catch { /* already aborted */ }
     }
     const entry = {
       alias: target,

@@ -837,6 +837,90 @@ try {
     check('aborting during forwardOut rejects with AbortError instead of hanging to 15s',
       abortError?.name === 'AbortError', `${abortError?.name}: ${abortError?.message}`)
     check('...and clears the acquiring slot', await waitFor(() => engine.acquiring.size === 0))
+    check('...and a deliberate abort does NOT record a failure on the card',
+      engine.failures.has('inner') === false, JSON.stringify(engine.failures.get('inner')))
+  }
+  {
+    // A dial started under an old descriptor (e.g. before the user removed a
+    // dead ProxyJump and clicked Test, which then succeeded in 24ms) must be
+    // cancelled by forget() rather than keeping `connecting` forever.
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true, holdTcpip: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+      { alias: 'direct', host: '127.0.0.1', port: target.port, user: 'tester', auth: { kind: 'password', password: 'targetpw' } },
+    ], { connectTimeoutMs: 15_000 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+    pinServer(engine, 'direct', target)
+
+    engine.autoConnectPending.add('inner')
+    const oldAttempt = engine.acquire('inner').then(() => undefined, error => error)
+    check('the old-config dial reached the bastion tunnel request',
+      await waitFor(() => bastion.forwardRequests.length > 0 && engine.acquiring.size === 1))
+    engine.forget('inner')
+    check('forget() frees the acquiring and acquiringControls slots and boot queue SYNCHRONOUSLY',
+      engine.acquiring.size === 0 && engine.acquiringControls.size === 0 && !engine.autoConnectPending.has('inner'),
+      `acquiring=${engine.acquiring.size} controls=${engine.acquiringControls.size}`)
+    const oldResult = await oldAttempt
+    check('the superseded dial settles with AbortError instead of lingering',
+      oldResult?.name === 'AbortError', `${oldResult?.name}: ${oldResult?.message}`)
+    check('...and a deliberate cancel records NO failure row on the card',
+      engine.failures.has('inner') === false, String(engine.failures.get('inner')))
+    check('...and closes the bastion hop connection without leaking it',
+      await waitFor(() => bastion.liveConnections === 0), `live=${bastion.liveConnections}`)
+    const freshRecord = await engine.acquire('direct')
+    check('after cancelling the stale dial a fresh acquire connects cleanly',
+      freshRecord?.broken === false && engine.pool.has('direct') === true)
+  }
+  {
+    // Two callers share one in-flight acquire: aborting the JOINER's signal
+    // releases the joiner at once without killing the shared dial underneath;
+    // abortAcquire() then cancels the underlying dial itself.
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true, holdTcpip: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+    ], { connectTimeoutMs: 15_000 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+
+    const mainAttempt = engine.acquire('inner').then(() => 'connected', error => error)
+    check('the shared main dial reached forwardOut',
+      await waitFor(() => bastion.forwardRequests.length > 0))
+    const joinController = new AbortController()
+    const joinedAttempt = engine.acquire('inner', { signal: joinController.signal }).then(() => 'connected', error => error)
+    joinController.abort()
+    const joinResult = await joinedAttempt
+    check('aborting a JOINING caller rejects that caller with AbortError promptly',
+      joinResult?.name === 'AbortError', `${joinResult?.name}: ${joinResult?.message}`)
+    check('...while the shared underlying dial keeps running (slot still occupied)',
+      engine.acquiring.size === 1)
+    check('abortAcquire removes the slot synchronously and reports it removed',
+      engine.abortAcquire('inner') === true && engine.acquiring.size === 0 && engine.acquiringControls.size === 0)
+    const mainResult = await mainAttempt
+    check('...and the underlying dial then aborts cleanly with no failure row',
+      mainResult?.name === 'AbortError' && engine.failures.size === 0, `${mainResult?.name} failures=${engine.failures.size}`)
   }
   {
     // The tunnel through the bastion opened fine, but the TARGET refused auth:

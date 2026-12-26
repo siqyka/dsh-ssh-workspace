@@ -454,6 +454,10 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           // it behind the user's back. Clear first; a write failure fails the
           // request rather than leaving a lying "off" button.
           try { engine.store.entryStore.setAutoConnect?.(alias, false) } catch { /* bookkeeping */ }
+          // No pooled socket does not mean "nothing is dialing": an in-flight
+          // acquire or a boot-queue slot still reports `connecting`. forget()
+          // aborts that dial, clears the queue slot and cancels any retry loop.
+          engine.forget?.(alias)
           writeJson(res, 200, { ok: true, disconnected: false })
           return
         }
@@ -570,6 +574,10 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             return
           }
           const autoConnect = engine.store.entryStore.setAutoConnect(alias, enabled)
+          // An unchecked boot auto-connect entry still waiting behind an
+          // earlier host in the serial restore loop must stop reporting
+          // "connecting" now; already-live sockets are left alone.
+          if (!enabled) engine.autoConnectPending?.delete?.(alias)
           writeJson(res, 200, { ok: true, alias, enabled, autoConnect })
         } catch (error) {
           writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })
