@@ -361,6 +361,17 @@ export const HOST_SHAPES = Object.freeze({
     detail: 'workspaceFiles.changes must accept its { path, hostId? } location as its 2nd argument',
     seam: 'PATCH-workspace-files',
   },
+  // Older Hosts declare `search(scope, request, signal)` (3 params) without a
+  // `location` argument; `count >= 3` keeps the bridge installed for them while
+  // its runtime guard (`location.path` + 3rd argument `request.query`) delegates
+  // every legacy 3-arg call untouched. The bridge itself calls `search` with 4.
+  'workspaceFiles.search.location': {
+    service: 'workspaceFiles',
+    probe: (files) => declaredParameters(files?.search),
+    expect: (parameters) => typeof parameters?.count === 'number' && parameters.count >= 3,
+    detail: 'workspaceFiles.search must accept { path, hostId? } before the request argument (4-param Hosts)',
+    seam: 'PATCH-workspace-files',
+  },
 
   // --- ctx.shell (PATCH-shell) ---------------------------------------------
   'shell.execute.spec': {

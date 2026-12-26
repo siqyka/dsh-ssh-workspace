@@ -2,7 +2,7 @@
  * Bridge the Host's `workspaceFiles` Remote service for `ssh://` locations.
  *
  * The sidebar's native file tree (and `dsh-resource://file/session/...` readers)
- * call `ctx.remote.workspaceFiles.list/stat/read/readBytes/changes` with
+ * call `ctx.remote.workspaceFiles.list/stat/read/readBytes/changes/search` with
  * `location = { path }` taken from the Session's `workingDirectory`. For a remote
  * Session that `path` is `ssh://<alias>/<abs>`. Upstream's `WorkspaceFiles`
  * authorizes locations with a local/exec-host `assertAbsolutePath` that checks
@@ -27,6 +27,10 @@
  *   frames. Watch setup/transport failures are reported with code
  *   `workspace-file/watch-unsupported`, which the sidebar treats as "watching
  *   unsupported, list still works" instead of failing the row.
+ * - `search` walks directories through `ctx.fs` (`listDir`) instead of spawning
+ *   ripgrep, so it needs neither `ctx.subprocess` nor an `rg` binary on the
+ *   remote host. It reproduces upstream's match, ancestor-directory, sorting,
+ *   result-cap and incomplete-flag rules, plus `.gitignore` file rules.
  *
  * @module @shiqyka/dsh-ssh-workspace/workspace-files
  */
@@ -46,6 +50,10 @@ const DEFAULT_CONFIG = Object.freeze({
   maxLines: 5000,
   maxEntries: 2000,
 })
+
+const SEARCH_DEFAULTS = Object.freeze({ maxResults: 512, maxEntries: 100000, timeoutMs: 30000 })
+const VCS_NAMES = new Set(['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'])
+const IGNORE_FILE_MAX_BYTES = 256 * 1024
 
 let probedRemoteError = false
 let RemoteErrorClass = null
@@ -77,6 +85,11 @@ function capOf (service, key) {
   return Number.isSafeInteger(value) && value >= 1 ? value : DEFAULT_CONFIG[key]
 }
 
+function searchCapOf (service, key) {
+  const value = service?.config?.search?.[key]
+  return Number.isSafeInteger(value) && value >= 1 ? value : SEARCH_DEFAULTS[key]
+}
+
 function integerAtLeast (value, min, name) {
   if (!Number.isSafeInteger(value) || value < min) {
     throw workspaceError('gateway/bad-request', `${name} must be a safe integer of at least ${min}`)
@@ -91,14 +104,33 @@ function integerAtLeast (value, min, name) {
  */
 export function remoteLocationPath (location) {
   if (location === null || typeof location !== 'object' || typeof location.path !== 'string') return undefined
-  const unfolded = unfoldRemoteSpelling(location.path)
+  const unfolded = unwrapNestedRemoteSpelling(unfoldRemoteSpelling(location.path))
   return isRemotePath(unfolded) ? unfolded : undefined
+}
+
+/**
+ * Unwrap `ssh://` paths joined onto an `ssh://` cwd by the browser's local-only
+ * `resolveWorkspacePath` helper, which produces
+ * `ssh://alias/root/ssh://alias/root/file` because `isAbsoluteWorkspacePath`
+ * does not know the `ssh://` scheme. Normalized remote path segments never
+ * contain `ssh://`, so slicing from the inner scheme recovers the real target.
+ * @param {string} spelling
+ */
+export function unwrapNestedRemoteSpelling (spelling) {
+  if (!isRemotePath(spelling)) return spelling
+  let current = spelling
+  let inner = current.indexOf('ssh://', 6)
+  while (inner !== -1) {
+    current = current.slice(inner)
+    inner = current.indexOf('ssh://', 6)
+  }
+  return current
 }
 
 function parseRemoteSpelling (rawPath) {
   let parsed
   try {
-    parsed = parseRemotePath(unfoldRemoteSpelling(rawPath))
+    parsed = parseRemotePath(unwrapNestedRemoteSpelling(unfoldRemoteSpelling(rawPath)))
   } catch (cause) {
     throw workspaceError('gateway/bad-request', `invalid ssh:// location path: ${String(cause?.message ?? cause)}`, {}, { cause })
   }
@@ -279,20 +311,25 @@ async function listTypeOf (fs, child, signal) {
   return 'other'
 }
 
+async function resolveDirectoryTarget (fs, auth, signal) {
+  const entry = await guardedFs(auth.sshPath, undefined, () => fs.lstat(auth.sshPath, undefined, signal))
+  if (entry === undefined || entry === null) throw workspaceError('workspace-file/not-found', `no entry at "${auth.sshPath}"`, { path: auth.sshPath })
+  const target = await guardedFs(auth.sshPath, undefined, () => fs.resolve(auth.sshPath, { signal }))
+  if (entry.type !== 'directory') {
+    if (entry.type !== 'symlink') throw workspaceError('workspace-file/not-directory', `"${auth.sshPath}" is a ${String(entry.type)}`, { path: auth.sshPath })
+    const resolvedInfo = await guardedFs(auth.sshPath, undefined, () => fs.stat(target, signal))
+    if (resolvedInfo?.type !== 'directory') throw workspaceError('workspace-file/not-directory', `"${auth.sshPath}" is not a directory`, { path: auth.sshPath })
+  }
+  return target
+}
+
 function makeListMethod (ctx, service, getFs, originalFn) {
   return async function list (scope, location, signal) {
     const remote = remoteLocationPath(location)
     if (remote === undefined) return originalFn.apply(this, arguments)
     const auth = authorizeRemoteWorkspacePath(ctx, scope, location)
     const fs = getFs()
-    const entry = await guardedFs(auth.sshPath, undefined, () => fs.lstat(auth.sshPath, undefined, signal))
-    if (entry === undefined || entry === null) throw workspaceError('workspace-file/not-found', `no entry at "${remote}"`, { path: remote })
-    const target = await guardedFs(auth.sshPath, undefined, () => fs.resolve(auth.sshPath, { signal }))
-    if (entry.type !== 'directory') {
-      if (entry.type !== 'symlink') throw workspaceError('workspace-file/not-directory', `"${remote}" is a ${String(entry.type)}`, { path: remote })
-      const resolvedInfo = await guardedFs(auth.sshPath, undefined, () => fs.stat(target, signal))
-      if (resolvedInfo?.type !== 'directory') throw workspaceError('workspace-file/not-directory', `"${remote}" is not a directory`, { path: remote })
-    }
+    const target = await resolveDirectoryTarget(fs, auth, signal)
     const children = await guardedFs(auth.sshPath, undefined, () => fs.listDir(target, signal))
     const maxEntries = capOf(service, 'maxEntries')
     const truncated = children.length > maxEntries
@@ -428,12 +465,205 @@ function makeChangesMethod (ctx, service, getFs, originalFn) {
   }
 }
 
+/** Translate a gitignore glob body into a RegExp source (without slashes around it). */
+function globBodyToRegex (body) {
+  let out = ''
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]
+    if (ch === '*') {
+      if (body[i + 1] === '*') {
+        i += 1
+        if (body[i + 1] === '/') { out += '(?:.*/)?'; i += 1 } else out += '.*'
+      } else out += '[^/]*'
+    } else if (ch === '?') out += '[^/]'
+    else out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  return out
+}
+
+/** Parse `.gitignore`-style lines relative to `baseRel` (last matching rule wins). */
+function parseIgnoreRules (baseRel, text) {
+  const rules = []
+  for (const rawLine of String(text).split(/\r?\n/u)) {
+    const line = rawLine.replace(/\s+$/u, '')
+    if (line === '' || line.startsWith('#')) continue
+    const negate = line.startsWith('!')
+    let body = negate ? line.slice(1) : line.replace(/^\\(?=[#!])/u, '')
+    const dirOnly = body.endsWith('/')
+    if (dirOnly) body = body.slice(0, -1)
+    const anchored = body.startsWith('/') || body.includes('/')
+    if (body.startsWith('/')) body = body.slice(1)
+    if (body === '') continue
+    rules.push({ baseRel, negate, dirOnly, anchored, re: new RegExp(`^${globBodyToRegex(body)}$`, 'u') })
+  }
+  return rules
+}
+
+function isGitIgnored (relPath, isDir, rules) {
+  const slash = relPath.lastIndexOf('/')
+  const name = slash === -1 ? relPath : relPath.slice(slash + 1)
+  let ignored = false
+  for (const rule of rules) {
+    const candidate = rule.anchored
+      ? (rule.baseRel === '' ? relPath : relPath.startsWith(`${rule.baseRel}/`) ? relPath.slice(rule.baseRel.length + 1) : null)
+      : name
+    if (candidate !== null && (!rule.dirOnly || isDir) && rule.re.test(candidate)) ignored = !rule.negate
+  }
+  return ignored
+}
+
+function excludedByPath (rel, name, excludedPaths) {
+  for (const raw of excludedPaths) {
+    const value = raw.replace(/\/+$/u, '')
+    if (value === '') continue
+    if (value.includes('/')) {
+      if (rel === value || rel.startsWith(`${value}/`)) return true
+    } else if (name === value) return true
+  }
+  return false
+}
+
+async function readIgnoreFile (fs, child, signal) {
+  try {
+    const bytes = await fs.readBytes(child.target, signal, IGNORE_FILE_MAX_BYTES)
+    return Buffer.from(bytes).toString('utf8')
+  } catch {
+    // Unreadable ignore file: skip it rather than failing the whole search.
+    return ''
+  }
+}
+
+async function readGitInfoExclude (fs, rootTarget, signal) {
+  try {
+    const gitEntry = (await fs.listDir(rootTarget, signal)).find(child => child?.name === '.git' && child?.type === 'directory')
+    if (gitEntry === undefined) return ''
+    const infoEntry = (await fs.listDir(gitEntry.target, signal)).find(child => child?.name === 'info' && child?.type === 'directory')
+    if (infoEntry === undefined) return ''
+    const excludeEntry = (await fs.listDir(infoEntry.target, signal)).find(child => child?.name === 'exclude' && child?.type === 'file')
+    return excludeEntry === undefined ? '' : await readIgnoreFile(fs, excludeEntry, signal)
+  } catch {
+    // Best-effort only: missing `.git/info/exclude` or partial permissions are fine.
+    return ''
+  }
+}
+
+/** Collect listed files and inferred ancestor directories under upstream's caps. */
+function createSearchCollector (spec) {
+  const needle = spec.query.toLowerCase()
+  const byPath = spec.query.includes('/')
+  const entries = new Map()
+  let listed = 0
+  const admit = (path, type) => {
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    if ((byPath ? path : name).toLowerCase().includes(needle)) entries.set(path, { path, type })
+  }
+  return {
+    collect (path) {
+      if (listed === spec.maxEntries) return false
+      admit(path, 'file')
+      let end = path.lastIndexOf('/')
+      while (end > 0) {
+        admit(path.slice(0, end), 'directory')
+        end = path.lastIndexOf('/', end - 1)
+      }
+      listed += 1
+      return true
+    },
+    finish (incomplete) {
+      const matches = [...entries.values()].sort((a, b) =>
+        a.path.split('/').length - b.path.split('/').length || (a.path < b.path ? -1 : 1))
+      return { matches: matches.slice(0, spec.maxResults), truncated: matches.length > spec.maxResults, incomplete }
+    },
+  }
+}
+
+async function scanSearchDirectory (fs, item, spec, signal, collector) {
+  const label = item.rel === '' ? spec.rootSshPath : `${spec.rootSshPath}/${item.rel}`
+  const children = await guardedFs(label, undefined, () => fs.listDir(item.target, signal))
+  children.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  const rules = [...item.rules]
+  if (spec.respectGitignore) {
+    const ignoreChild = children.find(child => child?.name === '.gitignore' && child?.type === 'file')
+    if (ignoreChild !== undefined) rules.push(...parseIgnoreRules(item.rel, await readIgnoreFile(fs, ignoreChild, signal)))
+  }
+  const next = []
+  for (const child of children) {
+    const name = String(child?.name ?? '')
+    if (name === '' || name === '.' || name === '..' || name.includes('/') || VCS_NAMES.has(name)) continue
+    if (!spec.includeHidden && name.startsWith('.')) continue
+    const type = child?.type
+    if (type !== 'file' && type !== 'directory') continue
+    const rel = item.rel === '' ? name : `${item.rel}/${name}`
+    if (excludedByPath(rel, name, spec.excludedPaths)) continue
+    if (spec.respectGitignore && isGitIgnored(rel, type === 'directory', rules)) continue
+    if (type === 'directory') next.push({ rel, target: child.target, rules })
+    else if (!collector.collect(rel)) return { next, stopped: true }
+  }
+  return { next, stopped: false }
+}
+
+async function runRemoteSearch (fs, rootTarget, spec, signal) {
+  const timeout = new AbortController()
+  const timer = setTimeout(() => timeout.abort(new Error('search timeout')), spec.timeoutMs)
+  const combined = signal === undefined ? timeout.signal : AbortSignal.any([signal, timeout.signal])
+  const checkAbort = () => {
+    if (timeout.signal.aborted) {
+      throw workspaceError('workspace-file/search-failed', 'Workspace file search timed out; narrow the workspace or increase search.timeoutMs', {})
+    }
+    combined.throwIfAborted()
+  }
+  try {
+    let rootRules = []
+    if (spec.respectGitignore) rootRules = parseIgnoreRules('', await readGitInfoExclude(fs, rootTarget, combined))
+    const collector = createSearchCollector(spec)
+    const queue = [{ rel: '', target: rootTarget, rules: rootRules }]
+    let incomplete = false
+    while (queue.length > 0) {
+      checkAbort()
+      const scan = await scanSearchDirectory(fs, queue.shift(), spec, combined, collector)
+      if (scan.stopped) { incomplete = true; break }
+      queue.push(...scan.next)
+    }
+    checkAbort()
+    return collector.finish(incomplete)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function makeSearchMethod (ctx, service, getFs, originalFn) {
+  return async function search (scope, location, request, signal) {
+    const remote = remoteLocationPath(location)
+    // Legacy 3-arg Hosts call `search(scope, request, signal)`: there `location`
+    // is the request object (no `path`) and `request` (3rd arg) is the signal.
+    if (remote === undefined || typeof request?.query !== 'string') return originalFn.apply(this, arguments)
+    const query = request.query.trim()
+    if (query.length === 0) throw workspaceError('gateway/bad-request', 'query must not be blank', {})
+    signal?.throwIfAborted?.()
+    const auth = authorizeRemoteWorkspacePath(ctx, scope, location)
+    const spec = {
+      rootSshPath: auth.sshPath,
+      query,
+      excludedPaths: Array.isArray(request.excludedPaths) ? request.excludedPaths.filter(p => typeof p === 'string' && p !== '') : [],
+      includeHidden: request.includeHidden === true,
+      respectGitignore: request.respectGitignore === true,
+      maxResults: searchCapOf(service, 'maxResults'),
+      maxEntries: searchCapOf(service, 'maxEntries'),
+      timeoutMs: searchCapOf(service, 'timeoutMs'),
+    }
+    const fs = getFs()
+    const rootTarget = await resolveDirectoryTarget(fs, auth, signal)
+    return runRemoteSearch(fs, rootTarget, spec, signal)
+  }
+}
+
 const WRAPPERS = {
   list: makeListMethod,
   stat: makeStatMethod,
   read: makeReadMethod,
   readBytes: makeReadBytesMethod,
   changes: makeChangesMethod,
+  search: makeSearchMethod,
 }
 
 const ORIGINALS = Symbol.for('dsh-ssh-workspace.workspace-files-originals')

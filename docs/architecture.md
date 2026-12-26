@@ -287,14 +287,16 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 
 ### `workspaceFiles` 的 `ssh://` 桥（src/fs/workspace-files.js，接缝 `PATCH-workspace-files`）
 
-宿主原生侧栏「文件」树和 `dsh-resource://file/session/...` 资源读取走的是宿主自己的 `ctx.workspaceFiles` Remote 服务（`list` / `stat` / `read` / `readBytes` / `changes`），位置参数是 `location = { path, hostId? }`（`path` 取自会话 `workingDirectory`）。对远端会话这个 `path` 是 `ssh://<alias>/<abs>`，而宿主的 `workspaceFiles` 授权器用自写的 POSIX / `\\` / 盘符 `assertAbsolutePath` 判绝对路径，**在到达 `ctx.fs` 之前就拒绝 `ssh://`**，报 `gateway/bad-request: path must be an absolute path`（界面显示「远程工作区 读取失败：path must be an absolute path」）。
+宿主原生侧栏「文件」树、侧栏搜索框和 `dsh-resource://file/session/...` 资源读取走的是宿主自己的 `ctx.workspaceFiles` Remote 服务（`list` / `stat` / `read` / `readBytes` / `changes` / `search` 共 6 个方法），位置参数是 `location = { path, hostId? }`（`path` 取自会话 `workingDirectory`）。对远端会话这个 `path` 是 `ssh://<alias>/<abs>`，而宿主的 `workspaceFiles` 授权器用自写的 POSIX / `\` / 盘符 `assertAbsolutePath` 判绝对路径，**在到达 `ctx.fs` 之前就拒绝 `ssh://`**，报 `gateway/bad-request: path must be an absolute path`（界面显示「远程工作区 读取失败：path must be an absolute path」）。
 
 本桥只做普通 own-property 包装（不修改宿主源码、不进 `src/patch/`、不登记 `upstream-contract` 或上游 workaround 编号，因为它是补 `ssh://` 能力的接缝桥，不是绕上游缺陷的临时补丁）：
 
-- `ctx.inject(['fs', 'workspaceFiles'])` 同时等服务就绪后，经 `installSeam('PATCH-workspace-files', ...)` 安装并登记 5 个 `workspaceFiles.*` 形状（`location` 必须在第 2 参，`read` 的 `range` 与 `readBytes` 的 `options` 在第 3 参）；卸载时恢复每个方法的原始属性描述符（原本继承自原型就 delete own property，Gateway 的 `Reflect.get` 自然落回原型方法）。
-- 只接管 `unfoldRemoteSpelling` 后仍为 `ssh://` 的位置：`list` / `stat` / `read` / `readBytes` 非 `ssh://` 原样调用捕获的原方法（`this` 与实参原封不动）；`changes` 非 `ssh://` 用 `yield*` 透传原生成器。折叠嵌套 `ssh://` 拼写兼容宿主把完整路径误当相对路径拼到 `cwd` 后的形态。
+- `ctx.inject(['fs', 'workspaceFiles'])` 同时等服务就绪后，经 `installSeam('PATCH-workspace-files', ...)` 安装并登记 6 个 `workspaceFiles.*` 形状（`location` 必须在第 2 参，`read` 的 `range` 与 `readBytes` 的 `options` 在第 3 参；`search.location` 允许参数个数 `>= 3` 以兼容旧版三参 `search(scope, request, signal)`）；卸载时恢复每个方法的原始属性描述符（原本继承自原型就 delete own property，Gateway 的 `Reflect.get` 自然落回原型方法）。
+- 只接管 `unfoldRemoteSpelling` 后仍为 `ssh://` 的位置（`search` 还要求第 3 参 `request.query` 为字符串，旧版三参调用的第 2 参是 request、第 3 参是 signal，因此天然透传）：`list` / `stat` / `read` / `readBytes` / `search` 非 `ssh://` 原样调用捕获的原方法（`this` 与实参原封不动）；`changes` 非 `ssh://` 用 `yield*` 透传原生成器。
+- 嵌套 `ssh://` 解包（`unwrapNestedRemoteSpelling`）：浏览器侧树组件的 `resolveWorkspacePath(cwd, entry.path)` 只认本机 `/` 或盘符绝对路径，当 `cwd` 与 `entry.path` 都是 `ssh://...` 时会把 `entry.path` 再拼到 `cwd` 后（得到 `ssh://alias/a/ssh://alias/a/f`）。归一化后的远端路径段不含 `ssh://`，所以桥从第二个 `ssh://` 起截取内层拼写（支持多层嵌套），让「点树里的文件节点打开右侧预览」正常工作。
 - 围栏 fail-closed：目标 `alias` 必须匹配会话 `workspaceFileScope.roots` 里同主机的远端 `rootDir`（或 roots 为空时回退会话 cwd），`remotePath` 必须是某个匹配根的本身或 `/` 分隔子孙（拒绝字符串前缀陷阱如 `/srv/app-evil`）；`location.hostId` 非空时报 `host-not-authorized`。所有字节与文本经已接管的 `ctx.fs` 走 SFTP。
 - 返回值严格对齐宿主 `typert` zod 输出 schema：`list` 的 `type` 只出 `'file' | 'directory' | 'other'`（`symlink` 解析目标类型，解析不到给 `'other'`）；`absolutePath` 统一规范 `ssh://` 拼写、`version` 为字符串，`changes` 帧与 `stat` 用同一 `absolutePath`；错误用 `RemoteError`（含结构化 `isDSHRemoteError` 回退，跨 Gateway 保留 `code`/`details`），watch 建链或传输失败抛 `workspace-file/watch-unsupported`，侧栏据此静默退化为手动刷新而不把目录标红。
+- `search` 用 `ctx.fs.listDir` 做有界广度遍历（不用 `ctx.subprocess` 起 `rg`：既不要求远端装有 ripgrep，也不依赖远端 `subprocess` 的流式 stdout），并按上游规则裁剪：大小写不敏感子串，无 `/` 匹配条目名（含由命中文件推断的祖先目录名），有 `/` 匹配相对 `location.path` 的 `/` 分隔路径；结果按深度再按路径字典序排序，受 `search.maxResults`（默认 512）、`search.maxEntries`（默认 100,000）与 `search.timeoutMs`（默认 30 s）约束并正确给出 `truncated` / `incomplete`。支持 `includeHidden`、`excludedPaths`（不含 `/` 按名称、含 `/` 按相对子树排除）与 `respectGitignore`（读取根及嵌套 `.gitignore` 与 `.git/info/exclude` 的常见规则：`*`/`**`/`?`、尾部 `/` 仅目录、含 `/` 锚定、`!` 反选；全局 git exclude 与 `git config` 特殊规则不在此展开；符号链接与 `.git` 等 VCS 元数据目录不进入结果，与上游 `rg --files` 一致）。超时抛 `workspace-file/search-failed`，调用方取消保留原始拒绝原因。
 
 ## 工作区登记
 

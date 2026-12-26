@@ -23,14 +23,14 @@
 
 ### 修复
 
-- **远程会话的宿主原生侧栏文件树不再报「读取失败：path must be an absolute path」**：宿主 `workspaceFiles`（`list` / `stat` / `read` / `readBytes` / `changes`）只接受本机绝对路径，对 `ssh://` 工作目录直接拒绝。新增 `PATCH-workspace-files` 接缝桥（`src/fs/workspace-files.js`）：仅对 `ssh://`（含嵌套折叠后）位置经 `ctx.fs` 走 SFTP 读取目录与文件，并校验目标落在会话授权的远端根内（字符串前缀陷阱与越界路径拒绝）；非 `ssh://` 位置、本地工作区与 `search` 原样透传原实现。目录监听可经 `ctx.fs.watch` 自动刷新，远端不支持监听或 watch 失败时按 `watch-unsupported` 静默退化而不把目录标红。
+- **远程会话的宿主原生侧栏文件树与搜索框不再报「读取失败：path must be an absolute path」**：宿主 `workspaceFiles`（`list` / `stat` / `read` / `readBytes` / `changes` / `search` 共 6 个方法）只接受本机绝对路径，对 `ssh://` 工作目录直接拒绝。新增 `PATCH-workspace-files` 接缝桥（`src/fs/workspace-files.js`）：对 `ssh://`（含嵌套折叠及浏览器把完整 `ssh://` 误拼到 `ssh://` cwd 后产生的双层 `ssh://` 路径，自动解包取内层目标）位置经 `ctx.fs` 走 SFTP 完成目录列举、文件读取、字节读取、监听与文件名搜索，并校验目标落在会话授权的远端根内（字符串前缀陷阱与越界路径拒绝）；非 `ssh://` 位置、本地工作区以及旧版三参 `search(scope, request, signal)` 原样透传原实现。`search` 用 `ctx.fs.listDir` 有界遍历（不要求远端装 `rg`），匹配与祖先目录推断、深度再路径排序、`maxResults` / `maxEntries` / `timeoutMs` 上限与 `truncated` / `incomplete` 标志对齐宿主语义，支持 `includeHidden`、`excludedPaths` 和 `respectGitignore`（工作区及嵌套 `.gitignore` 与 `.git/info/exclude` 常用规则，不含全局 git exclude；符号链接与 VCS 元数据目录不进入结果）。目录监听可经 `ctx.fs.watch` 自动刷新，远端不支持监听或 watch 失败时按 `watch-unsupported` 静默退化而不把目录标红。本机桌面打开器（`desktopFiles.open`：「在资源管理器中显示 / 用应用打开」）验证的是本机映射路径，对远端路径仍按原契约返回打开失败提示，不伪造本机打开成功。
 - **PTC 嵌套调用继承已批准的单次执行升级**：`ssh_workspace_exec`、`ssh_workspace_shell`、`ssh_workspace_transfer`（上传与下载）解析 `sandboxPolicy` 时转发外层执行令牌 `exec.parent.token`，用户在 PTC 中批准升级后，内部调用这些工具不再因退回会话常驻模式（如 `read-only`）被误拒；未登记或过期的令牌仍按会话模式判定。普通直调行为不变，宿主旧版忽略该字段。
 - **未注入后台任务服务的部署下 `ssh_workspace_exec` 不再报错中断**：读取 `jobs` 服务的属性回退加了异常保护，未注入 `jobs` 的 Cordis 上下文不再抛 `cannot get property "jobs" without inject`，按内联执行路径正常运行。
 - **远端会话的原生 `apply_patch` 与 `edit` 走远端文件系统**：`ctx.fs` 补接管 `patchText`、`deleteFile`、`moveFile`、`writeBytes`（合计 19 个方法），模型用 `apply_patch` 修改 / 删除 / 移动远端文件不再落到本机后端；补丁匹配与宿主规则一致并保留 CRLF 换行。`deleteFile` 的模式参数位于第 4 个形参，`deleteFile` / `moveFile` 删除源前同样过父目录 `realpath` 围栏。本机与远端之间的 `moveFile` 明确拒绝（跨世界搬文件用 `ssh_workspace_transfer`），远端到远端（含跨主机）移动支持；目标已写入而源删除失败时按宿主契约返回 `sourceDeleted: false`。`editText` 修复把 `{ version }` 版本守卫误当字符串比较导致正常编辑被拒（`FS_STALE_VERSION`）的问题。
 
 ### 测试
 
-- **新增 `workspace-files-bridge` 套件**：用内存假 `ctx.fs` 与假 `workspaceFiles` 钉住 `PATCH-workspace-files` 桥——非 `ssh://` 调用原样透传且卸载还原原型方法、幂等与参数个数形状、远端根围栏（跨主机 / 前缀兄弟目录 / `baseFile` 逃逸拒绝）、`list` 的符号链接目标类型映射与 zod 枚举上限、分页跨 chunk 边界、`readBytes` 无 options 兼容、watch 帧与失败退化码。
+- **`workspace-files-bridge` 套件扩展**：用内存假 `ctx.fs` 与假 `workspaceFiles` 钉住 `PATCH-workspace-files` 桥——非 `ssh://` 与旧版三参 `search` 调用原样透传且卸载还原原型方法、幂等与参数个数形状、远端根围栏（跨主机 / 前缀兄弟目录 / `baseFile` 逃逸拒绝）、`list` 的符号链接目标类型映射与 zod 枚举上限、分页跨 chunk 边界、`readBytes` 无 options 兼容、watch 帧与失败退化码，并覆盖嵌套 `ssh://` 解包（含 `baseFile`）以及 `search` 的名称/路径匹配、目录推断与排序、`includeHidden` / `excludedPaths` / `.gitignore` 规则、`maxResults` / `maxEntries` / 超时上限与取消原因保留。
 - **新增 `ssh -G` 黄金对比套件（`ssh-config-golden`）**：以本机 OpenSSH 的 `ssh -G -F <fixture> <别名>` 输出作黄金期望，在声明支持的字段（主机名 / 用户 / 端口 / 私钥路径 / agent 转发 / 压缩 / 跳板链）上与 `~/.ssh/config` 展开结果做规范化比较；fixture 全部落在临时目录，不读用户真实配置，本机缺 `ssh` 时整套跳过并说明原因。对比未发现语义差异，套件把 first-obtained 优先级、`ProxyJump none` 强制直连、`~` 展开等既有契约钉住。顺带修正反向验证脚本：此前变异的是构建产物 `lib/` 而套件读取 `src/`，变异实际不生效；现改为变异源码并补 4 个黄金契约变异，逐个变红、还原变绿。
 
 ### 文档

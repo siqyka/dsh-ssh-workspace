@@ -8,7 +8,12 @@
  */
 
 import assert from 'node:assert/strict'
-import { installWorkspaceFilesBridge, uninstallWorkspaceFilesBridge } from '../../src/fs/workspace-files.js'
+import {
+  installWorkspaceFilesBridge,
+  remoteLocationPath,
+  uninstallWorkspaceFilesBridge,
+  unwrapNestedRemoteSpelling,
+} from '../../src/fs/workspace-files.js'
 
 let passed = 0
 let failures = 0
@@ -33,8 +38,13 @@ async function rejectsCode (fn, code) {
 
 class FakeWorkspaceFiles {
   constructor () {
-    this.config = { maxBytes: 64, maxFileBytes: 128, maxLines: 10, maxEntries: 50 }
+    this.config = { maxBytes: 64, maxFileBytes: 128, maxLines: 10, maxEntries: 50, search: { maxResults: 50, maxEntries: 100, timeoutMs: 5000 } }
     this.delegated = []
+  }
+
+  search (scope, location, request, signal) {
+    this.delegated.push(['search', scope, location, request, signal, this])
+    return { delegated: 'search' }
   }
 
   list (scope, location, signal) {
@@ -162,7 +172,7 @@ console.log('\n[1] non-ssh:// locations pass straight through to the original me
   const handle = installWorkspaceFilesBridge(ctx, { fs: fakeFs })
   check('install returns the service instance', handle === service)
   check('install is idempotent', installWorkspaceFilesBridge(ctx, { fs: fakeFs }) === service)
-  check('method arities match the Host signatures', service.list.length === 3 && service.stat.length === 3 && service.read.length === 4 && service.readBytes.length === 4 && service.changes.length === 3)
+  check('method arities match the Host signatures', service.list.length === 3 && service.stat.length === 3 && service.read.length === 4 && service.readBytes.length === 4 && service.changes.length === 3 && service.search.length === 4)
 
   const scope = makeScope()
   const signal = new AbortController().signal
@@ -171,12 +181,24 @@ console.log('\n[1] non-ssh:// locations pass straight through to the original me
     await service.stat(scope, { path: 'C:\\local\\a.ts' }, signal),
     await service.read(scope, { path: '/local/a.ts' }, { offset: 3 }, signal),
     await service.readBytes(scope, { path: '/local/a.bin' }, undefined, signal),
+    await service.search(scope, { path: '/local/dir' }, { query: 'a', excludedPaths: [], includeHidden: false, respectGitignore: true }, signal),
   ]
-  check('all four call methods return the original result untouched',
-    calls.every((r, i) => r.delegated === ['list', 'stat', 'read', 'readBytes'][i]), JSON.stringify(calls))
+  check('all five call methods return the original result untouched',
+    calls.every((r, i) => r.delegated === ['list', 'stat', 'read', 'readBytes', 'search'][i]), JSON.stringify(calls))
   check('original methods ran on the service receiver and got the exact args',
-    service.delegated.length === 4 && service.delegated.every(entry => entry.at(-1) === service), JSON.stringify(service.delegated.length))
+    service.delegated.length === 5 && service.delegated.every(entry => entry.at(-1) === service), JSON.stringify(service.delegated.length))
   check('non-remote readBytes forwards undefined options untouched', service.delegated[3][3] === undefined)
+
+  // Legacy 3-arg `search(scope, request, signal)` on an `ssh://` scope must also
+  // pass through: there the 2nd argument is the request (no `path`).
+  const legacyReq = { query: 'legacy', excludedPaths: [], includeHidden: false, respectGitignore: true }
+  const beforeLegacy = service.delegated.length
+  const legacyResult = await service.search(scope, legacyReq, signal)
+  const legacyRecord = service.delegated[beforeLegacy]
+  check('legacy 3-arg search delegates untouched even on an ssh:// scope',
+    legacyResult.delegated === 'search' &&
+    legacyRecord[1] === scope && legacyRecord[2] === legacyReq && legacyRecord[3] === signal,
+    String(legacyResult?.delegated))
 
   const frames = []
   for await (const frame of service.changes(scope, { path: '/local/dir' }, signal)) frames.push(frame)
@@ -185,7 +207,7 @@ console.log('\n[1] non-ssh:// locations pass straight through to the original me
 
   uninstallWorkspaceFilesBridge(service)
   uninstallWorkspaceFilesBridge(service)
-  check('uninstall removes every own method property', ['list', 'stat', 'read', 'readBytes', 'changes'].every(n => Object.getOwnPropertyDescriptor(service, n) === undefined))
+  check('uninstall removes every own method property', ['list', 'stat', 'read', 'readBytes', 'changes', 'search'].every(n => Object.getOwnPropertyDescriptor(service, n) === undefined))
   const afterUninstall = await service.list(scope, { path: '/local/x' }, signal)
   check('after uninstall prototype list still runs', afterUninstall.delegated === 'list')
   uninstallWorkspaceFilesBridge(undefined)
@@ -368,6 +390,164 @@ console.log('\n[5] session cwd fallback, changes stream and watch failure codes'
   }, 'workspace-file/watch-unsupported')
   check('watch setup failure throws watch-unsupported so sidebar degrades silently instead of failing row', watchFailure.ok, watchFailure.detail)
   uninstallWorkspaceFilesBridge(service)
+}
+
+console.log('\n[6] nested ssh:// paths from browser resolveWorkspacePath are unwrapped')
+{
+  check('unwrapNestedRemoteSpelling unwraps single, triple and leaves plain paths alone',
+    unwrapNestedRemoteSpelling('ssh://box/a/ssh://box/a/f') === 'ssh://box/a/f' &&
+    unwrapNestedRemoteSpelling('ssh://box/a/ssh://box/a/ssh://box/a/f') === 'ssh://box/a/f' &&
+    unwrapNestedRemoteSpelling('ssh://box/a/ssh:/file') === 'ssh://box/a/ssh:/file' &&
+    unwrapNestedRemoteSpelling('/local/path') === '/local/path')
+  check('remoteLocationPath also unwraps nested ssh://',
+    remoteLocationPath({ path: 'ssh://box/srv/app/ssh://box/srv/app/src/app.ts' }) === 'ssh://box/srv/app/src/app.ts')
+
+  const fakeFs = makeFakeFs({
+    'ssh://box/srv/app': { type: 'directory' },
+    'ssh://box/srv/app/src': { type: 'directory' },
+    'ssh://box/srv/app/src/app.ts': 'line1\nline2',
+    'ssh://box/srv/app/src/helper.ts': 'export const x = 1',
+  })
+  const service = new FakeWorkspaceFiles()
+  installWorkspaceFilesBridge({ get: (n) => n === 'workspaceFiles' ? service : fakeFs }, { fs: fakeFs })
+  const scope = makeScope()
+  const signal = new AbortController().signal
+  const doubled = 'ssh://box/srv/app/ssh://box/srv/app/src/app.ts'
+
+  const st = await service.stat(scope, { path: doubled }, signal)
+  check('stat on doubled ssh:// path returns canonical sshPath and real size',
+    st.absolutePath === 'ssh://box/srv/app/src/app.ts' && st.bytes === 11, JSON.stringify(st))
+  const page = await service.read(scope, { path: doubled }, { offset: 2, limit: 1 }, signal)
+  check('read on doubled ssh:// path reads the real file lines',
+    page.text === 'line2' && page.lines === 1 && page.eof === true, JSON.stringify(page))
+  const listing = await service.list(scope, { path: 'ssh://box/srv/app/ssh://box/srv/app/src' }, signal)
+  check('list on doubled directory returns real entries with relative path',
+    listing.path === 'src' && listing.entries.some(e => e.name === 'app.ts'), JSON.stringify(listing))
+  const viaBase = await service.readBytes(scope, { path: 'helper.ts' }, { baseFile: doubled }, signal)
+  check('readBytes baseFile doubled ssh:// resolves relative to real base directory',
+    viaBase.absolutePath === 'ssh://box/srv/app/src/helper.ts' && Buffer.from(viaBase.data).toString('utf8').includes('x = 1'),
+    viaBase.absolutePath)
+  uninstallWorkspaceFilesBridge(service)
+}
+
+console.log('\n[7] search walks SFTP directories with upstream match, cap and ignore rules')
+{
+  const fakeFs = makeFakeFs({
+    'ssh://box/srv/app': { type: 'directory' },
+    'ssh://box/srv/app/README.md': '# readme',
+    'ssh://box/srv/app/src': { type: 'directory' },
+    'ssh://box/srv/app/src/app.ts': 'export const app = 1',
+    'ssh://box/srv/app/src/.gitignore': 'ignored.ts\nbuild/\n',
+    'ssh://box/srv/app/src/ignored.ts': 'ignored',
+    'ssh://box/srv/app/src/build': { type: 'directory' },
+    'ssh://box/srv/app/src/build/app.js': 'built',
+    'ssh://box/srv/app/src/util': { type: 'directory' },
+    'ssh://box/srv/app/src/util/helper.ts': 'export const h = 1',
+    'ssh://box/srv/app/src/util/deep': { type: 'directory' },
+    'ssh://box/srv/app/src/util/deep/app-extra.ts': 'deep app',
+    'ssh://box/srv/app/.env': 'SECRET=1',
+    'ssh://box/srv/app/.github': { type: 'directory' },
+    'ssh://box/srv/app/.github/workflows': { type: 'directory' },
+    'ssh://box/srv/app/.github/workflows/ci.yml': 'name: ci',
+    'ssh://box/srv/app/.git': { type: 'directory' },
+    'ssh://box/srv/app/.git/config': '[core]',
+    'ssh://box/srv/app/.gitignore': '*.log\n!keep.log\n',
+    'ssh://box/srv/app/logs': { type: 'directory' },
+    'ssh://box/srv/app/logs/app.log': 'log line',
+    'ssh://box/srv/app/logs/keep.log': 'keep line',
+    'ssh://box/srv/app/dist': { type: 'directory' },
+    'ssh://box/srv/app/dist/app.min.js': 'bundle',
+    'ssh://box/srv/app/node_modules': { type: 'directory' },
+    'ssh://box/srv/app/node_modules/pkg': { type: 'directory' },
+    'ssh://box/srv/app/node_modules/pkg/app.ts': 'dep app',
+    'ssh://box/srv/app/link-app.ts': { type: 'symlink', resolveTo: 'ssh://box/srv/app/src/app.ts' },
+  })
+  const service = new FakeWorkspaceFiles()
+  installWorkspaceFilesBridge({ get: (n) => n === 'workspaceFiles' ? service : fakeFs }, { fs: fakeFs })
+  const scope = makeScope()
+  const signal = new AbortController().signal
+  const baseReq = { query: '', excludedPaths: [], includeHidden: false, respectGitignore: false }
+  const runSearch = (overrides = {}, loc = { path: 'ssh://box/srv/app' }, sig = signal) =>
+    service.search(scope, loc, { ...baseReq, ...overrides }, sig)
+
+  const nameHit = await runSearch({ query: 'app' })
+  const paths = nameHit.matches.map(m => `${m.type}:${m.path}`)
+  check('name query matches file basenames and only needle-matching ancestor names (upstream admit rule)',
+    paths.includes('file:src/app.ts') && !paths.includes('directory:src') &&
+    !paths.includes('directory:src/util') && !paths.includes('file:link-app.ts') &&
+    nameHit.truncated === false && nameHit.incomplete === false, JSON.stringify(nameHit))
+  const dirHit = await runSearch({ query: 'src/util' })
+  const dirIdx = dirHit.matches.findIndex(m => m.path === 'src/util' && m.type === 'directory')
+  const fileIdx = dirHit.matches.findIndex(m => m.path === 'src/util/helper.ts' && m.type === 'file')
+  check('needle-matching inferred directory precedes its deeper matching file (depth-then-path sort)',
+    dirIdx >= 0 && fileIdx > dirIdx, JSON.stringify(dirHit))
+
+  const utilHit = await runSearch({ query: 'util' })
+  check('query without "/" matches names of inferred directories but not child file basenames',
+    utilHit.matches.length === 1 && utilHit.matches[0].path === 'src/util' && utilHit.matches[0].type === 'directory',
+    JSON.stringify(utilHit))
+  const pathHit = await runSearch({ query: 'util/helper' })
+  check('query with "/" matches the "/"-joined relative path',
+    pathHit.matches.some(m => m.path === 'src/util/helper.ts'), JSON.stringify(pathHit))
+
+  const hiddenOff = await runSearch({ query: 'ci.yml' })
+  const hiddenOn = await runSearch({ query: 'ci.yml', includeHidden: true })
+  const gitMeta = await runSearch({ query: 'config', includeHidden: true })
+  check('includeHidden=false hides dotfiles/dot-dirs; true lists them; VCS .git never lists',
+    hiddenOff.matches.length === 0 && hiddenOn.matches.some(m => m.path === '.github/workflows/ci.yml') &&
+    !gitMeta.matches.some(m => m.path.startsWith('.git')), JSON.stringify({ hiddenOn: hiddenOn.matches, gitMeta: gitMeta.matches }))
+
+  const excl = await runSearch({ query: 'app', excludedPaths: ['dist', 'node_modules', 'src/util'] })
+  check('excludedPaths without "/" excludes names at any depth and with "/" exact relative subtrees',
+    excl.matches.some(m => m.path === 'src/app.ts') &&
+    !excl.matches.some(m => m.path.startsWith('dist') || m.path.startsWith('node_modules') || m.path.startsWith('src/util')),
+    JSON.stringify(excl))
+
+  const ignoreOn = await runSearch({ query: 'log' , respectGitignore: true })
+  const ignoreOnTs = await runSearch({ query: 'ts', respectGitignore: true })
+  const ignoreOff = await runSearch({ query: 'log', respectGitignore: false })
+  check('respectGitignore applies root *.log with !keep.log negation and nested .gitignore dir/file rules',
+    !ignoreOn.matches.some(m => m.path === 'logs/app.log') &&
+    ignoreOn.matches.some(m => m.path === 'logs/keep.log') &&
+    !ignoreOnTs.matches.some(m => m.path === 'src/ignored.ts' || m.path.startsWith('src/build')) &&
+    ignoreOff.matches.some(m => m.path === 'logs/app.log'),
+    JSON.stringify({ ignoreOn: ignoreOn.matches, ignoreOff: ignoreOff.matches }))
+
+  service.config.search.maxResults = 3
+  const cappedRes = await runSearch({ query: 'app' })
+  check('maxResults cap slices matches and sets truncated without incomplete',
+    cappedRes.matches.length === 3 && cappedRes.truncated === true && cappedRes.incomplete === false, JSON.stringify(cappedRes))
+  service.config.search.maxResults = 50
+  service.config.search.maxEntries = 2
+  const cappedEnt = await runSearch({ query: 'app' })
+  check('maxEntries cap stops listing files early and sets incomplete=true',
+    cappedEnt.incomplete === true, JSON.stringify(cappedEnt))
+  service.config.search.maxEntries = 100
+
+  const sub = await service.search(scope, { path: 'ssh://box/srv/app/src' }, { ...baseReq, query: 'helper' }, signal)
+  check('search rooted at a subdirectory returns paths relative to that location.path',
+    sub.matches.length === 1 && sub.matches[0].path === 'util/helper.ts' && sub.matches[0].type === 'file', JSON.stringify(sub))
+
+  check('search rejects blank query, outside root and non-directory root with proper codes',
+    (await rejectsCode(() => runSearch({ query: '   ' }), 'gateway/bad-request')).ok &&
+    (await rejectsCode(() => runSearch({ query: 'x' }, { path: 'ssh://box/etc' }), 'workspace-file/outside-workspace')).ok &&
+    (await rejectsCode(() => runSearch({ query: 'x' }, { path: 'ssh://box/srv/app/README.md' }), 'workspace-file/not-directory')).ok)
+
+  const timeoutService = new FakeWorkspaceFiles()
+  timeoutService.config.search.timeoutMs = 10
+  const slowFs = { ...fakeFs, listDir: async (target, sig) => new Promise(resolve => setTimeout(() => resolve([]), 80)) }
+  installWorkspaceFilesBridge({ get: (n) => n === 'workspaceFiles' ? timeoutService : slowFs }, { fs: slowFs })
+  const timedOut = await rejectsCode(() => timeoutService.search(scope, { path: 'ssh://box/srv/app' }, { ...baseReq, query: 'a' }, signal), 'workspace-file/search-failed')
+  check('search exceeding search.timeoutMs rejects with workspace-file/search-failed', timedOut.ok, timedOut.detail)
+
+  const controller = new AbortController()
+  const reason = new Error('caller cancelled')
+  controller.abort(reason)
+  let abortError
+  try { await runSearch({ query: 'app' }, { path: 'ssh://box/srv/app' }, controller.signal) } catch (error) { abortError = error }
+  check('caller abort preserves its exact rejection reason', abortError === reason, String(abortError))
+  uninstallWorkspaceFilesBridge(service)
+  uninstallWorkspaceFilesBridge(timeoutService)
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)
