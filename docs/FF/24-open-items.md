@@ -5,7 +5,7 @@
 
 ## 一、已排期、尚未实施的功能任务书
 
-**当前为空**：原 21（本地文件夹拖入远端文件树）、27（跳板机链面板配置）与 31（远端技能写后失效与可选 HOME 根）已于 2026-12-26 在 `ff-batch1` 分支完成（未随 0.4.8 发布），任务书分别保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)、[O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)、[O31-remote-skills-invalidation-home-roots-prompt.md](./O31-remote-skills-invalidation-home-roots-prompt.md)；30、32、33、37、38 共 5 份均属未排期候选（见下方「三、候选功能」），不是已排期任务。
+**当前为空**：原 21（本地文件夹拖入远端文件树）、27（跳板机链面板配置）与 31（远端技能写后失效与可选 HOME 根）已于 2026-12-26 在 `ff-batch1` 分支完成（未随 0.4.8 发布），任务书分别保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)、[O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)、[O31-remote-skills-invalidation-home-roots-prompt.md](./O31-remote-skills-invalidation-home-roots-prompt.md)；30、33、37、38 共 4 份均属未排期候选（见下方「三、候选功能」），不是已排期任务。
 
 路线图口径（[docs/FF/README.md](./README.md)）：**近期** 无已排期未实施任务（O28/O29/O34/O35 已随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现、未随 0.4.8 发布，待真机验收 / 发版；21、27、31 在 ff-batch1 分支完成、未发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
 
@@ -25,9 +25,9 @@
 
 来源：原 FF/22 路线图（文档已删除；完成记录见 [implemented-notes.md](./implemented-notes.md)）。
 
-## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap；13 条已有任务书：4 条已随 0.4.8 发布、2 条仅 ff-26 分支未发布、2 条在 ff-batch1 分支未发布、5 条未排期）
+## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap；原 13 条写任务书，32 已判定不做删书：4 条已随 0.4.8 发布、2 条仅 ff-26 分支未发布、2 条在 ff-batch1 分支未发布、4 条未排期）
 
-来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。其中 C16 已于 2026-12-24 在 ff-26 分支实现（未随 0.4.8 发布，待真机验收 / 发版），C2、C11 已于 2026-12-25 判定不做；其余 C1、C3–C10、C12–C15 已于 2026-12-25 写成任务书（FF/27–FF/39），其中 C3/C4/C9/C10 已随 0.4.8 发布、C12/C15 仅在 ff-26 分支未随 0.4.8 发布、C1/C6 在 ff-batch1 分支未随 0.4.8 发布，C5、C7、C8、C13、C14 共 5 份仍未排期。
+来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。其中 C16 已于 2026-12-24 在 ff-26 分支实现（未随 0.4.8 发布，待真机验收 / 发版），C2、C11 已于 2026-12-25 判定不做，C7 已于 2026-12-26 判定不做（原 FF/32 任务书已删除）；其余 C1、C3–C10、C12–C15 已于 2026-12-25 写成任务书（FF/27–FF/39），其中 C3/C4/C9/C10 已随 0.4.8 发布、C12/C15 仅在 ff-26 分支未随 0.4.8 发布、C1/C6 在 ff-batch1 分支未随 0.4.8 发布，C5、C8、C13、C14 共 4 份仍未排期。
 
 | # | 候选功能 | 现状与依据 | 建议形态与成本 |
 | --- | --- | --- | --- |
@@ -36,7 +36,6 @@
 | C4 | 已存转发行内编辑 + 逐条自动重连 | **已随 0.4.8 发布（2026-12-26）**：行内编辑失败回滚旧配置；逐条 `autoStart` 替代全局开关并在文件锁内一次性迁移；反向转发首次打开确认远端监听（见 [O29](./O29-forward-inline-edit-autoreconnect-prompt.md)） | 已落地于 `src/forward/forward.js`、`src/routes/forwards.js`、`src/client/forwards/index.js` |
 | C5 | `文件:行号` 与编译诊断跳转 | 预览 / 编辑器有行号与查找，但打开路由无 `line` 参数；`ssh_workspace_exec` 只回 stdout/stderr/exitCode | 打开协议加 `line/col`，编辑器滚到该行并高亮；解析常见诊断格式（gcc/clang、tsc）映射到会话工作区路径。成本中；先确认宿主是否已有 `file:line` 链接入口 |
 | C6 | 远端技能写后即时失效 + 可选 HOME 根 | **已在 ff-batch1 分支完成，未随 0.4.8 发布（2026-12-26）**：面板创建 / 重命名 / 删除、编辑器保存、上传与分片发布落盘成功后经 `noteWrite` 精准失效（仅路径落在该主机当前配置技能根内才清缓存并通知宿主重建注册，普通写与失败写不触发）；新配置 `remoteUserSkillDirs`（默认空）把登录用户 HOME 下的相对目录追加为技能根，HOME 只读探测按主机缓存，探测失败降级并记诊断，读取围栏只扩到配置目录本身（见 [O31](./O31-remote-skills-invalidation-home-roots-prompt.md)） | 已落地于 `src/surface/remote-skills.js`、`src/index.js`、`src/routes/routes.js`、`src/routes/entries.js`、`src/routes/text.js`、`src/routes/transfers.js` |
-| C7 | 每主机备注（小形态） | 只有 hosts 的 `description` / `tags` 与默认关闭的远端技能，没有按主机的经验备注 | 只做本机按主机一份 Markdown 备注，面板可编辑，默认关闭，只注入 cwd 属于该主机已挂载工作区的会话，写前用现有脱敏规则拦密钥形状；不做跨机同步。成本低到中，需产品拍板 |
 | C8 | 每主机显式选择系统 OpenSSH 后端 | 仅 ssh2；支持直连与 ProxyJump，ProxyCommand 明确拒绝；认证仅 key / password / agent | 每主机显式启用、默认 ssh2，绝不因 `~/.ssh/config` 有 ProxyCommand 自动切系统 ssh（守住「配置是数据」）；先覆盖 exec / shell / terminal，SFTP 与转发二期。需求出现前不做；工程大 |
 | C9 | 面板与工作区小项 | **已随 0.4.8 发布（2026-12-26）**：主机 `defaultDir` 与只选浏览、新建目录失败回退、名称跟随、缺失主机别名兜底、卡片 `title`（见 [O34](./O34-panel-workspace-small-items-prompt.md)） | 已落地；Windows 远端方向见第二节 3.1 |
 | C10 | 凭据存储升级到 OS 级保险箱 | **已随 0.4.8 发布（2026-12-26）**：面板「凭据保险箱」或 `POST /vault` 可把主密钥迁入 Windows DPAPI / macOS Keychain / Linux libsecret 或迁回文件；密文格式不变，OS 模式缺密钥 fail-closed（见 [O35](./O35-os-keychain-credentials-prompt.md)） | 已落地于 `src/hosts/secret-vault.js`、`src/hosts/store.js`、`src/routes/vault.js` |
@@ -46,7 +45,7 @@
 | C15 | 传输完整性校验 | **已在 ff-26 分支实现，未随 0.4.8 发布（2026-12-25 构建）**：补 data descriptor 与 ZIP64 字节级断言、无签名描述符读取验证、Python `zipfile` 与系统 `unzip -t` 外部校验（CI 缺 `unzip` 即失败），并修正反向验证脚本源码锚点（见 [O39](./O39-transfer-integrity-verification-prompt.md)） | 已落地于 `tests/transfer/archive-smoke.mjs`、`scripts/reverse/reverse-verify-archive.mjs`、CI |
 | C16 | 编辑工作区并列多远端目录 + 跨根/跨主机写授权 | **已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收**：裸 DSH 的 `Environments.setResources` / `unavailable` 用本机 realpath+stat 拒绝 `ssh://`，但插件三层桥接已让它们对已挂载远端目录生效；真正缺口是 `workspace.dialogs.directoryFlow` 入口、挂载前置与 `workspaceWriteScopeRefusal` 单根限制；本地/远端混用与二选一菜单已判定先不做 | 已按路线 B 落地（方案见 [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md)）：编辑工作区多远端目录、远端图标角标、租约对账与 `workspace-write` 附加授权根 |
 
-### 候选任务书（O 前缀为已实施：4 份已随 0.4.8 发布、2 份仅 ff-26 分支、2 份在 ff-batch1 分支；其余 5 份未排期）
+### 候选任务书（O 前缀为已实施：4 份已随 0.4.8 发布、2 份仅 ff-26 分支、2 份在 ff-batch1 分支；其余 4 份未排期）
 
 未带 `O` 前缀的任务书只是候选功能的成形方案，是否立项、何时开工仍由用户拍板；带 `O` 前缀的已完成实施中，O28/O29/O34/O35 已随 0.4.8 发布，O36/O39 仅在 `ff-26-multi-remote-workspace` 分支、未随 0.4.8 发布，O27/O31 在 `ff-batch1` 分支、未随 0.4.8 发布：
 
@@ -55,7 +54,6 @@
 - C4 已存转发行内编辑 + 逐条自动重连 → **已随 0.4.8 发布**：[O29](./O29-forward-inline-edit-autoreconnect-prompt.md)
 - C5 `文件:行号` 与编译诊断跳转 → [FF/30](./30-file-line-diagnostic-jump-prompt.md)
 - C6 远端技能写后即时失效 + 可选 HOME 根 → **已在 ff-batch1 分支完成，未随 0.4.8 发布**：[O31](./O31-remote-skills-invalidation-home-roots-prompt.md)
-- C7 每主机备注 → [FF/32](./32-per-host-notes-prompt.md)
 - C8 每主机显式选择系统 OpenSSH 后端 → [FF/33](./33-system-openssh-backend-prompt.md)
 - C9 面板与工作区小项 → **已随 0.4.8 发布**：[O34](./O34-panel-workspace-small-items-prompt.md)
 - C10 凭据存储升级到 OS 级保险箱 → **已随 0.4.8 发布**：[O35](./O35-os-keychain-credentials-prompt.md)
@@ -67,6 +65,8 @@
 不列为候选（与本仓库定位或既有判定冲突）：自建 IDE、镜像副本与 `rw_*` 工具层、工作台产品层（AI 活动视图 / 快照 / 任务与并行工作树 / LSP / DAP）、共享记忆跨机同步与常驻提示词注入、自更新、改写 `~/.ssh/config`、远端 Git 写闭环、断线恢复运行中的命令等。原在这条里的「系统钥匙串」已因 2026-12-24 的答复移出，改为 C10。
 
 2026-12-25 判定不做（不排期、不维护对应方案，见 [docs/FF/README.md](./README.md)「判定不做」）：**C2 最近远程目录**（每主机记住最近挂载 / 浏览的远端目录并在新建对话框首屏列出）、**C11 补丁层的上游化**（推动 `@deepseek-ai/dsh` 提供官方扩展点以逐块退役 `lib/patch/patch-*.js`）。原条目内容与依据已从候选表移出，编号保留不复用。
+
+2026-12-26 判定不做（同上）：**C7 每主机备注 / 经验笔记**（原 FF/32：按主机一份 8 KiB Markdown 经验备注、默认关闭并只注入该主机工作区会话的模型系统提示词）——主机已有的 `description` 备注与 `tags` 已满足区分主机的需要，不再引入第二套备注与提示词注入配置。任务书已删除，编号保留不复用。
 
 ## 四、不是待办（避免误读）
 
