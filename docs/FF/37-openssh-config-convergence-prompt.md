@@ -23,7 +23,7 @@
 4. **fixture 覆盖边界而不是只测快乐路径。** 顶部全局段、`Host` 通配/否定、`Include` 相对路径/glob/嵌套/缺失/循环、`Match host/originalhost/all`、`ProxyJump` 多跳与 `none`、`IdentityFile`、`ForwardAgent`、`Compression`。fixture 不包含真实密钥；`IdentityFile` 用假路径即可。
 5. **测试环境缺失是 SKIP，不是通过。** 没有 `ssh` 命令时明确 SKIP 并说明；CI 的 ubuntu 环境应提供 OpenSSH。不得为了绿而伪造 `ssh -G` 输出。
 6. **不追全量 `ssh_config`。** 保持仓库已定的「明确子集 + 显式报告」，不实现 `Match exec`、`ProxyCommand`、`CanonicalizeHostname` 等；新增支持必须单独有触发条件。
-7. **修正过时描述。** `docs/hosts.md`、`docs/FF/24-open-items.md` 中关于 `Include`/多跳未做的表述要改为现状；候选表本身保留 C13 编号。
+7. **修正过时描述（已完成）。** `docs/hosts.md`、`docs/FF/24-open-items.md` 中关于 `Include`/多跳未做的表述已改为现状；候选表本身保留 C13 编号。
 
 ## 复用
 

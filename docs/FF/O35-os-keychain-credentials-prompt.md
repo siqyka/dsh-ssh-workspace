@@ -1,7 +1,7 @@
 # FF/35 · 凭据存储升级到 OS 级保险箱（候选 C10）
 
-> 状态：已完成（2026-12-25 构建）。优先级：未定。复杂度：中到高。前置：Windows 已通过真实 DPAPI 往返验证；macOS / Linux 经假 runner 验证。
-> 来源：[FF/24 候选 C10](./24-open-items.md)。对应现行为：密钥 `dsh-ssh.key` 与密文 store 同目录，文件加密防「翻文件」不防「读目录」。
+> 状态：已完成并随 0.4.8 发布（2026-12-26）。优先级：未定。复杂度：中到高。前置：Windows 已通过真实 DPAPI 往返验证；macOS / Linux 经假 runner 验证。
+> 来源：[FF/24 候选 C10](./24-open-items.md)。实施前行为：密钥 `dsh-ssh.key` 与密文 store 同目录，文件加密防「翻文件」不防「读目录」（默认模式仍为文件加密，OS 保险箱须用户显式启用）。
 
 ## 背景
 
@@ -85,5 +85,5 @@
 
 ## 实施结果（2026-12-25）
 
-- 已构建并通过验证，实现细节与取舍记录见 [implemented-notes.md](./implemented-notes.md#ff35-凭据主密钥迁入-os-保险箱2026-12-25)；安全边界见 `SECURITY.md`「凭据怎么存」。
+- 已构建并通过验证，实现细节与取舍记录见 [implemented-notes.md](./implemented-notes.md#ff35-凭据主密钥迁入-os-保险箱2026-12-25已随-048-发布)；安全边界见 `SECURITY.md`「凭据怎么存」。
 - 验证：`store-secrets` 146、`routes` 419、`panel-ctx` 19、`client-shape` 478、`client-deps` 196 全绿；Windows DPAPI 真实往返通过，macOS / Linux 仅经替身验证。

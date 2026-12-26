@@ -1,6 +1,6 @@
 # FF/33 · 每主机显式选择系统 OpenSSH 后端（候选 C8）
 
-> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：高。前置：需要真实 OpenSSH 客户端与一台可验证主机；建议先做 FF/28 的 exec 后台语义确认，并验证宿主 terminalController 的 PTY 能力。
+> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：高。前置：需要真实 OpenSSH 客户端与一台可验证主机；FF/28 已随 0.4.8 发布，无需再做前置确认，仍需验证宿主 terminalController 的 PTY 能力。
 > 来源：[FF/24 候选 C8](./24-open-items.md)。对应现行为：只使用 `ssh2`；支持直连与 `ProxyJump`，`ProxyCommand` 明确拒绝；认证为 key / password / agent。
 
 ## 背景

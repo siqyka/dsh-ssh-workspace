@@ -1,7 +1,7 @@
-# 已完成任务书的实现记录（13 / 15 / 20）
+# 已完成任务书的实现记录（13 / 15 / 20 与 O 前缀任务书）
 
-> 这个文件只回答一个问题：**13、15、20 三份任务书实施完之后，那些「与方案不同」的决定与「没能验证」的部分现在记在哪。**
-> 任务书正文已按 [README](./README.md) 的约定删除（02–10 当年也是这么处理的）；行为本身写进
+> 这个文件只回答一个问题：**13、15、20 以及 28/29/34/35/36/39（以 O 前缀保留）这些任务书实施完之后，那些「与方案不同」的决定与「没能验证」的部分现在记在哪。**
+> 任务书正文已按 [README](./README.md) 的约定删除（02–10 当年也是这么处理的），28/29/34/35/36/39 以 O 前缀保留；行为本身写进
 > `docs/features.md`、`docs/architecture.md`、`docs/development.md` 与 `CHANGELOG.md`，这里保留的是
 > **方案里看不到、落地时才确定**的取舍，以及反向验证与未验证清单。行号会漂，按函数名找。
 
@@ -48,7 +48,7 @@
 4. 下载的冲突判定在解包到暂存**之后**，所以 `refuse` 仍能在目标目录落第一个文件之前失败；代价是一次额外的本地 rename（跨文件系统退化为 copyFile）。
 5. `packedUpload` 在 `verify` 失败时抛错而不是返回 `matches:false`。
 
-真机修正（**未合入主线**）：`.tmp/wt-ff15` 的 `ff15-fix` 分支（提交 `018f3ab`）修掉两处只有在真机才暴露的问题——Windows 的 Node 对目录/文件一律报 `0o666`/`0o444`，于是 tar 里带出不可进入的目录（改为本地平台决定：win32 目录 `0o755`、文件 `0o644`，其余保留 `| 0o100`）；上传后补 `sftp.utimes`、下载后补本地 `utimes`，否则 `size:mtime` 身份永远不相等，incremental 一次都跳不过（同时把身份取整到秒，与 SFTP/tar/find 的口径一致）。主线上的 70 / 38 两个套件是用替身跑的，**没有**这两个用例。
+真机修正（**已合入主线（v0.4.1）**）：`.tmp/wt-ff15` 的 `ff15-fix` 分支（提交 `018f3ab`）修掉两处只有在真机才暴露的问题——Windows 的 Node 对目录/文件一律报 `0o666`/`0o444`，于是 tar 里带出不可进入的目录（改为本地平台决定：win32 目录 `0o755`、文件 `0o644`，其余保留 `| 0o100`）；上传后补 `sftp.utimes`、下载后补本地 `utimes`，否则 `size:mtime` 身份永远不相等，incremental 一次都跳不过（同时把身份取整到秒，与 SFTP/tar/find 的口径一致）。主线上的 70 / 38 两个套件是用替身跑的，**没有**这两个用例。
 
 反向验证：incremental 身份比较改成恒真 → 3 条红；packed 的 `refuse` 预判改成恒假 → 4 条红（含「宿主写入计数为 0」）；`tar` 探测门由 capabilities-smoke 的 GNU / bsdtar / BusyBox / 无版本行四个用例钉住。
 
@@ -123,7 +123,7 @@
 
 S1 真机下载 `verify` 往返：经真实工具路径（`ssh_workspace_transfer`）对 `qiyk`（Linux 6.11，`/usr/bin/sha256sum`）下载三笔、全部 `verify: true`——42 字节正文、0 字节、名字含单引号的 `it's.txt`——三笔都回 `(sha256 verified)`。本机侧摘要另用 `crypto.createHash('sha256')` 独立复核，与远端 `sha256sum` 参考值逐一相等；0 字节两侧同为 `e3b0c44…` 仍判 verified，含单引号路径的远端哈希命令没有 match 失败成「文件不存在」。替身证明不了的「远端真有 sha256sum 且路径真对」就此销账；手动项补进 `docs/manual-test-checklist.md` 的 6.8。
 
-S2 被发版事实超越：兼容批（`3f953ee`）与超时批（`69ab41f`）各自独立成提交，审查修复随 FF/22 批（`0114124`）同行，0.4.3 / 0.4.4 已上 npm（registry 记录的 gitHead 与两个 v tag 一致），切分与版本归属就此落定。遗留：两个 release 提交只含版本号 bump，v0.4.4 的当版 CHANGELOG 落在 tag 后一提交（`20b3389`），该版 npm 包内更新日志缺当版条目——下一版把 CHANGELOG 并进 release 提交即自愈。
+S2 被发版事实超越：兼容批（`3f953ee`）与超时批（`69ab41f`）各自独立成提交，审查修复随 FF/22 批（`0114124`）同行，0.4.3 / 0.4.4 已上 npm（registry 记录的 gitHead 与两个 v tag 一致），切分与版本归属就此落定。遗留：两个 release 提交只含版本号 bump，v0.4.4 的当版 CHANGELOG 落在 tag 后一提交（`20b3389`），该版 npm 包内更新日志缺当版条目——下一版把 CHANGELOG 并进 release 提交即自愈；0.4.8 release 提交 `b428d1c` 已含 CHANGELOG。
 
 ---
 
@@ -169,7 +169,7 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 
 ---
 
-## FF/28 `ssh_workspace_exec` 超时转后台（2026-12-25）
+## FF/28 `ssh_workspace_exec` 超时转后台（2026-12-25，已随 0.4.8 发布）
 
 落点：
 
@@ -186,7 +186,7 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 
 ---
 
-## FF/39 传输完整性校验（2026-12-25）
+## FF/39 传输完整性校验（2026-12-25，仅在 ff-26 分支，未随 0.4.8 发布）
 
 落点：
 
@@ -203,9 +203,9 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 
 ---
 
-## FF/35 凭据主密钥迁入 OS 保险箱（2026-12-25）
+## FF/35 凭据主密钥迁入 OS 保险箱（2026-12-25，已随 0.4.8 发布）
 
-落点：`src/hosts/secret-vault.js` 提供 DPAPI / Keychain / libsecret 三平台同步适配器（密钥只走 stdin），`HostConfigStore.enableVault/disableVault/vaultStatus` 在文件锁内迁移并读回校验、保留 `enc:v1:` 密文；`GET/POST /api/dsh-ssh-workspace/vault` 与 `/status.vault` 暴露状态（不返回密钥），面板「设置」末尾新增「凭据保险箱」区块。
+落点：`src/hosts/secret-vault.js` 提供 DPAPI / Keychain / libsecret 三平台同步适配器（密钥只走 stdin），`HostConfigStore.enableVault/disableVault/vaultStatus` 在文件锁内迁移并读回校验、保留 `enc:v1:` 密文；`GET/POST /api/dsh-ssh-workspace/vault` 与 `/status.vault` 暴露状态（不返回密钥），设置页非对称四卡右列「凭据保险箱」卡。
 
 有意偏差：
 1. 三平台适配器用同步 `spawnSync` 而不是异步子进程，因为 `SecretCodec` 的加解密在 `readDocument` 等同步路径中调用，改成全异步会牵动 store 全部同步接口；平台工具调用带 15 秒超时与 4 MiB maxBuffer 封顶，且可用性探测缓存 30 秒，避免 `/status` 轮询每次起子进程。
@@ -216,7 +216,7 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 
 ---
 
-## FF/36 SFTP 多路复用与并发传输（2026-12-25）
+## FF/36 SFTP 多路复用与并发传输（2026-12-25，仅在 ff-26 分支，未随 0.4.8 发布）
 
 落点：`src/engine/engine.js` 在连接记录上惰性单飞打开 `record.transferSftp`（`withSftp` 新增 `lane: 'control' | 'transfer'`），传输会话打开失败发 `degraded` 诊断并抛错，不回退 control；`closeRecord` 与通道失效清理两条会话。`src/transfer/transfer.js` 把 `uploadFile` 拆为 control（围栏/mkdirp/暂存与续传判定）→ transfer（字节流）→ control（元数据与发布），`downloadFile` 为 control（stat/续传判定）→ transfer（读字节+本地暂存）→ 本地发布。并发经 `transferConcurrency`（顶层配置、`engine.transferConcurrency` 或 `transferFile` options 均可，1–4，默认 1）开启：`runConcurrentChunks` 按偏移不重叠派发，进度与续传只按连续完成前缀推进（并发 sidecar 多一个 `contiguousBytes`），失败/取消停止派发并把暂存收缩到连续前缀（上传同步更新 sidecar；下载 truncate 本地暂存，失败则删暂存）。
 
@@ -230,7 +230,7 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 
 ---
 
-## FF/29 已存转发行内编辑与逐条自动开启（2026-12-25）
+## FF/29 已存转发行内编辑与逐条自动开启（2026-12-25，已随 0.4.8 发布）
 
 落点：`SavedForwardManager.update(id, input)` 快照旧行后关闭 listener、探测端口、按同 id/createdAt 覆盖并 reopen；失败回滚旧配置并返回 `forward`/`restored`/`restoreError`（回滚失败 409、未知 id 404）。`normalizeForwardEntry` 加 `autoStart`，`forwards()` 在文件锁内一次性把旧 `settings.autoStart` 迁入各条目并写 `autoStartMigrated`；`autoStart()` 与 `reopenEnabled(alias)` 只开 `enabled && autoStart` 的行。面板移除全局复选框、改为每行自动开启与行内编辑表单。`reverseForwardTool` 首次对 `(alias, remoteHost, remotePort)` 调 `confirmRemoteCommand`（强制 `mode: 'all'`、`toolName: 'ssh_workspace_reverse_forward'`）后才 `open`，进程内 Set 记住已确认组合。
 
@@ -243,7 +243,7 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 
 ---
 
-## FF/34 面板与工作区小项（2026-12-25）
+## FF/34 面板与工作区小项（2026-12-25，已随 0.4.8 发布）
 
 落点：`buildEntry`/`mergeEntry` 支持 `defaultDir`（trim、空删、`/` 开头且无控制字符，`STORE_INVALID`→400）；`POST /hosts/save` 仅在携带该字段时透传。主机编辑器加「默认目录」输入与「浏览…」，`DirectoryBrowser` 加 `mode='pick'`/`initialPath`/`onPick`（只回调不挂载，Escape 先关浏览框）。新建对话框 `loadDir` 返回 `'ok'|'failed'|'stale'`，默认目录失败回退登录目录一次并显示 `remote.defaultDirFallback`；`nameTouched` 前名称跟随选中目录 basename（根 `/` 用别名），手改后不覆盖。未归属主机工作区在无已存标题时用路径别名兜底，别名与标签加 `title`。
 

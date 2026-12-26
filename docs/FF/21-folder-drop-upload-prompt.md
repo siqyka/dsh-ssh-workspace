@@ -90,6 +90,6 @@
 > 状态：已完成（2026-12-13），不属于本任务主体的目录遍历上传；本任务其余部分仍待实施。
 
 「风险」里预留的冲突策略扩展已实施：默认策略改为**先问**（`/transfer-probe` 探测 + 覆盖 / 跳过 / 改名 /
-取消对话框，`preferences.transferPolicy` 可改回覆盖），见 `CHANGELOG.md` 的 `[未发布]`「变更」一节与
+取消对话框，`preferences.transferPolicy` 可改回覆盖），见 `CHANGELOG.md` 的 0.4.3「新增」一节（「同名文件先问，不再静默覆盖」与「设置面板新增『传输』（覆盖 / 询问）」）与
 `docs/ui.md` 的「同名文件先问，不默认覆盖」。本文件描述的「同名按覆盖处理」仅在策略切回 `overwrite` 时成立；
 那条提示文案（`queue.overwrite` / `queue.ask`）现在跟策略走。

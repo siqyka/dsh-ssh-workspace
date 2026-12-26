@@ -1,7 +1,7 @@
 # FF/26 · 路线 B 细化设计：编辑工作区多远端目录与跨根写授权
 
-> 状态：**路线 B 细化方案，未立项、未排期**（2026-12-24 复核并二次收窄范围；同日经源码核验审查修订一轮；同日再按独立复审修订一轮——重做挂载租约的对账闭环与撤挂安全边界、修正面板写路由围栏分层、取消 `setResources` 外层兜底改为启动只读桥接自检、图标改为普通 UI 覆盖而不按 workaround 登记、收紧 `/` 服务端硬过滤并如实写明 realpath 围栏边界）。用户已选路线 B；是否开工由用户拍板，立项后再写带优先级与复杂度的任务书。
-> 基线：插件版本 0.4.7，源码在 `src/`（`lib/` 为构建产物，`npm run build` 逐文件生成宿主模块与客户端 chunk）；安装版宿主包为 0.4.0-alpha.1（`dsh/package.json` 的 `version` 已核），本文宿主行号以该版本核验为准（行号会漂，按函数名找）。
+> 状态：**已实施（ff-26 分支），未随 0.4.8 发布，待真机验收**（2026-12-24 复核并二次收窄范围；同日经源码核验审查修订一轮；同日再按独立复审修订一轮——重做挂载租约的对账闭环与撤挂安全边界、修正面板写路由围栏分层、取消 `setResources` 外层兜底改为启动只读桥接自检、图标改为普通 UI 覆盖而不按 workaround 登记、收紧 `/` 服务端硬过滤并如实写明 realpath 围栏边界）。用户已选路线 B；已在 `ff-26-multi-remote-workspace` 分支实施完成并合并 0.4.8 发版提交，但尚未随 0.4.8 发布，待真机验收 / 发版。
+> 基线：设计基线 0.4.7（当前分支已合并 0.4.8 发版提交 `b428d1c`，尚未随 0.4.8 发布），源码在 `src/`（`lib/` 为构建产物，`npm run build` 逐文件生成宿主模块与客户端 chunk）；安装版宿主包为 0.4.0-alpha.1（`dsh/package.json` 的 `version` 已核），本文宿主行号以该版本核验为准（行号会漂，按函数名找）。
 > 命题：让「编辑工作区」对话框能并列多个远端目录；**仅对远端工作区**生效——点击「+ 添加文件夹」直接弹出改名后的远程目录选择流程（不做「本地 / 远程」二选一、不做本地与远端混用），远端目录行用自研 `RemoteMarkIcon` 的 CSS 掩码区分，并在不破坏 `workspace-write` 隔离承诺的前提下，支持会话显式授权的跨目录 / 跨主机写。
 > 对应索引：[docs/FF/README.md](./README.md)、[24-open-items.md](./24-open-items.md) 候选 C16。
 
@@ -251,7 +251,7 @@
 | `src/index.js` | 启动恢复扩展为按未 detached 工作区枚举环境全部 `ssh://` `resources` 补挂（跳过 detached 工作区整体与 `disabledHosts`，失败除 warn 外记诊断环）；启动后做**只读桥接自检**（对已挂载 `ssh://` 根调 `environments.unavailable` 期望 `[]` + `realpath` 返回规范 `ssh://`，无候选记 `verify: skip`，失败记 `failed` 与诊断环，不装任何 `Environments` 包装）；接入租约 TTL sweep | 既有 startup / routes 套件补充用例 + 真机重启 |
 | `src/patch/patch-sandbox.js` | `localizePolicy` 注释明确「过滤交给本机 provider 的路径，不改策略中的授权语义」；逻辑不变 | 既有 sandbox 套件 |
 | `docs/protocol.md`、`docs/architecture.md`、`docs/features.md`、`docs/ui.md`、`docs/tools.md`、`docs/troubleshooting.md`、`docs/development.md`、`README.md`、`CHANGELOG.md` | 同步多远端目录契约、租约与对账回收、启动恢复边界（detached 不恢复附加根）、生效时点（模型与面板文本写都走 `additionalWritableRoots`；条目/upload 既有边界如实记录）、`realpath` 只校验挂载集合的已知边界、`/` 硬过滤与跨主机写契约；工具 schema 若涉及工具行为说明同步；跑 `npm run doc-numbers`；CHANGELOG 只写「结论 + 边界」，不写 FF/26 等编号 | `npm run check:docs` + `npm run check` |
-| `docs/FF/README.md`、`docs/FF/24-open-items.md` | **实施完成后**才更新 FF/26 状态、把 C16 移出待办（本方案未立项阶段不改这两处状态） | — |
+| `docs/FF/README.md`、`docs/FF/24-open-items.md` | **已实施完成**，README 与 24-open-items 状态已同步（FF/26 已在 ff-26 分支完成、未随 0.4.8 发布，C16 不再列作待办），待真机验收 / 发版 | — |
 
 构建提醒：改 `src/` 后需 `npm run build`（生成 `lib/`）并跑 `npm run check:lib` 防产物漂移；改 `src/client/` 后除重建外须重启 DSH、重载页面并在浏览器实际点一遍。
 
