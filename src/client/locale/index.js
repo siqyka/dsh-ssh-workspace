@@ -453,7 +453,7 @@ const zh = {
   // Two levels: the zone the controls live in, and what the scheme box is.
   // They are separate keys because only the second one is also the input's
   // accessible name — renaming the zone must not rename the field.
-  'passthrough.group': '文件引用设置',
+  'passthrough.group': '文件设置',
   'passthrough.schemeLabel': '显式文件引用 scheme · 本机路径前缀',
   'passthrough.scheme': '本机路径前缀',
   'passthrough.schemeHint': '在 ssh:// 会话里用这个名字明确表示「这是本机路径」，例如 local:/Volumes/SSD/a.md。同一时间只能配置一个前缀。',
@@ -1272,7 +1272,7 @@ const en = {
   'forwards.checking': 'Checking the port…',
   'forwards.lost': 'connection lost',
   // ---- local passthrough (host paths inside an ssh:// session)
-  'passthrough.group': 'File reference settings',
+  'passthrough.group': 'File settings',
   'passthrough.schemeLabel': 'Explicit file reference scheme · local path prefix',
   'passthrough.scheme': 'Host scheme',
   'passthrough.schemeHint': 'Name a path with this prefix to read it on THIS machine, e.g. local:/Volumes/SSD/a.md. Only one prefix can be configured at a time.',

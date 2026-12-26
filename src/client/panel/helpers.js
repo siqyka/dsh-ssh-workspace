@@ -443,10 +443,11 @@ function selfCheckRowsOf (status, checkReports) {
 }
 
 /**
- * Settings preferences in four cards on a two-column grid: file references &
- * viewing, local-session SSH tools & transfers, credential vault, diagnostic
- * report. Each control only saves its setting; the panel owns the request,
- * busy states and passthrough draft.
+ * Settings preferences in four cards on a two-column grid: file settings
+ * (file-reference fields and file-viewing / transfer controls separated by a
+ * divider), local-session SSH tools & transfers, credential vault, and the
+ * diagnostic report. Each control only saves its setting; the panel owns the
+ * request, busy states and passthrough draft.
  */
 function PreferenceControls ({
   t,
@@ -520,6 +521,7 @@ function FileReferenceCard (props) {
       jsx('h3', { children: t('passthrough.group') }),
     ]}),
     jsx(PassthroughFields, { ...props }),
+    // Visible rule separating the file-reference controls from viewing & transfer.
     jsx('div', { className: 'sshwsp-pref-divider' }),
     jsxs('label', { className: 'sshwsp-check sshwsp-pref-line', children: [
       jsxs('span', { className: 'sshwsp-field-label-row', children: [

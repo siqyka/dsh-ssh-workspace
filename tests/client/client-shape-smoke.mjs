@@ -2136,10 +2136,11 @@ console.log('\n[the file-reference zone: two titles, and they are not interchang
   check('the file-reference zone has its own heading key, in both dictionaries',
     (source.match(/'passthrough\.group':/gu) ?? []).length === 2,
     `${(source.match(/'passthrough\.group':/gu) ?? []).length} definition(s) — zh and en both need one`)
-  check('...and the zone heading is the new name',
-    source.includes("'passthrough.group': '文件引用设置'") &&
-      source.includes("'passthrough.group': 'File reference settings'"),
-    'the zone heading still reads as the old single title')
+  check('...and the zone heading is the file-settings title',
+    source.includes("'passthrough.group': '文件设置'") &&
+      source.includes("'passthrough.group': 'File settings'") &&
+      !source.includes("'passthrough.group': '文件引用设置'"),
+    'the zone heading does not carry the file-settings name')
   check('the scheme field is labelled with the prototype\'s one line',
     source.includes("'passthrough.schemeLabel': '显式文件引用 scheme · 本机路径前缀'") &&
       source.includes("'passthrough.schemeLabel': 'Explicit file reference scheme · local path prefix'"),
@@ -2165,6 +2166,15 @@ console.log('\n[the file-reference zone: two titles, and they are not interchang
       return head >= 0 && field > head
     })(),
     'the field renders above the zone it belongs to')
+  check('a horizontal divider separates the passthrough fields from the viewing rows',
+    (() => {
+      const card = source.slice(source.indexOf('function FileReferenceCard (props) {'), source.indexOf('function PassthroughFields'))
+      const fields = card.indexOf('jsx(PassthroughFields,')
+      const rule = card.indexOf("jsx('div', { className: 'sshwsp-pref-divider' })")
+      const view = card.indexOf("t('fileview.showFiles')")
+      return fields >= 0 && rule > fields && view > rule
+    })(),
+    'the divider between file-reference fields and viewing settings is missing')
   check('the scheme box keeps its own accessible name',
     source.includes("'aria-label': t('passthrough.scheme')") &&
       source.includes("'passthrough.scheme': '本机路径前缀'"),
