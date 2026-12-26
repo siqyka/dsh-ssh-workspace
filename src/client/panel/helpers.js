@@ -762,7 +762,7 @@ function sortFindingsForDisplay (findings) {
  * Settings card content for diagnostics: count pills that open the issue list
  * on click, plus the existing report button which opens the text report tab.
  */
-function DiagnosisSummary ({ t, diagnosis, supportBusy, slotMissing, onOpenList, onOpenReport }) {
+function DiagnosisSummary ({ t, diagnosis, supportBusy, slotMissing, onOpenReport }) {
   const sorted = sortFindingsForDisplay(diagnosis?.findings)
   const errorCount = sorted.filter(item => findingLevelOf(item) === 'error').length
   const warnCount = sorted.length - errorCount
@@ -783,7 +783,7 @@ function DiagnosisSummary ({ t, diagnosis, supportBusy, slotMissing, onOpenList,
         children: supportBusy ? t('check.running') : t('support.open'),
       }),
     ] }),
-    jsxs('button', { type: 'button', className: 'sshwsp-diag-summary', onClick: onOpenList, children: [
+    jsxs('div', { className: 'sshwsp-diag-summary', children: [
       jsxs('div', { className: 'sshwsp-diag-summary-row', children: [
         sorted.length === 0 && jsx('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-ok', children: `✓ ${t('diagnosis.ok')}` }),
         errorCount > 0 && jsxs('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-err', children: [

@@ -993,15 +993,15 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('...and the only place the settings view opens a tab is the About links',
     (section.match(/target: '_blank'/gu) ?? []).length === (aboutStart > start ? 2 : 0),
     'a stray target=_blank sits outside the About strip')
-  check('the report card offers both the issue-list entry and the report-text entry',
+  check('the report card opens the dialog only from the report button, with a non-clickable summary',
     /jsx\(DiagnosisSummary, \{/u.test(reportSection) &&
-      /onOpenList: openDiagnosisList/u.test(reportSection) &&
-      /onOpenReport: openSupportBundle/u.test(reportSection),
-    'DiagnosisSummary is not wired to both openers in the settings report slot')
-  check('the two entries open their respective tabs of one shared dialog',
-    /const openDiagnosisList = \(\) => \{\s*setReportTab\('list'\)\s*setReportOpen\(true\)/u.test(client) &&
-      /const openSupportBundle = \(\) => \{\s*setReportTab\('text'\)\s*setReportOpen\(true\)/u.test(client),
-    'an entry does not select its tab when opening the dialog')
+      /onOpenReport: openSupportBundle/u.test(reportSection) &&
+      !/onOpenList/u.test(client),
+    'the issue summary must not be a second clickable opener')
+  check('the report button opens the shared dialog on the report tab and tab switching stays live',
+    /const openSupportBundle = \(\) => \{\s*setReportTab\('text'\)\s*setReportOpen\(true\)/u.test(client) &&
+      /onTabChange: setReportTab/u.test(client),
+    'the report dialog loses its tab state wiring')
   check('go-confirm routes back to the host card that asks for the fingerprint',
     /onConfirmKey: confirmFindingKey/u.test(client) &&
       /selectPanelTab\('hosts'\); showTrustDialog\(alias\)/u.test(client),
@@ -1266,11 +1266,13 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('the dot has a role and a label for screen readers',
     /role: 'img'/u.test(diagCard) && /'aria-label': dotLabel/u.test(diagCard) && /title: dotLabel/u.test(diagCard),
     'colour alone carries no information for a reader who cannot see it')
-  check('the findings are listed in the issue list opened from the card',
-    /onClick: onOpenList/u.test(diagCard) && /jsx\(DiagnosisIssueRow, \{/u.test(dialogs) &&
+  check('the issue list renders in the dialog while the card summary is plain text',
+    /jsxs\('div', \{ className: 'sshwsp-diag-summary'/u.test(diagCard) &&
+      !/onClick:/u.test(diagCard.slice(diagCard.indexOf("className: 'sshwsp-diag-summary'"), diagCard.indexOf('slotMissing &&'))) &&
+      /jsx\(DiagnosisIssueRow, \{/u.test(dialogs) &&
       /children: finding\.detail/u.test(dialogs) &&
       /findingTitleOf\(first, t\)/u.test(client),
-    'the count card must open an actionable issue list without reading raw report lines')
+    'the card summary should be non-interactive and the dialog keeps the issue rows')
   check('...and the card shows error and warning counts with a healthy fallback',
     /sshwsp-diag-pill-err/u.test(diagCard) && /sshwsp-diag-pill-warn/u.test(diagCard) &&
       /sshwsp-diag-pill-ok/u.test(diagCard) &&

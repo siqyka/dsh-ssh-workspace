@@ -354,14 +354,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     void loadSupportText(true)
   }
 
-  // Summary-card click opens the issue list immediately from /status findings,
-  // and fetches the text in the background so tab 2 and Copy are ready.
-  const openDiagnosisList = () => {
-    setReportTab('list')
-    setReportOpen(true)
-    if (reportText === null) void loadSupportText(false)
-  }
-
   const confirmFindingKey = (alias) => {
     setReportOpen(false)
     selectPanelTab('hosts'); showTrustDialog(alias)
@@ -1810,7 +1802,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
           diagnosis,
           supportBusy,
           slotMissing: transferActionsSlot === 'missing',
-          onOpenList: openDiagnosisList,
           onOpenReport: openSupportBundle,
         }),
       ] }),
