@@ -997,7 +997,19 @@ function execTool (ctx, engine, approvalOf) {
 
 /** Find the job registry when it can actually start a job; `undefined` otherwise. */
 function jobsOf (ctx) {
-  const jobs = ctx?.get?.('jobs') ?? ctx?.jobs
+  if (ctx === undefined || ctx === null) return undefined
+  // Cordis traps non-injected property reads (`ctx.jobs` throws "without
+  // inject"), and `ctx.get` returns undefined when the service is absent —
+  // so the two lookups must each be guarded, as in `optionalService`.
+  let jobs
+  try {
+    jobs = typeof ctx.get === 'function' ? ctx.get('jobs') : undefined
+  } catch { /* not injected here — fall through */ }
+  if (jobs === undefined || jobs === null) {
+    try {
+      jobs = ctx.jobs
+    } catch { /* not injected here — absent, not broken */ }
+  }
   return jobs !== null && typeof jobs?.start === 'function' ? jobs : undefined
 }
 
