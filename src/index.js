@@ -29,6 +29,7 @@ import { ForwardManager, ReverseForwardManager, SavedForwardManager } from './fo
 import { installShellDiscovery, ShellManager, uninstallShellDiscovery } from './surface/shell.js'
 import { installRemoteFileSystem, uninstallRemoteFileSystem } from './patch/patch-fs.js'
 import { installRemoteSandbox, uninstallRemoteSandbox } from './patch/patch-sandbox.js'
+import { installWorkspaceFilesBridge, uninstallWorkspaceFilesBridge } from './fs/workspace-files.js'
 import { installRemoteShell, uninstallRemoteShell } from './patch/patch-shell.js'
 import { installRemoteSubprocess, uninstallRemoteSubprocess } from './patch/patch-subprocess.js'
 import { installRemotePtc, uninstallRemotePtc } from './patch/patch-ptc.js'
@@ -928,6 +929,31 @@ export function apply (ctx, config = {}) {
       return
     }
     scoped.effect(() => () => { uninstallRemoteSandbox(scoped.get('sandbox')) }, 'ssh-workspace: sandbox patch')
+  })
+
+  // The sidebar's native file tree and `dsh-resource://file/session/...` readers
+  // call `ctx.workspaceFiles` with `location.path` from `workingDirectory` —
+  // `ssh://...` for a remote session. Upstream's authorizer only accepts local
+  // POSIX / drive absolute paths and refuses `ssh://` with "path must be an
+  // absolute path". This bridge handles `ssh://` locations through `ctx.fs` and
+  // passes every other location through untouched (see fs/workspace-files.js).
+  // `inject` on both services guarantees `workspaceFiles` exists even when it
+  // activates after `fs`, and re-runs cleanly on service reload.
+  ctx.inject(['fs', 'workspaceFiles'], (scoped) => {
+    const getWorkspaceFiles = () => {
+      try { return scoped.get('workspaceFiles') } catch { return undefined }
+    }
+    const bridge = installSeam(
+      'PATCH-workspace-files',
+      'ctx.workspaceFiles is not mounted in this composition; native file API calls for ssh:// locations are unavailable',
+      () => installWorkspaceFilesBridge(scoped),
+      {
+        resolve: (service) => service === 'workspaceFiles' ? getWorkspaceFiles() : scoped.get(service),
+        onFailedInstall: () => { uninstallWorkspaceFilesBridge(getWorkspaceFiles()) },
+      },
+    )
+    if (bridge === undefined) return
+    scoped.effect(() => () => { uninstallWorkspaceFilesBridge(getWorkspaceFiles()) }, 'ssh-workspace: workspaceFiles ssh:// bridge')
   })
 
   // The shell seam allows ONE executor per context and the deployment's local

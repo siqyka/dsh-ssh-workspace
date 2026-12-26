@@ -131,6 +131,7 @@ export const SUITE_GROUPS = Object.freeze({
   ],
   fs: [
     'remote-fs',
+    'workspace-files-bridge',
     'local-passthrough',
     'capture-bridge',
     'path-preview',

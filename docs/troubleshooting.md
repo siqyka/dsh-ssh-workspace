@@ -39,10 +39,11 @@
 | --- | --- | --- |
 | `windows-acl workspace and temp directory resolution failed: … realpath 'C:\…\ssh:\…'` | 被 realpath 的是 `ssh://` 拼写，Windows 当驱动器相对路径拼到 cwd（ACL 问题是 `EPERM`） | 看 `PATCH-sandbox` 的 `installed` / `failed` / `absent`；绕过用 `danger-full-access` 或 `exec` |
 | `failed to ensure project directory "ssh://…": … mkdir 'C:\…\.dsh\profiles\…\ssh:\…'` | 宿主建会话前要 `mkdir` 一次 cwd，落在本机 | `PATCH-fs` 必须 `installed`；一条都没有＝插件没激活。修好**必须重启 DSH** |
+| 侧栏「文件」树显示「远程工作区 读取失败：path must be an absolute path」 | 宿主原生 `workspaceFiles` 授权器只认本机 POSIX / 盘符路径，收到 `ssh://` 后先拒；需 `PATCH-workspace-files` 接缝桥接 | 看 `seams[]` 里 `PATCH-workspace-files` 是否 `installed`（`failed` 多为宿主改了 `location` 参数位置）；升级或重启 DSH |
 | `SEAM NOT INSTALLED: PATCH-… — shape mismatch: …` | 服务在、方法在，参数位置变了 | 升级插件，或把 `@deepseek-ai/*` 降到 `peerDependencies` 范围 |
 | `SEAM NOT INSTALLED: PATCH-… — shape unverified: …` | 形状读不满（Proxy 包成 `[native code]`） | **不是报错**，接缝照常工作；只看有没有 `failed` |
 
-`unprobeable` 不关接缝。掉线范围：`PATCH-fs`＝远端文件不走 `ctx.fs`；`PATCH-sandbox` / `PATCH-subprocess` / `PATCH-shell` / `PATCH-terminal` / `PATCH-ptc` / `PATCH-shell-discovery`＝对应入口仍按本机路径。`exec` 与持久 `shell` 不经接缝。
+`unprobeable` 不关接缝。掉线范围：`PATCH-fs`＝远端文件不走 `ctx.fs`；`PATCH-sandbox` / `PATCH-subprocess` / `PATCH-shell` / `PATCH-terminal` / `PATCH-ptc` / `PATCH-shell-discovery`＝对应入口仍按本机路径；`PATCH-workspace-files` 未装＝宿主原生侧栏文件树在 `ssh://` 根上仍报 `path must be an absolute path`。`exec` 与持久 `shell` 不经接缝。
 
 > 本部署 `ctx.logger` 没有出口（无 console exporter）。看 `status` 的 `seams` / `events` / `diagnosis`。
 

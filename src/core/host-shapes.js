@@ -320,6 +320,48 @@ export const HOST_SHAPES = Object.freeze({
     seam: 'PATCH-sandbox',
   },
 
+  // --- workspaceFiles (PATCH-workspace-files) ---------------------------------
+  //
+  // The bridge only rewrites calls whose `location` (2nd argument) is an
+  // `ssh://` spelling and whose `readBytes` options are 3rd. A Host that moves
+  // `location` or `range`/`options` to another position would make the bridge
+  // validate the wrong argument and delegate or refuse the wrong calls.
+  'workspaceFiles.list.location': {
+    service: 'workspaceFiles',
+    probe: (files) => declaredParameters(files?.list),
+    expect: (parameters) => typeof parameters?.count === 'number' && parameters.count >= 2,
+    detail: 'workspaceFiles.list must accept its { path, hostId? } location as its 2nd argument',
+    seam: 'PATCH-workspace-files',
+  },
+  'workspaceFiles.stat.location': {
+    service: 'workspaceFiles',
+    probe: (files) => declaredParameters(files?.stat),
+    expect: (parameters) => typeof parameters?.count === 'number' && parameters.count >= 2,
+    detail: 'workspaceFiles.stat must accept its { path, hostId? } location as its 2nd argument',
+    seam: 'PATCH-workspace-files',
+  },
+  'workspaceFiles.read.range': {
+    service: 'workspaceFiles',
+    probe: (files) => declaredParameters(files?.read),
+    expect: (parameters) => typeof parameters?.count === 'number' && parameters.count >= 3,
+    detail: 'workspaceFiles.read must accept its location as 2nd and line range as 3rd argument',
+    seam: 'PATCH-workspace-files',
+  },
+  'workspaceFiles.readBytes.options': {
+    service: 'workspaceFiles',
+    probe: (files) => declaredParameters(files?.readBytes),
+    expect: (parameters) => typeof parameters?.count === 'number' && parameters.count >= 3,
+    detail: 'workspaceFiles.readBytes must accept its location as 2nd and options as 3rd argument',
+    seam: 'PATCH-workspace-files',
+  },
+  'workspaceFiles.changes.location': {
+    service: 'workspaceFiles',
+    probe: (files) => declaredParameters(files?.changes),
+    expect: (parameters) => typeof parameters?.count === 'number' && parameters.count >= 2,
+    detail: 'workspaceFiles.changes must accept its { path, hostId? } location as its 2nd argument',
+    seam: 'PATCH-workspace-files',
+  },
+
   // --- ctx.shell (PATCH-shell) ---------------------------------------------
   'shell.execute.spec': {
     service: 'shell',

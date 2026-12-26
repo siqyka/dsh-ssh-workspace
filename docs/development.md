@@ -16,9 +16,9 @@
 | HTTP routes | 48 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 122 | recursive listing |
-| test suites | 111 | `tests/run.mjs` |
-| passing assertions (sampled) | 7678 | measured 2026-12-23 |
+| modules under `src/` | 123 | recursive listing |
+| test suites | 112 | `tests/run.mjs` |
+| passing assertions (sampled) | 10025 | measured 2026-12-26 |
 
 <!-- doc-numbers:end -->
 
@@ -277,6 +277,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
 | `remote-fs-smoke` | 无（内存 SFTP） | 105 | 成功路径：原子发布（暂存 → `0644` 独占 → 恢复 mode → posix-rename）、无扩展时的先删再 rename 回退、版本冲突与未观察、写一半断线后目标不动、三种拒绝各自的码与话术、软链逃逸；`fsCodeOf` 表驱动：SFTP 状态码 2/3 与 errno 优先，中文消息配数字码仍按 code 分类，消息正则只作末级回退 |
+| `workspace-files-bridge-smoke` | 无 | 48 | `workspaceFiles` 的 `ssh://` 桥：非远端透传与卸载还原、远端根围栏与跨机/前缀拒绝、list 类型映射（无 `symlink` 出参）、分页与字节窗、`changes` 帧与 watch-unsupported 退化 |
 | `read-window-smoke` | 无 | 22 | 慢链路窗口读，两条快链路上看不见的性质：**短读不是 EOF**（旧实现一次部分 READ 就把正文截成半行）、**窗口真的重叠**（并发 ≤4、每块 ≤256 KiB） |
 | `local-passthrough-smoke` | 无 | 232 | 本机直通全部规则：默认 / 展开 / 关闭、边界与 `..` 归一化、大小写按平台、`@` 引用提取与上限、显式 scheme（≥3 字符、保留名、`file` 专项）、未授权前缀抛 `FS_PERMISSION_DENIED`、远端 miss 回退的三道闸门 |
 | `detach-smoke` | 无 | 99 | 停用清单与脏数据退化、`ctx.fs` 十个方法逐个被拒、重新启用两条路径（**启用不创建**工作区记录）、沙箱模式围栏、三个错误码的可分性 |

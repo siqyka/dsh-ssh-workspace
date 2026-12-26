@@ -285,6 +285,17 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 - **失败不能升级成插件下线**：安装函数形状不对时是 `throw` 的，而它跑在 `ctx.inject` 回调里。
   `installSeam()` 把抛出改成记录 + 退化成 `undefined`，代价限制在受影响的那一项能力上。
 
+### `workspaceFiles` 的 `ssh://` 桥（src/fs/workspace-files.js，接缝 `PATCH-workspace-files`）
+
+宿主原生侧栏「文件」树和 `dsh-resource://file/session/...` 资源读取走的是宿主自己的 `ctx.workspaceFiles` Remote 服务（`list` / `stat` / `read` / `readBytes` / `changes`），位置参数是 `location = { path, hostId? }`（`path` 取自会话 `workingDirectory`）。对远端会话这个 `path` 是 `ssh://<alias>/<abs>`，而宿主的 `workspaceFiles` 授权器用自写的 POSIX / `\\` / 盘符 `assertAbsolutePath` 判绝对路径，**在到达 `ctx.fs` 之前就拒绝 `ssh://`**，报 `gateway/bad-request: path must be an absolute path`（界面显示「远程工作区 读取失败：path must be an absolute path」）。
+
+本桥只做普通 own-property 包装（不修改宿主源码、不进 `src/patch/`、不登记 `upstream-contract` 或上游 workaround 编号，因为它是补 `ssh://` 能力的接缝桥，不是绕上游缺陷的临时补丁）：
+
+- `ctx.inject(['fs', 'workspaceFiles'])` 同时等服务就绪后，经 `installSeam('PATCH-workspace-files', ...)` 安装并登记 5 个 `workspaceFiles.*` 形状（`location` 必须在第 2 参，`read` 的 `range` 与 `readBytes` 的 `options` 在第 3 参）；卸载时恢复每个方法的原始属性描述符（原本继承自原型就 delete own property，Gateway 的 `Reflect.get` 自然落回原型方法）。
+- 只接管 `unfoldRemoteSpelling` 后仍为 `ssh://` 的位置：`list` / `stat` / `read` / `readBytes` 非 `ssh://` 原样调用捕获的原方法（`this` 与实参原封不动）；`changes` 非 `ssh://` 用 `yield*` 透传原生成器。折叠嵌套 `ssh://` 拼写兼容宿主把完整路径误当相对路径拼到 `cwd` 后的形态。
+- 围栏 fail-closed：目标 `alias` 必须匹配会话 `workspaceFileScope.roots` 里同主机的远端 `rootDir`（或 roots 为空时回退会话 cwd），`remotePath` 必须是某个匹配根的本身或 `/` 分隔子孙（拒绝字符串前缀陷阱如 `/srv/app-evil`）；`location.hostId` 非空时报 `host-not-authorized`。所有字节与文本经已接管的 `ctx.fs` 走 SFTP。
+- 返回值严格对齐宿主 `typert` zod 输出 schema：`list` 的 `type` 只出 `'file' | 'directory' | 'other'`（`symlink` 解析目标类型，解析不到给 `'other'`）；`absolutePath` 统一规范 `ssh://` 拼写、`version` 为字符串，`changes` 帧与 `stat` 用同一 `absolutePath`；错误用 `RemoteError`（含结构化 `isDSHRemoteError` 回退，跨 Gateway 保留 `code`/`details`），watch 建链或传输失败抛 `workspace-file/watch-unsupported`，侧栏据此静默退化为手动刷新而不把目录标红。
+
 ## 工作区登记
 
 `WorkspaceRegistry.create()` 内部用 `fs.realpath` 规范化路径，`ssh://` 永远过不了。插件改用

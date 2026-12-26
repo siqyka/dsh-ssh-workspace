@@ -59,6 +59,7 @@ const SUITES = [
   'host-shapes',
   'patch-sandbox',
   'remote-fs',
+  'workspace-files-bridge',
   'read-window',
   'patch-ptc',
   'audit',
