@@ -1067,6 +1067,42 @@ console.log('\n[highlight ownership]')
     other.button.style.getPropertyValue('outline-offset') === '')
 }
 
+console.log('\n[the OS drag also auto-scrolls the tree edges]')
+{
+  const onDragOver = source.slice(
+    source.indexOf('      const onDragOver = (event) => {'),
+    source.indexOf('      const onDrop = (event) => {'),
+  )
+  const onDrop = source.slice(
+    source.indexOf('      const onDrop = (event) => {'),
+    source.indexOf('      const onDragLeave = (event) => {'),
+  )
+  const onDragEnd = source.slice(
+    source.indexOf('      const onDragEnd = (event) => {'),
+    source.indexOf('      document.addEventListener(\'dragstart\'', source.indexOf('      const onDragEnd = (event) => {')),
+  )
+
+  check('dragover asks for the auto-scroll before any branch claims the gesture',
+    onDragOver.includes('updateTreeAutoScroll(event)') &&
+    onDragOver.indexOf('updateTreeAutoScroll(event)') < onDragOver.indexOf('const transfer = filesTransferOf(event)'),
+    'the edge scroll must work for internal drags over plain rows too')
+  check('the auto-scroll reads the pointer container through the shared tree lookup',
+    source.includes('const container = target instanceof Element ? treeContainerOf(target) : null'),
+    'the scrollable body is the only thing that may scroll')
+  check('an OS drag outside every tree destination stops the scrolling',
+    /filesTransferOf\(event\) !== null && osDropPlan\(target\) === null/u.test(source),
+    'the host keeps drags that are not aimed at the file tree')
+  check('a quiet drag stops itself after half a second',
+    source.includes('const TREE_AUTOSCROLL_INACTIVITY_MS = 500') &&
+    source.includes('Date.now() - state.seen > TREE_AUTOSCROLL_INACTIVITY_MS'),
+    'Chromium fires dragover every 100-350ms for a resting pointer, so 500ms means the drag is gone')
+  check('drop, dragend and the disposer each stop the auto-scroll',
+    onDrop.includes('stopTreeAutoScroll()') &&
+    onDragEnd.includes('stopTreeAutoScroll()') &&
+    /return \(\) => \{\s*\n\s*stopTreeAutoScroll\(\)/u.test(source),
+    'a stopped drag must not scroll behind the user\'s back')
+}
+
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)
 if (failures.length > 0) {
   console.log('\nfailures:')

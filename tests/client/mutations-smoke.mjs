@@ -138,6 +138,13 @@ console.log('\n=== mutations smoke ===\n')
       client.includes("highlight: row.querySelector('button') ?? row") &&
       client.includes('setOsDropHighlight({ highlight: directory.highlight })') &&
       client.includes("dropEffect = 'move'"))
+  check('the drag bridge auto-scrolls the tree body at the drag edges',
+    client.includes('function treeAutoScrollDelta (container, clientY)') &&
+      client.includes('updateTreeAutoScroll(event)') &&
+      client.includes('const TREE_AUTOSCROLL_INACTIVITY_MS = 500'))
+  check('...and every drag end path stops the edge scrolling',
+    (client.match(/stopTreeAutoScroll\(\)/gu) ?? []).length >= 5,
+    `${(client.match(/stopTreeAutoScroll\(\)/gu) ?? []).length} stop call(s)`)
   check('a remote delete never follows a symlink',
     /typeof info\.isSymbolicLink === 'function' && info\.isSymbolicLink\(\)/u.test(routes) && /removeRemoteTree/u.test(routes))
   // The dialog passes `request.sessionId` through; the host-tree bridge has no

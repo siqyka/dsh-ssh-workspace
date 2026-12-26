@@ -54,6 +54,7 @@ function makeElement (tagName, document) {
   let classes = new Set()
   const children = []
   const listeners = new Map()
+  let scrollTopValue = 0
 
   const el = {
     tagName: tagName.toUpperCase(),
@@ -63,6 +64,8 @@ function makeElement (tagName, document) {
     style: {},
     children,
     offsetHeight: 34,
+    clientHeight: 400,
+    scrollHeight: 400,
     removed: false,
 
     classList: {
@@ -170,6 +173,18 @@ function makeElement (tagName, document) {
      * failure would look like a product bug rather than a missing method.
      */
     select () { el.selectionStart = 0; el.selectionEnd = String(el.value ?? '').length },
+    /**
+     * Scroll position, clamped to what `scrollHeight - clientHeight` allows,
+     * the way a real scroller is. The default sizes make every element
+     * unscrollable (max 0), so existing tests see a constant 0; an
+     * auto-scroll test overrides the sizes to make the clamping observable.
+     */
+    get scrollTop () { return scrollTopValue },
+    set scrollTop (value) {
+      const max = Math.max(0, el.scrollHeight - el.clientHeight)
+      const next = Number(value)
+      scrollTopValue = Math.min(max, Math.max(0, Number.isFinite(next) ? next : 0))
+    },
     getBoundingClientRect () {
       return { left: 1000, right: 1280, top: 100, bottom: 500, width: 280, height: 400, x: 1000, y: 100 }
     },

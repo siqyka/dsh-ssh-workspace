@@ -718,12 +718,97 @@ function canMoveTreeDrop (payload, row) {
   return true
 }
 
+/** Edge hot-zone width in px, and the scroll speed range at the very edge, in px per step. */
+const TREE_AUTOSCROLL_EDGE = 48
+const TREE_AUTOSCROLL_MIN_SPEED = 4
+const TREE_AUTOSCROLL_MAX_SPEED = 22
+/** A drag that stops firing dragover (it left the browser window) ends its auto-scroll. */
+const TREE_AUTOSCROLL_INACTIVITY_MS = 500
+
+/**
+ * Pure edge auto-scroll decision for the files tree: the integer scrollTop
+ * delta for a pointer at `clientY` over `container`, or 0 when the pointer is
+ * outside the container, mid-list, or the container is already scrolled fully
+ * in that direction. Speed grows as the pointer digs into the hot zone, so a
+ * pointer resting near the zone border crawls while one at the very edge races.
+ */
+function treeAutoScrollDelta (container, clientY) {
+  if (container === null || typeof container.getBoundingClientRect !== 'function') return 0
+  const rect = container.getBoundingClientRect()
+  if (rect === null || typeof rect.top !== 'number' || typeof rect.bottom !== 'number') return 0
+  const speed = fromEdge => Math.round(TREE_AUTOSCROLL_MIN_SPEED +
+    (TREE_AUTOSCROLL_MAX_SPEED - TREE_AUTOSCROLL_MIN_SPEED) * (1 - fromEdge / TREE_AUTOSCROLL_EDGE))
+  const fromTop = clientY - rect.top
+  if (fromTop >= 0 && fromTop <= TREE_AUTOSCROLL_EDGE) {
+    return container.scrollTop > 0 ? -speed(fromTop) : 0
+  }
+  const fromBottom = rect.bottom - clientY
+  if (fromBottom >= 0 && fromBottom <= TREE_AUTOSCROLL_EDGE) {
+    return container.scrollTop < container.scrollHeight - container.clientHeight ? speed(fromBottom) : 0
+  }
+  return 0
+}
+
 /**
  * Delegated drag listeners: tree rows out, composer card in. Returns a detach
  * function; `firstClaim` covers superseded instances (HMR, second factory).
  */
 function installTreeDragBridge (ctx) {
   if (typeof document === 'undefined') return () => {}
+
+  let autoScroll = null
+
+  const stopTreeAutoScroll = () => {
+    const state = autoScroll
+    autoScroll = null
+    if (state !== null && state.frame !== 0 && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(state.frame)
+    }
+  }
+
+  const stepTreeAutoScroll = () => {
+    const state = autoScroll
+    if (state === null) return
+    // Chromium keeps firing dragover every 100-350ms even for a resting
+    // pointer, so a live drag refreshes `seen` continuously; a drag that
+    // ended outside the page (dragend swallowed) goes quiet instead, and
+    // the loop must not scroll behind the user's back.
+    if (Date.now() - state.seen > TREE_AUTOSCROLL_INACTIVITY_MS) {
+      stopTreeAutoScroll()
+      return
+    }
+    const delta = treeAutoScrollDelta(state.container, state.clientY)
+    if (delta === 0) {
+      stopTreeAutoScroll()
+      return
+    }
+    state.container.scrollTop += delta
+    if (typeof requestAnimationFrame === 'function') state.frame = requestAnimationFrame(stepTreeAutoScroll)
+  }
+
+  const updateTreeAutoScroll = (event) => {
+    const target = event.target
+    const container = target instanceof Element ? treeContainerOf(target) : null
+    // An OS drag only scrolls once the pointer sits on a real tree
+    // destination; an internal drag scrolls anywhere inside the body, so a
+    // long run of file rows cannot block the way to an offscreen folder.
+    if (container === null || (filesTransferOf(event) !== null && osDropPlan(target) === null)) {
+      stopTreeAutoScroll()
+      return
+    }
+    const fresh = autoScroll === null
+    if (fresh) autoScroll = { frame: 0 }
+    autoScroll.container = container
+    autoScroll.clientY = event.clientY
+    autoScroll.seen = Date.now()
+    // One synchronous step answers the first edge hit even where no rAF
+    // exists; the frame loop then keeps the list moving while the pointer
+    // rests on the edge.
+    container.scrollTop += treeAutoScrollDelta(container, event.clientY)
+    if (fresh && typeof requestAnimationFrame === 'function') {
+      autoScroll.frame = requestAnimationFrame(stepTreeAutoScroll)
+    }
+  }
 
   const onDragStart = (event) => {
     if (!firstClaim(event)) return
@@ -774,6 +859,7 @@ function installTreeDragBridge (ctx) {
 
   const onDragOver = (event) => {
     if (!firstClaim(event)) return
+    updateTreeAutoScroll(event)
     const transfer = filesTransferOf(event)
     if (transfer !== null) {
       const plan = osDropPlan(event.target)
@@ -824,6 +910,7 @@ function installTreeDragBridge (ctx) {
     // run first and clear its own payload, but only one materialization
     // gets to insert.
     if (!firstClaim(event)) return
+    stopTreeAutoScroll()
     const transfer = filesTransferOf(event)
     if (transfer !== null) {
       const plan = osDropPlan(event.target)
@@ -885,6 +972,7 @@ function installTreeDragBridge (ctx) {
     // Not claimed: every instance must clear its own carried payload, and
     // clearing is idempotent. A drag from a row can leave a text selection
     // in that row; the caret belongs to the composer, not the filename.
+    stopTreeAutoScroll()
     dragPayload = null
     setDropCard(null)
     hideDropCaret()
@@ -901,6 +989,7 @@ function installTreeDragBridge (ctx) {
   document.addEventListener('dragend', onDragEnd, true)
 
   return () => {
+    stopTreeAutoScroll()
     document.removeEventListener('dragstart', onDragStart, true)
     document.removeEventListener('dragenter', onDragEnter, true)
     document.removeEventListener('dragover', onDragOver, true)
