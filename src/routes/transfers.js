@@ -31,7 +31,7 @@ import { resolveLocalDestination, resolveLocalRead, resolveLocalSource, resolveR
  *
  * @param {Function} deps.guardRaw - the raw-bytes guard from the route kit.
  */
-export function transferRoutes ({ engine, router, guard, guardRaw, openUploadWindow, ctx }) {
+export function transferRoutes ({ engine, router, guard, guardRaw, openUploadWindow, ctx, noteWrite }) {
 
   /** The most names one probe may ask about; beyond this the client does not ask. */
   const PROBE_MAX_NAMES = 500
@@ -564,6 +564,10 @@ async function openByteSource (url, req) {
             verify: body?.verify === true,
             onConflict: body?.onConflict,
           })
+          // Only the publish branch changed the host: a probe, an abort or a
+          // staged chunk wrote nothing, so reporting them would invalidate on
+          // progress instead of on a real write.
+          if (result?.published === true && typeof result?.remotePath === 'string') noteWrite?.(alias, result.remotePath)
           writeJson(res, 200, { ok: true, ...result })
         } catch (error) {
           writeJson(res, statusForActionError(error, 500), {
@@ -614,6 +618,9 @@ async function openByteSource (url, req) {
         const releaseWindow = openUploadWindow(res)
         try {
           const written = await writeRemoteFromRequest(engine, alias, remotePath, req, router, transferTimeoutsFromQuery(url))
+          // The bytes are on the host: report the write so a skill that just
+          // landed is visible to the next lookup without waiting for the TTL.
+          noteWrite?.(alias, remotePath)
           writeJson(res, 200, { ok: true, bytes: written, remotePath })
         } catch (error) {
           writeJson(res, statusForActionError(error, 500), {

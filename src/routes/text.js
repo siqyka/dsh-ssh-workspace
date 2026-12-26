@@ -672,7 +672,7 @@ async function publishLocal (target, buffer, mode) {
  * resolution, the size cap, the fence, the audit — happens once, so the two
  * routes cannot drift.
  */
-async function saveText ({ engine, router, ctx, body, verb, build }) {
+async function saveText ({ engine, router, ctx, body, verb, build, noteWrite }) {
   const target = typeof body?.path === 'string' ? body.path : ''
   if (target === '') throw codedError('path is required', 'FS_INVALID')
   const expected = requireExpected(body)
@@ -746,6 +746,12 @@ async function saveText ({ engine, router, ctx, body, verb, build }) {
     const info = await stat(context.local).catch(() => undefined)
     await publishLocal(context.local, buffer, info?.mode)
   }
+  // The bytes are on the host at this point, so the report happens even if the
+  // verification re-read below fails: an invalidated cache that re-discovers is
+  // strictly better than a stale one.
+  // The parts carry the host alias, so the report names the host even though
+  // the provider could re-parse the spelling itself.
+  if (context.remote) noteWrite?.(context.parts?.alias, context.target)
 
   const after = context.remote
     ? await readRemoteRaw(router, context.parts, EDIT_MAX_BYTES + 1, signal)
@@ -785,7 +791,12 @@ function auditRefusal (engine, body, error) {
 /**
  * Build the three text routes.
  *
- * @param {{engine: object, router: object, ctx: object, guard: Function}} deps
+ * `noteWrite` reports a successful REMOTE save to the remote-skill provider
+ * (dependency injection; routes never import it), so a SKILL.md saved in the
+ * editor is visible to the next lookup without waiting for the TTL. Only the
+ * remote branch reports, and only after the write landed.
+ *
+ * @param {{engine: object, router: object, ctx: object, guard: Function, noteWrite?: Function}} deps
  * @returns {Array<{kind: string, path: string, handler: Function}>}
  */
 /**
@@ -795,7 +806,7 @@ function auditRefusal (engine, body, error) {
 
 const PAGE_ENCODINGS = new Set(['utf8', 'utf16le', 'utf16be', 'gb18030'])
 
-export function textRoutes ({ engine, router, ctx, guard }) {
+export function textRoutes ({ engine, router, ctx, guard, noteWrite }) {
   /** Parse `maxBytes`, clamped to the editing cap. */
   const readLimitOf = (url) => {
     const raw = queryParam(url, 'maxBytes')
@@ -923,7 +934,7 @@ export function textRoutes ({ engine, router, ctx, guard }) {
         if (refuseJsonBody(res, body)) return
         try {
           if (typeof body?.text !== 'string') throw codedError('text must be a string', 'FS_INVALID')
-          const outcome = await saveText({ engine, router, ctx, body, verb: 'write', build: () => body.text })
+          const outcome = await saveText({ engine, router, ctx, body, verb: 'write', build: () => body.text, noteWrite })
           writeJson(res, 200, { ok: true, ...outcome })
         } catch (error) {
           auditRefusal(engine, body, error)
@@ -962,6 +973,7 @@ export function textRoutes ({ engine, router, ctx, guard }) {
             body,
             verb: 'edit',
             build: current => applyLiteralEdit(current, edit.oldText, edit.newText, edit.replaceAll === true, String(body?.path ?? '')).content,
+            noteWrite,
           })
           writeJson(res, 200, { ok: true, ...outcome })
         } catch (error) {

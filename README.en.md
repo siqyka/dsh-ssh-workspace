@@ -194,6 +194,8 @@ become inaccessible since the host no longer exists.
 | `engine.reconnect.maxAttempts` | `0` | Attempt limit; `0` means unlimited |
 | `engine.reconnect.jitter` | `0.2` | Downward-only jitter ratio, so several hosts do not reconnect in lockstep; never exceeds the ceiling |
 | `transferConcurrency` | `1` | Parallel 256 KiB chunks for single-file upload/download, integer 1–4 (clamped above 4, non-numeric falls back to 1; also accepted as `engine.transferConcurrency`). Default `1` is the serial path; byte streams use a dedicated transfer SFTP channel separate from the control channel |
+| `remoteSkills` | off | Remote skill discovery (off by default, enabled per host through its allow-list); the fields are documented in the [docs/features.md configuration table](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#配置) |
+| `remoteUserSkillDirs` | `[]` | Extra remote skill directories, each relative to the host user's HOME (e.g. `.dsh/skills`). Only effective when `remoteSkills` is enabled and the host passes its allow-list. Each entry must be a non-empty relative directory: absolute paths (`/`, drive letters, `~`), `..` segments, wildcards and control characters are dropped with a warning. HOME is probed once read-only per host and cached; a failed probe skips the user roots (diagnosed) while the workspace roots keep working. Writes into these directories invalidate the skill cache immediately; the read fence widens only to the configured directories themselves, never to all of HOME |
 
 > All `engine` entries are optional (invalid values fall back to the defaults) and rarely need tuning.
 

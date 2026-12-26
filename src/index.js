@@ -321,6 +321,15 @@ export async function probeEnvironmentBridge ({ router, environments, realpath }
  *   see {@link SshWorkspaceEngine}.
  * @param {number} [config.transferConcurrency] - parallel chunks per
  *   single-file transfer, clamped to 1–4 (default 1, the serial path).
+ * @param {string[]} [config.remoteUserSkillDirs] - extra remote skill
+ *   directories, relative to the host user's HOME (default `[]`). Only read
+ *   when `remoteSkills` is enabled and the host passes its allow-list. Each
+ *   entry must be a non-empty relative directory; absolute paths, `..`
+ *   segments, wildcards and control characters are dropped with a warning.
+ *   HOME is probed read-only (`printf '%s' "$HOME"`) per host and cached; a
+ *   failed probe just skips the user roots and is diagnosed, the workspace
+ *   roots keep working, and the read fence never widens beyond the configured
+ *   directories themselves.
  */
 export function apply (ctx, config = {}) {
   if (config.enabled === false) return
@@ -833,6 +842,7 @@ export function apply (ctx, config = {}) {
     engine: () => engine,
     roots: () => router?.listRoots?.() ?? [],
     config: config.remoteSkills,
+    userDirs: config.remoteUserSkillDirs,
     logger: ctx.logger,
     diagnostics: engine.diagnostics,
   })

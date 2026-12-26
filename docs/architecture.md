@@ -313,6 +313,22 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 前就滤掉）。读取围栏是自己的：`readText` 只判停用，所以 `get()` 加载正文前先
 `assertFencedRealpath`。
 
+两个后续行为落在这里：
+
+- **写后即时失效**：`noteWrite(alias, remotePath)` 由路由层经依赖注入调用（路由不
+  import 本模块，组合点在 `src/routes/routes.js`，`src/index.js` 桥到 provider 实例）。
+  覆盖创建 / 重命名 / 删除、编辑器保存（`write-text` / `edit-text`）与上传落盘（单文件
+  上传、分片上传的最终发布分支）。只有写真正落盘才调用；provider 把路径（支持 `ssh://`
+  拼写与裸远端路径）与该主机当前配置的技能根（缓存中已有 cwd 的工作区根 ∪ 已开启的用户
+  根）做词法匹配，命中才 `invalidate()`（清缓存 + 通知宿主 registration），普通工作区
+  写与失败写零成本穿过。
+- **可选 HOME 根**：`remoteUserSkillDirs`（默认空，仅白名单主机生效）把
+  `<HOME>/<相对目录>` 追加为发现根。HOME 用 `printf '%s' "$HOME"` 一次只读探测取得并按
+  别名缓存（跨失效保留——HOME 不因写技能而变；探测失败不入缓存，下次重试）。探测失败只
+  跳过用户根并记 `degraded` 诊断，`complete` 保持 `true`：宿主对 `complete: false` 会
+  保留旧目录，若如实降级会让新工作区技能被冻住。`get()` 的围栏根 = 工作区根 ∪ 各
+  `<HOME>/<dir>` 本身，不含 HOME。
+
 ## 引擎与连接模型
 
 每别名一条 ssh2 长连接 + 一个常开 SFTP 通道（一次工具调用会发很多小操作）；命令在同一条连接

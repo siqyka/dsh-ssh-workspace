@@ -350,9 +350,9 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `routes-smoke` | 无 | 460 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/status` 报告真实存储文件与当前审计日志磁盘路径；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存；保险箱 `/vault`、`defaultDir` 与 `proxyJump` 校验透传（创建/更新同校验、非数组 400、清空与保留）及本机私钥只读浏览 `/local-browse` |
-| `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 135 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝 |
-| `text-routes-smoke` | `DSH_CORE_ROOT` | 117 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
+| `routes-smoke` | 无 | 462 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/status` 报告真实存储文件与当前审计日志磁盘路径；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存；保险箱 `/vault`、`defaultDir` 与 `proxyJump` 校验透传（创建/更新同校验、非数组 400、清空与保留）及本机私钥只读浏览 `/local-browse`；上传落盘与分片最终发布向 `noteWrite` 上报而中间分片不报 |
+| `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 142 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝；远端成功分支向 `noteWrite` 上报新旧两个拼写、被拒分支不上报 |
+| `text-routes-smoke` | `DSH_CORE_ROOT` | 121 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存；远端保存与编辑落盘后向 `noteWrite` 上报（带主机别名）、被拒不上报 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
 | `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 287 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱；聊天 `ssh://` 链接点击桥（路径与行号解析、地址与宿主格式互逆、跨别名原样传递、修饰键/非链接放行、回退与拆卸） |
 | `file-editor-smoke` | 无 | 258 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话 |
@@ -375,7 +375,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `remote-env-smoke` | 无 | 28 | 环境变量白名单：`DSH_` / `GIT_` / `LC_` 三前缀 + 八个具名项放行，`GITHUB_TOKEN` / `PATH` / `HOME` / 小写名一律拒绝；`undefined` 省略而**不字符串化成 `'undefined'`** |
 | `remote-git-env-smoke` | 无 | 16 | 同上一条的真机后果：桥若把 `undefined` 导出成字符串 `undefined`，`GIT_DIR: undefined` 会让远端 git 读到 `./undefined`、以 128 退出，面板于是把仓库误报成「不是 Git 仓库」 |
 | `workspace-ownership-smoke` | 无 | 162 | 会话归属补偿**全在账上**：只在规范化后完全相等时认领、子会话不算候选、先挂根后认领的顺序、认领后回读 `sessionIds` 验证、每次激活无条件重建宿主索引 |
-| `remote-skills-smoke` | 无 | 55 | 远端技能发现：配置归一（通配符 alias 被拒而不是展开）、**locator 里不许出现反斜杠**（`node:path.join` 会把 `ssh://` 拼成 `.\ssh:\...` 而让候选静默消失）、**不完整不等于空**（`complete: false` 且保留已读候选） |
+| `remote-skills-smoke` | 无 | 87 | 远端技能发现：配置归一（通配符 alias 被拒而不是展开）、**locator 里不许出现反斜杠**（`node:path.join` 会把 `ssh://` 拼成 `.\ssh:\...` 而让候选静默消失）、**不完整不等于空**（`complete: false` 且保留已读候选）；写后即时失效（`noteWrite` 只在写落在该主机配置技能根内才清缓存并通知宿主、普通写与失败写不触发、`ssh://` 与裸远端路径两种拼写）与可选 HOME 根（`remoteUserSkillDirs` 校验拒绝非法项、HOME 只读探测失败降级有诊断且下次重试、用户根参与发现但读取围栏不含 HOME 本身、默认空不探测） |
 
 **客户端界面**
 

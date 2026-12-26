@@ -280,3 +280,19 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 4. 既有超限文件 `src/client/dialogs/index.js`（1376 行）与 `src/engine/engine.js`（2207 行）的新增逻辑留在同文件的小函数，未新建无归属文件。
 
 验证：`host-card` 64、`host-listing` 64、`store-secrets` 156、`routes` 460、`jump-tunnels` 92、`locale-register` 64、`client-shape` 486、`client-deps` 198 全绿，`npm run build` 与 `npm run check` 全绿。`jump-tunnels-smoke` 原有「跳板机密钥变化」拒绝用例，本次补「目标密钥变化」拒绝、未登记 `user@host:port` 走 agent 直连与缺 user 明确报错。**未在真实主机跑真实两跳链**，也未在真实浏览器 GUI 中实点新表单；认证边界由假 SSH server 与构建的 connect 配置断言覆盖。
+
+---
+
+## FF/31 远端技能写后即时失效与可选 HOME 根（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：`src/surface/remote-skills.js` 新增 `normalizeUserSkillDirs`（每项须为相对 HOME 的非空目录；`/` 开头、盘符、`~`、`..` 段、通配符 `* ? [`、控制字符与空项被丢弃并 `logger.warn`，不阻断激活）、`noteWrite(alias, remotePath)`（支持 `ssh://` 拼写与裸远端路径；与 `#invalidationRootsOf(alias)` 得到的「缓存中该 alias 各 cwd 的工作区根 ∪ 已知用户根」做词法匹配，命中才 `invalidate()` 清缓存并通知宿主 registration）、`#homeOf(alias)`（`engine.exec(alias, 'printf \'%s\' "$HOME"', { replay: 'safe' })` 只读探测，`/` 开头才接受，按别名缓存且跨 `invalidate` 保留——HOME 不因写技能而变；探测失败不缓存，下次重试）、`#rootSpecs`（工作区根在前、用户根在后，发现顺序确定）、`#userFenceRootsOf`（`get()` 围栏根 = 工作区根 ∪ 各 `<HOME>/<dir>` 本身，不含 HOME）。`src/index.js` 透传 `config.remoteUserSkillDirs`。写路由注入经组合点 `src/routes/routes.js`（`deps.noteWrite ?? remoteSkills 桥`，路由不 import provider）：`src/routes/entries.js` 的 create-file / rename（含 `toDir`，新旧路径都报）/ delete / mkdir 四条远端成功分支，`src/routes/text.js` 的 `saveText`（`write-text` / `edit-text` 共用，落盘即报、verification 重读之前），`src/routes/transfers.js` 的单文件上传与分片上传 `published: true` 分支（probe / abort / 中间暂存分片不报）。
+
+有意偏差与取舍：
+1. **仅用户根降级时 `complete` 仍为 `true` + 诊断**：核实宿主对 `complete: false` 的处理是保留旧目录不丢弃候选——若如实返回 `complete: false`，宿主会冻住旧 catalog，新工作区技能反而不可见。用户根探测失败因此不降级 `complete`，只记 `degraded` 诊断（`remote user skill roots unavailable on <alias>: ...`），工作区根照常发现；探测失败不入缓存，下次 `list` 重新探测。
+2. `noteWrite` 的匹配根是「缓存中已有该 alias cwd 的工作区根 ∪ 已知用户根」，不是重新扫描：写路径保持同步、零 SSH 往返；从未 `list` 过的 cwd 或未知 HOME 的写不触发失效（下一次 `list` 本来就会重新发现）。
+3. HOME 缓存跨 `invalidate()` 保留，仅在 provider 销毁（`attach` 换 control）时清空；关闭 `remoteUserSkillDirs` 后 `#rootSpecs` 不再请求 HOME，不再探测也不再读取。
+4. 失效通知对路由侧是即发即忘：`routes.js` 桥与 provider 内部都 try/catch，失效失败绝不影响已落盘的写。
+
+覆盖的写路由清单：`POST /create-file`、`POST /rename`（含 `toDir`）、`POST /delete`、`POST /mkdir`（`src/routes/entries.js`）；`POST /write-text`、`POST /edit-text`（`src/routes/text.js`）；`POST /upload`、`POST /upload-chunk`（仅最终发布分支，`src/routes/transfers.js`）。`src/routes/transfer-bytes.js` 的 `writeRemoteFromRequest` / `writeUploadChunk` 本身不改，上报挂在路由层成功分支。
+
+未验证项：未在真实主机上验证 HOME 探测与用户根发现（覆盖到 `engine.exec` 替身层）；未在真实浏览器 GUI 里实点「新建技能 → 下一次查询立即可见」。

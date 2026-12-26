@@ -179,6 +179,8 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | `engine.reconnect.maxAttempts` | `0` | 最多尝试次数；`0` 表示不限次数 |
 | `engine.reconnect.jitter` | `0.2` | 向下抖动的比例，用来避免多主机同时重连；不会超过上限 |
 | `transferConcurrency` | `1` | 单文件上传/下载的并发分片数，整数 `1`–`4`（超过 `4` 夹到 `4`，非数值回落 `1`；也可写在 `engine.transferConcurrency`）。默认 `1` 为原串行路径；字节流走传输专用 SFTP 会话，控制操作留在控制会话 |
+| `remoteSkills` | 关闭 | 远端技能发现（默认关闭、按主机白名单开启）；各字段见 [docs/features.md 的配置表](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#配置) |
+| `remoteUserSkillDirs` | `[]` | 追加的远端技能目录，每项相对登录用户 HOME（如 `.dsh/skills`）。仅在 `remoteSkills` 已开启且该主机在白名单内时生效。每项须为非空相对目录：绝对路径（`/`、盘符、`~`）、`..` 段、通配符与控制字符被忽略并记警告。HOME 经一次只读探测取得并按主机缓存；探测失败只跳过用户根（记诊断），工作区根照常发现。技能写后即时失效同样覆盖这些目录；读取围栏只扩到这些目录本身，不含整个 HOME |
 
 > `engine` 下各项均为可选（非法值回落默认），通常无需配置。
 

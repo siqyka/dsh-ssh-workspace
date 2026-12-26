@@ -332,6 +332,23 @@ async function unarchiveWorkspaceSessions (registry, entity) {
 export function makeRoutes (deps) {
   const { engine, router, forwards, reverseForwards, savedForwards, passthroughSettings, shells, remoteSkills, ctx, disabler } = deps
 
+  /**
+   * Report one successful remote write to the remote-skill provider, so a skill
+   * written through any panel route is visible to the next lookup without
+   * waiting for the discovery TTL. Dependency injection on purpose: routes must
+   * not import the provider module (the same rule that keeps the engine out).
+   * A composition may hand its own `noteWrite` in (tests do); the default
+   * forwards to the provider instance, and a composition without either is
+   * simply never notified. The provider matches the path against its configured
+   * skill roots, so ordinary workspace writes cost one synchronous match and no
+   * invalidation. A failure here must never fail the write that already landed.
+   */
+  const noteWrite = deps.noteWrite ?? ((alias, remotePath) => {
+    try {
+      remoteSkills?.noteWrite?.(alias, remotePath)
+    } catch { /* invalidation is an optimisation, never a postcondition */ }
+  })
+
   const accessPolicy = {
     allowLan: deps.allowLan === true,
     allowedHosts: (Array.isArray(deps.allowedHosts) ? deps.allowedHosts : [])
@@ -513,15 +530,15 @@ export function makeRoutes (deps) {
     // ---- open port forward, saved mappings, passthrough settings
     ...forwardRoutes({ forwards, reverseForwards, savedForwards, passthroughSettings, guard }),
     // ---- move a file between this machine and a host
-    ...transferRoutes({ engine, router, guard, guardRaw, openUploadWindow, ctx }),
+    ...transferRoutes({ engine, router, guard, guardRaw, openUploadWindow, ctx, noteWrite }),
     // ---- credential vault state and migration actions
     ...vaultRoutes({ engine, guard }),
     // ---- one HTML document for the preview iframe (relative refs rewritten)
     ...viewRoutes({ engine, router, guard, ctx }),
     // ---- remote directory listing, git history, rename / delete / mkdir
-    ...entryRoutes({ engine, router, ctx, guard }),
+    ...entryRoutes({ engine, router, ctx, guard, noteWrite }),
     // ---- read / write / edit one text file (both halves of the seam)
-    ...textRoutes({ engine, router, ctx, guard }),
+    ...textRoutes({ engine, router, ctx, guard, noteWrite }),
   ]
 }
 

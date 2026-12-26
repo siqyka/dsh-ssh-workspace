@@ -702,8 +702,10 @@ function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST',
 {
   const files = new Map()
   const localEngine = mountedEngine(files)
+  const uploadNotes = []
   const localRoutes = makeRoutes({
     engine: localEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined },
+    noteWrite: (alias, remotePath) => uploadNotes.push(`${alias} ${remotePath}`),
   })
   const localUpload = localRoutes.find(route => route.path === ROUTES.upload)
   const { res, state } = fakeRes()
@@ -727,6 +729,8 @@ function fakeUploadReq ({ url, host = 'localhost:4074', chunks, method = 'POST',
     String(files.get('/srv/app/artifact.bin')))
   check('the upload answers with the resolved remote path',
     body.remotePath === '/srv/app/artifact.bin', String(body.remotePath))
+  check('...and the landed upload is reported to noteWrite with the host alias',
+    uploadNotes.length === 1 && uploadNotes[0] === 'a /srv/app/artifact.bin', JSON.stringify(uploadNotes))
 }
 
 // --- upload: an empty file is still a real upload -------------------------
@@ -775,7 +779,8 @@ async function postChunk (route, body, chunks = []) {
 {
   const files = new Map()
   const chunkEngine = mountedEngine(files)
-  const chunkRoutes = makeRoutes({ engine: chunkEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined } })
+  const chunkNotes = []
+  const chunkRoutes = makeRoutes({ engine: chunkEngine, router: mountedRouter(), forwards, shells, ctx: { get: () => undefined }, noteWrite: (alias, remotePath) => chunkNotes.push(`${alias} ${remotePath}`) })
   const route = chunkRoutes.find(entry => entry.path === ROUTES.uploadChunk)
   const dir = '/srv/chunked'
   const name = 'three-chunks.bin'
@@ -800,6 +805,8 @@ async function postChunk (route, body, chunks = []) {
   check('the chunked upload publishes exactly once',
     chunkEngine.state.renamed.length === 1 && chunkEngine.state.renamed[0][1] === `${dir}/${name}`,
     JSON.stringify(chunkEngine.state.renamed))
+  check('...and the publish is reported to noteWrite, but the intermediate chunks are not',
+    chunkNotes.length === 1 && chunkNotes[0] === `a ${dir}/${name}`, JSON.stringify(chunkNotes))
   check('the first chunk truncates any previous attempt for the same id',
     chunkEngine.state.openFlags[0]?.flags === 'w', String(chunkEngine.state.openFlags[0]?.flags))
   check('later chunks reopen the staging file for appending',
