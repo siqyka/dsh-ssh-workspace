@@ -75,7 +75,7 @@ const CHUNK = Object.freeze({
 // =========================================================================
 // Host editor dialog (create / edit a store entry)
 // =========================================================================
-function HostEditor ({ host, t, onClose, onSaved }) {
+function HostEditor ({ host, aliases, t, onClose, onSaved }) {
   const editing = host !== null
   const [alias, setAlias] = React.useState(editing ? host.alias : '')
   const [hostName, setHostName] = React.useState(editing ? host.host : '')
@@ -90,6 +90,15 @@ function HostEditor ({ host, t, onClose, onSaved }) {
   // The host's preferred starting directory for a new remote workspace; empty
   // means "start from the login directory".
   const [defaultDir, setDefaultDir] = React.useState(editing && typeof host.defaultDir === 'string' ? host.defaultDir : '')
+  // Ordered jump hops; blank rows are dropped only when building the payload,
+  // so a half-typed row does not jump around while the user is editing it.
+  const [jumpHops, setJumpHops] = React.useState(() => editing
+    ? (Array.isArray(host.proxyJump)
+        ? host.proxyJump.filter(item => typeof item === 'string')
+        : typeof host.proxyJump === 'string'
+          ? host.proxyJump.split(',').map(item => item.trim()).filter(item => item !== '')
+          : [])
+    : [])
   // The picker only selects a path: saving the editor is the one write, and
   // the picker never mounts a workspace.
   const [browsingDir, setBrowsingDir] = React.useState(false)
@@ -103,7 +112,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
   const [compress, setCompress] = React.useState(editing && host.compress === true)
   // Collapsed by default, except when a saved non-default setting inside it
   // would otherwise be hidden from the user on open.
-  const [advancedOpen, setAdvancedOpen] = React.useState(editing && (defaultDir !== '' || host.agentForward === true || host.compress === true))
+  const [advancedOpen, setAdvancedOpen] = React.useState(editing && (defaultDir !== '' || jumpHops.length > 0 || host.agentForward === true || host.compress === true))
   // Inline test outcome shown at the left of the footer (never a toast): `for`
   // is the payload snapshot it measured, so an edit invalidates it visually.
   const [testLine, setTestLine] = React.useState(null)
@@ -149,6 +158,7 @@ function HostEditor ({ host, t, onClose, onSaved }) {
     // the same normalization the store applies, done here so the saved entity
     // and the reopened editor agree without a round trip.
     tags: [...new Set(tags.split(/[,，]/u).map(tag => tag.trim()).filter(tag => tag !== ''))].slice(0, 7),
+    proxyJump: jumpHops.map(hop => hop.trim()).filter(hop => hop !== ''),
     agentForward,
     compress,
   })
@@ -258,6 +268,79 @@ function HostEditor ({ host, t, onClose, onSaved }) {
       className: 'sshwsp-switch',
       checked,
       onChange: (event) => onChange(event.target.checked),
+    }),
+  ]})
+
+  // The form only edits tokens; the server parses and checks the final chain.
+  // The preview mirrors describeChain's arrow order so a reorder is visible
+  // before saving.
+  const jumpPreview = jumpHops.map(hop => hop.trim()).filter(hop => hop !== '').join(' → ')
+  const aliasOptions = (Array.isArray(aliases) ? aliases : [])
+    .filter(item => typeof item === 'string' && item !== '' && item !== alias.trim())
+  const moveHop = (from, to) => setJumpHops((prev) => {
+    const next = prev.slice()
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    return next
+  })
+  const jumpArrow = (up) => jsxs('svg', {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+    children: jsx('path', { d: up ? 'M12 19V5m-6 6 6-6 6 6' : 'M12 5v14m6-6-6 6-6-6' }),
+  })
+  const jumpRow = (hop, index) => jsxs('div', { className: 'sshwsp-host-jump-row', key: index, children: [
+    jsx('select', {
+      className: 'sshwsp-input sshwsp-host-jump-select',
+      value: aliasOptions.includes(hop) ? hop : '',
+      'aria-label': t('editor.jumpAlias'),
+      onChange: (event) => setJumpHops(prev => prev.map((item, i) => i === index ? event.target.value : item)),
+      children: [
+        jsx('option', { value: '', children: t('editor.jumpCustom') }),
+        ...aliasOptions.map(option => jsx('option', { key: option, value: option, children: option })),
+      ],
+    }),
+    input(hop, (value) => setJumpHops(prev => prev.map((item, i) => i === index ? value : item)), {
+      placeholder: t('editor.jumpHint'),
+      'aria-label': t('editor.jumpHop'),
+    }),
+    jsx('button', {
+      type: 'button',
+      className: 'sshwsp-btn sshwsp-host-jump-btn',
+      disabled: index === 0,
+      title: t('editor.jumpUp'),
+      'aria-label': t('editor.jumpUp'),
+      'data-hop-action': 'up',
+      'data-hop-index': index,
+      onClick: () => moveHop(index, index - 1),
+      children: jumpArrow(true),
+    }),
+    jsx('button', {
+      type: 'button',
+      className: 'sshwsp-btn sshwsp-host-jump-btn',
+      disabled: index === jumpHops.length - 1,
+      title: t('editor.jumpDown'),
+      'aria-label': t('editor.jumpDown'),
+      'data-hop-action': 'down',
+      'data-hop-index': index,
+      onClick: () => moveHop(index, index + 1),
+      children: jumpArrow(false),
+    }),
+    jsx('button', {
+      type: 'button',
+      className: 'sshwsp-btn sshwsp-host-jump-btn',
+      title: t('editor.jumpRemove'),
+      'aria-label': t('editor.jumpRemove'),
+      'data-hop-action': 'remove',
+      'data-hop-index': index,
+      onClick: () => setJumpHops(prev => prev.filter((_, i) => i !== index)),
+      children: React.createElement(CloseIcon, { size: 14 }),
     }),
   ]})
 
@@ -435,6 +518,20 @@ function HostEditor ({ host, t, onClose, onSaved }) {
                 onClick: () => setBrowsingDir(true),
                 children: t('editor.defaultDirBrowse'),
               }),
+            ] }), { labelFor: false }),
+            row(t('editor.jumpChain'), jsxs('div', { className: 'sshwsp-host-jumps', children: [
+              ...jumpHops.map(jumpRow),
+              jsx('button', {
+                type: 'button',
+                className: 'sshwsp-btn sshwsp-host-jump-add',
+                onClick: () => setJumpHops(prev => [...prev, '']),
+                children: t('editor.jumpAdd'),
+              }),
+              jumpPreview !== '' && jsx('div', {
+                className: 'sshwsp-host-jump-preview',
+                children: t('editor.jumpPreview', { route: jumpPreview }),
+              }),
+              jsx('div', { className: 'sshwsp-host-jump-hint', children: t('editor.jumpAgentNote') }),
             ] }), { labelFor: false }),
             row('', jsxs('div', { className: 'sshwsp-host-switches', children: [
               switchRow(t('editor.agentForward'), t('editor.agentForwardHint'), agentForward, setAgentForward),

@@ -305,7 +305,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
 | `forwarding-smoke` | 无 | 240 | 正 / 反向字节往返与已存映射不变量（意图 `enabled` 与事实 `live` 分离）；逐条 `autoStart` 一次性迁移与只开 opted-in 行；行内更新回滚（旧配置恢复/重开失败如实返回）与路由 409/404；行内编辑渲染与反向转发首次监听确认 |
-| `jump-tunnels-smoke` | 真 ssh2（假服务器） | 83 | `ProxyJump` 解析与拒绝（多跳顺序、IPv6、>8 跳与自引用），加真隧道逐跳核对 `direct-tcpip`、源端口证明走 bastion、拒绝转发时目标零连接；某跳首连未确认时拒绝并带该跳 alias，确认后通过、换键走 mismatch |
+| `jump-tunnels-smoke` | 真 ssh2（假服务器） | 92 | `ProxyJump` 解析与拒绝（多跳顺序、IPv6、>8 跳与自引用），加真隧道逐跳核对 `direct-tcpip`、源端口证明走 bastion、拒绝转发时目标零连接；某跳首连未确认时拒绝并带该跳 alias，确认后通过、跳板机或目标换键均走 mismatch；未登记 `user@host:port` 跳点按 agent 直连、`user@host` 默认端口 22、缺 user 明确报错 |
 | `transport-smoke` | 无 | 102 | 传输路由与流式通道；**逐主机开关**：未勾选的主机必须产生与它们出现之前逐字节相同的配置；`agentForward` 绝不能写在连接级（ssh2 在无 agent 时于 `connect()` 同步抛错）；`run_in_background` 与 `timeoutMs` 等待预算转后台的 job 契约、取消与回退 |
 | `terminal-smoke` | 无 | 88 | 持久 shell 的 marker 分帧（退出码回收、`cd` 跨调用、会话死亡失败挂起调用）与 `spawnTerminal` 接缝 |
 | `remote-shells-smoke` | 无 | 83 | `shells()` 只报主机上真实存在的 shell、扫描没完成必须抛错而不是报空；三个 ssh2 陷阱：`setWindow` 无回调、关态 `_write` 吞回调、静默 peer 只发 close |
@@ -321,7 +321,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `connection-lifecycle-smoke` | 真实 `ssh2`（假服务器）；`DSH_CORE_ROOT` 时含 SFTP 原语段 | 77 | SFTP 打开永不回调超时拒绝、通道失效标 broken 并清池、死通道读重连写 unknown；`Not connected` 读重放写 `unknown`；`readJsonBody` 一次性收尾；传输 lane 惰性双会话与 `closeRecord` 双清理、打开失败不回退 control、`transferConcurrency` 默认 1 与上限 4 |
 | `host-intent-smoke` | 无 | 46 | 主机密钥固定与意图可见性：首次连接拒绝并给出 `hostKeyUnpinned` 与出示指纹（不写 store、记 `degraded` 与 `unpinnedHostKeys`）、确认后 pin 才可连接、不一致拒绝、probe 不发送已保存的密码也不 pin（已存主机未确认指纹记为待确认）；`autoConnect` 去重去空、同值不写 |
 | `hostkey-recovery-smoke` | 无（真实 ssh2 可用时 +引擎段，`DSH_CORE_ROOT` 时 +路由段） | 220 | 主机密钥首连确认 / 不匹配恢复：首次连接稳定拒绝，错误携带 `code: 'hostKeyUnpinned'` 与 `unpinned.presented`；`trustHostKey` / `POST /hosts/trust-key` pin 用户看到的指纹（不拨号），pin 后连接通过，换键走 `hostKeyMismatch`（真实引擎：连接池 / 跳板机 / 草稿探测，错误带 `code` + 双指纹且不含密钥材料，原有消息与 `fatal` / `kind` 不变）；忘记密钥后测试重新记录待确认指纹、跳板未确认时测试拒绝并发记跳板待确认且凭据发送数为 0；`/ls`、`/test` 两分支、`/mount` 的状态码与既有字段不变，只对标记拒绝透传 `code` + `unpinned` / `mismatch`；`fetchJson` 只对标记拒绝挂 `code` / `mismatch` / `unpinned`；`HostKeyMismatchCard` 与 `HostKeyFirstTrustCard` 初始不触发 `onConfirm`、点开才展开确认、确认才调用，换载荷复位；四个界面确认后的 forget / trust→重放接线 |
-| `host-listing-smoke` | 无 | 61 | 把「真的空」与「读不出来」分开：空配置不带提示、被跳过的块带原因列在 `skipped`、存储读失败带 `storeError`——两种完全不同的问题不能都长成「没有主机」 |
+| `host-listing-smoke` | 无 | 64 | 把「真的空」与「读不出来」分开：空配置不带提示、被跳过的块带原因列在 `skipped`、存储读失败带 `storeError`——两种完全不同的问题不能都长成「没有主机」；store 与 `~/.ssh/config` 的跳板链行附 `jumpDescription`，直连不附 |
 | `host-disable-smoke` | 无 | 59 | 硬停用的编排：`enabled` 是 opt-out（缺省为开），关时写 `false`、开时**删掉该键**（保持字节与旧版本一致）；顺序是「持久化 → 关闸 → 中断 → shell → 转发 → 反向 → 监视 → 终端 → 丢弃池化连接」；开开关只持久化 + 开闸，**绝不拨号** |
 | `ssh-config-smoke` | 无 | 202 | 读 `~/.ssh/config` 的四问共用一个解析器：`Match` 结束上一个 section、identity 只从精确块读；不支持的 keyword 被**报告**而不是丢弃，ignored / refused / unknown 三种判定不得合并；`Include` 的顺序、glob、环与深度上限；`Match all` 归属、`Host a !a` 全否定、含正则元字符的 alias |
 
@@ -337,7 +337,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `store-secrets-smoke` | 无 | 146 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序；OS 保险箱后端探测、迁移与失败回退 |
+| `store-secrets-smoke` | 无 | 156 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序、`proxyJump` 规范化与写入前校验（含旧字符串写回数组）；OS 保险箱后端探测、迁移与失败回退 |
 | `state-primitives-smoke` | 无 | 40 | 原子写与文件锁：暂存名不可预测、mode 默认 0600；锁 **fail closed**、**陈旧锁拒绝而不接管**（要求人工确认） |
 | `command-log-smoke` | 无 | 196 | JSONL 追加与四段轮转、字节与行数严格上限、预算下调与启动裁剪、批量失败回滚、陈旧锁退避、坏行与读盘失败告警、权限收紧、旧文档迁移、半行修复、完整缺换行行保留、跨实例合并读取、设置校验、恢复与保留条数、终端击键状态机 |
 | `command-log-multiprocess-smoke` | 无 | 17 | 两个真实 Node 子进程并发追加同一日志：锁串行、分段轮转、字节与行数上限、合并读取去重排序、锁与临时文件清理 |
@@ -350,7 +350,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `routes-smoke` | 无 | 450 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/status` 报告真实存储文件与当前审计日志磁盘路径；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存；保险箱 `/vault`、`defaultDir` 校验透传与本机私钥只读浏览 `/local-browse` |
+| `routes-smoke` | 无 | 460 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/status` 报告真实存储文件与当前审计日志磁盘路径；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存；保险箱 `/vault`、`defaultDir` 与 `proxyJump` 校验透传（创建/更新同校验、非数组 400、清空与保留）及本机私钥只读浏览 `/local-browse` |
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 135 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 117 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
@@ -397,7 +397,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `download-icon-smoke` | 无 | 56 | 下载控件的图形与运行态：环形 `pathLength=100` 满圈封顶（圆头会叠出接缝）、读**一处**队列读数而不是逐帧重算 |
 | `browser-rows-smoke` | 无 | 30 | 目录对话框的行渲染：**块体 `.map` 回调漏写 `return` 会把每一行映射成 `undefined`**；两步手势让「挑哪个」与「进去」分开 |
 | `path-preview-smoke` | 无 | 97 | 路径栏跟随输入：同目录前缀只本地收窄（零往返）、尾斜杠是「在目录里」的写法、**尾斜杠回显不算另一个目录**、响应到达后过滤清空且停住（防死循环）；新建远程工作区 defaultDir 首选与单次回退、名称跟随目录直到手改 |
-| `host-card-smoke` | 无 | 120 | 「断开」只属于真实存在的连接（`broken` 与后台重连中都不出现）；元信息行索取的是哪个键（`f7e89a8` 曾把插值键当死键删掉）；电源开关是 `role="switch"` 且只给 store 主机；「最近使用」位于「开机自动连接」开关前；默认目录编辑与浏览回填、宽表单折叠/分段、本机私钥选择、底栏内联测试结果与失效提示 |
+| `host-card-smoke` | 无 | 137 | 「断开」只属于真实存在的连接（`broken` 与后台重连中都不出现）；元信息行索取的是哪个键（`f7e89a8` 曾把插值键当死键删掉）；电源开关是 `role="switch"` 且只给 store 主机；「最近使用」位于「开机自动连接」开关前；跳板机链卡片文案、默认目录编辑与浏览回填、跳板机链行编辑与预览/顺序保存、宽表单折叠/分段、本机私钥选择、底栏内联测试结果与失效提示 |
 | `toast-smoke` | 无 | 87 | 提示模型 / 渲染 / 动作：错误保留诊断码与原始 `Error.stack`、重试在原节点改写而不新增节点、剪贴板被拒时打开详情并真实选中整段 |
 | `session-catchup-smoke` | 无 | 58 | 补偿跑完之后浏览器那一半的**一次性**会话重拉——冷会话没有任何可推事件，页面会停在「分组回来了、下面空着」 |
 

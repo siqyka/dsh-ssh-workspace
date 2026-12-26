@@ -66,7 +66,7 @@
 | `description` / `tags` | 备注（最多 70 个 Unicode 字符，编辑框与存储层同步限制）与标签（最多 7 个，去重后超出部分只保留前 7 个）；`tags` 支持中英文逗号 `,` / `，` 分隔，规范化去空白、去重，空数组清空，请求未携带 `tags` 则保留原值。面板「主机」页搜索框与 `ssh_workspace_hosts` 的 `query`、`GET /hosts?query=` 都会匹配别名、地址、用户、备注和标签，支持空格或逗号分隔多个词（全部命中才列出） |
 | `agentForward` | 布尔，逐通道转发本机 ssh-agent |
 | `compress` | 布尔，传输压缩 |
-| `proxyJump` | 跳板机链，字符串或数组 |
+| `proxyJump` | 跳板机链，规范化为字符串数组（`[]` 表示直连；旧的手写字符串仍可读，面板保存时写回数组） |
 | `defaultDir` | 可选的远端默认目录；新建远程工作区时优先打开，只接受以 `/` 开头的绝对 POSIX 路径 |
 | `enabled` | 布尔，**opt-out**：缺省为开，只有显式 `false` 才是「停用」 |
 | `createdAt` / `updatedAt` | 时间戳 |
@@ -74,15 +74,20 @@
 `agentForward` / `compress` 是**可选布尔**：缺省等于 ssh2 默认，所以老版本写的条目与新版本字节级兼容；
 面板里勾掉即**删除该键**，不会残留 `false`。`enabled` 同理：重新启用时删键而不是写 `true`。
 
-`proxyJump` 是唯一**面板改不了**的字段——主机编辑器没有跳板机输入框，新建条目一律写 `[]`，
-而编辑走的是字段级合并，所以手工写进文件的链在面板保存后仍然保留。要加跳板机，手改文件。
+`proxyJump` 可在主机编辑器「高级选项」的「跳板机链」里有序编辑：每行从已有别名下拉选择，或手输
+`[user@]host[:port]` token，支持添加、删除、上移、下移，并显示链路预览；保存与测试共用该数组，
+`POST /hosts/save` 只接受字符串数组（`[]` 清空，`['none']` 等价清空，未携带保留已存链，非数组报 400），
+创建与更新共用 `parseJumpChain` / `checkJumpChain` 校验与 8 跳上限，存储层写入前再验一次。
+未登记的自定义跳点只用 SSH Agent 认证直连（需显式用户 `user@host` 或 `user@host:port`，端口省略默认 22；未写明用户明确报错）；
+需要密码或指定密钥的跳点须先建主机条目。`GET /hosts` 的 `jumpDescription` 只回传链路描述字符串，
+从不回传凭据。
 
 `defaultDir` 是可选字符串：保存前 trim，空串删除该键；非空必须是以 `/` 开头、且不含控制字符的远端绝对路径，否则保存返回 400（`STORE_INVALID`）。编辑时未携带该字段不会清除已存值；`GET /hosts` 的存储行回传 `defaultDir`，供主机编辑器与新建远程工作区对话框预填。来自 `~/.ssh/config` 的主机没有这个字段，面板也不提供编辑。默认目录在保存后仍可能不可读：新建对话框遇到列目录失败会回退登录目录并提示。
 
 ### 校验与错误码
 
 别名必须非空、≤64 字符、不以 `-` 开头，且不含空白、`/`、`\`、引号与 `*?`；
-`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`；`defaultDir` 非 `undefined` 时必须是以 `/` 开头且不含控制字符的远端绝对路径（否则返回 `STORE_INVALID`）。
+`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`；`defaultDir` 非 `undefined` 时必须是以 `/` 开头且不含控制字符的远端绝对路径（否则返回 `STORE_INVALID`）；`proxyJump` 须为字符串数组，逐项 trim、去空后按 `parseJumpChain` / `checkJumpChain` 校验（超过 8 跳、自引用、重复跳点、`none` 混入、非法端口均拒绝并指出具体跳点或原因，返回 `STORE_INVALID`）。
 
 | 错误码 | HTTP | 含义 |
 | --- | --- | --- |

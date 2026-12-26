@@ -266,3 +266,17 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 3. 反向验证 `scripts/reverse/reverse-verify-os-drop.mjs` 首轮抓到「去掉 `relativeDirOf` 测试仍绿」的盲区：原用例把 `enqueueUploads` 整体打桩只断言到入队参数，随后在 `tree-os-drop-smoke.mjs` 增加真实 `enqueueUploads` 提升执行用例，断言 `remotePath` / `dir` / 单段 `name` 与 `runUploadJob` 目标目录，复跑变异变红。
 
 验证：`npm run check` 全绿（110 套件）；`reverse-verify-os-drop.mjs` 4 个变异全红、还原后 `tree-os-drop` 91 项全绿；未在真实浏览器向真实 SSH 主机拖入含子目录/空目录的本地文件夹做实机核验。
+
+---
+
+## FF/27 跳板机链面板配置（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：纯跳板解析与校验函数（`parseHop`/`parseJumpChain`/`checkJumpChain`/`describeChain`/`normalizeJumpChain`/`MAX_JUMPS`）放在无内部依赖的 `src/hosts/ssh-config.js` 并由 `src/hosts/hosts.js` 原样再导出（外部引用路径不变），`normalizeJumpChain` 做数组形状校验 + trim/去空/拆逗号后复用 `parseJumpChain` / `checkJumpChain`，`HostStore.listing()` 在 store 与 `~/.ssh/config` 两类行上附 `jumpDescription`（`describeChain` 结果，直连不附），`descriptorForForm` 透传表单 `proxyJump` 使「测试」探测的是屏幕上的链。`src/hosts/store.js` 的 `buildEntry` / `mergeEntry` / `validateHostEntry` 统一规范化并复核写入，`STORE_INVALID` → 400；`src/routes/hosts.js` 的 `POST /hosts/save` 仅在携带时透传 `proxyJump`（`[]` 清空、`['none']` 等价清空、非数组 400），`GET /hosts` 回传 `proxyJump` 供回填。`src/engine/engine.js` 的 `#openJumpChain` 抽出 `#resolveJumpHop`：先 `store.resolve`；仅当报 `unknown SSH host` 且 token 带显式 `user`（`user@host` 或 `user@host:port`，端口省略默认 22）时以 agent 认证直连并按 `host:port` 固定该跳主机密钥，缺 user 明确报错，其他 resolve 错误保留原拒绝。主机编辑器「高级选项」增加行控件（别名下拉排除自身别名、手输 token、添加/删除/上移/下移、`describeChain` 风格预览、agent 边界提示），保存与测试共用 `buildPayload()`；`HostCard` 按 `hosts.jumpChain` 显示「经 A → B」。
+
+有意偏差与边界：
+1. 验收时将跳板纯函数放进 `src/hosts/ssh-config.js`（原本只依赖 `core/shared.js` 的纯解析层），`store.js` 改从 `./ssh-config.js` 引入校验，消除了子 Agent 初版在 `store.js → hosts.js → store.js` 上引入的新增模块环（`graph-cycles` 保持基线 24 个既有环、不新增文件）。
+2. 未登记跳点只强制显式 `user`、端口省略时默认 22（子 Agent 初版强制要求显式 `:port`，验收按任务书原文「没有显式 user 时报错」放宽）：缺凭据边界（不猜密码/私钥、只用 agent）保持不变，错误文案写明 `user@host` 或 `user@host:port` 均可且仅用 SSH Agent 认证。
+3. 表单只做 token 编辑与顺序预览，不自行解析合法性；`none` 混用、自引用、重复、超 8 跳、非法端口等由服务端统一拒绝并返回 400（`STORE_INVALID`）。旧的手写字符串 `proxyJump` 仍可读，下一次保存写回规范数组。
+4. 既有超限文件 `src/client/dialogs/index.js`（1376 行）与 `src/engine/engine.js`（2207 行）的新增逻辑留在同文件的小函数，未新建无归属文件。
+
+验证：`host-card` 64、`host-listing` 64、`store-secrets` 156、`routes` 460、`jump-tunnels` 92、`locale-register` 64、`client-shape` 486、`client-deps` 198 全绿，`npm run build` 与 `npm run check` 全绿。`jump-tunnels-smoke` 原有「跳板机密钥变化」拒绝用例，本次补「目标密钥变化」拒绝、未登记 `user@host:port` 走 agent 直连与缺 user 明确报错。**未在真实主机跑真实两跳链**，也未在真实浏览器 GUI 中实点新表单；认证边界由假 SSH server 与构建的 connect 配置断言覆盖。

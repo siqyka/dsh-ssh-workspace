@@ -3330,6 +3330,7 @@ console.log('\n[host defaultDir]')
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { HostConfigStore } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/store.js')).href)
+  const { describeChain, parseJumpChain } = await import(pathToFileURL(path.join(pluginRoot, 'src/hosts/hosts.js')).href)
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-routes-defaultdir-save-'))
   try {
     const store = new HostConfigStore(path.join(dir, 'dsh-ssh.json'))
@@ -3345,6 +3346,10 @@ console.log('\n[host defaultDir]')
       tags: entry.tags ?? [],
       agentForward: entry.agentForward === true,
       compress: entry.compress === true,
+      ...(() => {
+        const chain = parseJumpChain(entry.proxyJump)
+        return chain.kind === 'chain' ? { jumpDescription: describeChain(chain) } : {}
+      })(),
     }))
     const engine = {
       pool: new Map(),
@@ -3409,6 +3414,54 @@ console.log('\n[host defaultDir]')
     check('GET /hosts carries the saved defaultDir for the editor and dialog',
       listState.status === 200 && listBody.hosts?.find(row => row.alias === 'box')?.defaultDir === '/srv/app',
       `${listState.status} ${listState.body}`)
+
+    // Jump chain through the save route: canonical array, shared validation on
+    // create and update, and a description for the host card.
+    const chainBase = { alias: 'chainbox', host: '10.0.0.6', user: 'dev', auth: { kind: 'agent' } }
+    const chainSaved = await post({ ...chainBase, proxyJump: ['  jumpA ', ' deploy@jumpB:2222 ', ''] })
+    check('the save route stores a normalized proxyJump string array',
+      chainSaved.status === 200 &&
+        JSON.stringify(store.find('chainbox')?.proxyJump) === JSON.stringify(['jumpA', 'deploy@jumpB:2222']),
+      `${chainSaved.status} ${JSON.stringify(store.find('chainbox'))}`)
+    const chainList = fakeRes()
+    await listRoute.handler(fakeReq({ url: ROUTES.hosts, headers: { host: 'localhost:4074' } }), chainList.res)
+    const chainRow = JSON.parse(chainList.state.body).hosts?.find(row => row.alias === 'chainbox')
+    check('GET /hosts carries proxyJump for the editor and a jumpDescription for the card',
+      JSON.stringify(chainRow?.proxyJump) === JSON.stringify(['jumpA', 'deploy@jumpB:2222']) &&
+        chainRow?.jumpDescription === 'via jumpA → deploy@jumpB:2222',
+      JSON.stringify(chainRow))
+    check('a direct host carries no jumpDescription',
+      JSON.parse(chainList.state.body).hosts?.find(row => row.alias === 'box')?.jumpDescription === undefined,
+      `${listState.status} ${chainList.state.body}`)
+
+    for (const [label, hops, pattern] of [
+      ['self-reference', ['chainbox'], /itself/u],
+      ['duplicate', ['jumpA', 'jumpA:2222'], /twice/u],
+      ['more than 8 hops', Array.from({ length: 9 }, (_, i) => `h${i}`), /8/u],
+      ['none mixed into hops', ['jumpA', 'none'], /none/u],
+      ['a malformed hop', ['jumpA:ssh'], /not a port number/u],
+    ]) {
+      const refused = await post({ ...chainBase, originalAlias: 'chainbox', proxyJump: hops })
+      check(`the save route rejects ${label} with 400 naming the reason`,
+        refused.status === 400 && pattern.test(JSON.parse(refused.body).error ?? ''),
+        `${refused.status} ${refused.body}`)
+    }
+    const nonArray = await post({ ...chainBase, originalAlias: 'chainbox', proxyJump: 'jumpA' })
+    check('a non-array proxyJump answers 400',
+      nonArray.status === 400 && /array of strings/u.test(JSON.parse(nonArray.body).error ?? ''),
+      `${nonArray.status} ${nonArray.body}`)
+    check('a refused chain leaves the stored chain untouched',
+      JSON.stringify(store.find('chainbox')?.proxyJump) === JSON.stringify(['jumpA', 'deploy@jumpB:2222']),
+      JSON.stringify(store.find('chainbox')?.proxyJump))
+    const kept = await post({ ...chainBase, originalAlias: 'chainbox' })
+    check('an edit that omits proxyJump keeps the stored chain',
+      kept.status === 200 &&
+        JSON.stringify(store.find('chainbox')?.proxyJump) === JSON.stringify(['jumpA', 'deploy@jumpB:2222']),
+      `${kept.status} ${JSON.stringify(store.find('chainbox')?.proxyJump)}`)
+    const jumpCleared = await post({ ...chainBase, originalAlias: 'chainbox', proxyJump: ['none'] })
+    check("['none'] clears the chain to an empty array",
+      jumpCleared.status === 200 && JSON.stringify(store.find('chainbox')?.proxyJump) === '[]',
+      `${jumpCleared.status} ${JSON.stringify(store.find('chainbox')?.proxyJump)}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

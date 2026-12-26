@@ -1450,18 +1450,7 @@ export class SshWorkspaceEngine {
     /** @type {Array<{alias: string, user: string, host: string, port: number, auth: object, agentForward?: boolean, compress?: boolean}>} */
     const plan = []
     for (const hop of chain.hops) {
-      let hopResolved
-      try {
-        hopResolved = this.store.resolve(hop.host)
-      } catch (error) {
-        throw new Error(`ProxyJump hop ${JSON.stringify(hop.host)} (${describeChain(chain)}): ${error instanceof Error ? error.message : String(error)}`)
-      }
-      plan.push({
-        ...hopResolved,
-        // `user@` / `:port` in the chain override the resolved entry.
-        ...(hop.user === undefined ? {} : { user: hop.user }),
-        ...(hop.port === undefined ? {} : { port: hop.port }),
-      })
+      plan.push(this.#resolveJumpHop(hop, chain))
     }
     /** @type {Array<{client: any, alias: string}>} */
     const opened = []
@@ -1580,6 +1569,45 @@ export class SshWorkspaceEngine {
         try { hop.client.destroy() } catch { /* already gone */ }
       }
       throw error
+    }
+  }
+
+  /**
+   * Resolve one parsed hop to the descriptor `#openJumpChain` will dial.
+   *
+   * Registered hosts keep their stored auth and host key. A custom hop absent
+   * from the store and `~/.ssh/config` has no credentials to inherit, so it is
+   * dialed with SSH Agent auth only using the explicit `user` (`user@host`, port
+   * defaulting to 22): a missing user is refused rather than guessed.
+   */
+  #resolveJumpHop (hop, chain) {
+    let hopResolved
+    try {
+      hopResolved = this.store.resolve(hop.host)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/^unknown SSH host /u.test(message)) {
+        throw new Error(`ProxyJump hop ${JSON.stringify(hop.host)} (${describeChain(chain)}): ${message}`)
+      }
+      const token = `${hop.user === undefined ? '' : `${hop.user}@`}${hop.host}${hop.port === undefined ? '' : `:${hop.port}`}`
+      if (hop.user === undefined) {
+        throw new Error(`ProxyJump hop ${JSON.stringify(token)} (${describeChain(chain)}) is not registered in the host store or ~/.ssh/config; custom hops need an explicit user (user@host or user@host:port) and use SSH Agent auth only (create a host entry for password or key auth)`)
+      }
+      const port = hop.port ?? 22
+      return {
+        alias: `${hop.host}:${port}`,
+        host: hop.host,
+        port,
+        user: hop.user,
+        auth: { kind: 'agent' },
+        source: 'jump-custom',
+      }
+    }
+    return {
+      ...hopResolved,
+      // `user@` / `:port` in the chain override the resolved entry.
+      ...(hop.user === undefined ? {} : { user: hop.user }),
+      ...(hop.port === undefined ? {} : { port: hop.port }),
     }
   }
 

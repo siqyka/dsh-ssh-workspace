@@ -176,6 +176,8 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             // a cached count would let the dialog promise to close something
             // already gone.
             resources,
+            // The normalized chain for the editor to prefill; never credentials.
+            proxyJump: Array.isArray(entry.proxyJump) ? entry.proxyJump : [],
           }
         })
         const terms = query.toLowerCase().split(/[\s,，]+/u).filter(Boolean)
@@ -229,6 +231,9 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           // omits it must keep the saved directory instead of clearing it on
           // every unrelated edit. The store rejects a non-absolute path (400).
           ...(body?.defaultDir === undefined ? {} : { defaultDir: body.defaultDir }),
+          // Absent keeps the stored chain; [] clears it, ['none'] clears it,
+          // and any non-array is rejected with 400 by the store's normalization.
+          ...(body?.proxyJump === undefined ? {} : { proxyJump: body.proxyJump }),
         }
         const store = engine.store.entryStore
         try {

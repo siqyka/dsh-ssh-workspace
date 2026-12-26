@@ -35,6 +35,14 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
 .sshwsp-host-adv-body { padding: 12px 14px 14px; border-top: 1px solid var(--sshwsp-border-subtle); display: flex; flex-direction: column; gap: 12px; }
 .sshwsp-host-dir { display: flex; gap: 8px; align-items: center; }
 .sshwsp-host-browse-btn { flex: 0 0 auto; min-height: 30px; padding: 5px 14px; }
+.sshwsp-host-jumps { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sshwsp-host-jump-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sshwsp-host-jump-select { flex: 0 0 132px; width: auto; min-width: 0; }
+.sshwsp-host-jump-row .sshwsp-input { flex: 1; width: auto; min-width: 0; }
+.sshwsp-host-jump-btn { flex: 0 0 auto; min-height: 30px; padding: 5px 9px; }
+.sshwsp-host-jump-add { align-self: flex-start; }
+.sshwsp-host-jump-preview { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-text); }
+.sshwsp-host-jump-hint { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-muted); }
 .sshwsp-host-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 52px; }
 .sshwsp-check.sshwsp-host-switch { display: inline-flex; align-items: center; width: auto; justify-content: flex-start; gap: 10px; white-space: nowrap; padding: 2px 0; text-align: left; }
 .sshwsp-host-switch-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--sshwsp-font-sm); color: var(--sshwsp-text); }
@@ -64,6 +72,8 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
   .sshwsp-host-row { flex-direction: column; gap: 5px; }
   .sshwsp-host-row-label { flex: 0 0 auto; padding-top: 0; text-align: left; }
   .sshwsp-host-switches { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .sshwsp-host-jump-row { flex-wrap: wrap; }
+  .sshwsp-host-jump-select { flex: 1 1 100%; }
 }
 
 /* The host select's leading glyph is decoration, so it is positioned out of the

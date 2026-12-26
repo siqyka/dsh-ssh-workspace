@@ -322,6 +322,45 @@ try {
       fileMode(keyPath()) === 0o600, `mode=${fileMode(keyPath()).toString(8)}`)
   }
 
+  // -- proxyJump normalization and write-time validation --------------------
+  store.create({ ...entry('jumped', { kind: 'agent' }), proxyJump: ['  bastion ', ' deploy@inner:2222 ', ''] })
+  check('create normalizes proxyJump into a trimmed string array',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump) ===
+      JSON.stringify(['bastion', 'deploy@inner:2222']),
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump))
+  store.update('jumped', { proxyJump: ['none'] })
+  check("['none'] clears the stored chain without writing 'none'",
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump) === '[]',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump))
+  store.update('jumped', { proxyJump: ['bastion'] })
+  store.update('jumped', { description: 'note only' })
+  check('an update without proxyJump keeps the stored chain',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump) === '["bastion"]',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump))
+  // A hand-written string is readable; writing the entry back normalizes it.
+  const legacyDoc = parsed()
+  legacyDoc.hosts.find(item => item.alias === 'jumped').proxyJump = 'legacyA,legacyB'
+  writeFileSync(storeFile, JSON.stringify(legacyDoc), 'utf8')
+  store.update('jumped', { description: 'rewrite' })
+  check('a legacy string chain is normalized to an array on write',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump) === '["legacyA","legacyB"]',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump))
+  for (const [label, hops, pattern] of [
+    ['non-array', 'bastion', /array of strings/u],
+    ['self-reference', ['jumped'], /itself/u],
+    ['duplicate', ['a', 'a:22'], /twice/u],
+    ['none mixed', ['a', 'none'], /none/u],
+    ['over the hop cap', Array.from({ length: 9 }, (_, i) => `h${i}`), /8/u],
+  ]) {
+    let refused
+    try { store.update('jumped', { proxyJump: hops }) } catch (error) { refused = error }
+    check(`the store refuses ${label} with STORE_INVALID before writing`,
+      refused?.code === 'STORE_INVALID' && pattern.test(refused.message), `${refused?.code}: ${refused?.message}`)
+  }
+  check('a refused chain left the stored chain untouched',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump) === '["legacyA","legacyB"]',
+    JSON.stringify(parsed().hosts.find(item => item.alias === 'jumped')?.proxyJump))
+
   // -- the engine-facing descriptor gets the decrypted value ---------------
   const hosts = new HostStore(sshConfig, store)
   store.create(entry('delta', { kind: 'password', password: 'open-sesame' }))

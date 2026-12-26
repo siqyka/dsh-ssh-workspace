@@ -1952,6 +1952,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     editorHost !== undefined && jsx(DialogSlot, {
       component: HostEditor,
       host: editorHost,
+      aliases: hosts.map(host => host.alias),
       t,
       onClose: () => setEditorHost(undefined),
       onSaved: () => { setEditorHost(undefined); refresh() },

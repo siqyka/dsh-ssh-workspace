@@ -89,14 +89,15 @@ function renderCard (conn, overrides = {}) {
     createElement: (type, props) => ({ type, props }),
   }
   const t = (key) => key
+  const translate = overrides.t ?? t
   const relativeTimeText = () => 'now'
   // eslint-disable-next-line no-new-func
   const factory = new Function('React', 'jsx', 'jsxs', 't', 'relativeTimeText',
     `${cardSource}; return HostCard`)
-  const HostCard = factory(React, jsx, jsxs, t, relativeTimeText)
+  const HostCard = factory(React, jsx, jsxs, translate, relativeTimeText)
   return HostCard({
     host,
-    t,
+    t: translate,
     conn,
     onTest: () => {},
     onBrowse: () => {},
@@ -401,6 +402,23 @@ console.log('\n[host card: alias and tag tooltips]')
     node.type === 'span' && node.props?.children === 'cluster-prod-eu-west-1')
   check('the alias carries its full value in a tooltip too',
     aliasNode?.props?.title === 'cluster-prod-eu-west-1', JSON.stringify(aliasNode?.props))
+}
+
+// ---------------------------------------------------------------------------
+// Jump-chain route on the card
+// ---------------------------------------------------------------------------
+console.log('\n[host card: jump-chain route]')
+{
+  const label = (key, params) => (params === undefined ? key : `${key}(${Object.values(params).join(',')})`)
+  const jumped = renderCard(undefined, {
+    host: { jumpDescription: 'via jumpA → jumpB' },
+    t: label,
+  })
+  const jumpNode = [...elementsOf(jumped)].find(node => node.props?.className === 'sshwsp-host-jump')
+  check('a host with a jump chain shows the localized route line',
+    jumpNode?.props?.children === 'hosts.jumpChain(jumpA → jumpB)', JSON.stringify(jumpNode?.props))
+  check('a direct host carries no jump-chain line',
+    [...elementsOf(renderCard(undefined, { t: label }))].every(node => node.props?.className !== 'sshwsp-host-jump'))
 }
 
 // ---------------------------------------------------------------------------
@@ -950,6 +968,92 @@ console.log('\n[workspace rows for a host that is gone]')
   const cappedBody = cappedCall?.init?.body === undefined ? null : JSON.parse(cappedCall.init.body)
   check('the editor caps tags at the first 7 after splitting and deduplication',
     JSON.stringify(cappedBody?.tags) === '["t1","t2","t3","t4","t5","t6","t7"]', JSON.stringify(cappedBody?.tags))
+}
+
+console.log('\n[host editor: jump chain rows, preview and save payload]')
+{
+  const hopInputsOf = (tree) => findAll(tree, element =>
+    element.type === 'input' && element.props['aria-label'] === 'editor.jumpHop')
+  const hopActionOf = (tree, action, index) => findAll(tree, element =>
+    element.type === 'button' && element.props['data-hop-action'] === action &&
+      element.props['data-hop-index'] === index)[0]
+  const jumpAddOf = (tree) => findAll(tree, element =>
+    element.type === 'button' && element.props.children === 'editor.jumpAdd')[0]
+  const previewOf = (tree) => findAll(tree, element =>
+    element.type === 'div' && element.props.className === 'sshwsp-host-jump-preview')[0]
+  const savedBodies = (calls) => calls.filter(call => call.url === '/api/hostSave')
+    .map(call => JSON.parse(call.init.body))
+
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  let saved = 0
+  const tree = await page.mount(deps.component, {
+    host: hostRow({ proxyJump: ['jumpA', 'deploy@jumpB:2222'] }),
+    aliases: ['jumpA', 'jumpB', 'box'],
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => { saved += 1 },
+  })
+  check('editing a host with a saved chain opens the advanced section automatically',
+    advancedToggleOf(tree)?.props['aria-expanded'] === true)
+  check('the saved chain is prefilled in order',
+    JSON.stringify(hopInputsOf(tree).map(node => node.props.value)) ===
+      JSON.stringify(['jumpA', 'deploy@jumpB:2222']),
+    JSON.stringify(hopInputsOf(tree).map(node => node.props.value)))
+  const selects = findAll(tree, element => element.type === 'select' && element.props['aria-label'] === 'editor.jumpAlias')
+  const options = selects[0]?.props.children.flat().map(option => option.props.value)
+  check('each hop offers an alias dropdown excluding the edited alias',
+    selects.length === 2 && JSON.stringify(options) === JSON.stringify(['', 'jumpA', 'jumpB']),
+    JSON.stringify({ selects: selects.length, options }))
+  check('the form previews the chain with describeChain-style arrows',
+    previewOf(tree)?.props.children === 'editor.jumpPreview(jumpA → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(tree)?.props))
+  check('the form warns that unregistered hops only use SSH Agent',
+    textOf(tree).includes('editor.jumpAgentNote'))
+
+  await page.act(() => jumpAddOf(page.tree()).props.onClick())
+  check('adding a hop appends a blank row', hopInputsOf(page.tree()).length === 3)
+  await page.act(() => hopInputsOf(page.tree())[2].props.onChange({ target: { value: 'deploy@custom.example:2200' } }))
+  check('the preview follows edits to the rows',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(jumpA → deploy@jumpB:2222 → deploy@custom.example:2200)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => hopActionOf(page.tree(), 'up', 2).props.onClick())
+  check('moving a hop up preserves the visible order in the preview',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(jumpA → deploy@custom.example:2200 → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => hopActionOf(page.tree(), 'down', 0).props.onClick())
+  check('moving a hop down preserves the visible order in the preview',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(deploy@custom.example:2200 → jumpA → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => hopActionOf(page.tree(), 'remove', 1).props.onClick())
+  check('removing a hop updates the preview',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(deploy@custom.example:2200 → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const body = savedBodies(deps.calls.fetch)[0]
+  check('saving posts the edited chain array in visible order',
+    JSON.stringify(body?.proxyJump) === JSON.stringify(['deploy@custom.example:2200', 'deploy@jumpB:2222']),
+    JSON.stringify(body?.proxyJump))
+  check('...and calls onSaved once', saved === 1)
+
+  // Choosing a saved alias fills that row, and clearing every row posts [].
+  await page.act(() => selects[0] && findAll(page.tree(), element =>
+    element.type === 'select' && element.props['aria-label'] === 'editor.jumpAlias')[0]
+    .props.onChange({ target: { value: 'jumpA' } }))
+  check('choosing an alias from the dropdown fills the hop token',
+    hopInputsOf(page.tree())[0]?.props.value === 'jumpA',
+    String(hopInputsOf(page.tree())[0]?.props.value))
+  await page.act(() => hopActionOf(page.tree(), 'remove', 1).props.onClick())
+  await page.act(() => hopActionOf(page.tree(), 'remove', 0).props.onClick())
+  check('an empty chain shows no preview', previewOf(page.tree()) === undefined)
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const clearBody = savedBodies(deps.calls.fetch).at(-1)
+  check('clearing every hop posts an empty array for direct connection',
+    JSON.stringify(clearBody?.proxyJump) === '[]', JSON.stringify(clearBody?.proxyJump))
 }
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)

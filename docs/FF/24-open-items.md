@@ -5,9 +5,9 @@
 
 ## 一、已排期、尚未实施的功能任务书
 
-**当前为空**：原 21（本地文件夹拖入远端文件树）已于 2026-12-26 在 `ff-batch1` 分支完成（未随 0.4.8 发布），任务书保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)；27–39 中未完成的 7 份均属未排期候选（见下方「三、候选功能」），不是已排期任务。
+**当前为空**：原 21（本地文件夹拖入远端文件树）与 27（跳板机链面板配置）已于 2026-12-26 在 `ff-batch1` 分支完成（未随 0.4.8 发布），任务书分别保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)、[O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)；30–33、37、38 共 6 份均属未排期候选（见下方「三、候选功能」），不是已排期任务。
 
-路线图口径（[docs/FF/README.md](./README.md)）：**近期** 无已排期未实施任务（O28/O29/O34/O35 已随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现、未随 0.4.8 发布，待真机验收 / 发版；21 在 ff-batch1 分支完成、未发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
+路线图口径（[docs/FF/README.md](./README.md)）：**近期** 无已排期未实施任务（O28/O29/O34/O35 已随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现、未随 0.4.8 发布，待真机验收 / 发版；21 与 O27 在 ff-batch1 分支完成、未发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
 
 ## 二、触发条件未到的 Future 项（未立项）
 
@@ -25,13 +25,13 @@
 
 来源：原 FF/22 路线图（文档已删除；完成记录见 [implemented-notes.md](./implemented-notes.md)）。
 
-## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap；13 条已有任务书：4 条已随 0.4.8 发布、2 条仅 ff-26 分支未发布、7 条未排期）
+## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap；13 条已有任务书：4 条已随 0.4.8 发布、2 条仅 ff-26 分支未发布、1 条在 ff-batch1 分支未发布、6 条未排期）
 
-来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。其中 C16 已于 2026-12-24 在 ff-26 分支实现（未随 0.4.8 发布，待真机验收 / 发版），C2、C11 已于 2026-12-25 判定不做；其余 C1、C3–C10、C12–C15 已于 2026-12-25 写成任务书（FF/27–FF/39），其中 C3/C4/C9/C10 已随 0.4.8 发布、C12/C15 仅在 ff-26 分支未随 0.4.8 发布，C1、C5–C8、C13、C14 共 7 份仍未排期。
+来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。其中 C16 已于 2026-12-24 在 ff-26 分支实现（未随 0.4.8 发布，待真机验收 / 发版），C2、C11 已于 2026-12-25 判定不做；其余 C1、C3–C10、C12–C15 已于 2026-12-25 写成任务书（FF/27–FF/39），其中 C3/C4/C9/C10 已随 0.4.8 发布、C12/C15 仅在 ff-26 分支未随 0.4.8 发布、C1 在 ff-batch1 分支未随 0.4.8 发布，C5–C8、C13、C14 共 6 份仍未排期。
 
 | # | 候选功能 | 现状与依据 | 建议形态与成本 |
 | --- | --- | --- | --- |
-| C1 | 跳板机链面板配置 | 引擎与存储已支持 ProxyJump（`src/hosts/hosts.js` 的 `parseJumpChain`、`src/hosts/store.js` 的 `proxyJump: []`），但主机表单没有该字段，只能手改 `dsh-ssh.json` | 主机编辑器加有序「跳板机链」行（选已有别名或填 `user@host:port`），复用 `parseJumpChain` / `checkJumpChain`；卡片显示「经 A → B」。成本低，优先 |
+| C1 | 跳板机链面板配置 | **已在 ff-batch1 分支完成，未随 0.4.8 发布（2026-12-26）**：主机编辑器「高级选项」可有序编辑跳板机链并预览，保存与测试共用 `proxyJump` 数组，路由与存储层复用 `parseJumpChain` / `checkJumpChain` 规范化校验，卡片显示「经 A → B」；未登记自定义跳点按显式 `user@host:port` 走 agent 直连（见 [O27](./O27-jump-host-chain-panel-prompt.md)） | 已落地于 `src/hosts/hosts.js`、`src/hosts/store.js`、`src/routes/hosts.js`、`src/engine/engine.js`、`src/client/dialogs/index.js`、`src/client/panel/host-card.js` |
 | C3 | `ssh_workspace_exec` 超时转后台 | **已随 0.4.8 发布（2026-12-26）**：有 jobs 与归属且预算为正时，`timeoutMs` 成为等待预算，超预算转后台返回 `jobId` 与 `promoted: true`；无 jobs / 无归属 / 非正预算仍内联超时终止（见 [O28](./O28-exec-timeout-background-prompt.md)） | 已落地于 `src/surface/tools.js` |
 | C4 | 已存转发行内编辑 + 逐条自动重连 | **已随 0.4.8 发布（2026-12-26）**：行内编辑失败回滚旧配置；逐条 `autoStart` 替代全局开关并在文件锁内一次性迁移；反向转发首次打开确认远端监听（见 [O29](./O29-forward-inline-edit-autoreconnect-prompt.md)） | 已落地于 `src/forward/forward.js`、`src/routes/forwards.js`、`src/client/forwards/index.js` |
 | C5 | `文件:行号` 与编译诊断跳转 | 预览 / 编辑器有行号与查找，但打开路由无 `line` 参数；`ssh_workspace_exec` 只回 stdout/stderr/exitCode | 打开协议加 `line/col`，编辑器滚到该行并高亮；解析常见诊断格式（gcc/clang、tsc）映射到会话工作区路径。成本中；先确认宿主是否已有 `file:line` 链接入口 |
@@ -46,11 +46,11 @@
 | C15 | 传输完整性校验 | **已在 ff-26 分支实现，未随 0.4.8 发布（2026-12-25 构建）**：补 data descriptor 与 ZIP64 字节级断言、无签名描述符读取验证、Python `zipfile` 与系统 `unzip -t` 外部校验（CI 缺 `unzip` 即失败），并修正反向验证脚本源码锚点（见 [O39](./O39-transfer-integrity-verification-prompt.md)） | 已落地于 `tests/transfer/archive-smoke.mjs`、`scripts/reverse/reverse-verify-archive.mjs`、CI |
 | C16 | 编辑工作区并列多远端目录 + 跨根/跨主机写授权 | **已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收**：裸 DSH 的 `Environments.setResources` / `unavailable` 用本机 realpath+stat 拒绝 `ssh://`，但插件三层桥接已让它们对已挂载远端目录生效；真正缺口是 `workspace.dialogs.directoryFlow` 入口、挂载前置与 `workspaceWriteScopeRefusal` 单根限制；本地/远端混用与二选一菜单已判定先不做 | 已按路线 B 落地（方案见 [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md)）：编辑工作区多远端目录、远端图标角标、租约对账与 `workspace-write` 附加授权根 |
 
-### 候选任务书（O 前缀为已实施：4 份已随 0.4.8 发布、2 份仅 ff-26 分支；其余 7 份未排期）
+### 候选任务书（O 前缀为已实施：4 份已随 0.4.8 发布、2 份仅 ff-26 分支、1 份在 ff-batch1 分支；其余 6 份未排期）
 
-未带 `O` 前缀的任务书只是候选功能的成形方案，是否立项、何时开工仍由用户拍板；带 `O` 前缀的已完成实施中，O28/O29/O34/O35 已随 0.4.8 发布，O36/O39 仅在 `ff-26-multi-remote-workspace` 分支、未随 0.4.8 发布：
+未带 `O` 前缀的任务书只是候选功能的成形方案，是否立项、何时开工仍由用户拍板；带 `O` 前缀的已完成实施中，O28/O29/O34/O35 已随 0.4.8 发布，O36/O39 仅在 `ff-26-multi-remote-workspace` 分支、未随 0.4.8 发布，O27 在 `ff-batch1` 分支、未随 0.4.8 发布：
 
-- C1 跳板机链面板配置 → [FF/27](./27-jump-host-chain-panel-prompt.md)
+- C1 跳板机链面板配置 → **已在 ff-batch1 分支完成，未随 0.4.8 发布**：[O27](./O27-jump-host-chain-panel-prompt.md)
 - C3 `ssh_workspace_exec` 超时转后台 → **已随 0.4.8 发布**：[O28](./O28-exec-timeout-background-prompt.md)
 - C4 已存转发行内编辑 + 逐条自动重连 → **已随 0.4.8 发布**：[O29](./O29-forward-inline-edit-autoreconnect-prompt.md)
 - C5 `文件:行号` 与编译诊断跳转 → [FF/30](./30-file-line-diagnostic-jump-prompt.md)

@@ -528,6 +528,45 @@ try {
     check('the target key record was not disturbed',
       engine.store.knownHostKey('inner') !== undefined)
   }
+  // ==================================== [3b] a changed TARGET key also refuses
+  console.log('\n[3b] a changed target key refuses the chain even when the bastion key is fine')
+  {
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+    ])
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+    await engine.acquire('inner')
+
+    const { freshHostKey } = await import(pathToFileURL(path.join(supportDir, 'fake-ssh-server.mjs')).href)
+    const replacement = freshHostKey(pluginRoot)
+    await target.setHostKey(replacement.private, replacement.public)
+    engine.forget('inner')
+    let error
+    try {
+      await engine.acquire('inner')
+    } catch (failure) {
+      error = failure
+    }
+    check('a changed target key refuses the chain', error !== undefined,
+      error === undefined ? 'connected anyway' : '')
+    check('and the refusal is about the target',
+      /inner/u.test(String(error?.message ?? '')), String(error?.message))
+    check('the bastion key record was not disturbed',
+      engine.store.knownHostKey('bastion') !== undefined)
+  }
   // ==================================== [4] two hops, each one used in turn
   console.log('\n[4] a two-hop chain visits both bastions in order')
   {
@@ -585,6 +624,111 @@ try {
     check('and closes BOTH bastions, not just the near one',
       near.liveConnections === 0 && far.liveConnections === 0,
       `near=${near.liveConnections} far=${far.liveConnections}`)
+  }
+
+  // ============================ [5] unregistered custom hop: agent auth only
+  console.log('\n[5] an unregistered user@host:port hop uses agent auth with the token user and port')
+  {
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true })
+    track(() => bastion.close())
+    const hopToken = `tester@127.0.0.1:${bastion.port}`
+    const hopAlias = `127.0.0.1:${bastion.port}`
+    const engine = engineWith([
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: [hopToken],
+      },
+    ])
+    pinServer(engine, hopAlias, bastion)
+    pinServer(engine, 'inner', target)
+    const descriptors = []
+    const realConnectConfig = engine.connectConfig.bind(engine)
+    engine.connectConfig = async (resolved) => {
+      descriptors.push(resolved)
+      const config = await realConnectConfig(resolved)
+      if (resolved.auth?.kind === 'agent') {
+        // No ssh-agent in the test environment: answer the fake server with
+        // its password so the real tunnel is still exercised.
+        config.agent = undefined
+        config.password = 'bastionpw'
+      }
+      return config
+    }
+    const record = await engine.acquire('inner')
+    const hopDescriptor = descriptors.find(entry => entry.alias === hopAlias)
+    check('the custom hop descriptor uses agent auth with the token user and port',
+      hopDescriptor?.auth?.kind === 'agent' && hopDescriptor?.user === 'tester' &&
+        hopDescriptor?.port === bastion.port && hopDescriptor?.host === '127.0.0.1',
+      JSON.stringify(hopDescriptor))
+    check('the chain really tunneled through the unregistered hop',
+      bastion.forwardedChannels === 1 && target.peerPorts.includes(bastion.forwardSourcePorts[0]),
+      JSON.stringify({ forwards: bastion.forwardRequests, tunnelPort: bastion.forwardSourcePorts[0], peerPorts: target.peerPorts }))
+    check('the chain records the custom hop alias',
+      record.jumpChain?.hops?.map(hop => hop.alias).join(',') === hopAlias,
+      JSON.stringify(record.jumpChain?.hops))
+  }
+
+  // ===================== [5b] custom hop without port defaults to 22
+  {
+    const engine = engineWith([
+      {
+        alias: "inner",
+        host: "127.0.0.1",
+        port: 22,
+        user: "tester",
+        auth: { kind: "password", password: "targetpw" },
+        proxyJump: ["tester@127.0.0.1"],
+      },
+    ])
+    const seen = []
+    const realConnectConfig = engine.connectConfig.bind(engine)
+    engine.connectConfig = async (resolved) => {
+      seen.push(resolved)
+      if (resolved.auth?.kind === "agent") throw new Error("STOP_BEFORE_DIAL")
+      return realConnectConfig(resolved)
+    }
+    let caught
+    try { await engine.acquire("inner") } catch (err) { caught = err }
+    check("a custom user@host hop without a port resolves to agent on port 22 before dialing",
+      String(caught?.message).includes("STOP_BEFORE_DIAL") &&
+        seen.some(e => e.port === 22 && e.user === "tester" && e.host === "127.0.0.1" &&
+          e.alias === "127.0.0.1:22" && e.auth?.kind === "agent"),
+      JSON.stringify({ msg: caught?.message, seen }))
+  }
+
+  // ============================ [6] unregistered hop without explicit user
+  console.log('\n[6] an unregistered hop without an explicit user is refused, not guessed')
+  {
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: 22,
+        user: 'tester',
+        auth: { kind: 'agent' },
+        proxyJump: [`127.0.0.1:${bastion.port}`],
+      },
+    ])
+    let error
+    try {
+      await engine.acquire('inner')
+    } catch (failure) {
+      error = failure
+    }
+    check('the refusal names the agent-auth requirement and user@host:port shape',
+      error !== undefined && /agent/iu.test(String(error.message)) &&
+        /user@host:port/u.test(String(error.message)),
+      String(error?.message))
+    check('...and no dial happened', bastion.connections === 0,
+      `connections=${bastion.connections}`)
   }
 
 } finally {

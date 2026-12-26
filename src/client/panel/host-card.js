@@ -275,6 +275,12 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
         onConfirm: () => onUnpinnedConfirm?.(host.alias, testUnpinned),
       }),
       host.description && jsx('div', { className: 'sshwsp-host-desc', children: host.description }),
+      // Straight from the listing's describeChain string; no credentials and no
+      // second connection path, just the route the engine will take.
+      typeof host.jumpDescription === 'string' && host.jumpDescription !== '' && jsx('div', {
+        className: 'sshwsp-host-jump',
+        children: t('hosts.jumpChain', { route: host.jumpDescription.replace(/^via /u, '') }),
+      }),
       // Why this store record has no edit/delete: the same alias also has a
       // Host block in ~/.ssh/config, and shadowing it would affect every
       // other ssh client.
