@@ -22,6 +22,7 @@ export {
   findingLevelOf,
   findingTitleOf,
   missingHostOf,
+  nextConnectionFailureNotices,
   osVaultName,
   panelTabIdOf,
   selfCheckSummary,
@@ -371,6 +372,39 @@ function connectionRowsOf (status) {
     connMap.set(retry.alias, { ...ensureRow(retry.alias), retry })
   }
   return connMap
+}
+
+/**
+ * Diff one `/status` snapshot against the failure messages already toasted, so
+ * a failure is toasted ONCE when it appears (or changes) and re-toasted only
+ * after it clears and happens again. `prevMap === null` seeds the baseline
+ * without toasting, so opening the panel never replays old failures.
+ *
+ * @param {Map<string, string>|null} prevMap - previously seen failure per alias.
+ * @param {object} status - `/status` payload (`failures` and `reconnecting`).
+ * @returns {{map: Map<string, string>, added: Array<{alias: string, error: string}>}}
+ */
+function nextConnectionFailureNotices (prevMap, status) {
+  const current = new Map()
+  for (const row of status?.reconnecting ?? []) {
+    if (typeof row?.alias === 'string' && typeof row?.lastError === 'string' && row.lastError !== '') {
+      current.set(row.alias, row.lastError)
+    }
+  }
+  for (const row of status?.failures ?? []) {
+    // `failures` is the latest explicit connect failure; it wins over an
+    // older `retry.lastError` for the same alias.
+    if (typeof row?.alias === 'string' && typeof row?.error === 'string' && row.error !== '') {
+      current.set(row.alias, row.error)
+    }
+  }
+  const added = []
+  if (prevMap !== null) {
+    for (const [alias, error] of current) {
+      if (prevMap.get(alias) !== error) added.push({ alias, error })
+    }
+  }
+  return { map: current, added }
 }
 
 /**

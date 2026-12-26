@@ -1463,8 +1463,29 @@ function ReportDialog ({ text, onClose, onCopy, t, findings = [], notes = [], ta
   ] }))
 }
 
+function ConnectionFailureDialog ({ alias, detail, onClose, onCopy, t }) {
+  const dialog = useDialogA11y({ onClose, label: t('connections.failureDetailTitle') })
+  return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(onClose), children: [
+    jsxs('div', { className: 'sshwsp-dialog sshwsp-dialog-narrow', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (e) => e.stopPropagation(), children: [
+      jsxs('div', { className: 'sshwsp-dlg-head', children: [
+        jsx('h2', { id: dialog.titleId, children: t('connections.failureDetailTitle') }),
+        jsx('button', { className: 'sshwsp-icon-btn', 'aria-label': t('dialog.close'), onClick: onClose, children: React.createElement(CloseIcon, { size: 14 }) }),
+      ] }),
+      jsxs('div', { className: 'sshwsp-dialog-body sshwsp-dialog-body-pad', children: [
+        jsx('p', { className: 'sshwsp-entry-meta', children: alias }),
+        jsx('pre', { className: 'sshwsp-failure-detail-text', children: detail }),
+      ] }),
+      jsxs('div', { className: 'sshwsp-dialog-footer', children: [
+        jsx('button', { className: 'sshwsp-btn', onClick: onClose, children: t('dialog.close') }),
+        jsx('button', { className: 'sshwsp-btn sshwsp-btn-primary', onClick: () => { void onCopy() }, children: t('connections.copyFailure') }),
+      ] }),
+    ] }),
+  ] }))
+}
+
 export {
   CHUNK,
+  ConnectionFailureDialog,
   HostEditor,
   DirectoryBrowser,
   ReportDialog,

@@ -873,6 +873,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-dot-warn { background: var(--sshwsp-warn); }
 .sshwsp-dot-off { background: var(--sshwsp-muted); }
 .sshwsp-error { color: var(--sshwsp-danger); font-size: var(--sshwsp-font-xs); margin-top: 4px; }
+.sshwsp-failure-detail-text { margin: 0; max-height: 50vh; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--sshwsp-track) transparent; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-xs); line-height: 1.55; color: var(--sshwsp-text); user-select: text; cursor: text; }
 .sshwsp-backdrop { position: fixed; inset: 0; background: var(--sshwsp-mask); display: flex; align-items: center; justify-content: center; z-index: var(--sshwsp-z-mask); animation: sshwsp-fade-in 120ms ease-out; }
 /* Opened from inside a host Modal (host modal root layer is 1000) and
    portalled to body alongside it: without this layer the host backdrop and

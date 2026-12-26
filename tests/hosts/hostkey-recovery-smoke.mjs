@@ -1449,7 +1449,7 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
     /const awaitingTrust = !live && conn\?\.hostKeyUnpinned === true/u.test(panel) &&
       /awaitingTrust\s*\n\s*\? t\('connections\.awaitingTrust'\)/u.test(panel) &&
       /awaitingTrust\s*\n\s*\? 'sshwsp-dot sshwsp-dot-warn'/u.test(panel) &&
-      /retry !== undefined && retry\.lastError !== '' && !awaitingTrust/u.test(panel))
+      /const failureDetail = awaitingTrust\s*\n\s*\? undefined/u.test(panel))
   check('panel status merge marks unpinned hosts and keeps their failure hidden',
     /unpinnedSet\.has\(alias\)\) continue/u.test(panel) &&
       /conn\.hostKeyUnpinned = true/u.test(panel))

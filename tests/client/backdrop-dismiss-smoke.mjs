@@ -199,15 +199,15 @@ const backdrops = [...source.matchAll(/className: (?:'sshwsp-backdrop'|backdropC
 // and has no backdrop). The host power dialog brought the fifth back, then the
 // host-key trust dialog added the sixth, so the check right below still pins
 // the editor's absence.
-check('all seven dialog backdrops were found', backdrops.length === 7, `${backdrops.length} found`)
+check('all eight dialog backdrops were found', backdrops.length === 8, `${backdrops.length} found`)
 check('no backdrop still dismisses on a raw onClick',
   backdrops.every(line => !/onClick/.test(line)),
   backdrops.filter(line => /onClick/.test(line)).join(' | '))
 check('every backdrop spreads backdropDismiss',
-  backdrops.length === 7 && backdrops.every(line => line.includes('...backdropDismiss(')),
+  backdrops.length === 8 && backdrops.every(line => line.includes('...backdropDismiss(')),
   backdrops.join(' | '))
 check('the helper is wired at every floating surface',
-  (source.match(/\.\.\.backdropDismiss\(/gu) ?? []).length === 8,
+  (source.match(/\.\.\.backdropDismiss\(/gu) ?? []).length === 9,
   `${(source.match(/\.\.\.backdropDismiss\(/gu) ?? []).length} call(s)`)
 // The editor chunk registers in the document-preview action slot. If it ever
 // grows a backdrop again, it belongs in the count above; until then it must
@@ -282,7 +282,7 @@ console.log('\n[the dialog body still stops propagation-free dismissal]')
 {
   const panels = [...source.matchAll(/className: 'sshwsp-dialog[^']*'[\s\S]{0,400}?onClick: \((?:event|e)\) => (?:event|e)\.stopPropagation\(\)/gu)]
   check('every dialog panel still stops its own clicks (unchanged)',
-    panels.length === 7, `${panels.length} panel(s)`)
+    panels.length === 8, `${panels.length} panel(s)`)
 }
 
 console.log(`\n=== ${passes.length} passed, ${failures.length} failed ===`)

@@ -184,6 +184,7 @@ const HostEditor = lazyDialog('HostEditor')
 const DirectoryBrowser = lazyDialog('DirectoryBrowser')
 const HostPowerDialog = lazyDialog('HostPowerDialog')
 const HostKeyTrustDialog = lazyDialog('HostKeyTrustDialog')
+const ConnectionFailureDialog = lazyDialog('ConnectionFailureDialog')
 const ReportDialog = lazyDialog('ReportDialog')
 
 // Pure picker helpers are boot-loaded: render paths need real values before
@@ -383,6 +384,7 @@ export {
   HostEditor,
   HostPowerDialog,
   HostKeyTrustDialog,
+  ConnectionFailureDialog,
   ReportDialog,
   usePathDraftPreview,
   FlowSlot,

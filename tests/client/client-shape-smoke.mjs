@@ -1528,9 +1528,10 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
   check('...and every dialog opens with a title AND a close button',
     !/sshwsp-dialog-title/u.test(clientPartSource(packageRoot, 'client.dialogs.js')) &&
       !/title\.className = 'sshwsp-dialog-title'/u.test(source) &&
-      // Six in the dialog chunk (host editor, directory browser, local key browser,
-      // report, power-off, host-key trust), plus the new-workspace wizard chunk.
-      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 7,
+      // Seven in the dialog chunk (host editor, directory browser, local key browser,
+      // report, power-off, host-key trust, connection failure detail), plus the
+      // new-workspace wizard chunk.
+      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 8,
     'a plain title bar left the picker and the host editor with the footer button as their only exit')
 
   // The menu: focus moves in, arrows navigate, Escape/Tab close, and it opens without a mouse.

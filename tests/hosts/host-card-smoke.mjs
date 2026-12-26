@@ -82,10 +82,18 @@ function renderCard (conn, overrides = {}) {
   }
   const jsx = (type, props) => ({ type, props })
   const jsxs = jsx
+  const hookCells = overrides.hookCells ?? []
+  let hookIndex = 0
   const React = {
-    // HostCard only reads state during this render; every setter is reached
-    // from an onClick that this suite never fires.
-    useState: (initial) => [initial, () => {}],
+    // Hook state lives in `hookCells` across renders of one card so tests can
+    // fire onClick handlers and re-render to observe the resulting tree.
+    useState: (initial) => {
+      const index = hookIndex++
+      if (!(index in hookCells)) hookCells[index] = initial
+      return [hookCells[index], (next) => {
+        hookCells[index] = typeof next === 'function' ? next(hookCells[index]) : next
+      }]
+    },
     createElement: (type, props) => ({ type, props }),
   }
   const t = (key) => key
@@ -136,7 +144,8 @@ function actionKeyed (tree, key) {
 
 /** The text of the first span whose child is that exact string. */
 function hasText (tree, text) {
-  return [...elementsOf(tree)].some(node => node.type === 'span' && node.props?.children === text)
+  return [...elementsOf(tree)].some(node =>
+    (node.type === 'span' || node.type === 'button') && node.props?.children === text)
 }
 
 /** The connection badge span, if this card has one. */
@@ -208,9 +217,26 @@ check('a connecting retry is labelled as connecting',
 check('a gave-up retry is labelled as stopped',
   hasText(renderCard(retryRow('gave-up')), 'connections.gaveUp'))
 
-const failingCard = renderCard(retryRow('waiting', { lastError: 'authentication failed' }))
-check('a retry that carries an error prints it',
-  [...elementsOf(failingCard)].some(node => node.props?.children === 'authentication failed'))
+// Failure detail lives in a toast (on new failure) and a click-open dialog —
+// NOT as a big red `sshwsp-error` block taking up the card body.
+const hasInlineFailureBox = (tree, text) => [...elementsOf(tree)].some(node =>
+  node.type === 'div' && node.props?.className === 'sshwsp-error' && node.props?.children === text)
+const failureButtonOf = (tree) => [...elementsOf(tree)].find(node =>
+  node.type === 'button' && node.props?.key === 'failureDetail')
+const openedFailures = []
+const retryErrConn = retryRow('waiting', { lastError: 'authentication failed' })
+const failingCard = renderCard(retryErrConn, {
+  handlers: { onShowFailure: (alias, detail) => openedFailures.push([alias, detail]) },
+})
+check('a retry error is not printed inline as a red block on the card',
+  !hasInlineFailureBox(failingCard, 'authentication failed'))
+check('...its status label is a clickable underlined link button',
+  failureButtonOf(failingCard) !== undefined &&
+    failureButtonOf(failingCard).props.className.includes('sshwsp-linktext'))
+failureButtonOf(failingCard)?.props.onClick?.()
+check('...clicking it asks the panel to open the failure detail dialog',
+  JSON.stringify(openedFailures) === JSON.stringify([['alpha', 'authentication failed']]),
+  JSON.stringify(openedFailures))
 
 // ---- connection intent (autoConnect switch + connecting/failed badges) ------
 
@@ -304,8 +330,91 @@ check('a failed connect is labelled connection failed',
   hasText(failedConnect, 'connections.failed') && !hasText(failedConnect, 'connections.broken'))
 check('a failed connect paints the error dot',
   [...elementsOf(failedConnect)].some(node => node.props?.className === 'sshwsp-dot sshwsp-dot-err'))
-check('a failed connect prints the reason even with no retry row',
-  [...elementsOf(failedConnect)].some(node => node.props?.children === 'handshake failed'))
+check('a failed connect does not print the reason inline on the card',
+  !hasInlineFailureBox(failedConnect, 'handshake failed'))
+const failClicks = []
+const failedLive = renderCard({ alias: 'alpha', state: 'broken', inFlight: 0, failure: 'handshake failed' }, {
+  handlers: { onShowFailure: (alias, detail) => failClicks.push([alias, detail]) },
+})
+failureButtonOf(failedLive)?.props.onClick?.()
+check('...clicking 连接失败 hands the full reason even with no retry row to the detail opener',
+  JSON.stringify(failClicks) === JSON.stringify([['alpha', 'handshake failed']]), JSON.stringify(failClicks))
+
+{
+  // The status-diff pure helper decides what gets toasted on /status refreshes.
+  const helpersBundle = clientPartSource(pluginRoot, 'client.panel.js')
+  const fnAt = helpersBundle.indexOf('function nextConnectionFailureNotices (prevMap, status) {')
+  if (fnAt < 0) throw new Error('panel/helpers.js no longer defines nextConnectionFailureNotices')
+  const fnEnd = endOfBlock(helpersBundle, helpersBundle.indexOf(') {', fnAt) + 2)
+  const nextNotices = new Function(`${helpersBundle.slice(fnAt, fnEnd)}\nreturn nextConnectionFailureNotices`)()
+
+  const s0 = { failures: [{ alias: 'old', error: 'already broken' }], reconnecting: [] }
+  const seed = nextNotices(null, s0)
+  check('first status load seeds failure baseline WITHOUT toasting old failures',
+    seed.added.length === 0 && seed.map.get('old') === 'already broken')
+  const s1 = { failures: [{ alias: 'alpha', error: 'jump hop timed out' }], reconnecting: [{ alias: 'alpha', lastError: 'older retry text' }] }
+  const n1 = nextNotices(seed.map, s1)
+  check('a NEW failure is queued once, with `failures` winning over retry lastError for the same alias',
+    n1.added.length === 1 && n1.added[0].alias === 'alpha' && n1.added[0].error === 'jump hop timed out',
+    JSON.stringify(n1.added))
+  check('...the same failure on the next poll is NOT toasted again', nextNotices(n1.map, s1).added.length === 0)
+  const cleared = nextNotices(n1.map, { failures: [], reconnecting: [] })
+  check('recovery removes the remembered failure', cleared.map.size === 0 && cleared.added.length === 0)
+  check('a recurrence AFTER recovery toasts again', nextNotices(cleared.map, s1).added.length === 1)
+
+  const panelPart = clientPartSource(pluginRoot, 'client.panel.js')
+  check('panel wires failure-diff toasts on both initial load and status refresh',
+    panelPart.includes('notifyConnectionFailures(statusData)') && panelPart.includes('notifyConnectionFailures(data)'))
+  check('manual reconnect failure skips the diff toast so it toasts its retryFail reason only once',
+    panelPart.includes('await refreshStatus({ notifyFailures: false })'))
+  check('panel passes onShowFailure and renders ConnectionFailureDialog via DialogSlot',
+    panelPart.includes('onShowFailure: (alias, detail) => setFailureDetailModal({ alias, detail })') &&
+      panelPart.includes('component: ConnectionFailureDialog'))
+}
+
+{
+  // Lift and exercise ConnectionFailureDialog from the dialogs chunk.
+  const dialogsPart = clientPartSource(pluginRoot, 'client.dialogs.js')
+  const dlgAt = dialogsPart.indexOf('function ConnectionFailureDialog (')
+  if (dlgAt < 0) throw new Error('client.dialogs.js no longer defines ConnectionFailureDialog')
+  const dlgEnd = endOfBlock(dialogsPart, dialogsPart.indexOf(') {', dlgAt) + 2)
+  const jsxStub = (type, props) => ({ type, props })
+  const ReactStub = {
+    useRef: (initial) => ({ current: initial }),
+    createElement: (type, props) => ({ type, props }),
+  }
+  const DialogComp = new Function('React', 'jsx', 'jsxs', 'useDialogA11y', 'modalLayer', 'backdropDismiss', 'CloseIcon',
+    `${dialogsPart.slice(dlgAt, dlgEnd)}\nreturn ConnectionFailureDialog`)(
+    ReactStub, jsxStub, jsxStub,
+    () => ({ props: { role: 'dialog' }, bodyRef: { current: null }, titleId: 'dlg-title' }),
+    (node) => node,
+    () => ({ onPointerDown: () => {}, onPointerUp: () => {} }),
+    (props) => ({ type: 'svg', props }))
+  let closes = 0
+  let copies = 0
+  const tree = DialogComp({
+    alias: 'alpha',
+    detail: 'jump hop "word" could not open a channel',
+    onClose: () => { closes += 1 },
+    onCopy: async () => { copies += 1; return true },
+    t: (key) => key,
+  })
+  check('ConnectionFailureDialog renders the full failure detail in a selectable pre block',
+    [...elementsOf(tree)].some(node => node.type === 'pre' && node.props?.children === 'jump hop "word" could not open a channel'))
+  check('...and shows the host alias above it',
+    [...elementsOf(tree)].some(node => node.type === 'p' && node.props?.children === 'alpha'))
+  check('...and has a titled header with an icon close button',
+    [...elementsOf(tree)].some(node => node.type === 'h2' && node.props?.children === 'connections.failureDetailTitle') &&
+      [...elementsOf(tree)].some(node => node.type === 'button' && node.props?.className === 'sshwsp-icon-btn'))
+  const closeButtons = [...elementsOf(tree)].filter(node =>
+    node.type === 'button' && (node.props?.children === 'dialog.close' || node.props?.className === 'sshwsp-icon-btn'))
+  closeButtons.forEach(node => node.props.onClick())
+  check('...both close buttons call onClose', closeButtons.length === 2 && closes === 2)
+  const copyBtn = [...elementsOf(tree)].find(node =>
+    node.type === 'button' && node.props?.children === 'connections.copyFailure')
+  await copyBtn?.props.onClick?.()
+  check('...and the copy button runs onCopy', copyBtn !== undefined && copies === 1)
+}
 
 // ---- edges the status map can produce ---------------------------------------
 
