@@ -104,6 +104,9 @@ class StubLocalFileSystem extends FileSystem {
   }
 
   async editText (target, edit, expected, signal, sandboxPolicy) { return { version: 'v2', before: 'a', after: 'b' } }
+  async patchText (target, hunks, expected, signal, sandboxPolicy) { return { version: 'v2', before: 'a', after: 'b' } }
+  async deleteFile (target, expected, signal, sandboxPolicy) { return { version: 'v2', before: 'a', after: 'b' } }
+  async moveFile (source, destination, options, signal, sandboxPolicy) { return { version: 'v2', before: 'a', after: 'b' } }
   watch () { return Promise.reject(new Error('unsupported')) }
 }
 
