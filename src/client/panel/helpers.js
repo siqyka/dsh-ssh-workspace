@@ -693,9 +693,7 @@ function VaultControls ({ t, vault, vaultBusy, saveVaultAction }) {
         children: mode === 'os' ? t('vault.osScope') : t('vault.fileScope'),
       }),
     ] }),
-    !available
-      ? jsx('div', { className: 'sshwsp-vault-footnote', children: `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}` })
-      : jsx('div', { className: 'sshwsp-vault-footnote', children: mode === 'os' ? t('vault.osNote') : t('vault.fileNote') }),
+    !available && jsx('div', { className: 'sshwsp-vault-footnote', children: `${t('vault.unavailable')}${reason === '' ? '' : ` — ${t('vault.reason')}: ${reason}`}` }),
   ]})
 }
 
@@ -794,7 +792,6 @@ function DiagnosisSummary ({ t, diagnosis, supportBusy, slotMissing, onOpenList,
         warnCount > 0 && jsxs('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-warn', children: [
           jsx('b', { children: warnCount }), t('diagnosis.warnBadge'),
         ] }),
-        jsx('span', { className: 'sshwsp-diag-more', children: t('diagnosis.viewDetail') }),
       ] }),
       jsx('div', { className: 'sshwsp-diag-summary-sub', children: diagnosisSummaryLine(sorted, t) }),
     ] }),

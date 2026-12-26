@@ -412,15 +412,15 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-passthrough-field .sshwsp-passthrough-row { margin: 6px 0 2px; }
 .sshwsp-passthrough-field .sshwsp-passthrough-row .sshwsp-input { flex: 1 1 auto; width: auto; max-width: none; }
 /* Vault master-key block (option 1): one quiet key-identity box inside the card. */
-.sshwsp-vault-box { margin: 6px 0 8px; padding: 11px 12px; border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-sm); background: var(--sshwsp-surface-2); }
+.sshwsp-vault-box { margin: 2px 0 6px; padding: 0; }
 .sshwsp-vault-box-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-text); }
 .sshwsp-vault-where { display: inline-flex; align-items: center; gap: 6px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); }
 .sshwsp-vault-code { padding: 1px 6px; border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-xs); background: var(--sshwsp-surface); color: var(--sshwsp-text); font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-2xs); }
 .sshwsp-vault-sub { margin-top: 5px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; }
 .sshwsp-vault-footnote { color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; }
 /* Diagnostic count pills card: the whole summary block opens the issue list. */
-.sshwsp-diag-summary { display: block; width: 100%; box-sizing: border-box; margin: 2px 0 4px; padding: 12px; text-align: left; font: inherit; color: var(--sshwsp-text); background: var(--sshwsp-surface-2); border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-sm); cursor: pointer; }
-.sshwsp-diag-summary:hover { border-color: var(--sshwsp-border-strong); background: var(--sshwsp-hover); }
+.sshwsp-diag-summary { display: block; width: 100%; box-sizing: border-box; margin: 2px 0 0; padding: 6px 8px; text-align: left; font: inherit; color: var(--sshwsp-text); background: transparent; border: 0; border-radius: var(--sshwsp-radius-sm); cursor: pointer; }
+.sshwsp-diag-summary:hover { background: var(--sshwsp-hover); }
 .sshwsp-diag-summary:focus-visible { outline: var(--sshwsp-focus-width) solid var(--sshwsp-accent); outline-offset: 1px; }
 .sshwsp-diag-summary-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .sshwsp-diag-pill { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 10px; border-radius: var(--sshwsp-radius-pill); font-size: var(--sshwsp-font-xs); font-weight: 500; white-space: nowrap; }
@@ -428,8 +428,7 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-diag-pill-err { color: var(--sshwsp-danger-text); background: var(--sshwsp-danger-soft); }
 .sshwsp-diag-pill-warn { color: var(--sshwsp-warn-text); background: var(--sshwsp-warn-soft); }
 .sshwsp-diag-pill-ok { color: var(--sshwsp-success); background: var(--sshwsp-success-soft); }
-.sshwsp-diag-more { margin-left: auto; color: var(--sshwsp-accent); font-size: var(--sshwsp-font-xs); white-space: nowrap; }
-.sshwsp-diag-summary-sub { margin-top: 8px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sshwsp-diag-summary-sub { margin-top: 7px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Two-tab diagnostic dialog: structured issue list + full report text. */
 .sshwsp-diag-dialog { width: 680px; max-width: 92vw; }
 .sshwsp-diag-tabs { display: flex; align-items: center; gap: 20px; padding: 0 18px; border-bottom: 1px solid var(--sshwsp-border); }
