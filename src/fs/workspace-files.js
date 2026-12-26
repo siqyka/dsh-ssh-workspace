@@ -254,7 +254,11 @@ function resolveWindow (service, range, path) {
   return { offset, length }
 }
 
-/** Cut 1-based lines `offset`..`offset + limit - 1` from string chunks (matches upstream `cutPage`). */
+/**
+ * Cut 1-based lines `offset`..`offset + limit - 1` from string chunks (matches upstream `cutPage`).
+ * `ctx.fs.streamText` returns a Promise of an async generator (it turns detach refusals
+ * into rejections rather than synchronous throws), so await it before iterating.
+ */
 async function cutPage (chunks, offset, limit, maxBytes, path) {
   const last = offset + limit - 1
   const lines = []
@@ -270,7 +274,7 @@ async function cutPage (chunks, offset, limit, maxBytes, path) {
     lines.push(current)
     current = ''
   }
-  for await (const chunk of chunks) {
+  for await (const chunk of await chunks) {
     let position = 0
     while (position < chunk.length) {
       if (lineNumber > last) return { text: lines.join('\n'), lines: lines.length, eof: false }

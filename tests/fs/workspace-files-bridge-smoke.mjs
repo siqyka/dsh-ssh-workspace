@@ -124,12 +124,16 @@ function makeFakeFs (initialFiles = {}) {
         return item
       }))
     },
-    async * streamText (target) {
+    // Real `RemoteFileSystem.streamText` is a non-generator method returning
+    // Promise<AsyncGenerator<string>> (rejections are async, never sync throws).
+    streamText (target) {
       const key = target.targetKey ?? target.displayPath
       const node = nodes.get(key)
       const text = node?.text ?? ''
       // Emit 5-char chunks so newlines split across chunk boundaries in tests.
-      for (let i = 0; i < text.length; i += 5) yield text.slice(i, i + 5)
+      return Promise.resolve((async function * () {
+        for (let i = 0; i < text.length; i += 5) yield text.slice(i, i + 5)
+      })())
     },
     async readByteRange (target, window) {
       const key = target.targetKey ?? target.displayPath
@@ -325,6 +329,17 @@ console.log('\n[4] stat/read/readBytes: errors, paging, byte windows and baseFil
     (await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/a.txt' }, { offset: 0 }), 'gateway/bad-request')).ok)
   check('read containing NUL refuses with workspace-file/not-text',
     (await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/nul.txt' }, {}), 'workspace-file/not-text')).ok)
+  const origStreamText = fakeFs.streamText
+  fakeFs.streamText = () => Promise.reject(Object.assign(new Error('missing'), { code: 'FS_NOT_FOUND' }))
+  const callReject = await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/a.txt' }, {}), 'workspace-file/not-found')
+  fakeFs.streamText = (target) => Promise.resolve((async function * () {
+    yield 'partial'
+    throw Object.assign(new Error('binary'), { code: 'FS_NOT_TEXT' })
+  })())
+  const midStreamReject = await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/a.txt' }, {}), 'workspace-file/not-text')
+  fakeFs.streamText = origStreamText
+  check('streamText Promise rejections at call time map to not-found and mid-stream FS_NOT_TEXT maps to not-text',
+    callReject.ok && midStreamReject.ok, `${JSON.stringify(callReject)} ${JSON.stringify(midStreamReject)}`)
   check('read on symlink refuses with workspace-file/not-regular-file',
     (await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/bin' }, {}), 'workspace-file/not-regular-file')).ok)
 
