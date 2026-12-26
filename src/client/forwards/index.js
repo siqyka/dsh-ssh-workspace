@@ -131,7 +131,7 @@ function ForwardsSection (props) {
         onKeyDown: (event) => { if (event.key === 'Enter') handleForward() },
       }),
       jsx('button', {
-        className: 'sshwsp-btn sshwsp-btn-primary',
+        className: 'sshwsp-btn sshwsp-btn-primary sshwsp-forward-save',
         disabled: forwardBusy || forwardAlias === '' || forwardRemotePort.trim() === '',
         onClick: handleForward,
         children: forwardBusy ? t('forwards.saving') : t('forwards.save'),

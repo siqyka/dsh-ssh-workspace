@@ -680,11 +680,10 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-power-stays { margin: 10px 0 0; font-size: var(--sshwsp-font-xs); line-height: 1.5; color: var(--sshwsp-muted); }
 /* Layout of the add-a-forward row: fixed footprint, not a stretched field.
    The host select is capped at 180px (half of the old 360px ceiling) and the
-   two port boxes stay pinned to what a 7-digit port needs; leftover space on
-   the right is simply empty. justify-content: flex-start keeps the row packed
-   left instead of spreading the controls apart, and flex-wrap is the escape
-   valve on a narrow panel — the row breaks rather than crushing the alias
-   into an ellipsis.
+   two port boxes stay pinned to what a 7-digit port needs; the inputs stay
+   packed left while the save button sits at the far right of the row
+   (margin-left: auto). flex-wrap is the escape valve on a narrow panel —
+   the row breaks rather than crushing the alias into an ellipsis.
    Scoping both rules under .sshwsp-forward-new is load-bearing, not cosmetic:
    .sshwsp-input sets width:100% with a single class, so a bare
    .sshwsp-input-port loses to it on source order however wide it declares
@@ -696,6 +695,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-forward-new .sshwsp-select { flex: 0 1 180px; width: 180px; min-width: 90px; max-width: 180px; }
 .sshwsp-forward-new .sshwsp-input-port { flex: 0 0 auto; width: 88px; padding-left: 8px; padding-right: 8px; font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
 .sshwsp-forward-new .sshwsp-btn { flex: 0 0 auto; }
+.sshwsp-forward-new .sshwsp-forward-save { margin-left: auto; }
 /* The spinner steals ~15px of the box and pushes the placeholder into an
    ellipsis. A port is typed, not stepped (min/max/validation still apply):
    drop it. */
