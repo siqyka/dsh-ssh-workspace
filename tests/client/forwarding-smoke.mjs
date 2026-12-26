@@ -1554,6 +1554,10 @@ try {
     check('the trailing container pushes itself to the row right edge and card info has a 260px basis',
       /\.sshwsp-forward-edit-tail \{[^}]*margin-left: auto;[^}]*\}/u.test(cssSource) &&
         cssSource.includes('.sshwsp-host-info { flex: 1 1 260px; min-width: 0; }'))
+    const forwardsSource = readFileSync(path.join(pluginRoot, 'src/client/forwards/index.js'), 'utf8')
+    check('the create-form save button sits at the row right edge',
+      forwardsSource.includes("className: 'sshwsp-btn sshwsp-btn-primary sshwsp-forward-save'") &&
+        /\.sshwsp-forward-new \.sshwsp-forward-save \{[^}]*margin-left: auto;[^}]*\}/u.test(cssSource))
     check('the inline editor shows the server error',
       textOf(editing).includes('local port 5173 is already in use'), textOf(editing))
 
