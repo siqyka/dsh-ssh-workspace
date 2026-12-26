@@ -314,7 +314,7 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-section-head h3 { margin: 0; }
 /* Separate the host list and the port-forward block on the hosts tab: a
    hairline plus generous breathing room reads as two zones, not one list. */
-.sshwsp-hosts-forwards { margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--sshwsp-border-subtle); }
+.sshwsp-hosts-forwards { margin-top: 60px; padding-top: 14px; border-top: 1px solid var(--sshwsp-border-subtle); }
 .sshwsp-hosts-forwards .sshwsp-section-head:first-child { margin-top: 0; }
 /* The report title carries the verdict dot. inline-flex so the dot sits on
    the text's optical centre rather than its baseline, and the gap keeps it
