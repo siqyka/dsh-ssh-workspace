@@ -19,6 +19,8 @@
 
 ### 修复
 
+- **PTC 嵌套调用继承已批准的单次执行升级**：`ssh_workspace_exec`、`ssh_workspace_shell`、`ssh_workspace_transfer`（上传与下载）解析 `sandboxPolicy` 时转发外层执行令牌 `exec.parent.token`，用户在 PTC 中批准升级后，内部调用这些工具不再因退回会话常驻模式（如 `read-only`）被误拒；未登记或过期的令牌仍按会话模式判定。普通直调行为不变，宿主旧版忽略该字段。
+- **未注入后台任务服务的部署下 `ssh_workspace_exec` 不再报错中断**：读取 `jobs` 服务的属性回退加了异常保护，未注入 `jobs` 的 Cordis 上下文不再抛 `cannot get property "jobs" without inject`，按内联执行路径正常运行。
 - **远端会话的原生 `apply_patch` 与 `edit` 走远端文件系统**：`ctx.fs` 补接管 `patchText`、`deleteFile`、`moveFile`、`writeBytes`（合计 19 个方法），模型用 `apply_patch` 修改 / 删除 / 移动远端文件不再落到本机后端；补丁匹配与宿主规则一致并保留 CRLF 换行。`deleteFile` 的模式参数位于第 4 个形参，`deleteFile` / `moveFile` 删除源前同样过父目录 `realpath` 围栏。本机与远端之间的 `moveFile` 明确拒绝（跨世界搬文件用 `ssh_workspace_transfer`），远端到远端（含跨主机）移动支持；目标已写入而源删除失败时按宿主契约返回 `sourceDeleted: false`。`editText` 修复把 `{ version }` 版本守卫误当字符串比较导致正常编辑被拒（`FS_STALE_VERSION`）的问题。
 
 ## [0.4.8] - 2026-12-26

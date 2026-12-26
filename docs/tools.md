@@ -97,6 +97,7 @@
 
 - 路径用 `ssh://` **实际拼写**（不含显示用的 `@`）。错误与 `ctx.fs` 同套 `FS_*` 码，另加远端专用 `FS_OUTSIDE_WORKSPACE`；面板侧另有 `SSHWSP-E-*`。
 - `read-only` 拒 `write` / `edit`（`FS_SANDBOX_DENIED`）与 `exec` / `shell`；`transfer` 上传是写入、下载写本机，两者都受模式约束（自己解析 `sandboxPolicy`，不经 `ctx.fs`）。`shell` 的 `close: true` 不受限。
+- 在 PTC（`run_code`）里嵌套调用时，`exec` / `shell` / `transfer` 会把自己解析 `sandboxPolicy` 的请求带上外层执行令牌 `exec.parent.token`：若该令牌登记了一次已批准的单次执行升级（`registerExecutionMode`），嵌套调用继承这次升级，而不是退回会话常驻模式；未登记或过期的令牌仍按会话模式判定（fail-closed）。普通直调没有 `exec.parent`，不继承。宿主旧版忽略请求里的 `parent` 字段，行为不变。
 - glob / grep 用**远端 ripgrep**（需 `rg`，缺失时退出码 127 + 安装提示）；变更追踪用**远端 git**（未装自动降级）；有 `inotifywait` 走事件推送，否则轮询。远端命令非零退出以 `[exit code: N]` 标记；**已停用工作区**对读写 / 命令 / 传输一律拒（文案 `the remote workspace is detached`）。
 
 ## 相关
