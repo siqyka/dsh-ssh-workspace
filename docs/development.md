@@ -18,7 +18,7 @@
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
 | modules under `src/` | 123 | recursive listing |
 | test suites | 112 | `tests/run.mjs` |
-| passing assertions (sampled) | 10046 | measured 2026-12-26 |
+| passing assertions (sampled) | 9779 | measured 2026-12-26 |
 
 <!-- doc-numbers:end -->
 
@@ -306,7 +306,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
 | `forwarding-smoke` | 无 | 240 | 正 / 反向字节往返与已存映射不变量（意图 `enabled` 与事实 `live` 分离）；逐条 `autoStart` 一次性迁移与只开 opted-in 行；行内更新回滚（旧配置恢复/重开失败如实返回）与路由 409/404；行内编辑渲染与反向转发首次监听确认 |
-| `jump-tunnels-smoke` | 真 ssh2（假服务器） | 92 | `ProxyJump` 解析与拒绝（多跳顺序、IPv6、>8 跳与自引用），加真隧道逐跳核对 `direct-tcpip`、源端口证明走 bastion、拒绝转发时目标零连接；某跳首连未确认时拒绝并带该跳 alias，确认后通过、跳板机或目标换键均走 mismatch；未登记 `user@host:port` 跳点按 agent 直连、`user@host` 默认端口 22、缺 user 明确报错 |
+| `jump-tunnels-smoke` | 真 ssh2（假服务器） | 109 | `ProxyJump` 解析与拒绝（多跳顺序、IPv6、>8 跳与自引用），加真隧道逐跳核对 `direct-tcpip`、源端口证明走 bastion、拒绝转发时目标零连接；某跳首连未确认时拒绝并带该跳 alias，确认后通过、跳板机或目标换键均走 mismatch；未登记 `user@host:port` 跳点按 agent 直连、`user@host` 默认端口 22、缺 user 明确报错；隧道开通挂起/跳板中途断开/取消信号均在限时内 settle 并清空 `acquiring`、不残留跳板连接，目标握手失败也关闭已开跳板 |
 | `transport-smoke` | 无 | 102 | 传输路由与流式通道；**逐主机开关**：未勾选的主机必须产生与它们出现之前逐字节相同的配置；`agentForward` 绝不能写在连接级（ssh2 在无 agent 时于 `connect()` 同步抛错）；`run_in_background` 与 `timeoutMs` 等待预算转后台的 job 契约、取消与回退 |
 | `terminal-smoke` | 无 | 88 | 持久 shell 的 marker 分帧（退出码回收、`cd` 跨调用、会话死亡失败挂起调用）与 `spawnTerminal` 接缝 |
 | `remote-shells-smoke` | 无 | 83 | `shells()` 只报主机上真实存在的 shell、扫描没完成必须抛错而不是报空；三个 ssh2 陷阱：`setWindow` 无回调、关态 `_write` 吞回调、静默 peer 只发 close |
@@ -315,7 +315,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `reconnect-smoke` | 无 | 80 | 断线后的后台重连（纯逻辑、注入时钟）：退避 1s → 60s 封顶、**抖动只向下**因此上限是真上限、只对「还有人要」的主机启动、消费者全没了就报 `gave-up`、`cancel` 之后**永不拨号**（「断开」是终态）、`isWanted` 抛错不得被当成「要」 |
+| `reconnect-smoke` | 无 | 86 | 断线后的后台重连（纯逻辑、注入时钟）：退避 1s → 60s 封顶、**抖动只向下**因此上限是真上限、只对「还有人要」的主机启动、消费者全没了就报 `gave-up`、`cancel` 之后**永不拨号**（「断开」是终态）、`isWanted` 抛错不得被当成「要」；手动 `retryNow` 在途时状态暴露 `phase: 'connecting'` 且完成后清除，`cancel` 能中止在途手动重连且不写回条目 |
 | `fake-transport-smoke` | 真实 `ssh2` | 60 | **触发，而不是分支**。前三个套件只证明「代码知道连接死了之后做什么」，没有一个证明「连接会被报告为死了」。这个对着真实 TCP 的假服务器跑引擎：硬断 → 后台循环自行启动 → 自动连回；`forget` 与空闲回收**不**触发；换密钥 → 阶梯终止于 `gave-up`；**命令通道的参数袋**——ssh2 只在第二个参数是函数时才替换成 `{}`，传别的会让每条命令都 reject 而能力探测吞掉后报全 unknown；首连未确认指纹不自动 pin |
 | `connect-errors-smoke` | 真实 `ssh2` | 35 | 连接失败分类与富化：各 errno / 消息形态映射、未知兜底、主机密钥优先、超时带等待秒数、原始错误留 `cause`；真实引擎拨关闭的回环端口，诊断环留一条 `connect-failed` |
 | `replay-smoke` | 无 | 34 | 写类 SFTP 操作失败后**不重放**（第一次可能已在服务器落地，重放就是执行两次），改标 `outcome: 'unknown'` 并保留原始报错；远端命令走显式 `replay: 'safe'` 才重试 |
@@ -399,7 +399,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `download-icon-smoke` | 无 | 56 | 下载控件的图形与运行态：环形 `pathLength=100` 满圈封顶（圆头会叠出接缝）、读**一处**队列读数而不是逐帧重算 |
 | `browser-rows-smoke` | 无 | 30 | 目录对话框的行渲染：**块体 `.map` 回调漏写 `return` 会把每一行映射成 `undefined`**；两步手势让「挑哪个」与「进去」分开 |
 | `path-preview-smoke` | 无 | 97 | 路径栏跟随输入：同目录前缀只本地收窄（零往返）、尾斜杠是「在目录里」的写法、**尾斜杠回显不算另一个目录**、响应到达后过滤清空且停住（防死循环）；新建远程工作区 defaultDir 首选与单次回退、名称跟随目录直到手改 |
-| `host-card-smoke` | 无 | 137 | 「断开」只属于真实存在的连接（`broken` 与后台重连中都不出现）；元信息行索取的是哪个键（`f7e89a8` 曾把插值键当死键删掉）；电源开关是 `role="switch"` 且只给 store 主机；「最近使用」位于「开机自动连接」开关前；跳板机链卡片文案、默认目录编辑与浏览回填、跳板机链行编辑与预览/顺序保存、宽表单折叠/分段、本机私钥选择、底栏内联测试结果与失效提示 |
+| `host-card-smoke` | 无 | 138 | 「断开」只属于真实存在的连接（`broken` 与后台重连中都不出现）；元信息行索取的是哪个键（`f7e89a8` 曾把插值键当死键删掉）；电源开关是 `role="switch"` 且只给 store 主机；「最近使用」位于「开机自动连接」开关前；跳板机链卡片文案、默认目录编辑与浏览回填、跳板机链行编辑与预览/顺序保存、宽表单折叠/分段、本机私钥选择、底栏内联测试结果与失效提示 |
 | `toast-smoke` | 无 | 87 | 提示模型 / 渲染 / 动作：错误保留诊断码与原始 `Error.stack`、重试在原节点改写而不新增节点、剪贴板被拒时打开详情并真实选中整段 |
 | `session-catchup-smoke` | 无 | 58 | 补偿跑完之后浏览器那一半的**一次性**会话重拉——冷会话没有任何可推事件，页面会停在「分组回来了、下面空着」 |
 

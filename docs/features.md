@@ -242,7 +242,7 @@ Node ≥ 20；DSH ≥ 0.2.0-rc.1；面板与路由只接受回环来源。
 | `localPassthroughScheme` | `local` | 显式点名本机的 scheme，≥ 3 字符，同时只能配一个 |
 | `localPassthroughFallback` | `false` | `@` 点名的路径远端不存在时是否回退本机，只影响读 |
 | `engine.idleTimeoutMs` | `1800000` | 空闲回收阈值 |
-| `engine.connectTimeoutMs` | `15000` | 单次握手超时 |
+| `engine.connectTimeoutMs` | `15000` | 单次握手超时，也作为每跳隧道开通（`direct-tcpip`）的等待上限 |
 | `engine.keepaliveIntervalMs` | `15000` | keepalive 间隔 |
 | `engine.keepaliveCountMax` | `3` | 连续多少次 keepalive 无响应后断开 |
 | `engine.sweepIntervalMs` | `60000` | 空闲扫描周期 |

@@ -571,6 +571,9 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         return null
       }
       if (!result.ok) {
+        // Refresh before reporting so the card drops its in-flight badge at
+        // once instead of showing "connecting" until the next status poll.
+        await refreshStatus()
         return toastError(t('connections.retryFail'), result.error, 'SSHWSP-E-HOST-RECONNECT', () => reconnectAction(alias))
       }
       await refreshStatus()

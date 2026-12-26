@@ -239,7 +239,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 | 不确定哪一环 | — | 面板「测试连接」实测一次，成功 / 失败以 toast 明示（测试只做握手级探测：可达 + 主机密钥状态，不验证凭据） |
 | unknown SSH host | 别名不在 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json`（旧版 `$DSH_HOME/dsh-ssh.json` 仍可读并自动迁移），也无具体 `Host` 块；`Include` 跟随、`Match` 求值，通配符 `Host` 块不贡献身份字段 | 补主机条目或写具体 `Host` |
 | 认证失败 | `key` 列「就绪」/「密钥缺失」（`check-key`）只做 `existsSync(keyPath)`，通过只说明路径存在 | 核对 `600`、私钥不带口令、`ssh -i <keyPath> user@host` 对照；密码认证看存储密码；agent 认证看 `SSH_AUTH_SOCK`（或 `agentPath`）。`cannot read the stored secret for host …`＝`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key` 缺失或被更换 || 主机密钥不匹配 | `the server presented a different host key than the one recorded on first connect` + `recorded` / `presented` 指纹，或响应体 `code: 'hostKeyMismatch'` + `mismatch` | 可能重装或轮换，也可能中间人——先与管理员核对；可信后在恢复卡上确认「忘记并重试」（只清该别名密钥记录并重放原操作），未确认不会忘记记录 |
-| `ProxyJump` 链建不起来 | 报错点名哪一跳哪条链（`ProxyJump hop "bastion" (via bastion → target): …`） | 别名没解析、某跳凭据 / 主机密钥不匹配、跳板机拒 `direct-tcpip`（`AllowTcpForwarding`）、链里自引用或重复跳 |
+| `ProxyJump` 链建不起来 | 报错点名哪一跳哪条链（`ProxyJump hop "bastion" (via bastion → target): …`，或 `jump hop "…" could not open a channel to …`）；旧版本在隧道开通无应答/跳板中途断开时可能一直停在「连接中」，当前版本已加超时、断链与取消兜底 | 别名没解析、某跳凭据 / 主机密钥不匹配、跳板机拒 `direct-tcpip`（`AllowTcpForwarding`）或跳板到下一跳地址不可达、链里自引用或重复跳 |
 | 端口 / 网络 | 本地 `ssh -p <port> user@host` 能通 | 查凭据与来源（store 覆盖 `~/.ssh/config`） |
 | 面板接口 403 | 只服务本机（回环地址且 `Host` 头为 `localhost` / `127.0.0.1` / `[::1]`） | 反代或自定义域名访问被拒属预期——防 DNS rebinding |
 
