@@ -168,7 +168,7 @@
 
 默认主密钥在密钥文件 `dsh-ssh.key` 里（`dsh-ssh.json` 顶层段 `vault.mode = 'file'`）。「设置」tab 的「凭据保险箱」卡
 支持把**主密钥本身**迁入当前操作系统的保险箱（Windows DPAPI / macOS Keychain / Linux libsecret，按平台后端能力检测），
-而不是在 `dsh-ssh.json` 里存第二份密文；凭据密文格式（`enc:v1:…`）不变。
+而不是在 `dsh-ssh.json` 里存第二份密文；凭据密文格式（`enc:v1:…`）不变。卡片标题下放主密钥信息块：文件模式显示 `dsh-ssh.key` 文件名胶囊与「仅当前系统用户可读」说明，OS 模式显示「存于 <当前系统保险箱名>」与本地钥匙文件已删除说明，块下一行小注说明迁移只动主密钥、不重写已存密文。
 
 - `GET /api/dsh-ssh-workspace/vault` 返回 `{ mode, backend, available, reason }` 等状态，**从不返回密钥本体**。
 - `POST /api/dsh-ssh-workspace/vault`（`{ action: 'enable' | 'disable' }`）在文件锁内迁移主密钥，失败时保持原模式与数据可读：

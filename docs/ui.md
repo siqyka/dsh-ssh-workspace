@@ -11,7 +11,7 @@
 | 主机 | 主机卡片：存储与 `~/.ssh/config` 回退、电源开关、测试 / 断开 / 立即重连 / 忘记密钥 / 浏览目录 / 编辑 / 删除（页内还有主机搜索框与配置文件路径行）→ 下方「端口转发」（表单与已存映射） |
 | 工作区 | 「已挂载」与「已停用」两段；每行只给与该行状态相符的动作，**没有「新建」入口** |
 | 审计 | 命令审计表（一屏 15 行、倒序、按工作区筛选、保留 1–2000 默认 200、磁盘上限默认 4 MiB、手动刷新）＋最近事件 |
-| 设置 | 持久远端会话（有会话时显示）→ 双列四张卡片：左上「文件引用设置」（本机路径前缀、回退开关、浏览对话框展示文件、文件查看位置与条件显示收起输入区开关）／右上「本地会话的 SSH 工具」（五个分组两列 chip 网格 + 传输策略同名策略分段）→ 左下「凭据保险箱」／右下「诊断报告」（含 findings 与提示）→ 环境自检（默认关）→ 页脚 |
+| 设置 | 持久远端会话（有会话时显示）→ 双列四张卡片：左上「文件引用设置」（本机路径前缀、回退开关、浏览对话框展示文件、文件查看位置与条件显示收起输入区开关）／右上「本地会话的 SSH 工具」（五个分组两列 chip 网格 + 传输策略同名策略分段）→ 左下「凭据保险箱」（主密钥信息块）／右下「诊断报告」（错误/警告计数入口）→ 环境自检（默认关）→ 页脚 |
 
 设置页四张卡片在 980px 外容器（932px 内宽）里按 `2×2` 网格排布（列宽约 `459px`，≤760px 窄面板自动收成单列），
 卡片与标题、按钮、分段开关、开关全部复用 `.sshwsp-card`、`h3`、`.sshwsp-btn` 与主题变量（`--sshwsp-surface`、
@@ -335,7 +335,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 `preventDefault`（三处之一住在 `<label>` 里，不拦就会顺手把勾选框翻过去）。**动态文案不进来**：端口探测结果
 （`.sshwsp-porthint`）与一次保存的结果必须常驻，藏起来等于让人看见后果而看不见原因。
 
-**凭据保险箱（设置 tab 双列卡片网格左下第三张卡）**：标题行左侧为「凭据保险箱 + `?`」，右侧靠右直接放主操作按钮「启用系统保险箱」或「改用文件密钥」；标题下只保留「当前模式」（本机文件加密 `dsh-ssh.key` 或系统保险箱）一行，不显示「后端：…」原始后端标识与「系统保险箱可用」状态行，仅当系统保险箱不可用时在下方显示不可用与原因（「启用系统保险箱」按钮置灰）。标题旁 `?` 提示中的系统保险箱名按当前 `vault.backend` 只写当前机器对应的那一个（`windows-dpapi` → Windows DPAPI、`macos-keychain` → macOS 钥匙串/Keychain、`linux-libsecret` → Linux libsecret；后端字段缺失时按浏览器 UA 平台推断），不再三个系统并列。两个动作均先弹确认再调 `POST /vault`（`{ action: 'enable' | 'disable' }`），结果写回面板状态并用 toast 报告。OS 模式下读不到主密钥时接口报错而不清空已存凭据。
+**凭据保险箱（设置 tab 双列卡片网格左下第三张卡）**：标题行左侧为「凭据保险箱 + `?`」，右侧靠右直接放主操作按钮「启用系统保险箱」或「改用文件密钥」。标题下放一个浅底圆角的主密钥信息块（`.sshwsp-vault-box`）：第一行是模式徽章（`本机文件加密` 绿 / `系统保险箱` 蓝）与位置说明——文件模式显示「密钥文件」标签加等宽文件名胶囊 `dsh-ssh.key`，OS 模式显示「存于 <当前系统保险箱名>」；第二行小字说明保护范围（文件模式「仅当前系统用户可读 · 保护 SSH 密码与私钥口令」；OS 模式说明本地 `dsh-ssh.key` 已删除、主密钥由当前系统保险箱保管）。信息块下方一行小注解释迁移边界（只迁移主密钥，已存密文无需重写 / 换机需重录凭据）；仅当系统保险箱不可用时该行改显不可用与 `reason`（「启用系统保险箱」按钮置灰）。不显示「后端：…」原始后端标识与「系统保险箱可用」状态行。`?` 提示中的系统保险箱名按当前 `vault.backend` 只写当前机器对应的那一个（`windows-dpapi` → Windows DPAPI、`macos-keychain` → macOS 钥匙串/Keychain、`linux-libsecret` → Linux libsecret；后端字段缺失时按浏览器 UA 平台推断），不再三个系统并列。两个动作均先弹确认再调 `POST /vault`（`{ action: 'enable' | 'disable' }`），结果写回面板状态并用 toast 报告。OS 模式下读不到主密钥时接口报错而不清空已存凭据。
 
 ## 十四、诊断报告
 
@@ -343,24 +343,28 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 
 | 入口 | 形态 |
 | --- | --- |
-| 面板「打开诊断报告」 | 取 `GET /support-bundle` 文本，渲染为面板内对话框 |
+| 面板「诊断报告」卡右上「打开诊断报告」 | 立即打开「诊断详情」弹窗并停在「报告全文」tab，后台取 `GET /support-bundle` 文本渲染 |
 | 窗口内「复制」 | 把**屏幕上这一份**写剪贴板；没权限时选中全文让用户手动复制 |
 | 报告正文 | 按行着色：`WARN` / `verdict: needs attention` / `NOT PINNED` 黄，`## 小节` 加粗，只点到具体坏掉的东西才红 |
 | `ssh_workspace_status` 的 `supportBundle` | 字符串，agent 直接取用 |
 
 ### 状态灯
 
-报告是事实汇总、不给结论，判定由 `src/report/report.js` 在标题后画圆点：`ok` 绿、`warn` 黄（N 项需要处理，`title` 与读屏标签给条数）、`unknown` 灰（N 项无法判断）。**三态不折叠成两色**，聚合时确定的坏压过不确定。未确认的主机指纹（`NOT PINNED`）是 WARN，画黄而非红。判定只读报告**已经在打印的字段**，在**服务端**算（`/status` 的 `diagnosis`），浏览器只渲染。
+报告是事实汇总、不给结论，标题后的圆点由服务端 `/status` 的 `diagnosis.state` 决定：`ok` 绿、`warn` 黄、`unknown` 灰（`sshwsp-dot-ok` / `-warn` / `-off`）。**三态不折叠成两色**，聚合时确定的坏压过不确定。未确认的主机指纹（`NOT PINNED`）在服务端是 WARN，所以圆点画黄而非红——圆点**不**跟随下方计数块的前端「错误」分级变红，保证「圆点与贴出去的报告一致」。判定只读报告**已经在打印的字段**，在**服务端**算，浏览器只渲染。圆点的 `title` 与读屏标签显示当前的计数摘要（如 `2 个错误，4 个警告`）或「未发现问题」。
 
-findings 列在标题下（最多 8 条，其余显示总数）。**徽章取它那句话的语气**：`WARN` 黄（含未确认指纹）；只有 `\bfailed\b` 才红；「无法判断」用静默的灰。`host-key` finding 文案说明首连被拒并指引到远程工作区面板点击「待确认指纹」确认，该行带「去确认」按钮：切到主机 tab 并打开指纹确认弹窗（`HostKeyTrustDialog`）。
+标题下不再铺开原始 findings 行（长英文句子在 459px 卡宽里会折成多行、挤乱按钮），改成一个可点击的计数摘要块（`DiagnosisSummary`，`.sshwsp-diag-summary`）：
+
+- **计数胶囊**：`N 错误`（红胶囊）与 `N 警告`（黄胶囊），都没有时显示绿色 `✓ 未发现问题`。前端按结构化 `finding.id` 分两档（`findingLevelOf`）：`host-key`（首连指纹待确认、连接被拒）、`connection`（连接已断开且无重试）、`host-store`（主机存储读取失败）与 `seam:*`（接缝接管失败）算「错误」；其余（重连放弃、转发未开、会话归属未补齐、upstream 补丁提示、`unknown` 待判断项等）算「警告」。原服务端 `state` 字段不改，报告文本口径也不变。
+- **摘要小字**：下面一行灰字给出排在最前的问题的「别名 · 中文短标题」，后面接「还有 N 项」，超长省略；无问题时显示「主机连接、密钥指纹与接缝状态正常」。右侧固定 `查看详情 ›`。
+- **点击打开「问题列表」**：点整个计数块立即打开「诊断详情」弹窗并停在「问题列表」tab——findings 随 `/status` 已经在手，不等 `GET /support-bundle` 返回；同时后台预取报告文本供切到第二个 tab 与复制使用。
 
 ### 圆点只回答「这个会话有没有事」
 
-自检（缺 `rg` / `git`、非 UTF-8 locale、`inotify` 上限低）**不算 findings**，只作 `notes`：折叠在下方、有自己的标题、**不带严重度徽章**。混进 findings 会让灯在健康机器上变红。note 仍可见：面板可展开、报告里 `advisory (not counted in the verdict):`、工具返回 `diagnosis.notes`。
+自检（缺 `rg` / `git`、非 UTF-8 locale、`inotify` 上限低）**不算 findings**，只作 `notes`：收在「诊断详情」弹窗「问题列表」底部的 `<details>` 折叠块里，有自己的标题（`N 条自检提示`）、**不带严重度徽章**、不计入错误/警告计数。混进 findings 会让灯在健康机器上变黄。note 仍可见：弹窗内可展开、报告里 `advisory (not counted in the verdict):`、工具返回 `diagnosis.notes`。
 
 ### 自检分区默认关闭
 
-`SHOW_SELF_CHECK_SECTION = false` 是关掉的活树不是注释：两处渲染点都带 `&&`，套件用 `isLive()` 钉住。信息没消失：状态灯下的 `details` 块、报告里那一节、`GET /self-check`、`ssh_workspace_status.selfCheck` 都在。
+`SHOW_SELF_CHECK_SECTION = false` 是关掉的活树不是注释：两处渲染点都带 `&&`，套件用 `isLive()` 钉住。信息没消失：「诊断详情」弹窗问题列表底部的 `details` 块、报告里那一节、`GET /self-check`、`ssh_workspace_status.selfCheck` 都在。
 
 自检卡片标题即开关（`<button aria-expanded>`），展开状态按 alias 存面板层。旧 bug：切页回来记得「2 缺失」却说不出哪两个——渲染取 `checkReports`（React state）而 `missing` 走 `/status`；修法是 `/status` 第一顺位，`selfCheckSummary` 抽成纯函数并被测试真实执行。「缺失 N 项」与「N 项未确定」是两个徽章：`unknown` ≠ `absent`。
 
@@ -372,10 +376,14 @@ findings 列在标题下（最多 8 条，其余显示总数）。**徽章取它
 
 空补丁列表不再合并两种情况，`none installed (or the projection seam was unavailable)` 现在只说「不知道装没装」。
 
-### 报告窗口
+### 诊断详情弹窗（`ReportDialog`，宽 680px）
 
-- 自动换行（`wrap="soft"` + `white-space: pre-wrap`）。
-- 打开时不自动全选，只在**复制失败**时选中全文；`client-shape-smoke` 计数 `.select(` 恰好 1 且在 `handleCopy` 之后。
+两个入口共用同一个弹窗（标题统一「诊断详情」），顶部两个 tab：
+
+- **问题列表 (`N`)**：顶部是 `.sshwsp-seg` 分段筛选 `[全部 N] [错误 N] [警告 N]`（`role="radio"`）。条目按「错误在前、警告在后」排序；每条卡片左侧 3px 色条（错误红、警告黄）+ 徽章 + 中文短标题（按 `finding.id` / `seam:` / `upstream:` 前缀映射到 `diagnosis.item.*`）+ 别名胶囊（无别名显示「全局」）+ 第二行英文 `detail`（最多两行截断，悬停 `title` 看全文）。仅 `host-key` 条目右侧带蓝色主按钮「去确认」：关闭弹窗、切到「主机」tab 并调用 `showTrustDialog(alias)` 打开指纹确认弹窗（`HostKeyTrustDialog`）。筛选为空时显示空态提示；底部挂 `DiagnosisNotesBlock` 折叠 `notes`。弹窗在 `reportOpen` 时即挂载，因此即使报告文本还没返回，问题列表也能立刻展示。
+- **报告全文**：沿用 `.sshwsp-report-body` 逐行渲染并按 `reportLineTone` 着色（`role="document"`）。文本未返回时按 `supportBusy` 显示「正在生成报告…」或失败文案 + 「重试」按钮（不弹错误 toast 打断列表浏览；显式点「打开诊断报告」失败仍会弹可重试的错误 toast）。自动换行（`white-space: pre-wrap` + `overflow-x: hidden`）。
+- 底部左灰字「路径与凭据已脱敏」，右侧 `关闭` 与主按钮 `复制`（`support.copy`）两 tab 共用；`复制` 复制内存中的报告文本，文本未就绪时置灰。
+- 打开时不自动全选，只在**复制失败**时选中全文（`range.selectNodeContents(body)`）；`client-shape-smoke` 计数 `addRange(` 恰好 1 且在 `handleCopy` 之后。
 
 ### 「打开」为什么不能是新窗口
 
