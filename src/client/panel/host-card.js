@@ -256,7 +256,16 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
       // A fatal failure arms no retry row, so show its reason here; a
       // switched-off host hides stale failures (engine keeps the record).
       failed && typeof conn.failure === 'string' && conn.failure !== '' && jsx('div', { className: 'sshwsp-error', children: conn.failure }),
-      jsx('div', { className: 'sshwsp-host-addr', children: `${host.user}@${host.host}:${host.port}` }),
+      jsxs('div', { className: 'sshwsp-host-addr sshwsp-host-card-addr', children: [
+        jsx('span', { children: `${host.user}@${host.host}:${host.port}` }),
+        // Straight from the listing's describeChain string; no credentials and no
+        // second connection path, just the route the engine will take. Shown as a
+        // pill right after the address so the route and endpoint read together.
+        typeof host.jumpDescription === 'string' && host.jumpDescription !== '' && jsx('span', {
+          className: 'sshwsp-host-jump',
+          children: t('hosts.jumpChain', { route: host.jumpDescription.replace(/^via /u, '') }),
+        }),
+      ] }),
       testUnpinned == null && testState?.status === 'failed' && typeof testState.error === 'string' && testState.error !== '' &&
         jsx('div', { className: 'sshwsp-error', children: testState.error }),
       testMismatch != null && jsx(HostKeyMismatchCard, {
@@ -275,12 +284,6 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
         onConfirm: () => onUnpinnedConfirm?.(host.alias, testUnpinned),
       }),
       host.description && jsx('div', { className: 'sshwsp-host-desc', children: host.description }),
-      // Straight from the listing's describeChain string; no credentials and no
-      // second connection path, just the route the engine will take.
-      typeof host.jumpDescription === 'string' && host.jumpDescription !== '' && jsx('div', {
-        className: 'sshwsp-host-jump',
-        children: t('hosts.jumpChain', { route: host.jumpDescription.replace(/^via /u, '') }),
-      }),
       // Why this store record has no edit/delete: the same alias also has a
       // Host block in ~/.ssh/config, and shadowing it would affect every
       // other ssh client.

@@ -276,7 +276,20 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-host-addr { margin-top: 4px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); font-family: var(--sshwsp-mono); }
 .sshwsp-host-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 6px; font-variant-numeric: tabular-nums; }
 .sshwsp-host-desc { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); margin-top: 6px; overflow-wrap: anywhere; }
-.sshwsp-host-jump { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); margin-top: 6px; overflow-wrap: anywhere; }
+.sshwsp-host-card-addr { flex-wrap: wrap; row-gap: 4px; column-gap: 8px; }
+.sshwsp-host-jump {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: var(--sshwsp-radius-pill);
+  font-size: var(--sshwsp-font-2xs);
+  line-height: 1.5;
+  color: var(--sshwsp-accent);
+  background: var(--sshwsp-accent-soft);
+  overflow-wrap: anywhere;
+}
 .sshwsp-host-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sshwsp-host-lastused { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sshwsp-host-auto-row { position: absolute; top: 9px; right: 11px; display: inline-flex; align-items: center; gap: 10px; }

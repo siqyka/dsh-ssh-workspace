@@ -415,8 +415,15 @@ console.log('\n[host card: jump-chain route]')
     t: label,
   })
   const jumpNode = [...elementsOf(jumped)].find(node => node.props?.className === 'sshwsp-host-jump')
-  check('a host with a jump chain shows the localized route line',
+  check('a host with a jump chain shows the localized route pill',
     jumpNode?.props?.children === 'hosts.jumpChain(jumpA → jumpB)', JSON.stringify(jumpNode?.props))
+  const addrNode = [...elementsOf(jumped)].find(node => node.props?.className?.includes?.('sshwsp-host-addr'))
+  check('the jump route sits right after user@host:port inside the address row, not on its own line',
+    Array.isArray(addrNode?.props?.children) &&
+    addrNode.props.children.length === 2 &&
+    String(addrNode.props.children[0]?.props?.children ?? '').includes('@') &&
+    addrNode.props.children[1] === jumpNode,
+    JSON.stringify(addrNode?.props))
   check('a direct host carries no jump-chain line',
     [...elementsOf(renderCard(undefined, { t: label }))].every(node => node.props?.className !== 'sshwsp-host-jump'))
 }
