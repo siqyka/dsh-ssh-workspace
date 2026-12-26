@@ -296,3 +296,28 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 覆盖的写路由清单：`POST /create-file`、`POST /rename`（含 `toDir`）、`POST /delete`、`POST /mkdir`（`src/routes/entries.js`）；`POST /write-text`、`POST /edit-text`（`src/routes/text.js`）；`POST /upload`、`POST /upload-chunk`（仅最终发布分支，`src/routes/transfers.js`）。`src/routes/transfer-bytes.js` 的 `writeRemoteFromRequest` / `writeUploadChunk` 本身不改，上报挂在路由层成功分支。
 
 未验证项：未在真实主机上验证 HOME 探测与用户根发现（覆盖到 `engine.exec` 替身层）；未在真实浏览器 GUI 里实点「新建技能 → 下一次查询立即可见」。
+
+---
+
+## FF/30 文件:行号 与编译诊断跳转（2026-12-26，`ff30-diagnostic-jump` 分支，基于 `ff-batch1`，未随 0.4.8 发布）
+
+落点：
+
+- 解析与归属：新增纯模块 `src/core/compiler-diagnostics.js`（零 `import`，导出 `parseCompilerDiagnostics(text, options)` 与 `redactDiagnosticMessage(message)`），支持 GCC/Clang `path:line[:col]: severity: message`（`fatal error` → `error`、`remark` → `info`、行尾 `[-W...]` 入 `code`、剥 ANSI 颜色码）与 tsc `(line,col): error TSxxxx:` / `line:col - error TSxxxx:` 格式；上限默认 `maxDiagnostics: 200`、`maxMessageChars: 240`、`maxInputLines: 20000`。`src/surface/tools.js` 的 `mapExecDiagnosticPath(rawPath, context)` 纯函数做路径归属（远端绝对/`ssh://` 限同 `alias` 且在挂载根内；相对路径按 `cwd` → 会话 `sessionCwd` 解析后核挂载根；`local:` / 盘符路径须 `passthrough.matches` 通过，`target` 取 `localSpelling` 或原拼写）。`execTool` 在内联完成分支返回 `{ ...result, diagnostics }`，schema 中 `diagnostics` 为非必填数组，`render` 经 `appendExecDiagnostics` 在有诊断时追加 `diagnostics (N):` 纯文本列表（最多 50 行）。
+- 客户端定位：`src/client/editor/core.js` 导出 `lineColTarget(text, line, col)`；`src/client/editor/editor-panel.js` 导出 `revealLineLocation(...)` 并给 `FileEditorPanel` 加 `location` prop（CodeMirror `view.reveal` 或回退 `textarea.setSelectionRange` + 滚动）；`src/client/fileview/index.js` 给 `openFilePreview(sessionId, path, options)` 加第三参、`normalizeLocationOptions`、`subscribeFileLocation` 与模块级定位存储，`<section data-sshwsp-target-line>` 暴露当前行并给 `<Editor>` 传 `location`；`closeFilePreview` / `closeEveryFileTab` 清理定位，`probe()` 暴露 `locations` 与 `locationDiagnostics`（上限 20 条）。`src/client/entry/preview.js` 的 `openChatSshLink` 在右侧栏不可用回退到插件文件标签时把 `target.line` 作为 `{ line }` 传入。chunk 新增导出 `normalizeLocationOptions`、`subscribeFileLocation`，`CHUNK.borrows` 不变。
+
+有意偏差与取舍：
+
+1. **不伪造可点击诊断链接，也不打宿主补丁**：核查真实宿主 `app.asar` 源码确认，宿主内部有 `openFile(path, { line })`（调 `ctx.sidebarRight.openResource(address, { params: { line } })`），会话右侧栏文档预览确实会从 `navigation.params.line` 取行号定位，且聊天 `ssh://` 链接桥接已经走这条路；但宿主 Markdown 链接点击处理器没有解析 `path:line` / `#L` 并调 `openFile` 的入口。按任务书「先确认宿主是否已有 `file:line` 入口」的结论，不为了可点击文本去改宿主或引入临时补丁，`execTool` 的 `render` 保持纯文本，`diagnostics[].target` 作为结构化字段交给后续消费方或人工/工具打开。
+2. **`diagnostics` 在 output schema 中为非必填**：模式拒绝、审批拒绝与立即后台/超时转后台返回不经过诊断解析；强制必填会迫使拒绝路径伪造空数组或触发 schema 投影丢字段。不变量由 `tool-results-smoke` 覆盖（`openable: true` 必有 `target`，`openable: false` 无 `target`；空结果给 `[]`）。
+3. **消息脱敏只脱密钥不脱路径**：`redactDiagnosticMessage` 针对 `key=value` / `--flag value` / `Authorization` / `Bearer` / URL query token 脱敏，刻意不调 `maskText`，避免把诊断里的 `/home/...` 项目路径抹掉。
+4. **定位 `useEffect` 依赖含 `engineModule` 而不含 `state.text`**：CodeMirror 引擎是异步加载的，若不含 `engineModule`，首开时定位先落在兜底 `textarea` 上、随后切到 CodeMirror 时不再 reveal；若含 `state.text`，则磁盘正文返回或用户每次编辑都会把选区抢回旧行。
+5. **Markdown 预览只记定位、不自动切源码**：`DocumentPreview` 分支仅透传 `data-sshwsp-target-line`，用户切到源码标签时编辑器读取已存定位高亮，避免悄悄改变「`.md` 默认排版预览」的用户设置语义。
+6. **开发环境隔离与真实宿主 peer 验证**：外层工作树当时有并行分支工作，本项在独立 git worktree（`.agents/worktrees/ff30-diagnostic-jump`）与独立分支 `ff30-diagnostic-jump` 上实施。为使 `tool-schemas`（宿主真实 `assertSupportedJsonSchema`）与 `client-chunk`（宿主模块加载器替身）不以替身 SKIP 过关，从本机安装的 `app.asar` 提取宿主 `node_modules` 到本工作树未跟踪的 `temp/host-peers/node_modules` 并以 `DSH_CORE_ROOT` 指向它跑测试（`temp/` 不入库）。
+
+验证：
+
+- 专项套件在真实 `DSH_CORE_ROOT` 下全绿、0 SKIP：`diagnostics`（117 条，新增 52 条解析与脱敏断言）、`tool-results`（91 条，新增 49 条 schema 归属断言，含 `openable`/`target` 不变量与旧执行路径零投影丢弃）、`file-preview`（聊天链接行号解析与回退传 `{ line }` 等）、`file-editor`（`lineColTarget` 边界、`revealLineLocation` 的 CodeMirror / textarea / 换行分支、定位 effect 依赖与卸载清理）、`tool-schemas`（184 条，真实宿主 schema 校验器）、`client-chunk`（33 条，真实 peer 替身树下的 chunk 图与 borrows）。
+- 全量 `npm run check`（设 `DSH_CORE_ROOT` 指向提取的宿主 `node_modules`）全绿：`104 passed, 4 partial, 2 skipped, 0 failed`（共 110 套件），采样通过断言总数 **10,022**（2026-12-26）。4 个 partial 与 2 个 skipped 的环境原因：2 个 skipped 为需真实 SSH 主机的 `live-smoke` / `acceptance-smoke`（未设 `DSH_WS_TEST_ALIAS`）；4 个 partial 分别为 `archive-smoke`（本机 Windows 未安装 `unzip`，跳过 `unzip -t` 外部校验，159 条通过）、`local-changes-remote-smoke`、`dirs-listing-smoke`、`boot-smoke`（后三者的 live/权限远端段需真实 SSH 主机或 Unix chmod 语义）。
+
+未验证项：未在真实浏览器 GUI 里实际跑一条编译命令后点击诊断或打开 `ssh://...:行号` 查看右侧栏滚动与高亮效果（代码路径与组件测试已覆盖到 `openResource` 参数与编辑器 reveal 调用）；`diagnostics[].target` 目前由工具返回，尚未接到宿主 Markdown 自动链接或插件自建点击卡片上（属任务书明确保留的边界）。

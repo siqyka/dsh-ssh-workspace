@@ -1,8 +1,8 @@
 # docs/FF —— 已完成工作流的索引
 
-> 定位：**已完成工作流的索引**。这个目录原先放的是待实施的设计方案（`NN-<topic>.md`）与一次性任务书（`NN-<topic>-prompt.md`）；按约定，实施完成后任务书删除，只留下表里的落点与 [implemented-notes.md](./implemented-notes.md) 的实施记录；21/27/28/29/31/34/35/36/39 以 O 前缀保留。配套的**问题**任务书在 [docs/FX](../FX/README.md)，两边依赖关系见 FX 索引「依赖关系」一节。
+> 定位：**已完成工作流的索引**。这个目录原先放的是待实施的设计方案（`NN-<topic>.md`）与一次性任务书（`NN-<topic>-prompt.md`）；按约定，实施完成后任务书删除，只留下表里的落点与 [implemented-notes.md](./implemented-notes.md) 的实施记录；21/27/28/29/30/31/34/35/36/39 以 O 前缀保留。配套的**问题**任务书在 [docs/FX](../FX/README.md)，两边依赖关系见 FX 索引「依赖关系」一节。
 >
-> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24，已在分支实现，待真机验收 / 发版）→ 27–39 候选任务书（2026-12-25，其中 8 份已实施并以 O 前缀保留）→ 0.4.8 发布（2026-12-26，仅 main 的 O28/O29/O34/O35 等）→ 21、27、31 在 ff-batch1 分支完成（2026-12-26，未发布）。**26/C16 与 O36/O39 已在 `ff-26-multi-remote-workspace` 分支实现并合并 0.4.8 发版提交，O21、O27 与 O31 已在 `ff-batch1` 分支完成，六者均未随 0.4.8 发布**；当前无已排期未实施的功能任务书；30、33、37、38 共 4 份是 FF/24 候选功能的成形任务书，是否立项由用户拍板；32（C7 每主机经验备注）已于 2026-12-26 判定不做并删除任务书。
+> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24，已在分支实现，待真机验收 / 发版）→ 27–39 候选任务书（2026-12-25，其中 9 份已实施并以 O 前缀保留）→ 0.4.8 发布（2026-12-26，仅 main 的 O28/O29/O34/O35 等）→ 21、27、31 在 ff-batch1 分支完成（2026-12-26，未发布）→ 30 在 `ff30-diagnostic-jump` 分支（基于 `ff-batch1`）完成（2026-12-26，未发布）。**26/C16 与 O36/O39 已在 `ff-26-multi-remote-workspace` 分支实现并合并 0.4.8 发版提交，O21、O27 与 O31 已在 `ff-batch1` 分支完成，O30 在 `ff30-diagnostic-jump` 分支完成，均未随 0.4.8 发布**；当前无已排期未实施的功能任务书；33、37、38 共 3 份是 FF/24 候选功能的成形任务书，是否立项由用户拍板；32（C7 每主机经验备注）已于 2026-12-26 判定不做并删除任务书。
 >
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
@@ -10,11 +10,11 @@
 
 | 文件 | 内容 | 状态 |
 | --- | --- | --- |
-| [README.md](./README.md) | 本页：已完成工作流落点表、30/33/37/38 候选任务书、宿主事实、判定不做 | 完成 |
+| [README.md](./README.md) | 本页：已完成工作流落点表、33/37/38 候选任务书、宿主事实、判定不做 | 完成 |
 | [implemented-notes.md](./implemented-notes.md) | 各工作流实施记录：取舍、反向验证、未验证清单 | 完成 |
 | [24-open-items.md](./24-open-items.md) | 未做清单：21、FF/22 阶段 3 Future 项、候选功能 | 清单页 |
 | [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) | 路线 B 细化方案（已在 ff-26 分支实施，未随 0.4.8 发布，待真机验收 / 发版）：仅远端工作区可并列多个远端目录（本地不干涉、不做混用与二选一），含三层桥接复核、改名后的远程文件夹弹层与挂载前置、远端图标、授权根集合、按需兜底与反向验证 | 已完成（分支，未随 0.4.8 发布） |
-| [27–39 候选任务书](#候选功能任务书未排期o-前缀已实施) | FF/24 候选 C1、C3–C10、C12–C15 的任务书：8 份 O 前缀中 4 份（O28/O29/O34/O35）已随 0.4.8 发布，2 份（O36/O39）仅在 ff-26 分支、未随 0.4.8 发布，2 份（O27/O31）在 ff-batch1 分支；其余 4 份未排期（C2、C7、C11 已判定不做） | 4 份已随 0.4.8 发布 / 4 份分支未发布 / 4 份未排期 |
+| [27–39 候选任务书](#候选功能任务书未排期o-前缀已实施) | FF/24 候选 C1、C3–C10、C12–C15 的任务书：9 份 O 前缀中 4 份（O28/O29/O34/O35）已随 0.4.8 发布，2 份（O36/O39）仅在 ff-26 分支、未随 0.4.8 发布，2 份（O27/O31）在 ff-batch1 分支，1 份（O30）在 `ff30-diagnostic-jump` 分支；其余 3 份未排期（C2、C7、C11 已判定不做） | 4 份已随 0.4.8 发布 / 5 份分支未发布 / 3 份未排期 |
 
 ## 已完成的工作流
 
@@ -43,6 +43,7 @@
 | 27 | **已完成（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）**：主机编辑器「高级选项」可有序编辑跳板机链（已有别名下拉或手输 `[user@]host[:port]`，添加 / 删除 / 上移 / 下移、链路预览、保存与测试共用 `proxyJump` 数组）；保存路由与存储层统一规范化并复用 `parseJumpChain` / `checkJumpChain`（含 8 跳上限、自引用、重复、`none` 混用），主机卡显示「经 A → B」，未登记自定义跳点按显式 `user@host:port` 走 agent 直连、缺少凭据明确报错 | `src/hosts/hosts.js`、`src/hosts/store.js`、`src/routes/hosts.js`、`src/engine/engine.js`、`src/client/dialogs/index.js`、`src/client/panel/host-card.js`、`src/client/panel/panel.js`、`src/client/locale/index.js`、`src/client/styles/dialogs.css.js`；`tests/routes/routes-smoke.mjs`、`tests/hosts/host-card-smoke.mjs`、`tests/hosts/host-listing-smoke.mjs`、`tests/hosts/jump-tunnels-smoke.mjs`、`tests/hosts/store-secrets-smoke.mjs`；任务书保留为 [O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)；取舍见 [implemented-notes.md](./implemented-notes.md) |
 | 28 | **已完成并随 0.4.8 发布（2026-12-26）**：`ssh_workspace_exec` 的 `timeoutMs` 改为等待预算——先登记后台 job，预算内完成返回内联结果，超预算不杀远端进程而返回 `jobId` 与 `promoted: true`；无 jobs / 无归属 / 非正预算回退原超时终止；显式后台不变 | `src/surface/tools.js`、`tests/engine/transport-smoke.mjs`、`tests/surface/tool-results-smoke.mjs`；任务书保留为 [O28-exec-timeout-background-prompt.md](./O28-exec-timeout-background-prompt.md) |
 | 29 | **已完成并随 0.4.8 发布（2026-12-26）**：已存转发行内编辑（失败回滚旧配置）、逐条 `autoStart` 与旧全局开关一次性迁移、反向转发首次远端监听确认 | `src/forward/forward.js`、`src/hosts/store.js`、`src/routes/forwards.js`、`src/client/forwards/index.js`、`src/surface/tools.js`；任务书保留为 [O29-forward-inline-edit-autoreconnect-prompt.md](./O29-forward-inline-edit-autoreconnect-prompt.md) |
+| 30 | **已完成（2026-12-26，`ff30-diagnostic-jump` 分支，基于 `ff-batch1`，未随 0.4.8 发布）**：`ssh_workspace_exec` 内联结果解析 GCC/Clang 与 tsc 诊断并做严格路径归属（`diagnostics` 非必填数组、`openable`/`target` 不变量、消息脱敏保留路径、`render` 纯文本列表）；`openFilePreview(sessionId, path, { line, col })` 定位滚动与整行高亮（CodeMirror 与 `textarea` 兜底，Markdown 预览只记定位），聊天 `ssh://` 链接回退插件标签时也传行号 | `src/core/compiler-diagnostics.js`、`src/surface/tools.js`、`src/client/editor/core.js`、`src/client/editor/editor-panel.js`、`src/client/fileview/index.js`、`src/client/entry/preview.js`；任务书保留为 [O30-file-line-diagnostic-jump-prompt.md](./O30-file-line-diagnostic-jump-prompt.md)；取舍见 [implemented-notes.md](./implemented-notes.md) |
 | 31 | **已完成（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）**：远端技能写后即时失效与可选 HOME 根——面板新建 / 重命名 / 删除、编辑器保存、单文件上传与分片上传最终发布落盘成功后经 `noteWrite` 精准失效（仅路径落在该主机当前配置技能根内才清缓存并通知宿主重建注册，普通工作区写、失败写与分片暂存 / 中止不触发，下一次查询不等 5 分钟 TTL）；新配置 `remoteUserSkillDirs`（默认空）把登录用户 HOME 下的相对目录追加为技能根，HOME 经只读探测按主机缓存、探测失败降级并记诊断；读取围栏只扩到配置目录本身，不含整个 HOME | `src/surface/remote-skills.js`、`src/index.js`、`src/routes/routes.js`、`src/routes/entries.js`、`src/routes/text.js`、`src/routes/transfers.js`；`tests/surface/remote-skills-smoke.mjs`、`tests/client/mutations-smoke.mjs`、`tests/routes/text-routes-smoke.mjs`、`tests/routes/routes-smoke.mjs`；任务书保留为 [O31-remote-skills-invalidation-home-roots-prompt.md](./O31-remote-skills-invalidation-home-roots-prompt.md)；取舍见 [implemented-notes.md](./implemented-notes.md) |
 | 34 | **已完成并随 0.4.8 发布（2026-12-26）**：主机 `defaultDir` 与只选目录浏览回填、新建对话框起始目录失败回退、名称跟随与 `nameTouched`、缺失主机工作区别名兜底、卡片别名/标签 `title` | `src/hosts/store.js`、`src/routes/hosts.js`、`src/client/dialogs/index.js`、`src/client/add-workspace/index.js`、`src/client/panel/panel.js`；任务书保留为 [O34-panel-workspace-small-items-prompt.md](./O34-panel-workspace-small-items-prompt.md) |
 | 35 | **已完成并随 0.4.8 发布（2026-12-26）**：凭据主密钥可选迁入系统保险箱（Windows DPAPI / macOS Keychain / Linux libsecret）——文件锁内搬密钥并读回校验，`enc:v1:` 密文不变；OS 模式缺密钥 fail-closed；`GET/POST /vault` 与设置页「凭据保险箱」 | `src/hosts/secret-vault.js`、`src/hosts/store.js`、`src/routes/vault.js`、`src/routes/routes.js`、`src/routes/workspaces.js`、`src/client/panel/helpers.js`；任务书保留为 [O35-os-keychain-credentials-prompt.md](./O35-os-keychain-credentials-prompt.md) |
@@ -51,18 +52,17 @@
 
 ## 候选功能任务书（未排期；O 前缀已实施）
 
-当前没有已排期、尚未实施的功能任务书（21、27、31 已于 2026-12-26 在 ff-batch1 分支完成，任务书分别保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)、[O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)、[O31-remote-skills-invalidation-home-roots-prompt.md](./O31-remote-skills-invalidation-home-roots-prompt.md)）。
+当前没有已排期、尚未实施的功能任务书（21、27、31 已于 2026-12-26 在 ff-batch1 分支完成，任务书分别保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)、[O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)、[O31-remote-skills-invalidation-home-roots-prompt.md](./O31-remote-skills-invalidation-home-roots-prompt.md)；30 在 `ff30-diagnostic-jump` 分支完成，保留为 [O30-file-line-diagnostic-jump-prompt.md](./O30-file-line-diagnostic-jump-prompt.md)）。
 
-来自 [24-open-items.md](./24-open-items.md) 的候选功能。C2（最近远程目录）、C11（补丁层上游化）已于 2026-12-25 判定不做（未写任务书），C7（每主机经验备注）已于 2026-12-26 判定不做（任务书已删除）；C16 已在 ff-26 分支实现，未随 0.4.8 发布。该批共 13 份任务书；其中 27、28、29、31、34、35、36、39 已完成构建、改名为 `O` 前缀并列入上方已完成表——4 份（O28/O29/O34/O35）已随 0.4.8 发布，2 份（O36/O39）仅在 ff-26 分支、未随 0.4.8 发布，2 份（O27/O31）在 ff-batch1 分支；原 32 已判定不做并删除任务书，以下 4 份仍未排期（`O` 前缀表示已实施留存的方案，不是废弃标记）。
+来自 [24-open-items.md](./24-open-items.md) 的候选功能。C2（最近远程目录）、C11（补丁层上游化）已于 2026-12-25 判定不做（未写任务书），C7（每主机经验备注）已于 2026-12-26 判定不做（任务书已删除）；C16 已在 ff-26 分支实现，未随 0.4.8 发布。该批共 13 份任务书；其中 27、28、29、30、31、34、35、36、39 已完成构建、改名为 `O` 前缀并列入上方已完成表——4 份（O28/O29/O34/O35）已随 0.4.8 发布，2 份（O36/O39）仅在 ff-26 分支、未随 0.4.8 发布，2 份（O27/O31）在 ff-batch1 分支，1 份（O30）在 `ff30-diagnostic-jump` 分支；原 32 已判定不做并删除任务书，以下 3 份仍未排期（`O` 前缀表示已实施留存的方案，不是废弃标记）。
 
 | # | 对应候选 | 工作流 | 复杂度 | 任务书 |
 | --- | --- | --- | --- | --- |
-| 30 | C5 | `文件:行号` 与编译诊断跳转 | 中 | [30-file-line-diagnostic-jump-prompt.md](./30-file-line-diagnostic-jump-prompt.md) |
 | 33 | C8 | 每主机显式选择系统 OpenSSH 后端 | 高 | [33-system-openssh-backend-prompt.md](./33-system-openssh-backend-prompt.md) |
 | 37 | C13 | OpenSSH 配置兼容性收敛 | 中 | [37-openssh-config-convergence-prompt.md](./37-openssh-config-convergence-prompt.md) |
 | 38 | C14 | 结构化可观测性（OpenTelemetry 风格 span） | 中到高 | [38-structured-observability-spans-prompt.md](./38-structured-observability-spans-prompt.md) |
 
-路线图口径：**近期** 无已排期未实施任务（21、27、31 已在 ff-batch1 分支完成、未发布；13、20、22、25、O28/O29/O34/O35 已完成并随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收 / 发版；问题侧 FX/12 已完成，当前无活跃任务书）；**候选** 30、33、37、38 共 4 份未排期；14、19 已于 2026-12-18 判定不做，C2、C11 已于 2026-12-25 判定不做，C7 已于 2026-12-26 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
+路线图口径：**近期** 无已排期未实施任务（21、27、31 已在 ff-batch1 分支完成、O30 在 `ff30-diagnostic-jump` 分支完成，均未发布；13、20、22、25、O28/O29/O34/O35 已完成并随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收 / 发版；问题侧 FX/12 已完成，当前无活跃任务书）；**候选** 33、37、38 共 3 份未排期；14、19 已于 2026-12-18 判定不做，C2、C11 已于 2026-12-25 判定不做，C7 已于 2026-12-26 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
 
 修改计划 [FF/26](./26-multi-remote-workspace-directories.md) 已于 2026-12-24 在 `ff-26-multi-remote-workspace` 分支实施完成，并已合并 0.4.8 发版提交，但**未随 0.4.8 发布**，待真机验收 / 发版；已移入上方「已完成的工作流」表，不再列作待实施。
 

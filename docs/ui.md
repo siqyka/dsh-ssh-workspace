@@ -750,6 +750,14 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 | `.mdx` | 源码（带 JSX，预览器不执行文件里的标记） |
 | `Ctrl+click` | 归宿主，逃生口 |
 
+### 按行定位（`openFilePreview` 第三参）
+
+内部打开入口 `openFilePreview(sessionId, path, options)` 的第三参接受 `{ line, col }`：在 `fileview/index.js` 里经 `normalizeLocationOptions` 校验与夹取后按文件路径登记到模块级定位表（带递增 `revision`），并打开或激活对应预览标签。`line` 必须是正整数：非法时只保留打开文件行为、忽略行号并在 `probe().locationDiagnostics` 记一条 `{ at, path, reason: 'invalid-line' }` 与 `console.warn`（不打印原始非法输入）；`col` 非正整数或省略时只按 `line` 定位（`col` 给了非正整数时在诊断里记 `invalid-col`）。关闭单个标签或全部标签时清掉对应定位记录。
+
+源码编辑器（CodeMirror 与 `textarea` 兜底共用）拿到 `location` prop 后计算 `lineColTarget(text, line, col)`：目标行夹到 `[1, 总行数]`，`col` 夹到该行长度内，`start`–`end` 覆盖整行（不含换行符）。CodeMirror 就绪时调 `view.reveal(start, end)` 把选区滚动到可视区并高亮整行；引擎异步到位（`engineModule` 就绪）时会再 reveal 一次，避免「先回退渲染后切引擎」把首开定位吃掉。CodeMirror 未挂载时退到 `textarea.setSelectionRange` 并按行高滚动 `scrollTop`。定位 `effect` 刻意不依赖 `state.text`：随后读到磁盘正文或用户敲字不会把光标反复拉回同一行。定位记录保存在 `<section data-sshwsp-target-line="...">` 属性上供检查，不在界面额外加横幅。
+
+Markdown 排版预览（`DocumentPreview`）分支不消费 `location`（根节点只带 `data-sshwsp-target-line`），不强行切到源码；用户手动切到「源码」标签时 `<Editor>` 挂载即按已存定位高亮该行。聊天里的 `ssh://host/path:line` 或 `#Lline` 链接默认交宿主右侧栏 `openResource(..., { params: { line } })`；右侧栏不可用回退到插件会话文件标签时，`openChatSshLink` 也会把 `{ line }` 作为第三参传给 `openFilePreview`。
+
 ### 标签条
 
 | 事实 | 判据 |

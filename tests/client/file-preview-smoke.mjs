@@ -1459,6 +1459,16 @@ console.log('\n[client ssh:// links]')
     check('a line-suffixed link forwards { params: { line } } to openResource',
       opened[1]?.[1]?.params?.line === 7)
 
+    const fallbackOpened = []
+    const bFallback = loadBridge({ open: (...args) => { fallbackOpened.push(args); return true } }, docWithQuery('sess-a'))
+    const noHostCtx = { get: (name) => (name === 'uiSession' ? { adapter: { current: { getSnapshot: () => ({ key: 'sess-a' }) } } } : undefined) }
+    bFallback.openChatSshLink(noHostCtx, { path: 'ssh://qiyk/src/a.ts', line: 7 }, 'sess-a')
+    bFallback.openChatSshLink(noHostCtx, { path: 'ssh://qiyk/src/a.ts' }, 'sess-a')
+    check('the plugin tab fallback passes line only when the link carries one',
+      fallbackOpened.length === 2 && fallbackOpened[0][2]?.line === 7 &&
+        fallbackOpened[0][0] === 'sess-a' && fallbackOpened[0][1] === 'ssh://qiyk/src/a.ts' &&
+        fallbackOpened[1][2] === undefined, JSON.stringify(fallbackOpened))
+
     const beforeIgnores = opened.length
     const ignores = [
       fakeEvent('https://example.com/a').event,
@@ -1509,6 +1519,159 @@ console.log('\n[client ssh:// links]')
     check('dispose detaches the exact bridge listener',
       removes.length === 1 && removes[0][1] === clickFn && removes[0][2] === true)
   }
+}
+
+// ---------------------------------------------------------------------------
+// [file line] FF/30: openFilePreview(..., { line, col }) target ledger
+// ---------------------------------------------------------------------------
+console.log('\n[file line]')
+{
+  const chunk = clientPartSource(pluginRoot, 'client.fileview.js')
+  const start = chunk.indexOf('const fileLocations = new Map()')
+  const end = chunk.indexOf('function installFileView (host)')
+  if (start < 0 || end < 0 || end <= start) {
+    check('the file-location block is present ahead of installFileView', false, `${start} / ${end}`)
+  } else {
+    const buildLedger = (warns = []) => new Function('Date', 'console',
+      `${chunk.slice(start, end)}
+      return {
+        normalizeLocationOptions, fileLocationOf, setFileLocation, subscribeFileLocation,
+        recordFileLocationDiagnostic, fileLocations, fileLocationListeners,
+        fileLocationDiagnostics, FILE_LOCATION_DIAGNOSTIC_MAX,
+      }`,
+    )(Date, { warn: (...args) => warns.push(args) })
+    const ledger = buildLedger()
+    const normalize = ledger.normalizeLocationOptions
+    const json = value => JSON.stringify(value)
+
+    check('no options means no target, and is not an error',
+      json(normalize(undefined)) === '{"ok":true,"location":null,"reason":null}' &&
+        json(normalize(null)) === '{"ok":true,"location":null,"reason":null}')
+    check('a non-object or array options value is refused',
+      ['x', 42, true, []].every(value => {
+        const result = normalize(value)
+        return result.ok === false && result.location === null && result.reason === 'invalid-options'
+      }))
+    check('a missing, zero, negative, fractional or string line is refused',
+      [{}, { line: 0 }, { line: -2 }, { line: 1.5 }, { line: '3' }, { line: null }]
+        .every(options => {
+          const result = normalize(options)
+          return result.ok === false && result.location === null && result.reason === 'invalid-line'
+        }))
+    check('a valid line alone is a clean target',
+      json(normalize({ line: 42 })) === '{"ok":true,"location":{"line":42},"reason":null}')
+    check('a valid line and column are both kept',
+      json(normalize({ line: 42, col: 5 })) === '{"ok":true,"location":{"line":42,"col":5},"reason":null}')
+    check('a bad column drops only the column and keeps the line',
+      [{ line: 42, col: 0 }, { line: 42, col: -1 }, { line: 42, col: 2.5 }, { line: 42, col: '5' }, { line: 42, col: null }]
+        .every(options => json(normalize(options)) === '{"ok":true,"location":{"line":42},"reason":"invalid-col"}'))
+    check('caller extras are not carried forward and reasons are fixed codes',
+      json(normalize({ line: 5, col: 2, path: '/secret', token: 'abc' })) ===
+        '{"ok":true,"location":{"line":5,"col":2},"reason":null}' &&
+        normalize({ line: 5, token: 'secret-token' }).reason === null)
+
+    const first = ledger.setFileLocation('/p/a.ts', { line: 3 })
+    check('a write stamps a record with a revision and fileLocationOf reads it back',
+      first.line === 3 && Number.isInteger(first.revision) &&
+        ledger.fileLocationOf('/p/a.ts').revision === first.revision)
+    const seen = []
+    const off = ledger.subscribeFileLocation('/p/a.ts', (next) => seen.push(next))
+    const offBoom = ledger.subscribeFileLocation('/p/a.ts', () => { throw new Error('boom') })
+    const survivors = []
+    const offSecond = ledger.subscribeFileLocation('/p/a.ts', (next) => survivors.push(next))
+    const second = ledger.setFileLocation('/p/a.ts', { line: 9, col: 2 })
+    check('a new target gets a fresh revision and every subscriber receives it',
+      second.revision === first.revision + 1 && second.line === 9 && second.col === 2 &&
+        seen.length === 1 && seen[0].revision === second.revision)
+    check('one throwing subscriber cannot block the others',
+      survivors.length === 1 && survivors[0].line === 9)
+
+    off()
+    ledger.setFileLocation('/p/a.ts', { line: 11 })
+    check('unsubscribing stops delivery to that listener',
+      seen.length === 1 && survivors.length === 2 && survivors[1].line === 11)
+
+    ledger.setFileLocation('/p/a.ts', null)
+    check('clearing removes the record and tells subscribers null',
+      ledger.fileLocationOf('/p/a.ts') === undefined && survivors[survivors.length - 1] === null)
+    offBoom()
+    offSecond()
+    check('the last unsubscribe drops the path from the listener map',
+      ledger.fileLocationListeners.has('/p/a.ts') === false)
+    const noop = ledger.subscribeFileLocation('/p/never.ts', null)
+    noop()
+    check('a non-function listener is a harmless no-op that registers nothing',
+      ledger.fileLocationListeners.has('/p/never.ts') === false)
+
+    const warns = []
+    const diagnosticLedger = buildLedger(warns)
+    diagnosticLedger.recordFileLocationDiagnostic('/p/a.ts', 'invalid-line')
+    const entry = diagnosticLedger.fileLocationDiagnostics[0]
+    check('a diagnostic carries only { at, path, reason } and warns once',
+      json(Object.keys(entry)) === '["at","path","reason"]' &&
+        typeof entry.at === 'number' && entry.path === '/p/a.ts' && entry.reason === 'invalid-line' &&
+        warns.length === 1 && String(warns[0][0]).includes('invalid-line') &&
+        !String(warns[0][0]).includes('secret'),
+      json(entry))
+    for (let index = 0; index < 25; index += 1) {
+      diagnosticLedger.recordFileLocationDiagnostic('/p/a.ts', 'invalid-col')
+    }
+    check('the diagnostic ledger keeps only the most recent 20 entries',
+      diagnosticLedger.FILE_LOCATION_DIAGNOSTIC_MAX === 20 &&
+        diagnosticLedger.fileLocationDiagnostics.length === 20)
+  }
+
+  // ---- integration points, asserted at the source level
+  const openAt = chunk.indexOf('function openFilePreview (sessionId, path, options)')
+  const openEnd = chunk.indexOf("Close one file's tab", openAt)
+  const openBody = openAt < 0 ? '' : chunk.slice(openAt, openEnd)
+  check('openFilePreview takes a third options argument and validates it',
+    openAt >= 0 && openBody.includes('normalizeLocationOptions(options)') &&
+      openBody.includes('setFileLocation(path, target.location)') &&
+      openBody.includes('recordFileLocationDiagnostic(path, target.reason)'))
+  check('...a valid target is recorded before activation, so the first render has it',
+    openAt >= 0 &&
+      openBody.indexOf('setFileLocation(path, target.location)') < openBody.indexOf('activateFileTab(path)'))
+  check('...an invalid target is recorded and warned, then the file still opens',
+    openBody.includes('if (target.reason !== null) recordFileLocationDiagnostic(path, target.reason)') &&
+      !/if \(target\.reason !== null\)[^\n]*return false/u.test(openBody) &&
+      /return true\n    \}/u.test(openBody))
+
+  const closeAt = chunk.indexOf('function closeFilePreview (path, sessionId)')
+  const closeBody = closeAt < 0 ? '' : chunk.slice(closeAt, chunk.indexOf('function pathOfTabLabel', closeAt))
+  check('closing one file drops its target and listeners',
+    closeBody.includes('fileLocations.delete(path)') && closeBody.includes('fileLocationListeners.delete(path)'))
+  const allAt = chunk.indexOf('function closeEveryFileTab ()')
+  const allBody = allAt < 0 ? '' : chunk.slice(allAt, chunk.indexOf('function releaseFileView', allAt))
+  check('closing every tab or releasing the view clears the whole location ledger',
+    allBody.includes('fileLocations.clear()') && allBody.includes('fileLocationListeners.clear()'))
+
+  check('the probe exposes locations and recent invalid requests as copies',
+    chunk.includes('locations: Object.fromEntries([...fileLocations].map(([path, value]) => [path, { ...value }]))') &&
+      chunk.includes('locationDiagnostics: fileLocationDiagnostics.map(entry => ({ ...entry }))'))
+
+  check('the fileview chunk exports the location helpers',
+    /export \{\n {6}CHUNK,\n {6}fontTokensOf,\n {6}installFileView,\n {6}normalizeLocationOptions,\n {6}subscribeFileLocation,\n {4}\}/u.test(chunk))
+
+  const hookAt = chunk.indexOf('function useFileLocation (filePath)')
+  const hookBody = hookAt < 0 ? '' : chunk.slice(hookAt, chunk.indexOf('function installFileView', hookAt))
+  check('useFileLocation seeds from the ledger and re-subscribes when the path changes',
+    hookBody.includes('React.useState(() => fileLocationOf(filePath) ?? null)') &&
+      hookBody.includes('return subscribeFileLocation(filePath, (next) => setLocation(next ?? null))') &&
+      /React\.useEffect\(\(\) => \{[\s\S]*?\}, \[filePath\]\)/u.test(hookBody))
+
+  check('ConversationFileView reads the location through the hook, not a one-shot prop',
+    chunk.includes('const location = useFileLocation(filePath)') &&
+      chunk.includes('const Editor = (props) => {') &&
+      chunk.includes('jsx(Component, props)'))
+  check('the pane marks the target line on its root for probing',
+    chunk.includes("'data-sshwsp-target-line': location?.line !== undefined ? String(location.line) : undefined"))
+  check('the source editor receives the location tag',
+    /onDirtyChange,\n\s+location,\n\s+\}\),/u.test(chunk))
+  check('Markdown preview keeps its old props and never pretends to scroll',
+    chunk.includes('jsx(DocumentPreview, { path: filePath, sessionId, t })') &&
+      chunk.includes('Markdown preview keeps the recorded target but neither scrolls nor') &&
+      !/DocumentPreview, \{[^}]*location/u.test(chunk))
 }
 
 console.log(`\n=== file preview smoke: ${passed} passed, ${failures.length} failed ===\n`)

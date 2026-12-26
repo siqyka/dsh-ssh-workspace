@@ -390,6 +390,12 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 
 `ssh_workspace_exec` 的 `timeoutMs` 是**调用方的等待预算**而不是远端进程寿命：有任务注册表与会话归属时，命令一开始就作为后台 job 登记（job 内 `engine.exec` 以 `timeoutMs: 0` 运行，审计只记一条 `channel: 'background'` 记录）；预算内完成则把原内联结果交还调用方，超预算只结束本次等待、返回 `jobId` 与 `promoted: true`，远端命令继续运行，由 `job_output` 取输出、`job_kill` 停止。没有 jobs、缺归属或非正预算时回退为原内联执行与超时终止；断线 `outcome: 'unknown'` 语义不变。
 
+### 编译诊断解析与路径归属（src/core/compiler-diagnostics.js）
+
+`ssh_workspace_exec` 内联完成时把合并的 `stdout`/`stderr` 交给纯词法解析器 `parseCompilerDiagnostics`：模块零 `import`、不执行命令、不读远端或本机文件、不发网络请求，因此解析失败只返回空数组，绝不会让命令调用本身失败。支持 GCC/Clang 冒号式与 tsc 两种常见格式，默认上限 200 条诊断、单条消息 240 字。消息字段做凭证脱敏（`password=`、`token:`、`Authorization: Bearer ...` 等形状替换为 `<redacted>`），但**刻意不调用通用路径 `maskText`**：诊断路径是模型定位代码的核心信息，把 `/home/alice/project` 遮掉会让结果不可用。`diagnostics` 在 output schema 中是非必填数组，因为模式拒绝、确认拒绝与后台 job 返回不经过这条解析路径；不变量由测试钉住——`openable: true` 必有字符串 `target`，`openable: false` 绝无 `target`。
+
+路径归属规则刻意收窄（`mapExecDiagnosticPath` 纯函数，同步返回）：远端绝对路径与显式 `ssh://` 必须属于命令目标 `alias` 且落在当前挂载根（`router.listRoots()`）之内；相对路径按 `exec` 的 `cwd` 再按会话 `workingDirectory` / `header.cwd` 拼成远端绝对路径后核挂载根；`local:` 或盘符路径必须经 `router.passthrough.matches` 确认属于本机直通。任何一条不满足都返回 `{ path: 原路径, openable: false }`，不猜别的挂载别名、不跨主机映射。`execTool` 的 `render` 仍输出纯文本诊断列表（最多 50 行），因为宿主 Markdown 链接点击链路没有 `file:line` 解析入口，伪造链接只会误导模型；需要跳行时走 `openFilePreview(sessionId, path, { line, col })` 定位层（见 `docs/ui.md`「按行定位」）。
+
 ## peer 解析（src/core/peers.js）
 
 宿主包（`ssh2` 之外的 `@deepseek-ai/*`）不写进本插件依赖，运行时按序解析并记忆化：本包自己的
