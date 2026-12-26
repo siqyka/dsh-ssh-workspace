@@ -54,6 +54,7 @@ export const SUITE_GROUPS = Object.freeze({
     'hostkey-recovery',
     'host-listing',
     'ssh-config',
+    'ssh-config-golden',
     'store-secrets',
     'jump-tunnels',
     'host-disable',

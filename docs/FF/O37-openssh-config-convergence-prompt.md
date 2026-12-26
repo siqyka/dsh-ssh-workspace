@@ -1,6 +1,7 @@
 # FF/37 · OpenSSH 配置兼容性收敛（候选 C13）
 
-> 状态：候选任务书（2026-12-25 写成，未排期；是否立项由用户拍板）。优先级：未定。复杂度：中。前置：系统 `ssh` 可执行（仅测试用）；无真实主机也可做大部分对齐。
+> 状态：已在 ff-batch1 分支完成（2026-12-26），未随 0.4.8 发布。原候选任务书（2026-12-25 写成；由用户拍板立项）。复杂度：中。前置：系统 `ssh` 可执行（仅测试用）。
+> 实施结论：黄金套件 `tests/hosts/ssh-config-golden-smoke.mjs`（106 项断言）在声明支持的字段上对比系统 `ssh -G`，未发现需改 `src/` 的 bug 差异；差异分类见 [docs/hosts.md](../hosts.md)「OpenSSH 配置支持子集与差异分类」。另修正 `scripts/reverse/reverse-verify-config-subset.mjs` 改 `src/` 变异并补 12 个变异全红验证。实施取舍见 [implemented-notes.md](./implemented-notes.md)。
 > 来源：[FF/24 候选 C13](./24-open-items.md)。**注意：候选表里的「`Include`、`ProxyJump` 多跳语义未做」已过时**——源码已有 `readConfigWithIncludes` 和 `#openJumpChain` 多跳实现；本任务书只做剩余的真实差异收敛。
 
 ## 背景

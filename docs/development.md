@@ -17,7 +17,7 @@
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
 | modules under `src/` | 122 | recursive listing |
-| test suites | 110 | `tests/run.mjs` |
+| test suites | 111 | `tests/run.mjs` |
 | passing assertions (sampled) | 7678 | measured 2026-12-23 |
 
 <!-- doc-numbers:end -->
@@ -324,6 +324,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `host-listing-smoke` | 无 | 64 | 把「真的空」与「读不出来」分开：空配置不带提示、被跳过的块带原因列在 `skipped`、存储读失败带 `storeError`——两种完全不同的问题不能都长成「没有主机」；store 与 `~/.ssh/config` 的跳板链行附 `jumpDescription`，直连不附 |
 | `host-disable-smoke` | 无 | 59 | 硬停用的编排：`enabled` 是 opt-out（缺省为开），关时写 `false`、开时**删掉该键**（保持字节与旧版本一致）；顺序是「持久化 → 关闸 → 中断 → shell → 转发 → 反向 → 监视 → 终端 → 丢弃池化连接」；开开关只持久化 + 开闸，**绝不拨号** |
 | `ssh-config-smoke` | 无 | 202 | 读 `~/.ssh/config` 的四问共用一个解析器：`Match` 结束上一个 section、identity 只从精确块读；不支持的 keyword 被**报告**而不是丢弃，ignored / refused / unknown 三种判定不得合并；`Include` 的顺序、glob、环与深度上限；`Match all` 归属、`Host a !a` 全否定、含正则元字符的 alias |
+| `ssh-config-golden-smoke` | 系统 `ssh`（缺失整套 SKIP 并说明原因） | 106 | 以本机 `ssh -G -F <fixture>` 输出为黄金期望，在声明支持的字段上与 `HostStore.resolve` 规范化比较：顶部全局段与 first-obtained、`Include` 位置语义与循环、`Match` 求值与身份边界、`ProxyJump` 各形态（`none` / 方括号 IPv6 / `user@host:port` / 自引用拒绝）、`IdentityFile` 累积与 `~` 展开；`ssh` 只进测试，不进生产路径 |
 
 **诊断、流式通道与本地化**
 

@@ -296,3 +296,19 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 覆盖的写路由清单：`POST /create-file`、`POST /rename`（含 `toDir`）、`POST /delete`、`POST /mkdir`（`src/routes/entries.js`）；`POST /write-text`、`POST /edit-text`（`src/routes/text.js`）；`POST /upload`、`POST /upload-chunk`（仅最终发布分支，`src/routes/transfers.js`）。`src/routes/transfer-bytes.js` 的 `writeRemoteFromRequest` / `writeUploadChunk` 本身不改，上报挂在路由层成功分支。
 
 未验证项：未在真实主机上验证 HOME 探测与用户根发现（覆盖到 `engine.exec` 替身层）；未在真实浏览器 GUI 里实点「新建技能 → 下一次查询立即可见」。
+
+---
+
+## FF/37 OpenSSH 配置兼容性收敛（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：新增黄金对比套件 `tests/hosts/ssh-config-golden-smoke.mjs`（106 项）——以本机 `ssh -G -F <fixture> <别名>` 为黄金期望，在插件声明支持的字段（hostname / user / port / identityfile / forwardagent / compression / proxyjump）上与 `HostStore.resolve` 归一化比较；`ssh` 缺失时整套 SKIP 并打印原因，绝不伪造输出。8 组 fixture 覆盖顶部全局段、first-obtained（`Host *` 在前压不住字面块、全局段 Port 压过字面块）、`Include` 位置语义与 glob / 循环 / 重复拼接、`Match`（host / originalhost / all、否定、exec 拒绝、deferred 条件）、`ProxyJump` 各形态（`none` 任意大小写、方括号 IPv6、`user@host:port`、块内 first-wins、`none` 抵消通配、自引用拒绝、逗号空格）与 `IdentityFile` 累积 / `~` 展开；注册进 `tests/run.mjs` 的 `SUITES` 与 `tests/support/suite-files.mjs`。`scripts/reverse/reverse-verify-config-subset.mjs` 重写（见偏差 1）并新增 4 个黄金契约变异。`docs/hosts.md` §三新增「OpenSSH 配置支持子集与差异分类」小节。任务书按 O 前缀惯例改名为 `docs/FF/O37-openssh-config-convergence-prompt.md`。**未改任何 `src/` 生产代码——对比子集内没有发现 bug 类差异。**
+
+有意偏差与边界：
+
+1. 反向脚本原来变异的是 `lib/`，而仓库套件 import 的是 `src/`（变异后套件仍 202 项全过，实证变异完全无效）。重写为变异 `src/hosts/hosts.js` 与 `src/hosts/ssh-config.js`，`finally` 逐字节还原；12 个变异（Include 拼接位置 / 环 / 深度 / glob 顺序 / 目录当配置、Match exec 求值、deferred 当真、Match 否定忽略、selects 忽略 Match、first-wins 倒转、ProxyJump none、`~` 不展开）全部让对应套件变红，其中 5 个同时打红黄金套件。
+2. 分类结论：对比子集内未发现 bug 类差异。全部差异归入两类并落进 `docs/hosts.md` 支持表——**intentional**：通配符 / `Match` 块不贡献身份（O-17 / O-18 既有设计，audit 逐主机报告 `lost`）、`ProxyCommand` / `Match exec` 拒绝、自引用 / 重复跳链与 8 跳上限护栏、`Include` 环「报告 + 继续」vs OpenSSH 整份拒绝（插件报告机制合理：一份坏配置不该让全部主机消失）；**插件更宽容**：跳链逗号空格（`a, b`，OpenSSH 报 `Invalid ProxyJump`）、`~` / `%d` 展开。deferred 维持既有判定（`Match user / localuser / address / localaddress / port / final` 需活连接），无新增。没有为凑反向变异编造生产代码改动——反向变异钉住的是现有契约。
+3. 平台怪癖记录：Windows OpenSSH 9.5p2 下 `Include` 出现在 `Host` 块之后时，被包含文件里的 `Host *` 只对已被前面块匹配的别名生效——与本插件和常规 OpenSSH 语义都不同，黄金 fixture 一律把 `Include` 放顶部绕开，不作为对齐目标。
+4. 归一化口径：`ssh -G` 的 `identityfile` 原样保留 `~`（连接时才展开）、未设置时列出默认密钥、多值为累加列表，插件按单凭据语义取第一个可用项——按语义比较（插件密钥必须是 OpenSSH 候选之一），不按列表相等；`forwardagent` / `compression` 未设置时插件返回「未设置」而非 `false`，与 OpenSSH 显式默认按语义归类、不判差。
+5. 不在 `ssh -G` 上评估 `Match exec`（判定即执行本地命令，正是插件拒绝的行为），该字段只断言插件侧拒绝；fixture 全部使用 192.0.2.0/24 文档保留地址与不存在的假密钥路径。
+
+验证：`ssh-config-golden` 106 项 0 失败；`node tests/run.mjs ssh-config ssh-config-golden jump-tunnels store-secrets host-listing host-card` 6 套件全绿；`reverse-verify-config-subset.mjs` 12 变异全红、还原后绿、exit 0、git 工作树无残留；`npm run doc-numbers` 已跑（111 套件）；真实 `~/.ssh/config` 副本脱敏核对完成（临时脚本与副本已删除）：1 个别名、7 个支持字段全部一致、无差异、无插件拒绝。

@@ -52,6 +52,7 @@ const SUITES = [
   'hostkey-recovery',
   'host-listing',
   'ssh-config',
+  'ssh-config-golden',
   'repo-checks',
   'doc-numbers',
   'upstream-contract',

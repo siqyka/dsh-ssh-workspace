@@ -140,6 +140,42 @@
 配置里插件不采纳的设置会**逐主机**报告（`unsupported`），判定分三种：`lost`（支持但只在字面块生效，
 例如 `Host *` 里写的 `IdentityFile`）、`refused`（`ProxyCommand`，整台主机被拒）、`ignored`（与本插件无关）。
 
+### OpenSSH 配置支持子集与差异分类
+
+`tests/hosts/ssh-config-golden-smoke.mjs` 是黄金对比套件：用本机 `ssh -G -F <fixture> <别名>` 的输出作黄金期望，
+在下面声明支持的字段上与插件 `HostStore.resolve` 的展开结果做归一化比较（fixture 全部落在临时目录，
+不读也不依赖用户真实的 `~/.ssh/config`；本机缺 `ssh` 时整个套件按 SKIP 处理）。**`ssh -G` 只出现在这个测试
+套件里，不进入任何生产代码路径。** 在声明支持的字段上，对比未发现语义差异（本机实测
+OpenSSH_for_Windows_9.5p2）；全部差异属于下面两类。
+
+支持字段与规范化口径：
+
+| 字段 | 读取范围 | 与 `ssh -G` 的对齐与规范化说明 |
+| --- | --- | --- |
+| `HostName` / `Port` / `User` | 顶部全局段或精确 `Host <别名>` 块，first-wins | 一致（first-obtained）；`user` 缺省依次 `$USER` / `$USERNAME` / `root`，`port` 缺省 22 |
+| `IdentityFile` | 同上 | OpenSSH 对多值选项是累加列表，插件按单凭据语义取第一个可用项（多份 `IdentityFile` 只会得到更少的候选密钥，不会得到错误的）；`~` 与 `%d` 在插件侧展开为本机家目录（`ssh -G` 原样保留、连接时才展开，对比时按展开后归一） |
+| `ForwardAgent` / `Compression` | 同上 | 只有显式 `yes` 算开，未设置返回「未设置」而不是 `false`，与 ssh 默认一致 |
+| `ProxyJump` | 所有匹配的块（含 `Host *` 与 `Match` 求值结果），first-wins | `ssh -G` 输出原样字符串；插件解析为跳链，支持 `[::1]:22` 方括号 IPv6、`user@host:port`、`none`（任意大小写、必须是整值）强制直连 |
+| `Include` | 按指令位置原样拼接 | 相对路径按 `~/.ssh` 解析、段内 `*` / `?` / `[...]`、深度上限 8，均与 OpenSSH 一致 |
+| `Match host / originalhost / all` | 求值后与 `Host` 块同权参与 first-wins | 否定（`!`）与逗号多条件支持，与 OpenSSH 一致 |
+
+有意差异（intentional，不是缺陷，黄金套件按插件行为断言）：
+
+| 项 | 插件行为 | OpenSSH 行为与理由 |
+| --- | --- | --- |
+| 通配符 `Host` 块 / `Match` 块贡献身份 | 不采纳，`unsupported` 报 `lost` | OpenSSH 会采纳；本插件禁止「从 `Host *` 连成别人的账号」「凭据来自另一台机器」的静默降级 |
+| `ProxyCommand` | 整台主机拒绝（`refused`） | OpenSSH 执行本地命令；配置文件是数据，不能变成「读配置 = 执行程序」 |
+| `Match exec` | 该条件拒绝（`refused`） | 同上：判定这个条件本身就要执行本地命令 |
+| 自引用 / 重复跳链、超过 8 跳 | 解析期拒绝并指出具体跳点 | OpenSSH 会原样打印自引用链；插件 fail-fast，配置错误不该留到连接期 |
+| `Include` 环 / 重复拼接 / 缺失 / glob 无匹配 | 记为问题并继续读其余配置 | OpenSSH 对环整份拒绝（`Too many recursive configuration includes`）；插件选择报告 + 降级，一份坏配置不该让全部主机消失 |
+| `ProxyJump` 逗号带空格（`a, b`） | 接受 | OpenSSH 报 `Invalid ProxyJump`；插件更宽容，不算放宽安全语义 |
+
+暂缓项（deferred，触发条件出现时再评估）：
+
+| 项 | 现状 | 触发条件 |
+| --- | --- | --- |
+| `Match user / localuser / address / localaddress / port / final` | 判定为「不选中任何人」（需要活连接信息才能判定） | 出现按登录用户 / 来源地址分流配置的真实使用需求 |
+
 ## 四、认证与凭据
 
 `auth` 只记录**方式**与非机密输入：

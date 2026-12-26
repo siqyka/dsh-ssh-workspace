@@ -5,9 +5,9 @@
 
 ## 一、已排期、尚未实施的功能任务书
 
-**当前为空**：原 21（本地文件夹拖入远端文件树）、27（跳板机链面板配置）与 31（远端技能写后失效与可选 HOME 根）已于 2026-12-26 在 `ff-batch1` 分支完成（未随 0.4.8 发布），任务书分别保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)、[O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)、[O31-remote-skills-invalidation-home-roots-prompt.md](./O31-remote-skills-invalidation-home-roots-prompt.md)；30、33、37、38 共 4 份均属未排期候选（见下方「三、候选功能」），不是已排期任务。
+**当前为空**：原 21（本地文件夹拖入远端文件树）、27（跳板机链面板配置）、31（远端技能写后失效与可选 HOME 根）与 37（OpenSSH 配置兼容性收敛）已于 2026-12-26 在 `ff-batch1` 分支完成（未随 0.4.8 发布），任务书分别保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)、[O27-jump-host-chain-panel-prompt.md](./O27-jump-host-chain-panel-prompt.md)、[O31-remote-skills-invalidation-home-roots-prompt.md](./O31-remote-skills-invalidation-home-roots-prompt.md)、[O37-openssh-config-convergence-prompt.md](./O37-openssh-config-convergence-prompt.md)；30、33、38 共 3 份均属未排期候选（见下方「三、候选功能」），不是已排期任务。
 
-路线图口径（[docs/FF/README.md](./README.md)）：**近期** 无已排期未实施任务（O28/O29/O34/O35 已随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现、未随 0.4.8 发布，待真机验收 / 发版；21、27、31 在 ff-batch1 分支完成、未发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
+路线图口径（[docs/FF/README.md](./README.md)）：**近期** 无已排期未实施任务（O28/O29/O34/O35 已随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现、未随 0.4.8 发布，待真机验收 / 发版；21、27、31、37 在 ff-batch1 分支完成、未发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
 
 ## 二、触发条件未到的 Future 项（未立项）
 
@@ -25,9 +25,9 @@
 
 来源：原 FF/22 路线图（文档已删除；完成记录见 [implemented-notes.md](./implemented-notes.md)）。
 
-## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap；原 13 条写任务书，32 已判定不做删书：4 条已随 0.4.8 发布、2 条仅 ff-26 分支未发布、2 条在 ff-batch1 分支未发布、4 条未排期）
+## 三、候选功能（2026-12-21 对照，2026-12-24 增补原 v0.4.6 审查 Future Roadmap；原 13 条写任务书，32 已判定不做删书：4 条已随 0.4.8 发布、2 条仅 ff-26 分支未发布、3 条在 ff-batch1 分支未发布、3 条未排期）
 
-来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。其中 C16 已于 2026-12-24 在 ff-26 分支实现（未随 0.4.8 发布，待真机验收 / 发版），C2、C11 已于 2026-12-25 判定不做，C7 已于 2026-12-26 判定不做（原 FF/32 任务书已删除）；其余 C1、C3–C10、C12–C15 已于 2026-12-25 写成任务书（FF/27–FF/39），其中 C3/C4/C9/C10 已随 0.4.8 发布、C12/C15 仅在 ff-26 分支未随 0.4.8 发布、C1/C6 在 ff-batch1 分支未随 0.4.8 发布，C5、C8、C13、C14 共 4 份仍未排期。
+来自对 aogg/dsh-ssh-workspace 分叉与 flymysql/dsh-remote 2.0.1 的对照；C10–C15 来自原 v0.4.6 审查报告第 6 节 Future Roadmap（该报告已处理完毕并删除，记录见 [docs/FX/implemented-notes.md](../FX/implemented-notes.md)；2026-12-24 用户明确要求补进本清单）。只是候选，不代表排期，是否立项由用户拍板。其中 C16 已于 2026-12-24 在 ff-26 分支实现（未随 0.4.8 发布，待真机验收 / 发版），C2、C11 已于 2026-12-25 判定不做，C7 已于 2026-12-26 判定不做（原 FF/32 任务书已删除）；其余 C1、C3–C10、C12–C15 已于 2026-12-25 写成任务书（FF/27–FF/39），其中 C3/C4/C9/C10 已随 0.4.8 发布、C12/C15 仅在 ff-26 分支未随 0.4.8 发布、C1/C6/C13 在 ff-batch1 分支未随 0.4.8 发布，C5、C8、C14 共 3 份仍未排期。
 
 | # | 候选功能 | 现状与依据 | 建议形态与成本 |
 | --- | --- | --- | --- |
@@ -40,14 +40,14 @@
 | C9 | 面板与工作区小项 | **已随 0.4.8 发布（2026-12-26）**：主机 `defaultDir` 与只选浏览、新建目录失败回退、名称跟随、缺失主机别名兜底、卡片 `title`（见 [O34](./O34-panel-workspace-small-items-prompt.md)） | 已落地；Windows 远端方向见第二节 3.1 |
 | C10 | 凭据存储升级到 OS 级保险箱 | **已随 0.4.8 发布（2026-12-26）**：面板「凭据保险箱」或 `POST /vault` 可把主密钥迁入 Windows DPAPI / macOS Keychain / Linux libsecret 或迁回文件；密文格式不变，OS 模式缺密钥 fail-closed（见 [O35](./O35-os-keychain-credentials-prompt.md)） | 已落地于 `src/hosts/secret-vault.js`、`src/hosts/store.js`、`src/routes/vault.js` |
 | C12 | SFTP 多路复用与并发传输 | **已在 ff-26 分支实现，未随 0.4.8 发布（2026-12-25 构建）**：单文件字节流走惰性 `transferSftp` 会话（打开失败不回退 control），`transferConcurrency` 默认 1 保持串行、可配 1–4 按连续完成前缀并发与续传（见 [O36](./O36-sftp-multiplex-concurrency-prompt.md)） | 已落地于 `src/engine/engine.js`、`src/transfer/transfer.js` |
-| C13 | OpenSSH 配置兼容性收敛 | 顶部全局段继承、`Include` 展开与 `ProxyJump` 多跳已实现；与 `ssh -G` 的黄金对齐未做；保持「明确子集 + 显式报告」 | 用 `ssh -G` 作事实校验器做黄金测试，只修真实差异；需求驱动，不追全量 `ssh_config` 语义（见「判定不做」）；任务书 [FF/37](./37-openssh-config-convergence-prompt.md)；成本中 |
+| C13 | OpenSSH 配置兼容性收敛 | **已在 ff-batch1 分支完成，未随 0.4.8 发布（2026-12-26）**：新增 `ssh -G -F` 黄金对比套件逐字段核对插件支持子集（hostname / user / port / identityfile / forwardagent / compression / proxyjump），对比内未发现 bug 类差异；通配符与 `Match` 块不贡献身份等有意差异、`ProxyCommand` / `Match exec` 拒绝与 deferred 判据全部落进 `docs/hosts.md` 的支持表，反向脚本补钉 first-wins / `none` / `~` 展开契约（见 [O37](./O37-openssh-config-convergence-prompt.md)） | 已落地于 `tests/hosts/ssh-config-golden-smoke.mjs`、`scripts/reverse/reverse-verify-config-subset.mjs`、`docs/hosts.md` |
 | C14 | 结构化可观测性（OpenTelemetry 风格 span） | 诊断环 40 条 + append-only 命令审计已就位；排障靠读脱敏文本 | 导出 connect / exec / transfer 的 span，让排障从文本升级为结构化检索；本机导出、默认不向外部上报；成本中到高 |
 | C15 | 传输完整性校验 | **已在 ff-26 分支实现，未随 0.4.8 发布（2026-12-25 构建）**：补 data descriptor 与 ZIP64 字节级断言、无签名描述符读取验证、Python `zipfile` 与系统 `unzip -t` 外部校验（CI 缺 `unzip` 即失败），并修正反向验证脚本源码锚点（见 [O39](./O39-transfer-integrity-verification-prompt.md)） | 已落地于 `tests/transfer/archive-smoke.mjs`、`scripts/reverse/reverse-verify-archive.mjs`、CI |
 | C16 | 编辑工作区并列多远端目录 + 跨根/跨主机写授权 | **已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收**：裸 DSH 的 `Environments.setResources` / `unavailable` 用本机 realpath+stat 拒绝 `ssh://`，但插件三层桥接已让它们对已挂载远端目录生效；真正缺口是 `workspace.dialogs.directoryFlow` 入口、挂载前置与 `workspaceWriteScopeRefusal` 单根限制；本地/远端混用与二选一菜单已判定先不做 | 已按路线 B 落地（方案见 [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md)）：编辑工作区多远端目录、远端图标角标、租约对账与 `workspace-write` 附加授权根 |
 
-### 候选任务书（O 前缀为已实施：4 份已随 0.4.8 发布、2 份仅 ff-26 分支、2 份在 ff-batch1 分支；其余 4 份未排期）
+### 候选任务书（O 前缀为已实施：4 份已随 0.4.8 发布、2 份仅 ff-26 分支、3 份在 ff-batch1 分支；其余 3 份未排期）
 
-未带 `O` 前缀的任务书只是候选功能的成形方案，是否立项、何时开工仍由用户拍板；带 `O` 前缀的已完成实施中，O28/O29/O34/O35 已随 0.4.8 发布，O36/O39 仅在 `ff-26-multi-remote-workspace` 分支、未随 0.4.8 发布，O27/O31 在 `ff-batch1` 分支、未随 0.4.8 发布：
+未带 `O` 前缀的任务书只是候选功能的成形方案，是否立项、何时开工仍由用户拍板；带 `O` 前缀的已完成实施中，O28/O29/O34/O35 已随 0.4.8 发布，O36/O39 仅在 `ff-26-multi-remote-workspace` 分支、未随 0.4.8 发布，O27/O31/O37 在 `ff-batch1` 分支、未随 0.4.8 发布：
 
 - C1 跳板机链面板配置 → **已在 ff-batch1 分支完成，未随 0.4.8 发布**：[O27](./O27-jump-host-chain-panel-prompt.md)
 - C3 `ssh_workspace_exec` 超时转后台 → **已随 0.4.8 发布**：[O28](./O28-exec-timeout-background-prompt.md)
@@ -58,7 +58,7 @@
 - C9 面板与工作区小项 → **已随 0.4.8 发布**：[O34](./O34-panel-workspace-small-items-prompt.md)
 - C10 凭据存储升级到 OS 级保险箱 → **已随 0.4.8 发布**：[O35](./O35-os-keychain-credentials-prompt.md)
 - C12 SFTP 多路复用与并发传输 → **已在 ff-26 分支完成，未随 0.4.8 发布**：[O36](./O36-sftp-multiplex-concurrency-prompt.md)
-- C13 OpenSSH 配置兼容性收敛 → [FF/37](./37-openssh-config-convergence-prompt.md)
+- C13 OpenSSH 配置兼容性收敛 → **已在 ff-batch1 分支完成，未随 0.4.8 发布**：[O37](./O37-openssh-config-convergence-prompt.md)
 - C14 结构化可观测性（OpenTelemetry 风格 span） → [FF/38](./38-structured-observability-spans-prompt.md)
 - C15 传输完整性校验 → **已在 ff-26 分支完成，未随 0.4.8 发布**：[O39](./O39-transfer-integrity-verification-prompt.md)
 

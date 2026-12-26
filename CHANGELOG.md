@@ -27,6 +27,14 @@
 - **未注入后台任务服务的部署下 `ssh_workspace_exec` 不再报错中断**：读取 `jobs` 服务的属性回退加了异常保护，未注入 `jobs` 的 Cordis 上下文不再抛 `cannot get property "jobs" without inject`，按内联执行路径正常运行。
 - **远端会话的原生 `apply_patch` 与 `edit` 走远端文件系统**：`ctx.fs` 补接管 `patchText`、`deleteFile`、`moveFile`、`writeBytes`（合计 19 个方法），模型用 `apply_patch` 修改 / 删除 / 移动远端文件不再落到本机后端；补丁匹配与宿主规则一致并保留 CRLF 换行。`deleteFile` 的模式参数位于第 4 个形参，`deleteFile` / `moveFile` 删除源前同样过父目录 `realpath` 围栏。本机与远端之间的 `moveFile` 明确拒绝（跨世界搬文件用 `ssh_workspace_transfer`），远端到远端（含跨主机）移动支持；目标已写入而源删除失败时按宿主契约返回 `sourceDeleted: false`。`editText` 修复把 `{ version }` 版本守卫误当字符串比较导致正常编辑被拒（`FS_STALE_VERSION`）的问题。
 
+### 测试
+
+- **新增 `ssh -G` 黄金对比套件（`ssh-config-golden`）**：以本机 OpenSSH 的 `ssh -G -F <fixture> <别名>` 输出作黄金期望，在声明支持的字段（主机名 / 用户 / 端口 / 私钥路径 / agent 转发 / 压缩 / 跳板链）上与 `~/.ssh/config` 展开结果做规范化比较；fixture 全部落在临时目录，不读用户真实配置，本机缺 `ssh` 时整套跳过并说明原因。对比未发现语义差异，套件把 first-obtained 优先级、`ProxyJump none` 强制直连、`~` 展开等既有契约钉住。顺带修正反向验证脚本：此前变异的是构建产物 `lib/` 而套件读取 `src/`，变异实际不生效；现改为变异源码并补 4 个黄金契约变异，逐个变红、还原变绿。
+
+### 文档
+
+- **`docs/hosts.md` 新增「OpenSSH 配置支持子集与差异分类」**：汇总支持字段与规范化口径（first-obtained、`IdentityFile` 多值取第一个可用项、`~` / `%d` 展开、跳链形态），列出有意不支持项及理由（`ProxyCommand` / `Match exec` 拒绝、通配符与 `Match` 块不贡献身份、跳链护栏、`Include` 环报告后继续）与暂缓项（按用户 / 地址分流的 `Match` 条件），并说明系统 `ssh` 仅用于黄金对比测试、不进入生产代码路径。
+
 ## [0.4.8] - 2026-12-26
 
 ### 新增
