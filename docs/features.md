@@ -61,8 +61,8 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| `bash` / `pwsh` 远端化 | workdir 落在 `ssh://` 时命令在远端以 POSIX shell 语义执行，一次性命令、后台任务、超时与中止照常 |
-| `ssh_workspace_exec` | 不依赖挂载即可执行远端命令；支持 `run_in_background` 与 `timeoutMs` |
+| `bash` / `pwsh` 远端化 | workdir 落在 `ssh://`，或远端会话下的裸 POSIX 绝对路径（本机直通前缀除外）时，命令在远端以 POSIX shell 语义执行；Windows 反斜杠或宿主二次拼接拼写自动归一还原；一次性命令、后台任务、超时与中止照常 |
+| `ssh_workspace_exec` | 不依赖挂载即可执行远端命令；支持 `run_in_background` 与 `timeoutMs`（到期未跑完提升为后台任务返回 `jobId`/`promoted`，远端进程不终止） |
 | 持久 shell | `ssh_workspace_shell`：`cd`、导出的变量、后台任务跨调用保留，可按名字并存多个会话 |
 | glob / grep | 调远端主机上的 ripgrep，返回真实远端路径；缺失时退出码 127 并附安装提示 |
 | 变更追踪 | 「变更」面板用远端 git 做回合快照与 diff；未装 git 时按「无仓库」降级，每回合一条 warn，不阻断会话 |
@@ -272,8 +272,8 @@ Node ≥ 20；DSH ≥ 0.2.0-rc.1；面板与路由只接受回环来源。
 `workspace-write` 只允许会话自己的工作区与**该主机的 `/tmp`**（与本地一致，供构建写暂存）；
 兄弟目录、另一台主机的已挂载根都拒绝；未被服务且不在 `/tmp` 下的路径报 `FS_OUTSIDE_WORKSPACE`。
 模式读不懂时按最严格处理，文案会列出被认可的三个模式。六条改远端的路（`write` / `edit`、
-`ssh_workspace_transfer`、`ssh_workspace_exec`、`ssh_workspace_shell`、workdir 为 `ssh://` 的
-`bash` / `pwsh`、`terminal_*`）读同一个模式、共用同一份判定。浏览器面板的上传 / 下载是用户
+`ssh_workspace_transfer`、`ssh_workspace_exec`、`ssh_workspace_shell`、workdir 为 `ssh://`
+或远端会话下裸 POSIX 绝对路径的 `bash` / `pwsh`、`terminal_*`）读同一个模式、共用同一份判定。浏览器面板的上传 / 下载是用户
 自己的动作，不受会话模式约束。
 
 **读面与写面不是同一道围栏**：`ctx.fs` 的 `readText` / `stat` 只问「工作区被停用了吗」，

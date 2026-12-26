@@ -233,7 +233,7 @@ Sessions with an `ssh://` working directory automatically receive all of these t
 | `ssh_workspace_unmount` | Detach a remote workspace (the record and its sessions are kept by default, so it is reversible; opting into "also remove the record" archives the sessions and deletes the record) |
 | `ssh_workspace_enable` | Mount a detached workspace again and unarchive its sessions |
 | `ssh_workspace_status` | Mounted / detached lists, connections, forwards, and persistent sessions |
-| `ssh_workspace_exec` | Run a shell command **on the remote host** (optionally `run_in_background`) |
+| `ssh_workspace_exec` | Run a shell command **on the remote host** (optionally `run_in_background`; when `timeoutMs` expires before completion, promotes to a background job returning `jobId`/`promoted` without killing the remote process) |
 | `ssh_workspace_shell` | Run a command in a **persistent** remote shell; state survives between calls |
 | `ssh_workspace_transfer` | Copy a file between this machine and the host (SFTP, bytes never enter the conversation) |
 | `ssh_workspace_forward` | Map a remote port to this machine and return an openable URL |
@@ -309,9 +309,11 @@ Explicitly **not supported**:
   time with the reason stated, rather than silently attempted as a direct connection.
 - **Where a shell command runs follows `workdir`.** With an `ssh://` session workspace,
   `pwsh` / `bash` commands run on the remote host — POSIX shell semantics, outside the
-  local file sandbox (full permissions of the remote login user); local `workdir`
-  commands stay on this machine inside the sandbox. For unmounted paths or host
-  inspection, keep using `ssh_workspace_exec`.
+  local file sandbox (full permissions of the remote login user). A bare POSIX absolute
+  `workdir` (such as `/srv/other`) also runs on the session host except trees claimed by
+  local passthrough; Windows-separator or host-joined `ssh://` spellings are normalised.
+  Drive-letter, UNC and relative `workdir` commands stay on this machine inside the
+  sandbox. For unmounted paths or host inspection, keep using `ssh_workspace_exec`.
 
 ## Implementation notes
 

@@ -63,7 +63,8 @@
 | `alias` | 别名，`ssh://<别名>/…` 与工具参数都用它 |
 | `host` / `port` / `user` | 连接目标，端口缺省 22 |
 | `auth` | 认证方式与**非机密**输入，见第四节 |
-| `description` / `tags` | 备注与标签，`ssh_workspace_hosts` 的 `query` 会匹配 |
+| `description` / `tags` | 备注（最多 70 个 Unicode 字符，编辑框与存储层同步限制）与标签（最多 7 个，去重后超出部分只保留前 7 个）；`tags` 支持中英文逗号 `,` / `，` 分隔，规范化去空白、去重，空数组清空，请求未携带 `tags` 则保留原值。面板「主机」页搜索框与 `ssh_workspace_hosts` 的 `query`、`GET /hosts?query=` 都会匹配别名、地址、用户、备注和标签，支持空格或逗号分隔多个词（全部命中才列出） |
+| `defaultDir` | 可选，新建远程工作区时优先打开的远端绝对目录（必须以 `/` 开头）；编辑器可手输或用「浏览…」（`DirectoryBrowser` 只选目录模式）回填，浏览本身不触发挂载。未携带该字段的保存保留原值，传空串清除 |
 | `agentForward` | 布尔，逐通道转发本机 ssh-agent |
 | `compress` | 布尔，传输压缩 |
 | `proxyJump` | 跳板机链，字符串或数组 |
@@ -80,6 +81,7 @@
 
 别名必须非空、≤64 字符、不以 `-` 开头，且不含空白、`/`、`\`、引号与 `*?`；
 `host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`。
+`defaultDir` 非空时必须是以 `/` 开头的远端绝对路径，含控制字符也拒绝（均返回 `STORE_INVALID`）。
 
 | 错误码 | HTTP | 含义 |
 | --- | --- | --- |
@@ -161,6 +163,18 @@
 
 每行带 `keyReady`：key 认证且 `keyPath` 在本机不存在时为 `false`，面板显示「密钥缺失」而不是「就绪」。
 数据里还带 `keyPath` / `agentPath` 供编辑器预填，只有机密从不出现。
+
+### 主密钥位置与系统保险箱（vault）
+
+默认主密钥在密钥文件 `dsh-ssh.key` 里（`dsh-ssh.json` 顶层段 `vault.mode = 'file'`）。「设置」tab 的「凭据保险箱」卡
+支持把**主密钥本身**迁入当前操作系统的保险箱（Windows DPAPI / macOS Keychain / Linux libsecret，按平台后端能力检测），
+而不是在 `dsh-ssh.json` 里存第二份密文；凭据密文格式（`enc:v1:…`）不变。
+
+- `GET /api/dsh-ssh-workspace/vault` 返回 `{ mode, backend, available, reason }` 等状态，**从不返回密钥本体**。
+- `POST /api/dsh-ssh-workspace/vault`（`{ action: 'enable' | 'disable' }`）在文件锁内迁移主密钥，失败时保持原模式与数据可读：
+  - **启用（`enable`）**：校验系统保险箱可用 → 写入主密钥 → 读回并逐字节比对 → 记录 `vault.mode = 'os'` → 删除 `dsh-ssh.key`。任一步失败都回退/保持文件模式，钥匙文件不被删。
+  - **停用（`disable`）**：从系统保险箱取出主密钥 → 原子写回 `0600` 钥匙文件并校验读回 → 删除系统保险箱条目 → 记录 `vault.mode = 'file'`。保险箱删除失败时保留 OS 模式并报错，不谎报迁移成功。
+  - 系统保险箱不可用时返回 `VAULT_UNAVAILABLE`，读不到或写不一致报 `VAULT_ERROR` / `VAULT_UNAVAILABLE`；OS 模式下读不到主密钥时接口报错而**不清空已存凭据**。
 
 ## 五、主机密钥校验（首次信任需人工确认）
 
@@ -269,6 +283,8 @@ DSH 下次启动在稍后的 tick 上**串行**连回这些主机，单个失败
 | `POST /hosts/intent` | 只写开机自动连接意图 | 别名两处都没有 404 |
 | `POST /hosts/reconnect` | 立刻重连（先写意图再拨） | 无重连器 501；已停用 409；失败 502 |
 | `POST /test` | 探测已保存主机或未保存表单 | 已停用 409 |
+| `GET /local-browse` | 只读列出**本机**目录（供主机编辑器选择私钥路径，含 `.ssh` 等隐藏目录、支持 `~`，若路径是文件则列其父目录），只返回名称、完整路径与是否目录，不读文件内容 | 非绝对路径 400 |
+| `GET /vault` / `POST /vault` | 查询主密钥模式与系统保险箱可用性 / `{ action: 'enable' \| 'disable' }` 迁移主密钥 | 系统保险箱不可用 `VAULT_UNAVAILABLE`；回读不一致 `VAULT_ERROR` |
 
 所有路由前缀 `/api/dsh-ssh-workspace/`，只接受回环地址并校验 `Host` 头（防 DNS rebinding）。
 

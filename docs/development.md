@@ -13,12 +13,12 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 45 | `src/routes/` |
+| HTTP routes | 47 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 119 | recursive listing |
+| modules under `src/` | 121 | recursive listing |
 | test suites | 106 | `tests/run.mjs` |
-| passing assertions (sampled) | 7678 | measured 2026-12-23 |
+| passing assertions (sampled) | 8870 | measured 2026-12-26 |
 
 <!-- doc-numbers:end -->
 
@@ -245,7 +245,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需别名） | ※ | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用 |
 | `agent-scope-smoke` | 无（用生成的替身即可） | 4 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性；三代工具注册路径的本地分组过滤、独立关闭 `entry`、全关与实时切换 |
 | `tool-schemas-smoke` | `DSH_CORE_ROOT` | ※ | 工具 schema 过真实 `assertSupportedJsonSchema` |
-| `tool-results-smoke` | 无（用生成的替身即可） | 37 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次 |
+| `tool-results-smoke` | 无（用生成的替身即可） | 42 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次 |
 
 **远端文件系统**
 
@@ -271,7 +271,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `transfer-queue-smoke` | 无 | 149 | 浏览器队列：同主机串行 / 跨主机上限 2、取消排队立即生效而取消运行项要等 worker 确认、进度单调且被总量夹住、按字节加权而非各项百分比平均；重试/续传的 probe 与每个块都携带源 SHA-256（首次上传不携带、`verify` 只在重试的 final）；逐文件改名目标作为分片的远端 name 发送，未改名时仍发源名 |
 | `transfer-copy-smoke` | 无 | 64 | 校验呈现契约：同一组 `verified` / `unverified` / `skipped` 样本分别喂 core 归一函数、真实浏览器 bundle 的 `transferVerificationNote` 与工具卡 render，三方**判定类别**必须一致；文案分层（agent 英文 / 界面双语）是刻意设计，只比类别不比字符串 |
 | `transfer-conflict-smoke` | 无 | 38 | 同名「询问」策略的决策函数：从 client.js 按标记抬起整段真实代码，注入探测 / 对话框 / 排队桩；覆盖 / 跳过 / 改名 / 取消四个答案各自落到引擎 `onConflict` 或批次过滤，上传改名打开逐文件弹窗、直接确定回落 `onConflict: 'rename'`、自定义名走 `renameTo` 且校验单段/批次/重复/已存在，handle 方向改名客户端先行、path 方向交给服务端 `freeName`；探测失败照旧传输、超 500 名不问 |
-| `tree-transfer-smoke` | 无 | 81 | 目录树上传、原子发布、递归与失败路径；浏览器两半都改为经队列 |
+| `tree-transfer-smoke` | 无 | 80 | 目录树上传、原子发布、递归与失败路径；浏览器两半都改为经队列 |
 | `archive-smoke` | 无（Python 可选） | 128 | tar / zip 两个 writer，字节级断言之外再用 `python -m tarfile` / `zipfile` 独立读回；都**不支持符号链接 / 硬链接 / 归属** |
 | `tar-entries-smoke` | 无 | 56 | TAR 成员解析：八种逃逸名逐一报 `EIMPORT` 且点名成员、坏成员在末尾时**整档拒绝而不半写** |
 
@@ -279,9 +279,9 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `forwarding-smoke` | 无 | 180 | 三面：正 / 反向的真实字节往返、重复 open 复用、ephemeral 端口回报、close 释放端口；已存映射的持久化不变量（意图 `enabled` 与事实 `live` 分离） |
+| `forwarding-smoke` | 无 | 242 | 三面：正 / 反向的真实字节往返、重复 open 复用、ephemeral 端口回报、close 释放端口；已存映射的持久化不变量（意图 `enabled` 与事实 `live` 分离）；已存转发行内编辑与失败回滚、逐条自动开启与旧全局偏好迁移、反向监听确认 |
 | `jump-tunnels-smoke` | 真 ssh2（假服务器） | 83 | `ProxyJump` 解析与拒绝（多跳顺序、IPv6、>8 跳与自引用），加真隧道逐跳核对 `direct-tcpip`、源端口证明走 bastion、拒绝转发时目标零连接；某跳首连未确认时拒绝并带该跳 alias，确认后通过、换键走 mismatch |
-| `transport-smoke` | 无 | 60 | 传输路由与流式通道；**逐主机开关**：未勾选的主机必须产生与它们出现之前逐字节相同的配置；`agentForward` 绝不能写在连接级（ssh2 在无 agent 时于 `connect()` 同步抛错）；`run_in_background` 的 job 契约 |
+| `transport-smoke` | 无 | 102 | 传输路由与流式通道；**逐主机开关**：未勾选的主机必须产生与它们出现之前逐字节相同的配置；`agentForward` 绝不能写在连接级（ssh2 在无 agent 时于 `connect()` 同步抛错）；`run_in_background` 的 job 契约；非后台 timeoutMs 预算到期提升后台任务返回 promoted/jobId 而不终止远端进程 |
 | `terminal-smoke` | 无 | 88 | 持久 shell 的 marker 分帧（退出码回收、`cd` 跨调用、会话死亡失败挂起调用）与 `spawnTerminal` 接缝 |
 | `remote-shells-smoke` | 无 | 83 | `shells()` 只报主机上真实存在的 shell、扫描没完成必须抛错而不是报空；三个 ssh2 陷阱：`setWindow` 无回调、关态 `_write` 吞回调、静默 peer 只发 close |
 
@@ -312,7 +312,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `store-secrets-smoke` | 无 | 81 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序 |
+| `store-secrets-smoke` | 无 | 146 | 跨进程写锁（互斥 / 降级 / 死锁接管 / 并发不丢条目）、凭据加密与明文迁移、最近使用排序；系统保险箱 enable/disable 迁移、回读校验与失败保持原模式 |
 | `state-primitives-smoke` | 无 | 40 | 原子写与文件锁：暂存名不可预测、mode 默认 0600；锁 **fail closed**、**陈旧锁拒绝而不接管**（要求人工确认） |
 | `command-log-smoke` | 无 | 196 | JSONL 追加与四段轮转、字节与行数严格上限、预算下调与启动裁剪、批量失败回滚、陈旧锁退避、坏行与读盘失败告警、权限收紧、旧文档迁移、半行修复、完整缺换行行保留、跨实例合并读取、设置校验、恢复与保留条数、终端击键状态机 |
 | `command-log-multiprocess-smoke` | 无 | 17 | 两个真实 Node 子进程并发追加同一日志：锁串行、分段轮转、字节与行数上限、合并读取去重排序、锁与临时文件清理 |
@@ -325,22 +325,22 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `routes-smoke` | 无 | 402 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存 |
+| `routes-smoke` | 无 | 448 | 路由契约、两种卸载模式、停用围栏、断开必须连带拆除转发；`/ls` 的**一轮往返快路径**（一次 `exec`、零 SFTP 通道，计数不自洽就回退 SFTP 而不是猜）；与 `~/.ssh/config` 同名的别名删除 / 编辑都 409；`/transfer-probe` 只答「哪些名字已占用」——越界名字拒绝、挂载根围栏恰好收到所问目录、下载方向由会话根围栏用真实磁盘验证；LAN 主机候选的 30 秒接口列表缓存；保险箱 GET/POST /vault、defaultDir 校验透传、本机私钥只读浏览 /local-browse |
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 135 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 117 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
-| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 267 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱 |
+| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 270 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱 |
 | `file-editor-smoke` | 无 | 258 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话 |
 | `commit-history-smoke` | 无 | 164 | 同 key 遮蔽官方 tab、渲染官方组件 + 提交条、**官方文案座位取自官方条目自己的命名空间**、折叠状态写 `localStorage` 且只认 `'1'` |
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |
-| `backdrop-dismiss-smoke` | 无 | 31 | 遮罩关闭判据：按下与松开都必须在遮罩上、主键-only、触屏 `button: -1` 仍可关；**文件编辑器不在名单里**（它已不是对话框） |
+| `backdrop-dismiss-smoke` | 无 | 32 | 遮罩关闭判据：按下与松开都必须在遮罩上、主键-only、触屏 `button: -1` 仍可关；**文件编辑器不在名单里**（它已不是对话框） |
 | `directory-flow-compat-smoke` | 无 | 25 | 目录选择器在 DSH 0.3.0 组合下的兼容：`DirectoryFlowOutlet` 转发器识别（browse/native 不算；自有 FlowSlot 带 `sshwspFlowSlot` 标记被跳过，即使同名也跳过）、kernel 导出与 bundle 绑定、「本地」分支先渲染已安装 browse、再渲染 `directory.browser` 工厂（经 `renderFactorySlot`）、最后才回落 `pick()`；旧直连 browse 组件仍渲染、`onError` 透传 |
 
 **安全与围栏**
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `mode-gate-smoke` | 无 | 119 | 门禁的三个解析结果、六条路径的放行与拒绝、**拒绝时未触达主机**（直接数 `exec` / `acquire` / `openChannel`）、`workspace-write` 收窄到会话工作区而主机 `/tmp` 同主机放行、换主机不跟 |
+| `mode-gate-smoke` | 无 | 149 | 门禁的三个解析结果、六条路径的放行与拒绝、**拒绝时未触达主机**（直接数 `exec` / `acquire` / `openChannel`）、`workspace-write` 收窄到会话工作区而主机 `/tmp` 同主机放行、换主机不跟；shell workdir 归属（裸 POSIX 绝对路径、Windows 二次拼接解包与直通优先）及单次升权文案 |
 | `command-approval-smoke` | 无 | 97 | 策略匹配是字面量（不假装是沙箱）、无人可问时的失败语义；网关对审批服务的每一种返回都真的拒绝，且两个命令工具都确实经过它——通过调用验证，不靠 grep |
 | `content-policy-smoke` | 无 | 48 | 活动内容策略：`contentPolicyFor` 让声明类型**互相不能洗白**（`innocent.png` 声明成 `text/html` 仍降级成附件）；单区间 `Range` 与 16 MiB 上限 |
 | `remote-env-smoke` | 无 | 28 | 环境变量白名单：`DSH_` / `GIT_` / `LC_` 三前缀 + 八个具名项放行，`GITHUB_TOKEN` / `PATH` / `HOME` / 小写名一律拒绝；`undefined` 省略而**不字符串化成 `'undefined'`** |
@@ -352,12 +352,12 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `client-shape-smoke` | 无 | 478 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯三态不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有；上传冲突改名弹窗与 `targetName` 贯穿分片发送的连线；菜单按实测宽高翻转/夹回视口 |
+| `client-shape-smoke` | 无 | 480 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯三态不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有；上传冲突改名弹窗与 `targetName` 贯穿分片发送的连线；菜单按实测宽高翻转/夹回视口 |
 | `presentation-tokens-smoke` | 无 | 88 | 样式表切三段断言：令牌块之外**不得有游离色字面量**；根列表由源码反推；死规则（`-busy` 必须在样式表**之外**找到生产者）；`@media` 不加特异性，位置写错就等于没写 |
-| `client-deps-smoke` | 无 | 196 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回 |
+| `client-deps-smoke` | 无 | 198 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回 |
 | `client-chunk-smoke` | 真实 `dsh-client-modules` | ※ | 宿主模块系统能装上、bundle 能 materialize、chunk 能按名取回；真跑一次 `apply`，断言启动集由声明决定 |
 | `remote-mark-smoke` | 无 | 30 | 侧栏标记的**借用时序**：曾经 factory 期解构 `REMOTE_MARK_VIEWBOX`，空字符串让 svg 失去 viewBox，侧栏只剩一小截斜线（用户报过两次）；内核镜像的 `unfoldRemoteSpelling` 与 Node 规则共用同一份向量表 |
-| `panel-ctx-smoke` | 无 | 14 | 缺一个绑定是 `ReferenceError` 不是 `undefined`；失败**不可见**（渲染期 ReferenceError 让宿主卸载整个 slot，页面只剩空白） |
+| `panel-ctx-smoke` | 无 | 27 | 缺一个绑定是 `ReferenceError` 不是 `undefined`；失败**不可见**（渲染期 ReferenceError 让宿主卸载整个 slot，页面只剩空白） |
 | `selection-smoke` | 无 | 113 | 同一个选择模型的两半：纯 reducer 的完整手势矩阵 + 宿主文件树桥接；`selectReduce` 只有一份实现 |
 | `tree-gestures-smoke` | 无 | 102 | 右键先选中再开菜单、原地重命名的名字规则、anchor 取宿主行本身而非宿主 class；空白手势归属最近的已展开目录；拖动到目录行的目标解析、仅高亮文件夹按钮、同树同会话约束、批量移动与跳过已在目标目录的项 |
 | `tree-menu-model-smoke` | 无 | 53 | 菜单**只在数据层**建模，**只有一个渲染器**——曾经有第二个（交给宿主去画），结果同一手势在本地与远部长成两张脸 |
@@ -367,8 +367,8 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `batch-target-smoke` | 无 | 44 | 一次选位置、整批入队。起因是用户报的**批量下载一个个弹窗**；三种结局严格分开：取消是 `canceled`、平台没有选择器是 `unsupported`、真失败**不得**报成取消 |
 | `download-icon-smoke` | 无 | 56 | 下载控件的图形与运行态：环形 `pathLength=100` 满圈封顶（圆头会叠出接缝）、读**一处**队列读数而不是逐帧重算 |
 | `browser-rows-smoke` | 无 | 30 | 目录对话框的行渲染：**块体 `.map` 回调漏写 `return` 会把每一行映射成 `undefined`**；两步手势让「挑哪个」与「进去」分开 |
-| `path-preview-smoke` | 无 | 85 | 路径栏跟随输入：同目录前缀只本地收窄（零往返）、尾斜杠是「在目录里」的写法、**尾斜杠回显不算另一个目录**、响应到达后过滤清空且停住（防死循环） |
-| `host-card-smoke` | 无 | 55 | 「断开」只属于真实存在的连接（`broken` 与后台重连中都不出现）；元信息行索取的是哪个键（`f7e89a8` 曾把插值键当死键删掉）；电源开关是 `role="switch"` 且只给 store 主机 |
+| `path-preview-smoke` | 无 | 97 | 路径栏跟随输入：同目录前缀只本地收窄（零往返）、尾斜杠是「在目录里」的写法、**尾斜杠回显不算另一个目录**、响应到达后过滤清空且停住（防死循环）；新建远程工作区 defaultDir 首选与单次回退、名称跟随目录直到手改 |
+| `host-card-smoke` | 无 | 120 | 「断开」只属于真实存在的连接（`broken` 与后台重连中都不出现）；元信息行索取的是哪个键（`f7e89a8` 曾把插值键当死键删掉）；电源开关是 `role="switch"` 且只给 store 主机；默认目录编辑与浏览回填、宽表单折叠/分段、本机私钥选择、底栏内联测试结果与失效提示 |
 | `toast-smoke` | 无 | 87 | 提示模型 / 渲染 / 动作：错误保留诊断码与原始 `Error.stack`、重试在原节点改写而不新增节点、剪贴板被拒时打开详情并真实选中整段 |
 | `session-catchup-smoke` | 无 | 58 | 补偿跑完之后浏览器那一半的**一次性**会话重拉——冷会话没有任何可推事件，页面会停在「分组回来了、下面空着」 |
 

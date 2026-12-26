@@ -211,7 +211,7 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
 | `ssh_workspace_unmount` | 停用远端工作区（默认保留记录与会话，可逆；勾选「同时删除记录」才归档会话并删除记录） |
 | `ssh_workspace_enable` | 重新挂载被停用的工作区并取消归档其会话 |
 | `ssh_workspace_status` | 当前挂载 / 停用列表、连接、转发与持久会话状态 |
-| `ssh_workspace_exec` | **在远端**执行 shell 命令（可 `run_in_background`） |
+| `ssh_workspace_exec` | **在远端**执行 shell 命令（可 `run_in_background`；`timeoutMs` 到期未跑完时提升为后台任务返回 `jobId`/`promoted`，不终止远端进程） |
 | `ssh_workspace_shell` | 在**持久**远端 shell 里执行命令，状态跨调用保留 |
 | `ssh_workspace_transfer` | 本机 ↔ 远端传文件（SFTP，不经对话内容） |
 | `ssh_workspace_forward` | 把远端端口映射到本机，返回可打开的 URL |
@@ -286,8 +286,11 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
   直连去试。
 - **shell 命令的落点由 `workdir` 决定**。会话工作区为 `ssh://` 时，
   `pwsh` / `bash` 的命令在远端主机执行——按 POSIX shell 语义、不受本机文件
-  沙箱约束（以远端登录用户的完整权限运行）；本地 `workdir` 的命令仍在本机
-  沙箱内。未挂载的路径、主机巡检等场景仍用 `ssh_workspace_exec`。
+  沙箱约束（以远端登录用户的完整权限运行）；远端会话下的裸 POSIX 绝对
+  `workdir`（如 `/srv/other`）也归会话主机（本机直通前缀除外），含 Windows
+  反斜杠或宿主二次拼接的 `ssh://` 拼写会自动还原归一。盘符 / UNC / 相对
+  `workdir` 的命令仍在本机沙箱内。未挂载的路径、主机巡检等场景仍用
+  `ssh_workspace_exec`。
 
 ## 实现要点
 

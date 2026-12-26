@@ -54,7 +54,7 @@
 
 不依赖挂载，在远端跑**一次全新进程**：`cd`、导出变量、后台任务都不保留，要保留用 `shell`。
 
-`alias` / `command`（必填）、`cwd`、`timeoutMs`（默认 60000，后台忽略）、`run_in_background`（立即返回 job id，任务**无时间上限**，要停只能终止）。返回 `success` `exitCode` `timedOut` `stdout` `stderr` `truncated` `durationMs` `error`；后台另有 `jobId`（`job_output` / `job_kill`）。断连返回 `outcome: 'unknown'`——**可能已跑过**，故不重放。`cwd` 在已停用工作区内被拒；**不带 `cwd`（登录目录）或 cwd 在工作区外照常执行**。
+`alias` / `command`（必填）、`cwd`、`timeoutMs`（默认 60000，**等待预算**）、`run_in_background`（立即返回 job id，任务**无时间上限**，要停只能 `job_kill` 或面板「终止」，此模式下 `timeoutMs` 被忽略）。非 `run_in_background` 调用超过 `timeoutMs` 预算仍未跑完时，若部署提供后台任务注册表，命令**不终止远端进程**，而是提升为后台任务并返回 `promoted: true` 与 `jobId`（随后用 `job_output` 收取、`job_kill` 终止，部分 stdout/stderr 随返回带回）；只有没有后台任务注册表时才在预算到期终止并返回 `timedOut: true`。返回 `success` `exitCode` `timedOut` `stdout` `stderr` `truncated` `durationMs` `error`；后台或提升任务另有 `jobId`，提升另有 `promoted`。断连返回 `outcome: 'unknown'`——**可能已跑过**，故不重放。`cwd` 在已停用工作区内被拒；**不带 `cwd`（登录目录）或 cwd 在工作区外照常执行**。
 
 ## ssh_workspace_shell
 

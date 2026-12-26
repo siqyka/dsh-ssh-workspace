@@ -102,7 +102,7 @@
 |#|操作|判定|
 |---|---|---|
 |7.1|`exec` 一次性命令；`shell` 里 `cd`、导出、后台|exec 每次全新进程；shell 状态跨调用保留；退出码由标记行取回、不混进输出；read-only 下两者被拒（`close: true` 不受限）|
-|7.2|`ssh://` 会话跑 bash / pwsh|在远端以 POSIX 语义执行；本地 `workdir` 仍在本机；read-only 直接拒|
+|7.2|`ssh://` 会话跑 bash / pwsh|在远端以 POSIX 语义执行；本地 `workdir` 仍在本机；`workdir` 传裸 POSIX 绝对路径（如 `/srv/other`）也归会话主机、Windows 反斜杠与宿主二次拼接拼写自动还原、本机直通前缀仍留本机；read-only 直接拒|
 |7.3|`run_in_background` 长命令、超时、中止|job id 可 `job_output` / `job_kill`；超时与中止按 DSH 进程契约|
 |7.4|点「新建终端」下拉|列远端真有的 shell（远端独有 zsh 可选、本机独有 pwsh 不选）；主机不可达显示 failed + 重试、不列本机名字；新装 shell 不自动出现，重连才重探|
 |7.5|开终端看 `$0` / `/proc/$$/exe`|选哪支跑哪支；不选直接开得到同家族（本机默认 bash → 远端 bash），该主机没这家族才回落 `sh -l`|
