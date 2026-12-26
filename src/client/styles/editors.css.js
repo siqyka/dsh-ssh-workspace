@@ -402,6 +402,12 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-pref-card .sshwsp-section-head { margin: 0 0 10px; }
 .sshwsp-pref-card .sshwsp-section-head h3 { margin: 0; }
 .sshwsp-pref-card .sshwsp-field-label-row { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.sshwsp-pref-file { grid-column: 1; grid-row: 1 / span 2; }
+.sshwsp-pref-vault { grid-column: 2; grid-row: 1; }
+.sshwsp-pref-tools { grid-column: 2; grid-row: 2; }
+.sshwsp-pref-diag { grid-column: 1 / -1; grid-row: 3; }
+.sshwsp-pref-diag .sshwsp-diag-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.sshwsp-pref-diag .sshwsp-diag-summary-sub { margin-top: 0; flex: 1; min-width: 200px; }
 .sshwsp-pref-divider { height: 1px; margin: 10px 0; background: var(--sshwsp-border); }
 .sshwsp-pref-foot { margin-top: auto; }
 .sshwsp-pref-foot .sshwsp-pref-divider { margin: 8px 0; }
@@ -454,6 +460,7 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-diag-footbtns { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 @media (max-width: 760px) {
   .sshwsp-settings-cards { grid-template-columns: minmax(0, 1fr); }
+  .sshwsp-pref-file, .sshwsp-pref-vault, .sshwsp-pref-tools, .sshwsp-pref-diag { grid-column: auto; grid-row: auto; }
   .sshwsp-diag-footer { flex-wrap: wrap; }
   .sshwsp-diag-issue-detail { padding-left: 0; }
 }

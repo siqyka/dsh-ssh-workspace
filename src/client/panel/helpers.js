@@ -442,11 +442,11 @@ function PreferenceControls ({
       passthroughBusy,
       savePassthroughFallback,
     }),
-    jsx(LocalToolsCard, { t, status, fileViewBusy, saveFileViewPreference }),
-    jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [
+    jsxs('div', { className: 'sshwsp-card sshwsp-pref-card sshwsp-pref-vault', children: [
       jsx(VaultControls, { t, vault: status.vault, vaultBusy, saveVaultAction }),
     ] }),
-    jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [supportCard] }),
+    jsx(LocalToolsCard, { t, status, fileViewBusy, saveFileViewPreference }),
+    jsxs('div', { className: 'sshwsp-card sshwsp-pref-card sshwsp-pref-diag', children: [supportCard] }),
   ] })
 }
 
@@ -481,7 +481,7 @@ function PrefSegmentRow ({ label, tip, value, options, disabled, onPick }) {
 function FileReferenceCard (props) {
   const { t, status, fileViewBusy, saveFileViewPreference } = props
   const inConversation = (status.preferences?.fileView ?? 'sidebar') === 'conversation'
-  return jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [
+  return jsxs('div', { className: 'sshwsp-card sshwsp-pref-card sshwsp-pref-file', children: [
     jsx('div', { className: 'sshwsp-section-head', children: [
       jsx('h3', { children: t('passthrough.group') }),
     ]}),
@@ -518,6 +518,20 @@ function FileReferenceCard (props) {
         checked: status.preferences?.hideComposer !== false,
         disabled: fileViewBusy,
         onChange: (event) => saveFileViewPreference({ hideComposer: event.target.checked }),
+      }),
+    ] }),
+    jsxs('div', { className: 'sshwsp-pref-foot', children: [
+      jsx('div', { className: 'sshwsp-pref-divider' }),
+      jsx(PrefSegmentRow, {
+        label: t('transfer.policy'),
+        tip: t('transfer.policyHint'),
+        value: status.preferences?.transferPolicy ?? 'ask',
+        options: [
+          { value: 'overwrite', text: t('transfer.policyOverwrite') },
+          { value: 'ask', text: t('transfer.policyAsk') },
+        ],
+        disabled: fileViewBusy,
+        onPick: (transferPolicy) => saveFileViewPreference({ transferPolicy }),
       }),
     ] }),
   ] })
@@ -584,7 +598,7 @@ function PassthroughFields ({ t, status, loading, passthroughSchemeValue, setPas
 }
 
 function LocalToolsCard ({ t, status, fileViewBusy, saveFileViewPreference }) {
-  return jsxs('div', { className: 'sshwsp-card sshwsp-pref-card', children: [
+  return jsxs('div', { className: 'sshwsp-card sshwsp-pref-card sshwsp-pref-tools', children: [
     jsx('div', { className: 'sshwsp-section-head', children: [
       jsxs('h3', { className: 'sshwsp-field-label-row', children: [
         jsx('span', { children: t('localtools.group') }),
@@ -615,20 +629,6 @@ function LocalToolsCard ({ t, status, fileViewBusy, saveFileViewPreference }) {
         ],
       })
     }) }),
-    jsxs('div', { className: 'sshwsp-pref-foot', children: [
-      jsx('div', { className: 'sshwsp-pref-divider' }),
-      jsx(PrefSegmentRow, {
-        label: t('transfer.policy'),
-        tip: t('transfer.policyHint'),
-        value: status.preferences?.transferPolicy ?? 'ask',
-        options: [
-          { value: 'overwrite', text: t('transfer.policyOverwrite') },
-          { value: 'ask', text: t('transfer.policyAsk') },
-        ],
-        disabled: fileViewBusy,
-        onPick: (transferPolicy) => saveFileViewPreference({ transferPolicy }),
-      }),
-    ] }),
   ] })
 }
 

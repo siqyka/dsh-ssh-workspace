@@ -1186,10 +1186,16 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
       !paneBodyOf.Settings.includes('sshwsp-cmdrow') &&
       paneBodyOf.Settings.includes('// ---- Diagnostic report'),
     'a tab shows a section another tab already owns')
-  check('the settings preferences render as four two-column cards with a support card slot',
+  check('the settings preferences render as left file card, right vault and tools cards, and a full-width report card',
     paneBodyOf.Settings.includes('supportCard:') &&
       /className: 'sshwsp-settings-cards'/u.test(client) &&
-      (client.match(/className: 'sshwsp-card sshwsp-pref-card'/gu) ?? []).length === 4)
+      (client.match(/className: 'sshwsp-card sshwsp-pref-card(?: [^']*)?'/gu) ?? []).length === 4 &&
+      /\.sshwsp-pref-file \{ grid-column: 1; grid-row: 1 \/ span 2; \}/u.test(client) &&
+      /\.sshwsp-pref-diag \{ grid-column: 1 \/ -1; grid-row: 3; \}/u.test(client))
+  check('transfer policy lives inside the file reference card, not the local tools card',
+    /label: t\('transfer\.policy'\)/u.test(client.slice(client.indexOf('function FileReferenceCard (props) {'), client.indexOf('function PassthroughFields'))) &&
+      !/label: t\('transfer\.policy'\)/u.test(client.slice(client.indexOf('function LocalToolsCard ('), client.indexOf('function osVaultName ('))),
+    'transfer policy was not moved into the file reference card')
   // Only the selected pane renders; display: none would keep all sections' effects alive.
   check('only the selected pane is rendered',
     /const visiblePane = panes\[panelTab\] \?\? paneHosts/u.test(client) &&
