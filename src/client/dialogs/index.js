@@ -1093,105 +1093,6 @@ function reportLineTone (line) {
   return ''
 }
 
-/**
- * The diagnostic report, rendered as wrapped, selectable text.
- *
- * This dialog exists because the report's own URL cannot be opened as a
- * window in the Desktop app (see `openSupportBundle`), and because the one
- * thing a user needs from it — getting the text onto the clipboard — has to
- * work even where `navigator.clipboard` is unavailable. So the text is
- * rendered as selectable lines: the report is scanned for the ONE line that
- * says what is wrong, and a single monospaced field made every line look
- * identical. Each line keeps the tone its own first word already carries
- * (`WARN` / `UNKNOWN` / `failed`), so the colour can never
- * disagree with the text, and the copy path still puts the same plain text
- * on the clipboard. When the clipboard is denied, the selection fallback
- * selects these very lines, so what the reader sees is what Ctrl+C takes.
- *
- * The text WRAPS (`white-space: pre-wrap`). It used to keep
- * `wrap="off"` and scroll sideways so a long masked path stayed on one line,
- * but a report read for its content is scanned line by line; sideways
- * scrolling forces the reader to drag horizontally to finish a sentence, and
- * the line is still one logical line either way. Wrapping costs nothing that
- * the report relies on — the monospace font keeps its alignment.
- *
- * The text is NOT selected on open. Selecting all on mount looks helpful
- * until it does not: every keystroke afterwards replaces the selection, the
- * whole report flashes selected while the user is still reading it, and a
- * browser that has already lost focus leaves a selection nobody asked for.
- * Copying is a button in the footer instead, which is also where a keyboard
- * user reaches it without a mouse.
- *
- * No busy state: the dialog only exists once the text has arrived, so there
- * is nothing in flight to abandon.
- */
-function ReportDialog ({ text, onClose, onCopy, t }) {
-  const dialog = useDialogA11y({ onClose, label: t('support.title') })
-  const bodyRef = React.useRef(null)
-  const lines = String(text ?? '').split('\n')
-  /**
-   * The footer's copy button.
-   *
-   * On success there is nothing else to do. On failure — no clipboard
-   * permission, a non-secure context — the text is selected so that
-   * Ctrl/Cmd+C still works: the user pressed "copy", so the selection is
-   * the recovery they asked for. That is the ONLY place this dialog selects
-   * anything; on open it must not, or the whole report flashes selected
-   * while the user is still reading it.
-   */
-  const handleCopy = async () => {
-    if ((await onCopy()) === true) return
-    const body = bodyRef.current
-    if (body === null || typeof window.getSelection !== 'function') return
-    const range = document.createRange()
-    range.selectNodeContents(body)
-    const selection = window.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
-  }
-  return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(onClose), children: [
-    jsxs('div', { className: 'sshwsp-dialog', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (e) => e.stopPropagation(), children: [
-      jsxs('div', { className: 'sshwsp-dlg-head', children: [
-        jsx('h2', { id: dialog.titleId, children: t('support.title') }),
-        jsx('button', {
-          className: 'sshwsp-icon-btn',
-          'aria-label': t('dialog.close'),
-          onClick: onClose,
-          children: React.createElement(CloseIcon, { size: 14 }),
-        }),
-      ]}),
-      jsxs('div', { className: 'sshwsp-dialog-body', children: [
-        // One element per line rather than one `<pre>`: the tone lives on
-        // the line, and a single text node cannot carry five colours. The
-        // nbsp keeps the empty rows (the report uses blank lines between
-        // sections) from collapsing to zero height.
-        jsx('div', {
-          ref: bodyRef,
-          className: 'sshwsp-report-body',
-          role: 'document',
-          'aria-label': t('support.title'),
-          children: lines.map((line, index) => {
-            const tone = reportLineTone(line)
-            return jsx('div', {
-              key: index,
-              className: tone === '' ? 'sshwsp-report-line' : `sshwsp-report-line sshwsp-report-line-${tone}`,
-              children: line === '' ? '\u00a0' : line,
-            })
-          }),
-        }),
-      ]}),
-      jsxs('div', { className: 'sshwsp-dialog-footer', children: [
-        jsx('button', { className: 'sshwsp-btn', onClick: onClose, children: t('dialog.close') }),
-        jsx('button', {
-          className: 'sshwsp-btn sshwsp-btn-primary',
-          onClick: handleCopy,
-          children: t('support.copy'),
-        }),
-      ]}),
-    ]}),
-  ]}))
-}
-
 // =========================================================================
 // Host power dialog (confirm a hard switch-off)
 // =========================================================================
@@ -1316,6 +1217,153 @@ function HostKeyTrustDialog ({ alias, unpinned, t, onClose, onConfirmed }) {
       ]}),
     ]}),
   ]}))
+}
+
+/** Pure ordering/counting for the issue list; `levelOf` comes from panel/helpers.js so both cards agree. */
+function orderDiagnosisFindings (findings, levelOf, filter) {
+  const rank = (item) => (levelOf(item) === 'error' ? 0 : 1)
+  const sorted = (Array.isArray(findings) ? [...findings] : []).sort((a, b) => rank(a) - rank(b))
+  const errorCount = sorted.filter(item => rank(item) === 0).length
+  const visible = filter === 'all' ? sorted : sorted.filter(item => levelOf(item) === (filter === 'error' ? 'error' : 'warn'))
+  return { sorted, errorCount, warnCount: sorted.length - errorCount, visible }
+}
+
+function DiagnosisTabsBar ({ activeTab, total, onTabChange, t }) {
+  return jsxs('div', { className: 'sshwsp-diag-tabs', role: 'tablist', children: [
+    jsx('button', {
+      type: 'button', role: 'tab', 'aria-selected': activeTab === 'list',
+      className: 'sshwsp-diag-tab' + (activeTab === 'list' ? ' sshwsp-diag-tab-on' : ''),
+      onClick: () => onTabChange('list'), children: t('diagnosis.tabList', { n: total }),
+    }),
+    jsx('button', {
+      type: 'button', role: 'tab', 'aria-selected': activeTab === 'text',
+      className: 'sshwsp-diag-tab' + (activeTab === 'text' ? ' sshwsp-diag-tab-on' : ''),
+      onClick: () => onTabChange('text'), children: t('diagnosis.tabText'),
+    }),
+  ] })
+}
+
+function DiagnosisFilterBar ({ filter, total, errorCount, warnCount, onFilter, t }) {
+  return jsx('div', { className: 'sshwsp-diag-filterbar', children: jsxs('div', {
+    className: 'sshwsp-seg', role: 'radiogroup', 'aria-label': t('diagnosis.filterLabel'),
+    children: [
+      jsx('button', { type: 'button', role: 'radio', 'aria-checked': filter === 'all', className: filter === 'all' ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn', onClick: () => onFilter('all'), children: t('diagnosis.filterAll', { n: total }) }),
+      jsx('button', { type: 'button', role: 'radio', 'aria-checked': filter === 'error', className: filter === 'error' ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn', onClick: () => onFilter('error'), children: t('diagnosis.filterError', { n: errorCount }) }),
+      jsx('button', { type: 'button', role: 'radio', 'aria-checked': filter === 'warn', className: filter === 'warn' ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn', onClick: () => onFilter('warn'), children: t('diagnosis.filterWarn', { n: warnCount }) }),
+    ],
+  }) })
+}
+
+function DiagnosisIssueRow ({ finding, level, titleOf, onConfirmKey, t }) {
+  return jsxs('div', { className: `sshwsp-diag-issue sshwsp-diag-issue-${level}`, children: [
+    jsxs('div', { className: 'sshwsp-diag-issue-head', children: [
+      jsx('span', { className: `sshwsp-status ${level === 'error' ? 'sshwsp-status-err' : 'sshwsp-status-warn'}`, children: level === 'error' ? t('diagnosis.errorBadge') : t('diagnosis.warnBadge') }),
+      jsx('span', { className: 'sshwsp-diag-issue-title', children: titleOf(finding) }),
+      jsx('span', { className: 'sshwsp-diag-issue-alias', children: typeof finding.alias === 'string' && finding.alias !== '' ? finding.alias : t('diagnosis.globalScope') }),
+      finding.id === 'host-key' && typeof finding.alias === 'string' && jsx('button', {
+        type: 'button',
+        className: 'sshwsp-btn sshwsp-btn-primary sshwsp-diag-confirm',
+        onClick: () => onConfirmKey(finding.alias),
+        children: t('diagnosis.confirmKey'),
+      }),
+    ] }),
+    jsx('div', { className: 'sshwsp-diag-issue-detail', title: finding.detail, children: finding.detail }),
+  ] })
+}
+
+function DiagnosisNotesBlock ({ notes, t }) {
+  const list = Array.isArray(notes) ? notes : []
+  return (notes ?? []).length > 0 && jsxs('details', { className: 'sshwsp-diagnosis-notes', children: [
+    jsx('summary', { children: t('diagnosis.notes', { n: list.length }) }),
+    ...list.slice(0, 12).map(note => jsxs('div', {
+      key: `${note.id}:${note.alias ?? ''}:${note.detail}`,
+      className: 'sshwsp-diagnosis-row',
+      children: [
+        note.alias !== undefined && jsx('span', { className: 'sshwsp-entry-meta', children: note.alias }),
+        jsx('span', { className: 'sshwsp-diagnosis-detail', children: note.detail }),
+      ],
+    })),
+  ] })
+}
+
+function ReportTextPane ({ text, loading, error, onReload, t }) {
+  const lines = String(text ?? '').split('\n')
+  if (text === null || text === undefined) {
+    return jsxs('div', { className: 'sshwsp-diag-report-status', children: [
+      jsx('div', { className: 'sshwsp-entry-meta', children: loading ? t('diagnosis.reportLoading') : t('support.fail') }),
+      !loading && error && jsx('button', { type: 'button', className: 'sshwsp-btn', onClick: onReload, children: t('remote.retry') }),
+    ] })
+  }
+  return jsx('div', {
+    className: 'sshwsp-report-body',
+    role: 'document',
+    'aria-label': t('support.title'),
+    children: lines.map((line, index) => {
+      const tone = reportLineTone(line)
+      return jsx('div', {
+        key: index,
+        className: tone === '' ? 'sshwsp-report-line' : `sshwsp-report-line sshwsp-report-line-${tone}`,
+        children: line === '' ? '\u00a0' : line,
+      })
+    }),
+  })
+}
+
+/**
+ * Tabbed diagnostic window: `问题列表` (structured findings with severity filter
+ * and the host-key confirm action) and `报告全文` (the selectable report lines).
+ * Both tabs share one footer copy action. Text is NOT selected on open; only a
+ * failed clipboard write selects the rendered body so Ctrl/Cmd+C still works.
+ */
+function ReportDialog ({ text, onClose, onCopy, t, findings = [], notes = [], tab = 'text', onTabChange, onConfirmKey, onReload, levelOf, titleOf, loading = false, error = false }) {
+  const dialog = useDialogA11y({ onClose, label: t('diagnosis.detailTitle') })
+  const bodyRef = React.useRef(null)
+  const [filter, setFilter] = React.useState('all')
+  const activeTab = tab === 'list' ? 'list' : 'text'
+  const levelFor = typeof levelOf === 'function' ? levelOf : () => 'warn'
+  const { errorCount, warnCount, visible } = orderDiagnosisFindings(findings, levelFor, filter)
+  const items = Array.isArray(findings) ? findings : []
+  const handleCopy = async () => {
+    if ((await onCopy()) === true) return
+    const body = bodyRef.current
+    if (body === null || typeof window.getSelection !== 'function') return
+    const range = document.createRange()
+    range.selectNodeContents(body)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
+  return modalLayer(jsxs('div', { className: 'sshwsp-backdrop', ...backdropDismiss(onClose), children: [
+    jsxs('div', { className: 'sshwsp-dialog sshwsp-diag-dialog', ...dialog.props, ref: dialog.bodyRef, tabIndex: -1, onClick: (e) => e.stopPropagation(), children: [
+      jsxs('div', { className: 'sshwsp-dlg-head', children: [
+        jsx('h2', { id: dialog.titleId, children: t('diagnosis.detailTitle') }),
+        jsx('button', { className: 'sshwsp-icon-btn', 'aria-label': t('dialog.close'), onClick: onClose, children: React.createElement(CloseIcon, { size: 14 }) }),
+      ] }),
+      jsx(DiagnosisTabsBar, { activeTab, total: items.length, onTabChange, t }),
+      jsxs('div', { className: 'sshwsp-dialog-body', ref: bodyRef, children: [
+        activeTab === 'list'
+          ? jsxs(Fragment, { children: [
+              jsx(DiagnosisFilterBar, { filter, total: items.length, errorCount, warnCount, onFilter: setFilter, t }),
+              jsxs('div', { className: 'sshwsp-dialog-scroll sshwsp-diag-scroll', children: [
+                visible.length === 0 && jsx('div', { className: 'sshwsp-diag-empty', children: t('diagnosis.filterEmpty') }),
+                ...visible.map(finding => jsx(DiagnosisIssueRow, {
+                  key: `${finding.id}:${finding.alias ?? ''}:${finding.detail}`,
+                  finding, level: levelFor(finding), titleOf: (item) => titleOf(item, t), onConfirmKey, t,
+                })),
+                jsx(DiagnosisNotesBlock, { notes, t }),
+              ] }),
+            ] })
+          : jsx(ReportTextPane, { text, loading, error, onReload, t }),
+      ] }),
+      jsxs('div', { className: 'sshwsp-dialog-footer sshwsp-diag-footer', children: [
+        jsx('span', { className: 'sshwsp-diag-foothint', children: t('diagnosis.footerHint') }),
+        jsxs('div', { className: 'sshwsp-diag-footbtns', children: [
+          jsx('button', { className: 'sshwsp-btn', onClick: onClose, children: t('dialog.close') }),
+          jsx('button', { className: 'sshwsp-btn sshwsp-btn-primary', disabled: text === null || text === undefined, onClick: handleCopy, children: t('support.copy') }),
+        ] }),
+      ] }),
+    ] }),
+  ] }))
 }
 
 export {

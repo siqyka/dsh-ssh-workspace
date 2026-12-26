@@ -313,13 +313,20 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-host-confirm span { flex: 1; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-faint); }
 .sshwsp-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 22px 0 10px; }
 .sshwsp-section-head h3 { margin: 0; }
+/* Separate the host list and the port-forward block on the hosts tab: a
+   hairline plus generous breathing room reads as two zones, not one list. */
+.sshwsp-hosts-forwards { margin-top: 60px; padding-top: 14px; border-top: 1px solid var(--sshwsp-border-subtle); }
+.sshwsp-hosts-forwards .sshwsp-section-head:first-child { margin-top: 0; }
 /* The report title carries the verdict dot. inline-flex so the dot sits on
    the text's optical centre rather than its baseline, and the gap keeps it
    from touching the last glyph. */
 .sshwsp-report-title { display: inline-flex; align-items: center; gap: 7px; }
-.sshwsp-diagnosis { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; }
-.sshwsp-diagnosis-row { display: flex; align-items: baseline; gap: 8px; font-size: var(--sshwsp-font-xs); line-height: 1.5; }
-.sshwsp-diagnosis-detail { color: var(--sshwsp-muted); }
+.sshwsp-diagnosis { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+.sshwsp-diagnosis-row { display: flex; align-items: baseline; flex-wrap: nowrap; gap: 8px; font-size: var(--sshwsp-font-xs); line-height: 1.5; }
+.sshwsp-diagnosis-row > .sshwsp-status { flex: none; white-space: nowrap; }
+.sshwsp-diagnosis-row > .sshwsp-entry-meta { flex: none; max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sshwsp-diagnosis-detail { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--sshwsp-muted); }
+.sshwsp-diagnosis-row > .sshwsp-btn { flex: none; margin-left: auto; }
 /* Advisory rows: collapsed by default and quieter than the findings, because
    they are context, not a verdict. They still have to be READABLE when opened —
    a self-check the user cannot read is the same as no self-check. */

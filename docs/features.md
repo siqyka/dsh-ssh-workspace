@@ -62,8 +62,8 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| `bash` / `pwsh` 远端化 | workdir 落在 `ssh://`，或远端会话下的裸 POSIX 绝对路径（附加目录等，本机直通前缀除外）时，命令在远端以 POSIX shell 语义执行；Windows 反斜杠拼写自动归一；一次性命令、后台任务、超时与中止照常 |
-| `ssh_workspace_exec` | 不依赖挂载即可执行远端命令；支持 `run_in_background` 与 `timeoutMs` |
+| `bash` / `pwsh` 远端化 | workdir 落在 `ssh://`，或远端会话下的裸 POSIX 绝对路径（附加目录等，本机直通前缀除外）时，命令在远端以 POSIX shell 语义执行；Windows 反斜杠或宿主二次拼接拼写自动归一还原；一次性命令、后台任务、超时与中止照常 |
+| `ssh_workspace_exec` | 不依赖挂载即可执行远端命令；支持 `run_in_background` 与 `timeoutMs`（到期未跑完提升为后台任务返回 `jobId`/`promoted`，远端进程不终止） |
 | 持久 shell | `ssh_workspace_shell`：`cd`、导出的变量、后台任务跨调用保留，可按名字并存多个会话 |
 | glob / grep | 调远端主机上的 ripgrep，返回真实远端路径；缺失时退出码 127 并附安装提示 |
 | 变更追踪 | 「变更」面板用远端 git 做回合快照与 diff；未装 git 时按「无仓库」降级，每回合一条 warn，不阻断会话 |

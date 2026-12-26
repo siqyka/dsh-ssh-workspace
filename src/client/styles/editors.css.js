@@ -389,7 +389,7 @@ export default `/* ---- file editor --------------------------------------------
 /* Local-session SSH tool groups: compact switch chips in a two-column grid on
    the settings card. Each hint lives in the TipMark ? after its label; all five
    switches are live, including the entry group. */
-.sshwsp-toolgroups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 6px 14px; }
+.sshwsp-toolgroups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; align-content: space-evenly; flex: 1; column-gap: 36px; row-gap: 14px; padding: 6px 0 10px; }
 .sshwsp-check.sshwsp-toolgroup { display: flex; width: fit-content; max-width: 100%; align-items: center; justify-content: flex-start; gap: 6px; margin-top: 0; white-space: nowrap; }
 .sshwsp-toolgroup-name { display: inline-flex; align-items: center; gap: 4px; color: var(--sshwsp-text); font-size: var(--sshwsp-font-xs); }
 .sshwsp-toolgroup:last-child .sshwsp-tip, .sshwsp-toolgroup:nth-child(even) .sshwsp-tip { left: auto; right: -6px; }
@@ -402,15 +402,67 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-pref-card .sshwsp-section-head { margin: 0 0 10px; }
 .sshwsp-pref-card .sshwsp-section-head h3 { margin: 0; }
 .sshwsp-pref-card .sshwsp-field-label-row { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.sshwsp-pref-file { grid-column: 1; grid-row: 1 / span 2; }
+.sshwsp-pref-vault { grid-column: 2; grid-row: 1; }
+.sshwsp-pref-tools { grid-column: 2; grid-row: 2; }
+.sshwsp-pref-diag { grid-column: 1 / -1; grid-row: 3; }
+.sshwsp-pref-diag .sshwsp-diag-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.sshwsp-pref-diag .sshwsp-diag-summary-sub { margin-top: 0; flex: 1; min-width: 200px; }
 .sshwsp-pref-divider { height: 1px; margin: 10px 0; background: var(--sshwsp-border); }
+.sshwsp-pref-foot { margin-top: auto; }
+.sshwsp-pref-foot .sshwsp-pref-divider { margin: 8px 0; }
 .sshwsp-pref-line.sshwsp-check { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; margin-top: 0; padding: 4px 0; white-space: normal; }
 .sshwsp-pref-line .sshwsp-switch { flex: 0 0 auto; }
 .sshwsp-pref-seg.sshwsp-seg-row { flex-wrap: nowrap; justify-content: space-between; gap: 10px; margin: 4px 0 0; }
 .sshwsp-pref-seg > .sshwsp-seg { margin-left: auto; }
 .sshwsp-passthrough-field .sshwsp-passthrough-row { margin: 6px 0 2px; }
 .sshwsp-passthrough-field .sshwsp-passthrough-row .sshwsp-input { flex: 1 1 auto; width: auto; max-width: none; }
+/* Vault master-key block (option 1): one quiet key-identity box inside the card. */
+.sshwsp-vault-box { margin: 0; padding: 0; }
+.sshwsp-vault-box-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; min-height: 24px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-text); }
+.sshwsp-vault-where { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); }
+.sshwsp-vault-code { padding: 1px 6px; border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-xs); background: var(--sshwsp-surface); color: var(--sshwsp-text); font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-2xs); }
+.sshwsp-vault-sub { margin-top: 8px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; }
+.sshwsp-vault-footnote { margin-top: 8px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; }
+/* Diagnostic count pills card: read-only summary aligned with the vault rows above/below. */
+.sshwsp-diag-summary { margin: 0; color: var(--sshwsp-text); }
+.sshwsp-diag-summary-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 24px; }
+.sshwsp-diag-pill { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 24px; padding: 0 10px; border-radius: var(--sshwsp-radius-pill); font-size: var(--sshwsp-font-xs); font-weight: 500; white-space: nowrap; }
+.sshwsp-diag-pill b { font-size: var(--sshwsp-font-md); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sshwsp-diag-pill-err { color: var(--sshwsp-danger-text); background: var(--sshwsp-danger-soft); }
+.sshwsp-diag-pill-warn { color: var(--sshwsp-warn-text); background: var(--sshwsp-warn-soft); }
+.sshwsp-diag-pill-ok { color: var(--sshwsp-success); background: var(--sshwsp-success-soft); }
+.sshwsp-diag-summary-sub { margin-top: 8px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two-tab diagnostic dialog: structured issue list + full report text. */
+.sshwsp-diag-dialog { width: 680px; max-width: 92vw; }
+.sshwsp-diag-tabs { display: flex; align-items: center; gap: 20px; padding: 0 18px; border-bottom: 1px solid var(--sshwsp-border); }
+.sshwsp-diag-tab { appearance: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 2px 9px; background: none; color: var(--sshwsp-muted); font: inherit; font-size: var(--sshwsp-font-xs); cursor: pointer; }
+.sshwsp-diag-tab:hover { color: var(--sshwsp-text); }
+.sshwsp-diag-tab:focus-visible { outline: var(--sshwsp-focus-width) solid var(--sshwsp-accent); outline-offset: -2px; }
+.sshwsp-diag-tab-on { color: var(--sshwsp-accent); border-bottom-color: var(--sshwsp-accent); font-weight: 500; }
+.sshwsp-diag-filterbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px 10px; flex: 0 0 auto; }
+.sshwsp-diag-scroll { padding: 0 18px 14px; }
+.sshwsp-diag-issue { margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--sshwsp-border); border-left-width: 3px; border-radius: var(--sshwsp-radius-sm); background: var(--sshwsp-surface); }
+.sshwsp-diag-issue-err { border-left-color: var(--sshwsp-danger); }
+.sshwsp-diag-issue-warn { border-left-color: var(--sshwsp-warn); }
+.sshwsp-diag-issue-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sshwsp-diag-issue-title { font-size: var(--sshwsp-font-xs); font-weight: 600; color: var(--sshwsp-text); }
+.sshwsp-diag-issue-alias { padding: 1px 7px; border-radius: var(--sshwsp-radius-xs); background: var(--sshwsp-surface-2); color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sshwsp-diag-confirm { margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
+.sshwsp-diag-issue-detail { margin-top: 6px; padding-left: 44px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.sshwsp-diag-empty { padding: 24px 0; text-align: center; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-xs); }
+.sshwsp-diag-report-status { padding: 36px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.sshwsp-diag-dialog .sshwsp-report-body { flex: 1 1 auto; min-height: 320px; max-height: 58vh; border-radius: var(--sshwsp-radius-none); }
+.sshwsp-diagnosis-notes { margin: 10px 0 0; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-muted); }
+.sshwsp-diagnosis-notes summary { cursor: pointer; padding: 4px 0; }
+.sshwsp-diag-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sshwsp-diag-foothint { color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); }
+.sshwsp-diag-footbtns { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 @media (max-width: 760px) {
   .sshwsp-settings-cards { grid-template-columns: minmax(0, 1fr); }
+  .sshwsp-pref-file, .sshwsp-pref-vault, .sshwsp-pref-tools, .sshwsp-pref-diag { grid-column: auto; grid-row: auto; }
+  .sshwsp-diag-footer { flex-wrap: wrap; }
+  .sshwsp-diag-issue-detail { padding-left: 0; }
 }
 /* ---- short windows, last in the sheet ----------------------------------
    A media or container query adds NO specificity: it only decides whether its

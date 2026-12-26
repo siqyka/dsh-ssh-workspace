@@ -82,7 +82,7 @@
 ### 校验与错误码
 
 别名必须非空、≤64 字符、不以 `-` 开头，且不含空白、`/`、`\`、引号与 `*?`；
-`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`；`defaultDir` 非 `undefined` 时必须是以 `/` 开头的远端绝对路径且不含控制字符。
+`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`；`defaultDir` 非 `undefined` 时必须是以 `/` 开头且不含控制字符的远端绝对路径（否则返回 `STORE_INVALID`）。
 
 | 错误码 | HTTP | 含义 |
 | --- | --- | --- |
@@ -165,6 +165,18 @@
 
 每行带 `keyReady`：key 认证且 `keyPath` 在本机不存在时为 `false`，面板显示「密钥缺失」而不是「就绪」。
 数据里还带 `keyPath` / `agentPath` 供编辑器预填，只有机密从不出现。
+
+### 主密钥位置与系统保险箱（vault）
+
+默认主密钥在密钥文件 `dsh-ssh.key` 里（`dsh-ssh.json` 顶层段 `vault.mode = 'file'`）。「设置」tab 的「凭据保险箱」卡
+支持把**主密钥本身**迁入当前操作系统的保险箱（Windows DPAPI / macOS Keychain / Linux libsecret，按平台后端能力检测），
+而不是在 `dsh-ssh.json` 里存第二份密文；凭据密文格式（`enc:v1:…`）不变。卡片标题下直接平铺主密钥信息（无内层外框与迁移小注）：文件模式显示 `dsh-ssh.key` 文件名胶囊与「仅当前系统用户可读」说明，OS 模式显示「存于 <当前系统保险箱名>」与本地钥匙文件已删除说明。
+
+- `GET /api/dsh-ssh-workspace/vault` 返回 `{ mode, backend, available, reason }` 等状态，**从不返回密钥本体**。
+- `POST /api/dsh-ssh-workspace/vault`（`{ action: 'enable' | 'disable' }`）在文件锁内迁移主密钥，失败时保持原模式与数据可读：
+  - **启用（`enable`）**：校验系统保险箱可用 → 写入主密钥 → 读回并逐字节比对 → 记录 `vault.mode = 'os'` → 删除 `dsh-ssh.key`。任一步失败都回退/保持文件模式，钥匙文件不被删。
+  - **停用（`disable`）**：从系统保险箱取出主密钥 → 原子写回 `0600` 钥匙文件并校验读回 → 删除系统保险箱条目 → 记录 `vault.mode = 'file'`。保险箱删除失败时保留 OS 模式并报错，不谎报迁移成功。
+  - 系统保险箱不可用时返回 `VAULT_UNAVAILABLE`，读不到或写不一致报 `VAULT_ERROR` / `VAULT_UNAVAILABLE`；OS 模式下读不到主密钥时接口报错而**不清空已存凭据**。
 
 ## 五、主机密钥校验（首次信任需人工确认）
 
@@ -273,6 +285,8 @@ DSH 下次启动在稍后的 tick 上**串行**连回这些主机，单个失败
 | `POST /hosts/intent` | 只写开机自动连接意图 | 别名两处都没有 404 |
 | `POST /hosts/reconnect` | 立刻重连（先写意图再拨） | 无重连器 501；已停用 409；失败 502 |
 | `POST /test` | 探测已保存主机或未保存表单 | 已停用 409 |
+| `GET /local-browse` | 只读列出**本机**目录（供主机编辑器选择私钥路径，含 `.ssh` 等隐藏目录、支持 `~`，若路径是文件则列其父目录），只返回名称、完整路径与是否目录，不读文件内容 | 非绝对路径 400 |
+| `GET /vault` / `POST /vault` | 查询主密钥模式与系统保险箱可用性 / `{ action: 'enable' \| 'disable' }` 迁移主密钥 | 系统保险箱不可用 `VAULT_UNAVAILABLE`；回读不一致 `VAULT_ERROR` |
 
 所有路由前缀 `/api/dsh-ssh-workspace/`，只接受回环地址并校验 `Host` 头（防 DNS rebinding）。
 

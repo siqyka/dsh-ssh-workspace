@@ -102,7 +102,7 @@
 |#|操作|判定|
 |---|---|---|
 |7.1|`exec` 一次性命令；`shell` 里 `cd`、导出、后台|exec 每次全新进程；shell 状态跨调用保留；退出码由标记行取回、不混进输出；read-only 下两者被拒（`close: true` 不受限）|
-|7.2|`ssh://` 会话跑 bash / pwsh|在远端以 POSIX 语义执行；本地 `workdir` 仍在本机；`workdir` 传裸 POSIX 绝对路径（如附加目录 `/srv/other`）也归会话主机、Windows 反斜杠拼写自动归一、本机直通前缀仍留本机；read-only 直接拒|
+|7.2|`ssh://` 会话跑 bash / pwsh|在远端以 POSIX 语义执行；本地 `workdir` 仍在本机；`workdir` 传裸 POSIX 绝对路径（如附加目录 `/srv/other`）也归会话主机、Windows 反斜杠与宿主二次拼接拼写自动还原、本机直通前缀仍留本机；read-only 直接拒|
 |7.3|`run_in_background` 长命令、超时、中止|job id 可 `job_output` / `job_kill`；超时与中止按 DSH 进程契约|
 |7.4|点「新建终端」下拉|列远端真有的 shell（远端独有 zsh 可选、本机独有 pwsh 不选）；主机不可达显示 failed + 重试、不列本机名字；新装 shell 不自动出现，重连才重探|
 |7.5|开终端看 `$0` / `/proc/$$/exe`|选哪支跑哪支；不选直接开得到同家族（本机默认 bash → 远端 bash），该主机没这家族才回落 `sh -l`|
@@ -138,7 +138,7 @@
 |#|操作|判定|
 |---|---|---|
 |11.1|看面板状态胶囊|`ok` / `warn` / `unknown` 三值；只有需处理事项进 `findings`；`notes`（缺 rg、非 UTF-8 locale 等）不计入判定|
-|11.2|打开「诊断报告」，折叠文本框|自动换行、打开不选中；标题叫「诊断报告」但字段名仍是 `supportBundle`；路径与凭据已脱敏；不是新窗口|
+|11.2|点「诊断报告」卡的计数块，再点右上「打开诊断报告」|计数块打开「诊断详情」落在「问题列表」且立即可看（不等文本返回），可切「全部/错误/警告」筛选；`host-key` 行「去确认」跳主机 tab 弹指纹确认窗；「打开诊断报告」落在「报告全文」且文本自动换行、打开不选中；字段名仍是 `supportBundle`；左下注明路径与凭据已脱敏；不是新窗口；「复制」在两个 tab 都复制报告全文|
 |11.3|断线重连后看 `status.events`|最多 10 条、带 `seq`；缺 rg / watch 降级进 `degraded`|
 |11.4|`status` 看 `seams[]`|7 个接缝的 `installed` / `absent` / `failed`；failed 打印 `SEAM NOT INSTALLED`、胶囊变红、进诊断；`absent` 不是故障|
 |11.5|没装 rg / git / inotifywait 的主机挂载|挂载结果与面板直接提示缺失；glob/grep 报 127、变更面板降级、刷新回轮询；本地工作区不受影响|
