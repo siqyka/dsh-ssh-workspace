@@ -422,7 +422,7 @@ function hideDropCaret () {
 
 function dropFolderNames (folders) {
   const names = folders.map(folder => {
-    const name = folder?.name
+    const name = typeof folder === 'string' ? folder : folder?.name
     return typeof name === 'string' && name !== '' ? name : '?'
   })
   const shown = names.slice(0, 3).join(', ')
@@ -449,7 +449,13 @@ function osDropPlan (node) {
     // Header/toolbar is part of the panel but outside the tree; drop maps to root.
     const parts = remoteTargetOf(root)
     if (parts === null) return { refusal: 'local', root }
-    return { alias: parts.alias, dir: parts.remotePath, highlight: dropHighlightOf(null, tree) }
+    return {
+      alias: parts.alias,
+      dir: parts.remotePath,
+      root,
+      sessionId: treeSessionOfContainer(tree),
+      highlight: dropHighlightOf(null, tree),
+    }
   }
   const row = node.closest(TREE_ROW_SELECTOR) // innermost <li data-files-entry>
   const base = row === null ? root : row.getAttribute('data-files-path')
@@ -463,7 +469,7 @@ function osDropPlan (node) {
     // A file (or non-interactive `other`) row means its parent directory.
     dir = remoteDirOf(parts.remotePath)
   }
-  return { alias: parts.alias, dir, highlight: dropHighlightOf(row, tree) }
+  return { alias: parts.alias, dir, root, sessionId: treeSessionOfContainer(tree), highlight: dropHighlightOf(row, tree) }
 }
 
 /**
@@ -492,30 +498,160 @@ function filesTransferOf (event) {
   return types.some(type => String(type).toLowerCase() === 'files') ? transfer : null
 }
 
-/**
- * Split an OS drop into uploadable files and refused folders. v1 does not walk
- * directories; index pairing mirrors the host's `droppedDirectories`.
- */
-function splitDroppedFolders (transfer, files) {
-  const folders = []
-  const kept = []
-  const items = Array.from(transfer?.items ?? []).filter(item => item.kind === 'file')
-  let cursor = 0
-  for (const file of files) {
-    let isDirectory = false
-    const item = items[cursor]
-    cursor += 1
-    if (item !== undefined) {
-      try {
-        isDirectory = item.webkitGetAsEntry?.()?.isDirectory === true
-      } catch {
-        isDirectory = false
-      }
-    }
-    if (isDirectory) folders.push(file)
-    else kept.push(file)
+/** Members (files + directories) one dropped tree may expand to; mirrors `PACKED_MAX_MEMBERS`. */
+const OS_DROP_TREE_MEMBER_LIMIT = 20_000
+
+/** Count one walked member; false once the tree is over the cap (whole-batch refusal). */
+function droppedMemberWithinLimit (state) {
+  if (state.overflow) return false
+  state.members += 1
+  if (state.members > OS_DROP_TREE_MEMBER_LIMIT) state.overflow = true
+  return !state.overflow
+}
+
+/** Remember every ancestor directory of a file, so only empty dirs need mkdir. */
+function markDroppedFileAncestors (state, relPath) {
+  let at = relPath
+  for (;;) {
+    state.hasFiles.add(at)
+    const cut = at.lastIndexOf('/')
+    if (cut < 0) return
+    at = at.slice(0, cut)
   }
-  return { files: kept, folders }
+}
+
+/** Nesting depth of a relative directory path; shallower dirs are created first. */
+function droppedTreeDepth (relPath) {
+  return String(relPath).split('/').filter(segment => segment !== '').length
+}
+
+/**
+ * Chromium hands out at most 100 entries per `readEntries` call, so one call
+ * silently drops the rest of a large folder: loop until the reader is empty.
+ */
+async function readDroppedDirectoryEntries (entry) {
+  const reader = entry.createReader()
+  const all = []
+  for (;;) {
+    const batch = await new Promise((resolve, reject) => {
+      try {
+        reader.readEntries(resolve, reject)
+      } catch (err) {
+        reject(err)
+      }
+    })
+    if (!Array.isArray(batch) || batch.length === 0) return all
+    all.push(...batch)
+  }
+}
+
+/** Read the File behind one dropped entry, or null when the browser refuses it. */
+function readDroppedEntryFile (entry) {
+  return new Promise(resolve => {
+    try {
+      if (typeof entry.file !== 'function') {
+        resolve(null)
+        return
+      }
+      entry.file(resolve, () => resolve(null))
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+/** Assemble the walker's answer: files, the dirs needing mkdir, skips and the cap. */
+function finishDroppedTree (state) {
+  const dirs = state.dirs
+    .filter(dir => !state.hasFiles.has(dir))
+    .sort((a, b) => droppedTreeDepth(a) - droppedTreeDepth(b) || (a < b ? -1 : a > b ? 1 : 0))
+  return {
+    files: state.files,
+    dirs,
+    unreadable: state.unreadable,
+    folders: state.folders,
+    ...(state.overflow ? { overflow: true, limit: OS_DROP_TREE_MEMBER_LIMIT } : {}),
+  }
+}
+
+/** Walk one dropped directory: files keep their relative path, dirs are collected for mkdir. */
+async function walkDroppedDirectory (entry, relPath, state) {
+  if (!droppedMemberWithinLimit(state)) return
+  state.folders += 1
+  state.dirs.push(relPath)
+  let children
+  try {
+    children = await readDroppedDirectoryEntries(entry)
+  } catch {
+    state.unreadable.push(relPath)
+    return
+  }
+  for (const child of children) {
+    if (state.overflow) return
+    const childPath = `${relPath}/${child.name}`
+    if (child.isDirectory === true) {
+      await walkDroppedDirectory(child, childPath, state)
+      continue
+    }
+    if (!droppedMemberWithinLimit(state)) return
+    const file = await readDroppedEntryFile(child)
+    if (file === null) {
+      state.unreadable.push(childPath)
+      continue
+    }
+    state.files.push({ file, relPath: childPath })
+    markDroppedFileAncestors(state, relPath)
+  }
+}
+
+/**
+ * Expand an OS drop into the files and directories it carries: directories are
+ * flattened into relative paths so the remote side gets the same tree, and
+ * only directories with no file descendant are listed for explicit mkdir (a
+ * non-empty parent chain is created by the upload's own mkdirp). A missing
+ * entry API falls back to the single file the item carries.
+ */
+async function walkDroppedTree (items, hooks) {
+  const extra = hooks ?? {}
+  const state = { files: [], dirs: [], unreadable: [], hasFiles: new Set(), members: 0, overflow: false, folders: 0 }
+  const list = Array.from(items ?? []).filter(item => item?.kind === 'file')
+  if (list.length === 0) {
+    for (const file of Array.from(extra.files ?? [])) {
+      if (file === null || file === undefined) continue
+      if (!droppedMemberWithinLimit(state)) break
+      state.files.push({ file, relPath: typeof file.name === 'string' ? file.name : '' })
+    }
+    return finishDroppedTree(state)
+  }
+  for (const item of list) {
+    if (state.overflow) break
+    let entry = null
+    try {
+      entry = item.webkitGetAsEntry?.() ?? null
+    } catch {
+      entry = null
+    }
+    if (entry === null) {
+      const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null
+      if (file !== null && droppedMemberWithinLimit(state)) {
+        state.files.push({ file, relPath: typeof file.name === 'string' ? file.name : '' })
+      }
+      continue
+    }
+    if (entry.isDirectory === true) {
+      if (state.folders === 0) extra.onDirectory?.()
+      await walkDroppedDirectory(entry, entry.name, state)
+      continue
+    }
+    if (!droppedMemberWithinLimit(state)) break
+    const file = await readDroppedEntryFile(entry)
+    if (file === null) {
+      state.unreadable.push(entry.name)
+      continue
+    }
+    state.files.push({ file, relPath: entry.name })
+  }
+  return finishDroppedTree(state)
 }
 
 /** Remove every OS-drop outline, including one left by an older bundle. */
@@ -830,7 +966,7 @@ export {
   osDropPlan,
   dropHighlightOf,
   filesTransferOf,
-  splitDroppedFolders,
+  walkDroppedTree,
   clearOsDropHighlight,
   setOsDropHighlight,
   GESTURE_CLAIMS_KEY,

@@ -253,3 +253,16 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 3. 客户端共享 `client.kernel.js` 里补上了先前漏重建的 `API.vault` 键（FF/35 提交时未重跑 `build`）。
 
 验证：`host-card` 84（基线 55）、`edit-workspace-flow` 127（基线 103）、`routes` 436（基线 419）、`store-secrets` 146、`locale-register` 64、`client-shape` 478、`client-deps` 196 全绿；未在真实浏览器与真实主机实点。
+
+---
+
+## FF/21 本地文件夹拖入远端文件树（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：walker 放在 `src/client/kernel/os-drop.js`（`walkDroppedTree` / `readDroppedDirectoryEntries` 循环到空 / 20,000 成员上限整批 `overflow`），入队与目录补齐在 `src/client/entry/file-panel-actions.js`（`dropTreeInto`）、`src/client/entry/selection.js`（`queueTreeUploads` / `ensureDroppedDirs`）与 `src/client/entry/queue.js`（`enqueueUploads` 以 `relativeDirOf(relPath)` 拼父目录、`name` 保持单段基名）。`postFileInChunks` 的 `dir` 参数语义明确为最终父目录。中英文案与 `docs/features.md` / `docs/ui.md` / `CHANGELOG.md` 同步。
+
+有意偏差与边界：
+1. 源码按现有分块职责落在 `os-drop.js` 与 `entry/queue.js` / `selection.js` / `file-panel-actions.js`，而非全塞进 `entry/index.js`（入口 index 只做转发），未改服务端协议。
+2. 只对**无文件后代**的空目录显式调 `POST /mkdir`，并在 `ensureDroppedDirs` 内按深度补齐祖先（`/mkdir` 路由只建单级）；非空目录父链仍由 `sftpMkdirp` 顺带创建，`409` 视为已存在。
+3. 反向验证 `scripts/reverse/reverse-verify-os-drop.mjs` 首轮抓到「去掉 `relativeDirOf` 测试仍绿」的盲区：原用例把 `enqueueUploads` 整体打桩只断言到入队参数，随后在 `tree-os-drop-smoke.mjs` 增加真实 `enqueueUploads` 提升执行用例，断言 `remotePath` / `dir` / 单段 `name` 与 `runUploadJob` 目标目录，复跑变异变红。
+
+验证：`npm run check` 全绿（110 套件）；`reverse-verify-os-drop.mjs` 4 个变异全红、还原后 `tree-os-drop` 91 项全绿；未在真实浏览器向真实 SSH 主机拖入含子目录/空目录的本地文件夹做实机核验。

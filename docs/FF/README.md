@@ -2,7 +2,7 @@
 
 > 定位：**已完成工作流的索引**。这个目录原先放的是待实施的设计方案（`NN-<topic>.md`）与一次性任务书（`NN-<topic>-prompt.md`）；按约定，实施完成后任务书删除，只留下表里的落点与 [implemented-notes.md](./implemented-notes.md) 的实施记录；28/29/34/35/36/39 以 O 前缀保留。配套的**问题**任务书在 [docs/FX](../FX/README.md)，两边依赖关系见 FX 索引「依赖关系」一节。
 >
-> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24，已在分支实现，待真机验收 / 发版）→ 27–39 候选任务书（2026-12-25，其中 6 份已实施并以 O 前缀保留）→ 0.4.8 发布（2026-12-26，仅 main 的 O28/O29/O34/O35 等）。**26/C16 与 O36/O39 已在 `ff-26-multi-remote-workspace` 分支实现并合并 0.4.8 发版提交，但尚未随 0.4.8 发布，待真机验收 / 发版**；**21 是待实施的功能任务书**（P1）；27–39 其余 7 份是 FF/24 候选功能的成形任务书，是否立项由用户拍板。
+> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24，已在分支实现，待真机验收 / 发版）→ 27–39 候选任务书（2026-12-25，其中 6 份已实施并以 O 前缀保留）→ 0.4.8 发布（2026-12-26，仅 main 的 O28/O29/O34/O35 等）→ 21 在 ff-batch1 分支完成（2026-12-26，未发布）。**26/C16 与 O36/O39 已在 `ff-26-multi-remote-workspace` 分支实现并合并 0.4.8 发版提交，O21 已在 `ff-batch1` 分支完成，三者均未随 0.4.8 发布**；当前无已排期未实施的功能任务书；27–39 其余 7 份是 FF/24 候选功能的成形任务书，是否立项由用户拍板。
 >
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
@@ -10,9 +10,8 @@
 
 | 文件 | 内容 | 状态 |
 | --- | --- | --- |
-| [README.md](./README.md) | 本页：已完成工作流落点表、21 任务书、27–39 候选任务书、宿主事实、判定不做 | 完成 |
+| [README.md](./README.md) | 本页：已完成工作流落点表、27–39 候选任务书、宿主事实、判定不做 | 完成 |
 | [implemented-notes.md](./implemented-notes.md) | 各工作流实施记录：取舍、反向验证、未验证清单 | 完成 |
-| [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) | FF/21 任务书（本地文件夹拖入远端文件树） | 待实施 |
 | [24-open-items.md](./24-open-items.md) | 未做清单：21、FF/22 阶段 3 Future 项、候选功能 | 清单页 |
 | [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) | 路线 B 细化方案（已在 ff-26 分支实施，未随 0.4.8 发布，待真机验收 / 发版）：仅远端工作区可并列多个远端目录（本地不干涉、不做混用与二选一），含三层桥接复核、改名后的远程文件夹弹层与挂载前置、远端图标、授权根集合、按需兜底与反向验证 | 已完成（分支，未随 0.4.8 发布） |
 | [27–39 候选任务书](#候选功能任务书未排期o-前缀已实施) | FF/24 候选 C1、C3–C10、C12–C15 的任务书：6 份 O 前缀中 4 份（O28/O29/O34/O35）已随 0.4.8 发布，2 份（O36/O39）仅在 ff-26 分支、未随 0.4.8 发布；其余 7 份未排期（C2、C11 已判定不做） | 4 份已随 0.4.8 发布 / 2 份分支未发布 / 7 份未排期 |
@@ -36,6 +35,7 @@
 | 13 | **已实施**：逐文件变更捕获补全——`fs-shim` 认识「已学习的裸远端路径」（`src/fs/capture-paths.js`），变更面板在远端也有 before / after 文本；命中不扩权（挂载根 / 停用围栏照旧）、不为捕获拨号、超 256 KiB 按 `EFBIG` 缺席处理、跨主机歧义不猜 | `docs/architecture.md` 的内建桥接表与「学习到的裸远端路径」两行；`docs/features.md` 的「逐文件文本对比是远端盲区」改写；`tests/fs/capture-bridge-smoke.mjs`（43 项）；取舍见 [implemented-notes.md](./implemented-notes.md#ff13-逐文件变更捕获补全2026-11-28) |
 | 15 | **已实施**：目录传输加速——`engine.execStream` 流式通道 + 远端 `tar` 单流打包（packed）/ 无 `tar` 时按 `大小:mtime` 增量跳过（incremental）/ 都不成立回 per-file；`tar` 探测多验 `--version` 家族，BusyBox 不算可用 | `docs/features.md` 的「目录树的快路（`mode`）」一行；`tests/engine/exec-stream-smoke.mjs`（26 项）、`tests/transfer/transfer-packed-smoke.mjs`（70 项）、`tests/transfer/transfer-incremental-smoke.mjs`（38 项）；取舍与真机修正见 [implemented-notes.md](./implemented-notes.md#ff15-目录传输加速packed-incremental2026-11-28) |
 | 20 | **已实施**：不选 shell 时启动远端默认登录 shell——解析顺序 完全相等 → `loginShell` → 家族 → `sh -l`，只读探测缓存（开终端不发往返），`loginShell` / `exactShellProfile` 两个新方法 | `docs/architecture.md` 的「接管 `ctx.terminalController.shells()`」一节；`tests/surface/remote-shells-smoke.mjs`（83 项）；取舍见 [implemented-notes.md](./implemented-notes.md#ff20-远端默认登录-shell2026-11-28) |
+| 21 | **已完成（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）**：本地文件夹拖入远端文件树递归展开——`readEntries` 循环到空、成员上限 20,000 超限整批拒绝、单文件 1 GiB 沿用预检；只有无文件后代的空目录按深度升序补 `POST /mkdir`（409 忽略），文件以 `path` 带相对目录、`name` 只放基名走既有分片上传；覆盖/改名询问按目标子目录分组探测，提示注明当前同名策略；本地工作区继续拒绝、树外拖放归宿主 | `src/client/kernel/os-drop.js`、`src/client/kernel/index.js`、`src/client/entry/file-panel-actions.js`、`src/client/entry/queue.js`、`src/client/entry/selection.js`、`src/client/locale/index.js`、`tests/client/tree-os-drop-smoke.mjs`、`scripts/reverse/reverse-verify-os-drop.mjs`；任务书保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)；取舍见 [implemented-notes.md](./implemented-notes.md) |
 | 22 | **已完成（当前范围：阶段 0–2）**：统一 access boundary、共享 byte window、operation controller、错误出口；共享 file lock/atomic write；transfer backend、operation journal、Markdown worker。阶段 3 保留为 Future，按触发条件立项；3.2 隔离预览已于 2026-12-18 核验为已满足，其余见 [24-open-items.md](./24-open-items.md) | `src/routes/boundary.js`、`src/core/{file-lock,atomic-write,byte-window}.js`、`src/engine/operation-journal.js`、`src/transfer/packed.js` 的 `selectTreeBackend()`、`src/client/markdown-worker.js`；取舍与未验证项见 [implemented-notes.md](./implemented-notes.md#ff22-m1m22026-12-052026-12-06-验证) |
 | 23 | **已完成（含 Future F2–F5）**：0.3.0-rc.1 升级审查——`verify` 按方向取「实际写入的两侧」（rename 校验 `.1` 新路径、skip 不校验）、工具卡呈现校验结论与跳过原因、四个门控套件对齐 0.3.0 形状；短期 S1 真机下载 `verify` 往返已验（2026-12-15）、S2 被发版超越；中期 `sidesOfTransfer` 唯一映射点（`src/transfer/transfer-rules.js`）、替身宿主知识收进 `tests/support/host-doubles.mjs` 与 `fake-transfer-engine.mjs`、client-chunk 构造统一均已落地；Future（2026-12-16）：续传 digest 权威判定与 kernel probe 携带源摘要、`src/core/host-shapes.js` 的 `HOST_GENERATIONS` 代次表与探测入口（修掉负向推断）、`src/core/transfer-verification.js` 归一 + `transfer-copy-smoke` 契约，F5 核实上游未修保持跟踪 | `src/transfer/transfer.js`、`src/transfer/transfer-rules.js`、`src/surface/tools.js`、`src/client/kernel/index.js`、`tests/transfer/transfer-smoke.mjs` + 四个门控套件；取舍见 [implemented-notes.md](./implemented-notes.md#ff23-03x-升级审查立即修复2026-12-13) |
 | 25 | **已完成（2026-12-19）**：命令审计磁盘半边改为固定 4 段 append-only JSONL，新增可配置磁盘上限（默认 4 MiB，256 KiB–64 MiB），保留条数同时约束内存环、界面窗口与磁盘总行数；跨进程锁内追加与轮转、按 `id` 合并读盘与本进程环、启动迁移旧单文档、失败保留待写队列并重试；面板增加磁盘上限，`GET /audit` 返回合并总数与磁盘字节 | `src/engine/command-log.js`、`src/engine/audit-limits.js`、`src/engine/engine.js`、`src/routes/workspaces.js`、`src/client/panel-audit/index.js`、`tests/engine/command-log-smoke.mjs`、`tests/engine/command-log-multiprocess-smoke.mjs`；取舍见 [implemented-notes.md](./implemented-notes.md#ff25-append-only-命令审计2026-12-19) |
@@ -47,13 +47,9 @@
 | 36 | **已在 ff-26 分支完成（2026-12-25），未随 0.4.8 发布**：单文件上传/下载字节流走惰性传输专用 SFTP 会话（不回退控制通道），可选 `transferConcurrency`（默认 1，范围 1–4）按连续完成前缀推进进度与续传 | `src/engine/engine.js`、`src/transfer/transfer.js`、`src/index.js`、`tests/engine/connection-lifecycle-smoke.mjs`、`tests/transfer/transfer-smoke.mjs`；任务书保留为 [O36-sftp-multiplex-concurrency-prompt.md](./O36-sftp-multiplex-concurrency-prompt.md) |
 | 39 | **已在 ff-26 分支完成（2026-12-25），未随 0.4.8 发布**：传输完整性校验——ZIP data descriptor 字节级断言、ZIP64 8 字节形状与无签名描述符验证，Python `zipfile` 与系统 `unzip -t` 外部读者核验（CI 确保 `unzip` 存在、缺失即失败）；`reverse-verify-archive.mjs` 修正源码锚点并补 4 个描述符变异 | `tests/transfer/archive-smoke.mjs`、`scripts/reverse/reverse-verify-archive.mjs`、`.github/workflows/ci.yml`；任务书保留为 [O39-transfer-integrity-verification-prompt.md](./O39-transfer-integrity-verification-prompt.md) |
 
-## 功能任务书（21 待实施；27–39 候选，6 份已实施：4 份随 0.4.8 发布、2 份仅 ff-26 分支）
-
-| # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
-| --- | --- | --- | --- | --- |
-| 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传（`path` 带相对目录、`name` 只放基名，服务端零改动） | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
-
 ## 候选功能任务书（未排期；O 前缀已实施）
+
+当前没有已排期、尚未实施的功能任务书（21 已于 2026-12-26 在 ff-batch1 分支完成，任务书保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)）。
 
 来自 [24-open-items.md](./24-open-items.md) 的候选功能。C2（最近远程目录）、C11（补丁层上游化）已于 2026-12-25 判定不做，不写任务书；C16 已在 ff-26 分支实现，未随 0.4.8 发布。该批共 13 份任务书；其中 28、29、34、35、36、39 已完成构建、改名为 `O` 前缀并列入上方已完成表——4 份（O28/O29/O34/O35）已随 0.4.8 发布，2 份（O36/O39）仅在 ff-26 分支、未随 0.4.8 发布；以下 7 份仍未排期（`O` 前缀表示已实施留存的方案，不是废弃标记）。
 
@@ -67,7 +63,7 @@
 | 37 | C13 | OpenSSH 配置兼容性收敛 | 中 | [37-openssh-config-convergence-prompt.md](./37-openssh-config-convergence-prompt.md) |
 | 38 | C14 | 结构化可观测性（OpenTelemetry 风格 span） | 中到高 | [38-structured-observability-spans-prompt.md](./38-structured-observability-spans-prompt.md) |
 
-路线图口径：**近期** 21（13、20、22、25、O28/O29/O34/O35 已完成并随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收 / 发版；问题侧 FX/12 已完成，当前无活跃任务书）；**候选** 27、30–33、37、38 共 7 份未排期；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
+路线图口径：**近期** 无已排期未实施任务（21 已在 ff-batch1 分支完成、未发布；13、20、22、25、O28/O29/O34/O35 已完成并随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收 / 发版；问题侧 FX/12 已完成，当前无活跃任务书）；**候选** 27、30–33、37、38 共 7 份未排期；14、19 已于 2026-12-18 判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项。
 
 修改计划 [FF/26](./26-multi-remote-workspace-directories.md) 已于 2026-12-24 在 `ff-26-multi-remote-workspace` 分支实施完成，并已合并 0.4.8 发版提交，但**未随 0.4.8 发布**，待真机验收 / 发版；已移入上方「已完成的工作流」表，不再列作待实施。
 

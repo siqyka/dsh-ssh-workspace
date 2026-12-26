@@ -1904,7 +1904,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
     'a drift here is a 413 after sending bytes the picker should have refused')
   check('oversized picks are refused as a list, before the queue',
     /function splitOversizeFiles \(files, limit/u.test(client) &&
-      /const split = splitOversizeFiles\(files\)/u.test(client),
+      /const split = splitOversizeFiles\(entries\.map\(entry => entry\.file\)\)/u.test(client),
     'a batch would discover the limit one failure at a time')
   check('progress cannot move backwards in the store',
     /bytes <= item\.bytesDone/u.test(client) && /capped <= item\.bytesDone/u.test(client),
@@ -2015,7 +2015,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
       /'transfer\.conflictRename'/u.test(client),
     'an answer without an executor would look like a choice and act like none')
   check('the upload rename answer opens the per-file rename dialog with the batch names',
-    /if \(action === 'rename'\) \{\s*\n\s*const renameTo = await openTransferRenameDialog\(\{ alias, dir, names: conflicting, batchNames: names \}\)/u.test(client) &&
+    /if \(action === 'rename'\) \{\s*\n\s*const renameTo = await openTransferRenameDialog\(\{\s*\n\s*alias,\s*\n\s*dir,\s*\n\s*names,\s*\n\s*batchNames: entries\.map\(entry => entry\.relPath\),\s*\n\s*\}\)/u.test(client) &&
       /resolveUploadRenamePlan\(request\.alias, request\.dir, request\.names, inputs\.map\(input => input\.value\), request\.batchNames \?\? request\.names\)/u.test(client),
     'Rename would silently auto-name files instead of letting the user edit each one')
   check('the rename dialog leaves untouched fields to the engine rule and keeps typed names per file',
@@ -2025,7 +2025,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
     'the outside name.1/name.2 rule or the per-file map would be lost on the way to the queue')
   check('a custom upload name travels through the queue item into every chunk',
     /const targetName = typeof chosen === 'string' && chosen !== '' \? chosen : undefined/u.test(client) &&
-      /runUploadJob\(\{ alias, dir, file, ctx, uploadId, identity, onConflict, targetName \}\)/u.test(client) &&
+      /runUploadJob\(\{ alias, dir: parent, file, ctx, uploadId, identity, onConflict, targetName \}\)/u.test(client) &&
       /\.\.\.\(typeof targetName === 'string' && targetName !== '' \? \{ targetName \} : \{\}\)/u.test(client) &&
       /const targetName = typeof hooks\?\.targetName === 'string' && hooks\.targetName !== '' \? hooks\.targetName : file\.name/u.test(client) &&
       /name: targetName,/u.test(client),

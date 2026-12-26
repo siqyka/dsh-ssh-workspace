@@ -552,10 +552,11 @@ DSH `PathLabel` 单元格（文件面板头部、文档预览标题、交付物�
 | 识别 | `dataTransfer.types` 含 `Files`（大小写不敏感）；`dragover` 不读 `dataTransfer.files`，`drop` 才读 |
 | 落点 → 目录 | 只用 `closest`，不拼 CSS 路径、不读 `aria-expanded`、不自动展开：目录行 → 自身；展开目录内的空白 / 子文件行 / 不可点 `other` 行 → 所属目录；树体空白与头部按钮 → `data-files-root` |
 | 高亮 | 标记属性 `data-sshwsp-osdrop` + 内联 `outline`（行按钮 `outline-offset: -2px`、树体 `2px`）；取行按钮而非整个 `li`，否则展开的 `li` 会套住整棵子树 |
-| 文件夹 | `webkitGetAsEntry().isDirectory` 为真即拒绝：不递归、不入队，名字只列前三个（`SSHWSP-E-OSDROP-FOLDER`） |
+| 文件夹 | `webkitGetAsEntry()` 拿到目录项后递归展开：`readEntries` 循环到空批为止（Chromium 每批最多 100 条），文件按相对路径入队、远端得到同一棵树；成员（文件 + 目录）上限 20,000，与 packed 传输同一常量，超限整批拒绝、不入队（`SSHWSP-E-OSDROP-TREE`）；展开期间提示「正在展开本地目录…」；浏览器读不出的条目跳过并随批次提示（`osdrop.foldersSkipped`，`SSHWSP-E-OSDROP-FOLDER`）；没有 `webkitGetAsEntry` 或返回 `null` 时退回按单个文件处理 |
+| 空目录 | 没有文件后代的目录（含其缺失祖先）在入队前逐个 `POST /mkdir`，已存在（409）视为成功，其余失败进批次提示（`SSHWSP-E-OSDROP-MKDIR`） |
 | 本地树 | 整批拒绝（`SSHWSP-E-OSDROP-LOCAL`），**不交给宿主**变成 composer 附件 |
 
-`resolveTargets` 只服务行菜单 / 拖拽的目标集；上传认 `osDropPlan` 的 `{alias, dir}`，落点退化到树根而非失败，入队走 `queueTreeUploads` → `enqueueUploads`，与行菜单 picker 共用同一句超限提示（`SSHWSP-E-TRANSFER-SIZE`）。浏览器队列同主机并发 1、跨主机 2，单文件上限 1 GiB，进度在托盘浮层按字节报；刷新由队列完成后的 `nudgeFilesPanel` 负责。
+`resolveTargets` 只服务行菜单 / 拖拽的目标集；上传认 `osDropPlan` 的 `{alias, dir, root, sessionId}`（`root` / `sessionId` 供 `mkdir` 路由核对会话根围栏），落点退化到树根而非失败，入队走 `queueTreeUploads` → `enqueueUploads`，与行菜单 picker 共用同一句超限提示（`SSHWSP-E-TRANSFER-SIZE`）。上传项按 `dir + '/' + relPath` 拼 `remotePath`，分片请求的 `name` 仍只带单个文件名，服务端协议不变；同名冲突探测按每个文件实际落点目录分组进行，改名映射以相对路径为键。批次提示先写「已展开 N 个文件夹」与跳过项，末尾附当前同名策略（`queue.ask` / `queue.overwrite`，不写死覆盖）。浏览器队列同主机并发 1、跨主机 2，单文件上限 1 GiB，进度在托盘浮层按字节报；刷新由队列完成后的 `nudgeFilesPanel` 负责。
 
 `ssh_workspace_transfer` 的 `direction=upload` 与面板上传同源：`exclude`（两向共用，`*` 不跨 `/`、`**` 跨、含 `/` 锚根、尾 `/` 限目录、`!` 反选，最后匹配者生效）、`onConflict`（`overwrite` / `skip` / `rename` / `refuse`）、`verify`（两侧 SHA-256 比对）。围栏在任何字节发出之前判定：不在已挂载根且不在该主机 `/tmp` 报 `FS_OUTSIDE_WORKSPACE`，工作区已停用报 `FS_PERMISSION_DENIED`（文案带 `the remote workspace is detached`），`workspace-write` 下不是本会话自己的工作区报 `FS_SANDBOX_DENIED`；失败行带诊断码与原话，不给重试。
 

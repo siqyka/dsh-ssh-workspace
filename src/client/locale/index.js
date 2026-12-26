@@ -605,14 +605,21 @@ const zh = {
   'transfer.networkFailFast': '请求没能到达服务端（{seconds} 秒内即失败）：应用可能正在重启，或该请求被浏览器扩展拦截',
   'transfer.retried': '（已自动重试一次）',
   'transfer.notRemote': '该文件不在远端工作区中',
-  // A folder drop is refused as a whole: walking it would turn one gesture
-  // into an unbounded number of queue items. The sentence names what was
-  // refused and offers the two paths that do work.
-  'osdrop.folders': '暂不支持拖入文件夹（{names}）；请拖文件或使用上传按钮',
-  // When the same drop also carried files, the refusal rides on the batch
-  // toast instead of opening a second one: two toasts replace each other and
-  // the sentence that matters disappears first.
-  'osdrop.foldersSkipped': '已跳过文件夹：{names}',
+  // A dropped folder is expanded into the same tree on the remote side; the
+  // batch note says how many folders were walked, and a big walk announces
+  // itself because the queue stays empty until it finishes.
+  'osdrop.folders': '已展开 {n} 个文件夹',
+  'osdrop.expanding': '正在展开本地目录…',
+  // Over the member cap the whole gesture is refused: half a tree would look
+  // like a completed drop.
+  'osdrop.tooMany': '拖入的目录超过 {limit} 项上限，未上传任何文件',
+  // Entries the browser refused to read ride on the batch toast, with the
+  // reason beside their names.
+  'osdrop.foldersSkipped': '跳过 {names}（{reason}）',
+  'osdrop.unreadable': '无法读取',
+  // Empty folders are created explicitly; a refusal that is not "already
+  // there" (409) is reported rather than silently leaving a missing folder.
+  'osdrop.mkdirFailed': '部分目录未能创建：{names}',
   'osdrop.local': '本地工作区不能接收系统文件；请把文件拖到远端工作区',
   // A cancel has no other visible trace on the batch paths, so it gets a
   // line of its own instead of the failure wording.
@@ -1393,13 +1400,15 @@ const en = {
   'transfer.networkFailFast': 'the request never reached the server (it failed within {seconds}s): the app may be restarting, or an extension blocked it',
   'transfer.retried': ' (retried once)',
   'transfer.notRemote': 'That file is not in a remote workspace',
-  // Folder drops are refused as a whole: walking one would turn a single
-  // gesture into an unbounded number of queue items.
-  'osdrop.folders': 'Folders cannot be dropped yet ({names}); drop files or use the upload button',
-  // When the same drop also carried files, the refusal rides on the batch
-  // toast instead of opening a second one: two toasts replace each other and
-  // the sentence that matters disappears first.
-  'osdrop.foldersSkipped': 'Skipped folders: {names}',
+  // A dropped folder is expanded into the same tree on the remote side; the
+  // batch note says how many folders were walked, and a big walk announces
+  // itself because the queue stays empty until it finishes.
+  'osdrop.folders': 'Expanded {n} folder(s)',
+  'osdrop.expanding': 'Expanding local folders…',
+  'osdrop.tooMany': 'The dropped folder has more than {limit} entries; nothing was uploaded',
+  'osdrop.foldersSkipped': 'Skipped {names} ({reason})',
+  'osdrop.unreadable': 'unreadable',
+  'osdrop.mkdirFailed': 'Some folders could not be created: {names}',
   'osdrop.local': 'A local workspace cannot take files from the system; drop them into a remote workspace',
   'transfer.pickCanceled': 'Cancelled: no destination folder was chosen',
   'transfer.doneDownload': 'Downloaded {name} ({size})',

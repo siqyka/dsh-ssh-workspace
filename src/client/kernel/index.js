@@ -974,6 +974,24 @@ function remoteDirOf (remotePath) {
 }
 
 /**
+ * Join a remote directory with a relative path; an empty relative path keeps
+ * the directory and the root never doubles its slash ('/' + 'a' is '/a').
+ */
+function joinRemoteDir (base, rel) {
+  const root = typeof base === 'string' ? base.replace(/\/+$/u, '') : ''
+  const tail = typeof rel === 'string' ? rel.replace(/^\/+|\/+$/gu, '') : ''
+  if (tail === '') return root === '' ? '/' : root
+  return root === '' ? `/${tail}` : `${root}/${tail}`
+}
+
+/** Directory part of a relative upload path: 'a/b/c.txt' is 'a/b', 'c.txt' is ''. */
+function relativeDirOf (relPath) {
+  const text = typeof relPath === 'string' ? relPath : ''
+  const cut = text.lastIndexOf('/')
+  return cut < 0 ? '' : text.slice(0, cut)
+}
+
+/**
  * Pick a destination FILE, or say why that is not possible here.
  *
  * The picker opens BEFORE the request: `showSaveFilePicker` needs transient
@@ -1346,6 +1364,8 @@ async function sha256HexOfFile (file) {
  * staging path comes from `uploadId` so a paused upload can resume; probe
  * and chunks carry the source SHA-256 once computed, reused for publication.
  *
+ * @param {string} dir - FINAL parent directory: a dropped folder's relative
+ *   path is already folded in by the caller, and `name` stays one segment.
  * @param {File} file - the bytes.
  * @param {string} [hooks.targetName] - destination name when the user renamed this upload; defaults to file.name.
  * @param {(bytes: number) => void} [hooks.onProgress] - bytes accepted.
@@ -1995,6 +2015,7 @@ export {
   isNetworkFailure,
   isUsableForgeSplit,
   joinLocalPath,
+  joinRemoteDir,
   makeLocalPicker,
   mentionToken,
   mismatchOf,
@@ -2015,6 +2036,7 @@ export {
   readResponseBlob,
   referenceFor,
   refreshFilesPanel,
+  relativeDirOf,
   remoteDirOf,
   remoteTargetOf,
   renameAnchorOf,
@@ -2044,4 +2066,4 @@ export {
 }
 
 export { COMPOSER_CARD_SELECTOR, DRAG_MIME, OS_TREE_SELECTOR, TREE_ROW_SELECTOR } from './selectors.js'
-export { TREE_BODY_SELECTOR, applyTreeSelection, blankMenuScopeOf, clearOsDropHighlight, clearTreeTextSelection, dragPayloadFrom, dropFolderNames, dropOffsetFromEvent, dropPointFromEvent, filesTransferOf, firstClaim, focusSoleComposer, focusTreeCursor, hideDropCaret, localBlankTargetOf, osDropPlan, readComposerRoot, rememberTreeSelection, resolveComposerTarget, resolveTargets, resolveTreeAnchor, setOsDropHighlight, showDropCaret, splitDroppedFolders, treeAnchorPath, treeContainerOf, treeRootOfContainer, treeRowModel, treeRowSelectable, treeScopeKeyOf, treeSelectableRows, treeSelectedItems, treeSelectionContainers, treeSelectionScopes, treeSelectionStates, treeSessionOfContainer } from './os-drop.js'
+export { TREE_BODY_SELECTOR, applyTreeSelection, blankMenuScopeOf, clearOsDropHighlight, clearTreeTextSelection, dragPayloadFrom, dropFolderNames, dropOffsetFromEvent, dropPointFromEvent, filesTransferOf, firstClaim, focusSoleComposer, focusTreeCursor, hideDropCaret, localBlankTargetOf, osDropPlan, readComposerRoot, rememberTreeSelection, resolveComposerTarget, resolveTargets, resolveTreeAnchor, setOsDropHighlight, showDropCaret, treeAnchorPath, treeContainerOf, treeRootOfContainer, treeRowModel, treeRowSelectable, treeScopeKeyOf, treeSelectableRows, treeSelectedItems, treeSelectionContainers, treeSelectionScopes, treeSelectionStates, treeSessionOfContainer, walkDroppedTree } from './os-drop.js'

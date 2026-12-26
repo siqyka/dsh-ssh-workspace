@@ -5,13 +5,9 @@
 
 ## 一、已排期、尚未实施的功能任务书
 
-来自 [docs/FF/README.md](./README.md) 的「功能任务书（21 待实施）」。这些任务书不是「触发才立项」的 Future 项。
+**当前为空**：原 21（本地文件夹拖入远端文件树）已于 2026-12-26 在 `ff-batch1` 分支完成（未随 0.4.8 发布），任务书保留为 [O21-folder-drop-upload-prompt.md](./O21-folder-drop-upload-prompt.md)；27–39 中未完成的 7 份均属未排期候选（见下方「三、候选功能」），不是已排期任务。
 
-| # | 工作流 | 优先级 / 复杂度 | 前置 | 任务书 |
-| --- | --- | --- | --- | --- |
-| 21 | 本地文件夹拖入远端文件树：递归展开 + 相对路径保留 + 空目录补 `POST /mkdir`，文件仍走现有分片上传 | P1 / 低 | 无 | [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) |
-
-路线图口径（[docs/FF/README.md](./README.md)）：**近期** 21（O28/O29/O34/O35 已随 0.4.8 发布；26/C16、O36/O39 已在 ff-26 分支实现，未随 0.4.8 发布，待真机验收 / 发版）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
+路线图口径（[docs/FF/README.md](./README.md)）：**近期** 无已排期未实施任务（O28/O29/O34/O35 已随 0.4.8 发布；26/C16 与 O36/O39 已在 ff-26 分支实现、未随 0.4.8 发布，待真机验收 / 发版；21 在 ff-batch1 分支完成、未发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
 
 ## 二、触发条件未到的 Future 项（未立项）
 
@@ -80,7 +76,6 @@
 ## 相关
 
 - [docs/FF/README.md](./README.md) — 工作流索引与完成范围
-- [21-folder-drop-upload-prompt.md](./21-folder-drop-upload-prompt.md) — 待实施任务书
 - [26-multi-remote-workspace-directories.md](./26-multi-remote-workspace-directories.md) — 多远端目录与跨根写授权的修改计划（已在 ff-26 分支实施，未随 0.4.8 发布，待真机验收 / 发版）
 - [implemented-notes.md](./implemented-notes.md) — 各工作流实施取舍
 - [docs/FX/README.md](../FX/README.md) — 已确认的问题（P34–P36、P38 已于 2026-12-22 实施，任务书已删除；P37 不实施）

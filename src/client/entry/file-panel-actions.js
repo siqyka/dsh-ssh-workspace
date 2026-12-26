@@ -61,7 +61,6 @@ import {
   rowReferenceKind,
   setOsDropHighlight,
   showDropCaret,
-  splitDroppedFolders,
   toastError,
   transferQueueProgress,
   treeContainerOf,
@@ -69,6 +68,7 @@ import {
   treeSelectableRows,
   treeSessionOfContainer,
   treeSelectedItems,
+  walkDroppedTree,
 } from './bindings.js'
 
 export {
@@ -77,6 +77,50 @@ export {
   installTreeDragBridge,
   installTreeMenuBridge,
   renderMenuDom,
+}
+
+/**
+ * Expand one OS drop (files and folders) into the remote tree. The walk is
+ * async because a folder's entries are read asynchronously; the drop event
+ * itself was already claimed synchronously by the caller.
+ *
+ * @param {{alias: string, dir: string, root?: string, sessionId?: string}} plan - drop destination.
+ * @param {Array<object>} items - DataTransferItemList entries.
+ * @param {Array<File>} files - DataTransfer.files, the fallback when items are absent.
+ */
+async function dropTreeInto (plan, items, files) {
+  const walked = await walkDroppedTree(items, {
+    files,
+    onDirectory: () => notifyUser(translate('osdrop.expanding'), 'muted'),
+  })
+  if (walked.overflow === true) {
+    // A partial tree would leave half the folder on the host: refuse the whole
+    // gesture and say how big the limit is.
+    notifyUser(toastError(
+      translate('osdrop.tooMany', { limit: walked.limit }),
+      plan.dir,
+      'SSHWSP-E-OSDROP-TREE',
+    ))
+    return
+  }
+  if (walked.files.length === 0 && walked.dirs.length === 0) {
+    if (walked.unreadable.length > 0) {
+      notifyUser(toastError(
+        translate('osdrop.foldersSkipped', {
+          names: dropFolderNames(walked.unreadable),
+          reason: translate('osdrop.unreadable'),
+        }),
+        walked.unreadable,
+        'SSHWSP-E-OSDROP-FOLDER',
+      ))
+    }
+    return
+  }
+  await queueTreeUploads(plan.alias, plan.dir, walked.files, {
+    dirs: walked.dirs,
+    skipped: walked.unreadable,
+    expanded: walked.folders,
+  }, { root: plan.root, sessionId: plan.sessionId })
 }
 
 // =========================================================================
@@ -794,23 +838,12 @@ function installTreeDragBridge (ctx) {
         notifyUser(toastError(translate('osdrop.local'), plan.root, 'SSHWSP-E-OSDROP-LOCAL'))
         return
       }
+      const items = Array.from(transfer.items ?? [])
       const files = Array.from(transfer.files ?? [])
-      if (files.length === 0) return
-      const split = splitDroppedFolders(transfer, files)
-      if (split.files.length > 0) {
-        // The refusal rides on the batch toast, not beside it: one toast at
-        // a time is the rule, so a second sentence opened here would erase
-        // the upload's own line a moment later (or be erased by it).
-        void queueTreeUploads(plan.alias, plan.dir, split.files, split.folders)
-      } else if (split.folders.length > 0) {
-        // Nothing was queued, so there is no batch to carry the note — the
-        // refusal is the whole outcome and stands on its own.
-        notifyUser(toastError(
-          translate('osdrop.folders', { names: dropFolderNames(split.folders) }),
-          split.folders.map(file => file.name),
-          'SSHWSP-E-OSDROP-FOLDER',
-        ))
-      }
+      if (items.length === 0 && files.length === 0) return
+      // Folder entries are read asynchronously; the drop is claimed above so
+      // the host never sees it while the tree is being walked.
+      void dropTreeInto(plan, items, files)
       return
     }
     const payload = dragPayload ?? dragPayloadFrom(event)
