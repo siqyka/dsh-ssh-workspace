@@ -307,7 +307,7 @@ key 认证且 `keyPath` 不存在时用警示色），其后是认证方式与�
 | 认证 | `key`（`keyPath` + 口令）/ `password` / `agent`（`agentPath`）；密码与口令从不回传浏览器，留空表示保留 |
 | 标签 / 备注 | `editor.tags`（中英文逗号分隔、最多 7 个，搜索框会匹配）、`editor.description`（最多 70 字） |
 | 默认目录 | `editor.defaultDir`（可选，留空清除；只接受 `/` 开头的远端绝对路径）；旁有「浏览…」打开 `DirectoryBrowser` 的只选目录模式，选好只回填、不挂载；别名未填时浏览按钮禁用 |
-| 跳板机链 | `editor.jumpChain` → `proxyJump` 字符串数组（有序，最多 8 跳，空数组直连）；每行可选已有别名或手输 `[user@]host[:port]`，有添加 / 删除 / 上移 / 下移与链路预览；未登记的自定义跳点只用 SSH Agent 认证，需密码或指定密钥请先建主机条目。主机卡在 `user@host:port` 同一行后面以带底色胶囊按 `hosts.jumpChain` 显示「经 A → B →」，直连不显示额外文案 |
+| 跳板机链 | `editor.jumpChain` → `proxyJump` 字符串数组（有序，最多 8 跳，空数组直连）；每行可选已有别名或手输 `[user@]host[:port]`，有添加 / 删除 / 上移 / 下移与链路预览；未登记的自定义跳点只用 SSH Agent 认证，需密码或指定密钥请先建主机条目。主机卡在 `user@host:port` 同一行后面以带底色胶囊按 `hosts.jumpChain` 显示「经 A → B → 本机」，直连不显示额外文案 |
 
 存储三档：`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json` 是唯一写入口（原子写入、保留不认识的字段）；`$DSH_HOME/dsh-ssh.json` 旧路径仍可读，首次写盘迁到新路径后旧位置不再被写；`~/.ssh/config` 是**只读回退**——存储没有该别名时列出，同名时以存储为准、编辑与删除都拒绝（`hosts.configShadow`）。测试连接 `POST /test` 只做握手级探测（不认证、不发凭据）**然后释放**，结果走 toast（成功带往返毫秒），不建记录、不 pin 主机密钥，但会把已存主机出示的未确认指纹记为待确认（`pendingHostKeys`），成功也不证明凭据有效。
 
