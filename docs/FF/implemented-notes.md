@@ -301,7 +301,7 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 
 ## FF/37 OpenSSH 配置兼容性收敛（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
 
-落点：新增黄金对比套件 `tests/hosts/ssh-config-golden-smoke.mjs`（106 项）——以本机 `ssh -G -F <fixture> <别名>` 为黄金期望，在插件声明支持的字段（hostname / user / port / identityfile / forwardagent / compression / proxyjump）上与 `HostStore.resolve` 归一化比较；`ssh` 缺失时整套 SKIP 并打印原因，绝不伪造输出。8 组 fixture 覆盖顶部全局段、first-obtained（`Host *` 在前压不住字面块、全局段 Port 压过字面块）、`Include` 位置语义与 glob / 循环 / 重复拼接、`Match`（host / originalhost / all、否定、exec 拒绝、deferred 条件）、`ProxyJump` 各形态（`none` 任意大小写、方括号 IPv6、`user@host:port`、块内 first-wins、`none` 抵消通配、自引用拒绝、逗号空格）与 `IdentityFile` 累积 / `~` 展开；注册进 `tests/run.mjs` 的 `SUITES` 与 `tests/support/suite-files.mjs`。`scripts/reverse/reverse-verify-config-subset.mjs` 重写（见偏差 1）并新增 4 个黄金契约变异。`docs/hosts.md` §三新增「OpenSSH 配置支持子集与差异分类」小节。任务书按 O 前缀惯例改名为 `docs/FF/O37-openssh-config-convergence-prompt.md`。**未改任何 `src/` 生产代码——对比子集内没有发现 bug 类差异。**
+落点：新增黄金对比套件 `tests/hosts/ssh-config-golden-smoke.mjs`（106 项）——以本机 `ssh -G -F <fixture> <别名>` 为黄金期望，在插件声明支持的字段（hostname / user / port / identityfile / forwardagent / compression / proxyjump）上与 `HostStore.resolve` 归一化比较；`ssh` 缺失时整套 SKIP 并打印原因，绝不伪造输出。8 组 fixture 覆盖顶部全局段、first-obtained（`Host *` 在前压不住字面块、全局段 Port 压过字面块）、`Include` 位置语义与 glob / 循环 / 重复拼接、`Match`（host / originalhost / all、否定、exec 拒绝、deferred 条件）、`ProxyJump` 各形态（`none` 任意大小写、方括号 IPv6、`user@host:port`、块内 first-wins、`none` 抵消通配、自引用拒绝、逗号空格）与 `IdentityFile` 累积 / `~` 展开；注册进 `tests/run.mjs` 的 `SUITES` 与 `tests/support/suite-files.mjs`。`scripts/reverse/reverse-verify-config-subset.mjs` 重写（见偏差 1）并新增 4 个黄金契约变异。`docs/hosts.md` §三新增「OpenSSH 配置支持子集与差异分类」小节。任务书曾按 O 前缀惯例改名为 O37，后于 2026-12-27 按「完成后删除任务书」约定删除。**未改任何 `src/` 生产代码——对比子集内没有发现 bug 类差异。**
 
 有意偏差与边界：
 
@@ -335,3 +335,22 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 - 全量 `npm run check`（设 `DSH_CORE_ROOT` 指向提取的宿主 `node_modules`）全绿：`104 passed, 4 partial, 2 skipped, 0 failed`（共 110 套件），采样通过断言总数 **10,022**（2026-12-26）。4 个 partial 与 2 个 skipped 的环境原因：2 个 skipped 为需真实 SSH 主机的 `live-smoke` / `acceptance-smoke`（未设 `DSH_WS_TEST_ALIAS`）；4 个 partial 分别为 `archive-smoke`（本机 Windows 未安装 `unzip`，跳过 `unzip -t` 外部校验，159 条通过）、`local-changes-remote-smoke`、`dirs-listing-smoke`、`boot-smoke`（后三者的 live/权限远端段需真实 SSH 主机或 Unix chmod 语义）。
 
 未验证项：未在真实浏览器 GUI 里实际跑一条编译命令后点击诊断或打开 `ssh://...:行号` 查看右侧栏滚动与高亮效果（代码路径与组件测试已覆盖到 `openResource` 参数与编辑器 reveal 调用）；`diagnostics[].target` 目前由工具返回，尚未接到宿主 Markdown 自动链接或插件自建点击卡片上（属任务书明确保留的边界）。
+
+## FF/22 阶段 3.5 插件契约测试（2026-12-27，无任务书）
+
+落点：
+
+- 断言层：`tests/support/peer-mode.mjs` 的 `assertHostShapes` 增加 `bySeam`（每接缝 total / ok / mismatch / unprobeable）、`unverified` 列表与 `allowUnprobeable` 选项；`mismatch` 永远失败，`unprobeable` 默认仍失败，开启 `allowUnprobeable` 时**不计入 `check` 的通过断言**、单独打印 `UNVERIFIED host shape <key> [<seam>]`，`ok` 口径为 `mismatch === 0 && (allowUnprobeable || unprobeable === 0)`。同文件导出 `conformingServices()` 工厂（每次返回全新 `Map`），`tests/core/host-shapes-smoke.mjs` 改为复用它，原有 50 项断言不变。
+- 契约套件：新增 `tests/core/seam-contracts-smoke.mjs`（接入 `tests/run.mjs` 与 `tests/support/suite-files.mjs` 的 `core` 组），三种植入——`minimal-host`（`conformingServices()` 全 22 键、UPSTREAM-1 两代各测、22 个键逐个单点变异必须报出该 seam）、`peer-stubs`（生成的 `FileSystem` stub 8 个 fs 键全 ok，其余 14 键恰好 `unverified` 且零 mismatch）、`real-composition`（真实 Cordis `Context` 挂载 `FileSystem` 子类与 conforming 服务，在插件 `apply()` 之前探测，装后断言所有接缝无 `failed` 且 `PATCH-fs` 为 `installed` 并含 `shape ok`）。真实宿主树不是 `real` 时打印 `SKIP real-composition: <原因>` 并继续跑完其它段（裸检出下 runner 记 `partial`）；`broken` 判失败。
+- parity 探查：新增 `scripts/tools/host-parity/seam-contracts.mjs`（`probes.mjs` 已达 999 行，独立探查域放同层），`probes.mjs` 只加 import、`PROBE_GROUPS` 的 `seam-contracts` 分组与 `PROBE_TABLE` 展开注册 9 项（按 `HOST_SHAPES[key].seam` 去重保序派生）。逐键在宿主源码定位方法声明（fs 8 键用表内 `stub`，其余 12 键用显式 `METHOD_LOCATORS`，多行参数列表按顶层逗号解析，rest 记下界），用表内 `expect` 推导最低参数个数判定；定位不到的键如实 `unverified`，UPSTREAM-1 按 `viewCells` / `registrations` 代次规则判定。signals 稳定可 JSON 序列化，行号证据放 `evidence`。
+- 反向验证：新增 `scripts/reverse/reverse-verify-seam-contract.mjs`，对 `tests/support/peer-mode.mjs` 做两处精确字符串变异（per-seam mismatch 计数恒 false、聚合 mismatch 计数恒 0），要求 `seam-contracts-smoke` 退出非 0，`finally` 还原后重跑变绿。
+
+验证（2026-12-27）：
+
+- 裸检出：`node tests/core/seam-contracts-smoke.mjs` → `79 passed, 0 failed`（real-composition 打印 `SKIP`）；`node tests/run.mjs host-shapes seam-contracts peer-mode doc-numbers repo-checks` → 4 套件中 `seam-contracts` 为 `partial`（79 断言）、其余 `pass`，exit 0。
+- 真实装配：以 `ELECTRON_RUN_AS_NODE=1` 的 Electron 把 `DSH_CORE_ROOT` 指向本机 `app.asar/dsh/node_modules` 跑同一套件 → `85 passed, 0 failed`（real-composition 6 项全过：零 mismatch、fs 8 键全 ok、UPSTREAM-1 识别到 0.3.0、`ssh_workspace_status` 注册、无 `failed` 接缝、`PATCH-fs` 含 `shape ok`）；临时 `DSH_HOME` 在 finally 清理。
+- parity：`node scripts/tools/probe-host-parity.mjs --host "E:/software/DSH/resources/app.asar/dsh" --electron "E:/software/DSH/DeepSeek Harness.exe" --only seam-contracts --json --out temp/seam-contracts-parity.json` → 9 个 finding 全部 `aligned`（PATCH-fs 8 键、PATCH-workspace-files 6 键、其余接缝各 1 键、UPSTREAM-1 识别为 0.3.0 `viewCells`）；`--write-baseline temp/seam-base.json` 后 `--baseline ... --fail-on-drift` 退出 0、无漂移。
+- 反向验证：`node scripts/reverse/reverse-verify-seam-contract.mjs` → 两处变异均 RED（22 failed），还原后 suite green，exit 0；`git diff tests/support/peer-mode.mjs` 只含正常改动。
+- `npm run lint`、`npm run check:lib`、`npm run check:docs` 全部 exit 0；`npm run doc-numbers` 已更新为 113 套件。
+
+未覆盖边界：real-composition 只在 Electron 下以 asar 内真实宿主 `node_modules` 运行，未在完整 DSH profile（真实 `tools` / `workingDirectory` / `workspaceRegistry` 等宿主服务与 GUI）里跑过；该段挂载的是满足形状的本地服务替身，因此 `PATCH-terminal` 等依赖 `workingDirectory` 的接缝在真实装配里只到「安装后无 failed」层，未验证真实宿主服务交互；parity `seam-contracts` 是宿主源码静态核对，未覆盖运行时 Cordis 代理后的实际函数形状（那由套件的 real-composition 段负责）。
