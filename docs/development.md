@@ -16,9 +16,9 @@
 | HTTP routes | 48 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 123 | recursive listing |
+| modules under `src/` | 124 | recursive listing |
 | test suites | 112 | `tests/run.mjs` |
-| passing assertions (sampled) | 9842 | measured 2026-12-26 |
+| passing assertions (sampled) | 9994 | measured 2026-12-27 |
 
 <!-- doc-numbers:end -->
 
@@ -270,7 +270,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `boot-smoke` | `DSH_CORE_ROOT`（远端段另需别名） | ※ | 生产顺序引导、`ctx.fs` 接管与还原、工具端到端、挂载 → 停用 → 读被拒 → 启用 |
 | `agent-scope-smoke` | 无（用生成的替身即可） | 5 | 本地、远程和缺少工作目录的会话分别检查 SSH 提示词与工具可见性（含正文链接目标写完整 `ssh://` 路径的格式与中性示例）；三代工具注册路径的本地分组过滤、独立关闭 `entry`、全关与实时切换 |
 | `tool-schemas-smoke` | `DSH_CORE_ROOT` | ※ | 工具 schema 过真实 `assertSupportedJsonSchema` |
-| `tool-results-smoke` | 无（用生成的替身即可） | 42 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次；`promoted` 字段投影与 render |
+| `tool-results-smoke` | 无（用生成的替身即可） | 91 | 返回值过自己的 output schema，断言的是**投影丢弃记录**而非返回值（直接重投必然零丢弃，等于自证）；status 只 gather 一次；`promoted` 字段投影与 render；`ssh_workspace_exec` 的 `diagnostics` 字段 schema、`openable`/`target` 不变量与路径归属映射 |
 
 **远端文件系统**
 
@@ -331,7 +331,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `diagnostics-smoke` | 无 | 65 | 面向用户的诊断环：条目字段与毫秒时间戳、**容量上限丢最旧留最新**（含「恰好等于容量」的边界）、`list()` 交出副本因而调用方改不动历史、**记录永不抛**（循环引用 / Symbol / 坏容量都不得让被观测的操作失败） |
+| `diagnostics-smoke` | 无 | 117 | 面向用户的诊断环：条目字段与毫秒时间戳、**容量上限丢最旧留最新**（含「恰好等于容量」的边界）、`list()` 交出副本因而调用方改不动历史、**记录永不抛**（循环引用 / Symbol / 坏容量都不得让被观测的操作失败）；编译诊断解析（GCC/Clang、tsc 格式、ANSI 剥离、`code` 提取、上限与消息脱敏保留路径） |
 | `exec-stream-smoke` | 无 | 36 | 流式命令通道 `engine.execStream`：一个命令一个通道、stdout 是真正的 `Readable`（背压生效）、stderr 只留 16 KiB 尾窗、**非零退出是结果不是异常**、通道没报退出状态时必须 reject（半条流不是一条流） |
 | `locale-register-smoke` | 无 | 64 | 中英词典注册、按宿主当前语言选表与主面板语言订阅，以及**插值键族**：`hosts.auth.*` / `hosts.source.*` / `localtools.*` / `toast.*` 没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文 |
 
@@ -356,8 +356,8 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `mutations-smoke` | 无 / `DSH_CORE_ROOT` | 142 | 新建 / 重命名 / 删除的纯规则与四条路由；**本地边界只取自会话 / 策略**——客户端送来的 `root` 只是选择器，发明根目录不得改变边界；`realpath` 逃逸按越界拒绝；拖动移动的 `toDir` 目标目录、冲突、移入自身子目录与跨主机拒绝；远端成功分支向 `noteWrite` 上报新旧两个拼写、被拒分支不上报 |
 | `text-routes-smoke` | `DSH_CORE_ROOT` | 121 | 三条编辑路由的**校验顺序**是主线：快检 `version` 与慢检 `revision` 都在读盘之后、写盘之前；同一秒同大小的外部改动只有内容哈希能发现；CRLF / BOM / UTF-16 / GB18030 往返；超限读 `revision: null` 因而根本无法保存；远端保存与编辑落盘后向 `noteWrite` 上报（带主机别名）、被拒不上报 |
 | `text-encoding-smoke` | 无 | 51 | 编码嗅探规则本身，三种「看起来对的错答案」：把标签错当「不是这个编码」、只靠 `textRatio` 把 `00 01 02 03` 当 UTF-16、奇数字节的头不能证明文件是奇数 |
-| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 287 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱；聊天 `ssh://` 链接点击桥（路径与行号解析、地址与宿主格式互逆、跨别名原样传递、修饰键/非链接放行、回退与拆卸） |
-| `file-editor-smoke` | 无 | 258 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话 |
+| `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 316 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱；聊天 `ssh://` 链接点击桥（路径与行号解析、地址与宿主格式互逆、跨别名原样传递、修饰键/非链接放行、回退传行号与拆卸）；`openFilePreview` 第三参定位归一、订阅通知与关闭清理 |
+| `file-editor-smoke` | 无 | 279 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话；`lineColTarget` 行/列夹取与 `revealLineLocation` 的 CodeMirror / textarea 滚动高亮 |
 | `commit-history-smoke` | 无 | 164 | 同 key 遮蔽官方 tab、渲染官方组件 + 提交条、**官方文案座位取自官方条目自己的命名空间**、折叠状态写 `localStorage` 且只认 `'1'` |
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |
 | `backdrop-dismiss-smoke` | 无 | 32 | 遮罩关闭判据：按下与松开都必须在遮罩上、主键-only、触屏 `button: -1` 仍可关；**文件编辑器不在名单里**（它已不是对话框） |

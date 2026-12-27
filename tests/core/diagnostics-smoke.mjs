@@ -24,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const { Diagnostics, CAPACITY, KINDS, SCHEMA_VERSION } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'core', 'diagnostics.js')).href)
+const { parseCompilerDiagnostics, redactDiagnosticMessage } = await import(pathToFileURL(path.join(pluginRoot, 'src', 'core', 'compiler-diagnostics.js')).href)
 
 let passed = 0
 let failures = 0
@@ -350,6 +351,192 @@ console.log('\n[the report is plain text, not a serialised object]')
   check('every event is numbered', text.includes('#1'), text)
   check('the timestamp is ISO, so two machines can be compared',
     /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/u.test(text), text)
+}
+
+// ------------------------------------------------------- compiler diagnostics
+console.log('\n[compiler diagnostics: GCC/Clang colon formats]')
+
+{
+  const parsed = parseCompilerDiagnostics([
+    "src/main.c:12:5: error: 'x' undeclared",
+    "/home/dev/my proj/a.c:7: warning: unused variable 'y' [-Wunused-variable]",
+    'C:\\work\\main.cpp:3:9: warning: conversion from double to int [-Wconversion]',
+    'src/fatal.c:1:2: fatal error: missing.h: No such file or directory',
+    'src/note.c:9:1: note: declared here',
+    'src/nocol.c:9: error: boom without a column',
+    'src/remark.c:4:3: remark: something informational',
+    'src/plain.c:4:3: info: informational text',
+    'ssh://devbox/srv/app/a.c:5:6: error: remote failure',
+    '   src/lead.c:1:1: error: indented output',
+  ].join('\n'))
+
+  check('gcc/clang: every diagnostic is parsed', parsed.diagnostics.length === 10, String(parsed.diagnostics.length))
+  check('gcc/clang: plain output is not unparsed noise', parsed.unparsed.length === 0, JSON.stringify(parsed.unparsed))
+  const [main, spaced, windows, fatal, note, nocol, remark, info, remote, lead] = parsed.diagnostics
+  check('gcc/clang: path, line and column are extracted',
+    main.path === 'src/main.c' && main.line === 12 && main.col === 5,
+    JSON.stringify(main))
+  check('gcc/clang: message is extracted', main.message === "'x' undeclared", main.message)
+  check('gcc/clang: severity is normalized', main.severity === 'error' && main.openable === false, JSON.stringify(main))
+  check('a diagnostic without a -W option omits the code key', !('code' in main), JSON.stringify(main))
+  check('an unopenable diagnostic omits the target key', !('target' in main), JSON.stringify(main))
+  check('a path with spaces stays intact', spaced.path === '/home/dev/my proj/a.c', spaced.path)
+  check('a no-column diagnostic omits the col key', !('col' in spaced) && spaced.line === 7, JSON.stringify(spaced))
+  check('a trailing -W option becomes the code', spaced.code === '-Wunused-variable', String(spaced.code))
+  check('a Windows drive path is preserved', windows.path === 'C:\\work\\main.cpp' && windows.col === 9 && windows.code === '-Wconversion', JSON.stringify(windows))
+  check('fatal error is normalized to error severity', fatal.severity === 'error' && fatal.message === 'missing.h: No such file or directory', JSON.stringify(fatal))
+  check('note severity is preserved', note.severity === 'note', note.severity)
+  check('a line-only diagnostic has no col key', nocol.path === 'src/nocol.c' && nocol.line === 9 && !('col' in nocol), JSON.stringify(nocol))
+  check('remark maps onto the info vocabulary', remark.severity === 'info', remark.severity)
+  check('info severity is preserved', info.severity === 'info', info.severity)
+  check('an ssh:// path stays in the raw path', remote.path === 'ssh://devbox/srv/app/a.c' && remote.line === 5 && remote.col === 6, JSON.stringify(remote))
+  check('leading whitespace is tolerated', lead.path === 'src/lead.c' && lead.line === 1, JSON.stringify(lead))
+}
+
+console.log('\n[compiler diagnostics: ANSI, CRLF and tsc formats]')
+{
+  const ansi = parseCompilerDiagnostics('\u001b[01msrc/ansi.c:2:3: error: bad\u001b[0m\r\nsrc/crlf.c:4: warning: careful\r\n')
+  check('ANSI escapes and CRLF are stripped', ansi.diagnostics.length === 2, String(ansi.diagnostics.length))
+  check('the ANSI-wrapped diagnostic keeps its path and message',
+    ansi.diagnostics[0].path === 'src/ansi.c' && ansi.diagnostics[0].message === 'bad',
+    JSON.stringify(ansi.diagnostics[0]))
+  check('the CRLF diagnostic keeps its path and line',
+    ansi.diagnostics[1].path === 'src/crlf.c' && ansi.diagnostics[1].line === 4 && ansi.diagnostics[1].severity === 'warning',
+    JSON.stringify(ansi.diagnostics[1]))
+
+  const tsc = parseCompilerDiagnostics([
+    "src/app.ts(12,5): error TS2345: Argument of type 'string' is not assignable.",
+    'src/app.ts:12:5 - error TS2345: Argument of type string',
+    'src/app.ts(20,1): warning TS6133: declared but never read',
+    'src/app.ts:30:2 - note TS1005: something to note',
+  ].join('\n'))
+  check('tsc: pretty and non-pretty diagnostics are parsed', tsc.diagnostics.length === 4, String(tsc.diagnostics.length))
+  const [pretty, plain, warning, tscNote] = tsc.diagnostics
+  check('tsc pretty form: path, line, col, severity and code',
+    pretty.path === 'src/app.ts' && pretty.line === 12 && pretty.col === 5 && pretty.severity === 'error' && pretty.code === 'TS2345',
+    JSON.stringify(pretty))
+  check('tsc pretty form: message excludes the code prefix', pretty.message === "Argument of type 'string' is not assignable.", pretty.message)
+  check('tsc non-pretty form: path, line, col, severity and code',
+    plain.path === 'src/app.ts' && plain.line === 12 && plain.col === 5 && plain.severity === 'error' && plain.code === 'TS2345',
+    JSON.stringify(plain))
+  check('tsc warning keeps its severity and code', warning.severity === 'warning' && warning.code === 'TS6133', JSON.stringify(warning))
+  check('tsc note keeps its severity', tscNote.severity === 'note' && tscNote.code === 'TS1005', JSON.stringify(tscNote))
+}
+
+console.log('\n[compiler diagnostics: conservatism and invalid candidates]')
+{
+  const noisy = parseCompilerDiagnostics([
+    '2024-01-02 12:00:00 build started',
+    'src/foo.c:12: unused',
+    'foo:12',
+    'error: something failed without a location',
+    '[1/2] Linking C executable main',
+  ].join('\n'))
+  check('ordinary log lines produce no diagnostics', noisy.diagnostics.length === 0, JSON.stringify(noisy.diagnostics))
+  check('ordinary log lines do not fill unparsed', noisy.unparsed.length === 0, JSON.stringify(noisy.unparsed))
+
+  const invalid = parseCompilerDiagnostics('src/a.c:0:3: error: zero line\nsrc/b.c:2:-1: error: negative col\nsrc/c.c:3:1: error: ok\n')
+  check('an invalid line/col is rejected, valid neighbors survive',
+    invalid.diagnostics.length === 1 && invalid.diagnostics[0].path === 'src/c.c',
+    JSON.stringify(invalid.diagnostics))
+  check('rejected candidates land in unparsed',
+    invalid.unparsed.length === 2 && invalid.unparsed[0].includes('src/a.c:0:3') && invalid.unparsed[1].includes('src/b.c:2:-1'),
+    JSON.stringify(invalid.unparsed))
+
+  const many = Array.from({ length: 30 }, (_entry, index) => `src/f${index}.c:${index + 1}:1: error: e${index}`).join('\n')
+  const capped = parseCompilerDiagnostics(many, { maxDiagnostics: 2 })
+  check('maxDiagnostics caps the diagnostics array', capped.diagnostics.length === 2, String(capped.diagnostics.length))
+  check('maxDiagnostics keeps the first entries', capped.diagnostics[0].path === 'src/f0.c' && capped.diagnostics[1].path === 'src/f1.c', JSON.stringify(capped.diagnostics))
+  check('over-budget diagnostic-like lines go to unparsed, bounded at 20',
+    capped.unparsed.length === 20 && capped.unparsed[0].includes('src/f2.c'),
+    String(capped.unparsed.length))
+  const clamped = parseCompilerDiagnostics(many, { maxDiagnostics: 0 })
+  check('maxDiagnostics is clamped to at least 1', clamped.diagnostics.length === 1, String(clamped.diagnostics.length))
+
+  const limited = parseCompilerDiagnostics('a.c:1:1: error: one\nb.c:2:2: error: two\n', { maxInputLines: 1 })
+  check('maxInputLines stops scanning after the budget',
+    limited.diagnostics.length === 1 && limited.diagnostics[0].path === 'a.c',
+    JSON.stringify(limited.diagnostics))
+
+  const long = parseCompilerDiagnostics(`a.c:1:1: error: ${'x'.repeat(300)}`, { maxMessageChars: 20 })
+  check('an overlong message is truncated to the limit with an ellipsis',
+    long.diagnostics[0].message.length === 20 && long.diagnostics[0].message.endsWith('…'),
+    `${long.diagnostics[0].message.length} ${long.diagnostics[0].message}`)
+  const defaultLong = parseCompilerDiagnostics(`a.c:1:1: error: ${'y'.repeat(500)}`)
+  check('the default message cap is 240 characters', defaultLong.diagnostics[0].message.length === 240, String(defaultLong.diagnostics[0].message.length))
+
+  let safe = true
+  for (const bad of [null, undefined, 42, {}, [], Symbol('x')]) {
+    const result = parseCompilerDiagnostics(bad)
+    if (!Array.isArray(result.diagnostics) || result.diagnostics.length !== 0 ||
+      !Array.isArray(result.unparsed) || result.unparsed.length !== 0) safe = false
+  }
+  check('non-string input returns an empty result without throwing', safe)
+}
+
+console.log('\n[compiler diagnostics: credential redaction keeps source paths]')
+{
+  const parsed = parseCompilerDiagnostics(
+    'src/a.c:1:1: error: TOKEN=abc123 password=secret Authorization: Bearer topsecret123 fetch /home/alice/src/a.c?token=qqq failed',
+  )
+  const text = parsed.diagnostics[0].message
+  check('assigned tokens and passwords are redacted',
+    !text.includes('abc123') && !text.includes('secret ') && text.includes('TOKEN=<redacted>') && text.includes('password=<redacted>'),
+    text)
+  check('bearer tokens and query tokens are redacted',
+    !text.includes('topsecret123') && !text.includes('qqq') && text.includes('Authorization: <redacted>') && text.includes('?token=<redacted>'),
+    text)
+  check('home directory paths in the message are NOT masked', text.includes('/home/alice/src/a.c'), text)
+  const direct = redactDiagnosticMessage('password=hunter2 at /home/alice/f.c')
+  check('redactDiagnosticMessage redacts secrets but keeps the path',
+    direct.includes('password=<redacted>') && direct.includes('/home/alice/f.c') && !direct.includes('hunter2'),
+    direct)
+}
+
+console.log('\n[compiler diagnostics: resolvePath contract]')
+{
+  const seen = []
+  const resolved = parseCompilerDiagnostics(
+    'src/a.c:3:4: warning: w [-Wfoo]\nsrc/b.c:5: error: e\n',
+    {
+      resolvePath: (rawPath, meta) => {
+        seen.push({ rawPath, meta })
+        if (rawPath === 'src/a.c') return { path: 'mapped/a.c', openable: true, target: 'ssh://box/mapped/a.c' }
+        return 'string-mapped'
+      },
+    },
+  )
+  const [first, second] = resolved.diagnostics
+  check('resolvePath receives rawPath and item metadata',
+    seen.length === 2 && seen[0].rawPath === 'src/a.c' && seen[0].meta.line === 3 && seen[0].meta.col === 4 &&
+      seen[0].meta.severity === 'warning' && seen[0].meta.code === '-Wfoo',
+    JSON.stringify(seen))
+  check('an object result with openable+target makes the item openable',
+    first.path === 'mapped/a.c' && first.openable === true && first.target === 'ssh://box/mapped/a.c',
+    JSON.stringify(first))
+  check('a string result rewrites the path but stays non-openable',
+    second.path === 'string-mapped' && second.openable === false && !('target' in second),
+    JSON.stringify(second))
+
+  const shapeLine = 'src/x.c:1:1: error: x'
+  const noTarget = parseCompilerDiagnostics(shapeLine, { resolvePath: () => ({ openable: true }) }).diagnostics[0]
+  check('openable without a target stays non-openable', noTarget.openable === false && !('target' in noTarget), JSON.stringify(noTarget))
+  const emptyTarget = parseCompilerDiagnostics(shapeLine, { resolvePath: () => ({ openable: true, target: '' }) }).diagnostics[0]
+  check('an empty target stays non-openable', emptyTarget.openable === false && !('target' in emptyTarget), JSON.stringify(emptyTarget))
+  const emptyPath = parseCompilerDiagnostics(shapeLine, { resolvePath: () => ({ path: '', openable: true, target: 'ssh://box/x' }) }).diagnostics[0]
+  check('an empty resolved path keeps the raw path, target still applies',
+    emptyPath.path === 'src/x.c' && emptyPath.openable === true && emptyPath.target === 'ssh://box/x',
+    JSON.stringify(emptyPath))
+  const throwing = parseCompilerDiagnostics(shapeLine, { resolvePath: () => { throw new Error('boom') } }).diagnostics[0]
+  check('a throwing resolver falls back to the raw non-openable entry',
+    throwing.path === 'src/x.c' && throwing.openable === false && !('target' in throwing),
+    JSON.stringify(throwing))
+  const nulled = parseCompilerDiagnostics(shapeLine, { resolvePath: () => null }).diagnostics[0]
+  check('a null resolver result keeps the raw entry', nulled.path === 'src/x.c' && nulled.openable === false, JSON.stringify(nulled))
+  const plain = parseCompilerDiagnostics(shapeLine).diagnostics[0]
+  check('without a resolver the item stays raw and non-openable',
+    plain.path === 'src/x.c' && plain.openable === false && !('target' in plain),
+    JSON.stringify(plain))
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

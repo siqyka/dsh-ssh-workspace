@@ -1291,6 +1291,171 @@ const textRoutes = routeModuleSource(pluginRoot, 'text')
       /\.sshwsp-editor-font:focus-visible \{/u.test(styles))
 }
 
+// ---------------------------------------------------------------------------
+// [9] file-line jump targets (FF/30): lineColTarget + revealLineLocation
+// ---------------------------------------------------------------------------
+{
+  // Driven from the SRC-derived chunk text (`editor` is read from src/client/editor,
+  // not the built lib/), so the behaviour is checked before lib/ is rebuilt.
+  const extractSourceFunction = (source, name) => {
+    const signature = new RegExp(`function ${name} \\([^\\n]*\\) \\{`, 'u').exec(source)
+    if (signature === null) throw new Error(`client.editor source does not define ${name}()`)
+    const start = signature.index
+    const open = start + signature[0].length - 1
+    let depth = 0
+    for (let at = open; at < source.length; at += 1) {
+      if (source[at] === '{') depth += 1
+      else if (source[at] === '}') {
+        depth -= 1
+        if (depth === 0) return source.slice(start, at + 1)
+      }
+    }
+    throw new Error(`unbalanced braces in ${name}()`)
+  }
+  const srcLineCount = new Function(`${extractSourceFunction(editor, 'lineCount')}; return lineCount`)()
+  const lineColTarget = new Function('lineCount',
+    `${extractSourceFunction(editor, 'lineColTarget')}; return lineColTarget`)(srcLineCount)
+  const srcRevealScrollTop = new Function('EDITOR_LINE_HEIGHT',
+    `${extractSourceFunction(editor, 'revealScrollTop')}; return revealScrollTop`)(loaded.EDITOR_LINE_HEIGHT)
+  const revealLineLocation = new Function('lineColTarget', 'revealScrollTop',
+    `${extractSourceFunction(editor, 'revealLineLocation')}; return revealLineLocation`)(lineColTarget, srcRevealScrollTop)
+
+  const triple = 'alpha\nbeta\ngamma'
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+  check('lineColTarget resolves the first line to its whole span, newline excluded',
+    same(lineColTarget(triple, 1, undefined), { line: 1, col: 1, colOffset: 0, start: 0, end: 5 }),
+    JSON.stringify(lineColTarget(triple, 1, undefined)))
+  check('...a middle line, with the offset clamped into the line',
+    same(lineColTarget(triple, 2, 3), { line: 2, col: 3, colOffset: 2, start: 6, end: 10 }),
+    JSON.stringify(lineColTarget(triple, 2, 3)))
+  check('...and the last line',
+    same(lineColTarget(triple, 3, undefined), { line: 3, col: 1, colOffset: 0, start: 11, end: 16 }),
+    JSON.stringify(lineColTarget(triple, 3, undefined)))
+
+  const crlf = 'a\r\nbb\r\nccc'
+  check('a CRLF line excludes both \\r and \\n from its span',
+    same(lineColTarget(crlf, 2, undefined), { line: 2, col: 1, colOffset: 0, start: 3, end: 5 }) &&
+      same(lineColTarget(crlf, 3, 99), { line: 3, col: 4, colOffset: 3, start: 7, end: 10 }),
+    JSON.stringify([lineColTarget(crlf, 2), lineColTarget(crlf, 3, 99)]))
+
+  check('a line past the end clamps to the last line (and empty text is one line)',
+    same(lineColTarget(triple, 99, undefined), { line: 3, col: 1, colOffset: 0, start: 11, end: 16 }) &&
+      same(lineColTarget('', 99, undefined), { line: 1, col: 1, colOffset: 0, start: 0, end: 0 }),
+    JSON.stringify([lineColTarget(triple, 99), lineColTarget('', 99)]))
+  check('a trailing newline creates an empty last line',
+    same(lineColTarget('a\n', 2, undefined), { line: 2, col: 1, colOffset: 0, start: 2, end: 2 }) &&
+      lineColTarget('a\n', 1, undefined).end === 1)
+  check('an invalid line is refused, never guessed at',
+    [0, -1, 1.5, Number.NaN, '2', undefined, null, Infinity]
+      .every(value => lineColTarget(triple, value) === null),
+    [0, -1, 1.5, Number.NaN, '2', undefined, null, Infinity].map(value => JSON.stringify(lineColTarget(triple, value))).join(','))
+
+  check('a column past the end clamps to the end-of-line caret position',
+    same(lineColTarget(triple, 1, 99), { line: 1, col: 6, colOffset: 5, start: 0, end: 5 }) &&
+      same(lineColTarget(triple, 1, 6), { line: 1, col: 6, colOffset: 5, start: 0, end: 5 }),
+    JSON.stringify([lineColTarget(triple, 1, 99), lineColTarget(triple, 1, 6)]))
+  check('an invalid or absent column still reveals the line, at offset 0',
+    [0, -3, 1.5, '3', null, undefined]
+      .every(col => same(lineColTarget(triple, 2, col), { line: 2, col: 1, colOffset: 0, start: 6, end: 10 })))
+  check('the line span is independent of the column (whole-line highlight)',
+    lineColTarget(triple, 2, 1).start === lineColTarget(triple, 2, 5).start &&
+      lineColTarget(triple, 2, 1).end === lineColTarget(triple, 2, 5).end)
+
+  const makeArea = (scrollTop = 0, clientHeight = 120) => {
+    const ranges = []
+    const area = {
+      scrollTop,
+      clientHeight,
+      focused: 0,
+      setSelectionRange (start, end) { ranges.push([start, end]) },
+      focus () { area.focused += 1 },
+    }
+    return { area, ranges }
+  }
+  const many = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n')
+  const line20 = many.indexOf('line 20')
+  const line20End = line20 + 'line 20'.length
+
+  {
+    const { area, ranges } = makeArea()
+    const ok = revealLineLocation({
+      view: null, textarea: area, text: many, location: { line: 20, col: 3 },
+      lineHeight: 18, wrap: false, findRef: null,
+    })
+    check('revealLineLocation selects the whole target line in the textarea and scrolls to it',
+      ok === true && same(ranges, [[line20, line20End]]) &&
+        area.scrollTop === srcRevealScrollTop(19, 120, 18),
+      `${JSON.stringify(ranges)} at ${area.scrollTop} (want ${srcRevealScrollTop(19, 120, 18)})`)
+  }
+
+  {
+    const calls = []
+    const view = { reveal: (start, end) => calls.push([start, end]) }
+    const { area, ranges } = makeArea()
+    const ok = revealLineLocation({
+      view, textarea: area, text: many, location: { line: 20 },
+      lineHeight: 18, wrap: false, findRef: null,
+    })
+    check('revealLineLocation hands the whole line to CodeMirror and leaves the fallback alone',
+      ok === true && same(calls, [[line20, line20End]]) && ranges.length === 0,
+      JSON.stringify(calls))
+    const clamped = []
+    revealLineLocation({
+      view: { reveal: (start, end) => clamped.push([start, end]) },
+      textarea: null, text: 'a\nb\n', location: { line: 99 },
+      lineHeight: 18, wrap: false, findRef: null,
+    })
+    check('...clamping to an empty last line reveals a collapsed caret at the end',
+      same(clamped, [[4, 4]]), JSON.stringify(clamped))
+    const invalid = []
+    const refused = revealLineLocation({
+      view: { reveal: (start, end) => invalid.push([start, end]) },
+      textarea: null, text: many, location: { line: 0 },
+      lineHeight: 18, wrap: false, findRef: null,
+    })
+    check('...an invalid line never reaches the editor', refused === false && invalid.length === 0)
+    check('...and with no editor mounted, nothing is claimed',
+      revealLineLocation({
+        view: null, textarea: null, text: many, location: { line: 2 },
+        lineHeight: 18, wrap: false, findRef: null,
+      }) === false)
+  }
+
+  {
+    const { area, ranges } = makeArea(40, 120)
+    let findFocused = 0
+    const ok = revealLineLocation({
+      view: null, textarea: area, text: many, location: { line: 5 },
+      lineHeight: 18, wrap: true, findRef: { current: { focus: () => { findFocused += 1 } } },
+    })
+    check('wrapped text focuses the caret (no guessed scrollTop) and returns focus to the find box',
+      ok === true && ranges.length === 1 && area.focused === 1 && findFocused === 1 && area.scrollTop === 40,
+      `${JSON.stringify(ranges)} / focused ${area.focused} / find ${findFocused} / top ${area.scrollTop}`)
+  }
+
+  // Source contract: the location effect must never depend on `state.text`.
+  check('core.js exports lineColTarget',
+    editor.includes('      lineColTarget,\n      lineCount,'))
+  check('editor-panel exports revealLineLocation beside the panel',
+    /export \{\n {6}FileEditorPanel,\n {6}revealLineLocation,\n {4}\}/u.test(editor))
+  const callAt = editor.indexOf('revealLineLocation({')
+  const effectAt = editor.lastIndexOf('React.useEffect(() => {', callAt)
+  const depMatch = /\n {6}\}, \[([^\]]*)\]\)/u.exec(editor.slice(callAt))
+  const deps = (depMatch?.[1] ?? '').split(',').map(part => part.trim()).filter(Boolean)
+  check('the reveal effect depends on the revision, phase, target, engine arrival and pitch',
+    deps.includes('location?.revision') && deps.includes('state.phase') &&
+      deps.includes('target') && deps.includes('engineModule') && deps.includes('lineHeight'),
+    deps.join(','))
+  check('...and NEVER on state.text, so typing does not yank the selection back',
+    !deps.includes('state.text') && editor.indexOf('stateRef.current.text', callAt) > callAt,
+    deps.join(','))
+  const engineEffectAt = editor.lastIndexOf('React.useEffect(() => {', editor.indexOf('engineModule.createEditorEngine({'))
+  check('the reveal effect is declared after the engine-creation effect (viewRef is assigned first)',
+    engineEffectAt >= 0 && effectAt > engineEffectAt,
+    `${engineEffectAt} < ${effectAt}`)
+}
+
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)
 if (failures.length > 0) {
   console.log('failures:')

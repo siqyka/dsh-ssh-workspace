@@ -510,7 +510,7 @@ function openChatSshLink (ctx, target, sessionId) {
       console.warn('ssh-workspace: right preview failed for chat ssh:// link, trying conversation file tab', error)
     }
   }
-  return fileView?.open(sessionId, target.path) === true
+  return fileView?.open(sessionId, target.path, target.line === undefined ? undefined : { line: target.line }) === true
 }
 
 /**

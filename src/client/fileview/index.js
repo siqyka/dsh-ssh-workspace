@@ -43,6 +43,114 @@ function fontTokensOf (value) {
   }
 }
 
+// =========================================================================
+// File open locations (`{ line, col }` targets)
+// =========================================================================
+//
+// Kept at module scope, not inside `installFileView`, so the exported helpers
+// and the controller share one ledger. `conversation.view` registrations are
+// memoised per path, so re-opening a file with a new line never re-runs
+// `inject`: the mounted view subscribes here instead of reading a prop.
+
+const fileLocations = new Map() // path -> { line, col?, revision }
+const fileLocationListeners = new Map() // path -> Set<listener>
+const fileLocationDiagnostics = [] // recent invalid requests, for probe()
+const FILE_LOCATION_DIAGNOSTIC_MAX = 20
+let fileLocationSeq = 0
+
+/**
+ * Validate the optional 1-based `{ line, col }` passed to `openFilePreview`.
+ * A bad `col` drops only the column (the line still opens); a bad `line` or a
+ * non-object ignores the whole request. `reason` is a fixed code, never the
+ * rejected value, so diagnostics cannot echo caller input.
+ *
+ * @param {unknown} options
+ * @returns {{ ok: boolean, location: ({ line: number, col?: number } | null), reason: (string | null) }}
+ */
+function normalizeLocationOptions (options) {
+  if (options === undefined || options === null) return { ok: true, location: null, reason: null }
+  if (typeof options !== 'object' || Array.isArray(options)) return { ok: false, location: null, reason: 'invalid-options' }
+  const line = options.line
+  if (!Number.isInteger(line) || line < 1) return { ok: false, location: null, reason: 'invalid-line' }
+  const col = options.col
+  if (col === undefined) return { ok: true, location: { line }, reason: null }
+  if (!Number.isInteger(col) || col < 1) return { ok: true, location: { line }, reason: 'invalid-col' }
+  return { ok: true, location: { line, col }, reason: null }
+}
+
+/** The latest jump target recorded for one path, or undefined. */
+function fileLocationOf (path) {
+  return fileLocations.get(path)
+}
+
+/**
+ * Record a path's jump target, or clear it with null, and notify subscribers.
+ * Every write gets a fresh revision so re-opening the same line still
+ * re-reveals; one throwing subscriber must not stop the others.
+ *
+ * @returns {{ line: number, col?: number, revision: number } | null} the record.
+ */
+function setFileLocation (path, location) {
+  fileLocationSeq += 1
+  const listeners = [...(fileLocationListeners.get(path) ?? [])]
+  if (location === null || location === undefined) {
+    fileLocations.delete(path)
+    for (const listener of listeners) {
+      try { listener(null) } catch { /* a broken subscriber must not block the writer */ }
+    }
+    return null
+  }
+  const record = { ...location, revision: fileLocationSeq }
+  fileLocations.set(path, record)
+  for (const listener of listeners) {
+    try { listener(record) } catch { /* a broken subscriber must not block the writer */ }
+  }
+  return record
+}
+
+/**
+ * Follow one path's jump target. Returns the unsubscribe; the last listener
+ * leaving drops the key so closed files leave nothing behind.
+ */
+function subscribeFileLocation (path, listener) {
+  if (typeof listener !== 'function') return () => {}
+  const listeners = fileLocationListeners.get(path) ?? new Set()
+  listeners.add(listener)
+  fileLocationListeners.set(path, listeners)
+  return () => {
+    const current = fileLocationListeners.get(path)
+    if (current === undefined) return
+    current.delete(listener)
+    if (current.size === 0) fileLocationListeners.delete(path)
+  }
+}
+
+/**
+ * Remember an ignored location request and warn once. Fixed codes only and
+ * never a throw: a bad target must not stop the file from opening.
+ */
+function recordFileLocationDiagnostic (path, reason) {
+  fileLocationDiagnostics.push({ at: Date.now(), path, reason })
+  if (fileLocationDiagnostics.length > FILE_LOCATION_DIAGNOSTIC_MAX) {
+    fileLocationDiagnostics.splice(0, fileLocationDiagnostics.length - FILE_LOCATION_DIAGNOSTIC_MAX)
+  }
+  try { console.warn(`ssh-workspace: ignored file location (${reason})`) } catch { /* no console */ }
+}
+
+/**
+ * Subscribe a mounted file view to its path's target. A hook rather than a
+ * prop because the slot's `inject` is memoised per path: opening an
+ * already-open file with a new line never re-runs it.
+ */
+function useFileLocation (filePath) {
+  const [location, setLocation] = React.useState(() => fileLocationOf(filePath) ?? null)
+  React.useEffect(() => {
+    setLocation(fileLocationOf(filePath) ?? null)
+    return subscribeFileLocation(filePath, (next) => setLocation(next ?? null))
+  }, [filePath])
+  return location
+}
+
 /**
  * Install the file view for one plugin instance.
  *
@@ -643,6 +751,8 @@ function closeEveryFileTab () {
   activeFileTabs.clear()
   dirtyFileTabs.clear()
   sessionOpenFiles.clear()
+  fileLocations.clear()
+  fileLocationListeners.clear()
 }
 
 /**
@@ -658,8 +768,12 @@ function releaseFileView () {
   tabTipDetach = null
 }
 
-/** Open one file in its own conversation tab; false when no tab can exist. */
-function openFilePreview (sessionId, path) {
+/**
+ * Open one file in its own conversation tab; false when no tab can exist.
+ * `options` may carry a 1-based `{ line, col }` jump target; an invalid one
+ * is recorded as a diagnostic and ignored rather than failing the open.
+ */
+function openFilePreview (sessionId, path, options) {
   if (typeof sessionId !== 'string' || sessionId === '') return false
   // Gate on the VIEWER, not the text whitelist: media has no text to read
   // and still opens; `binary` is rejected here.
@@ -679,6 +793,13 @@ function openFilePreview (sessionId, path) {
   if (!ensureFileTab(path)) return false
   rememberSessionFile(sessionId, path)
   activeFileTabs.set(sessionId, path)
+  if (options !== undefined) {
+    const target = normalizeLocationOptions(options)
+    // Recorded before activation so the view's first state already has it;
+    // a mounted view hears it through its subscription.
+    if (target.location !== null) setFileLocation(path, target.location)
+    if (target.reason !== null) recordFileLocationDiagnostic(path, target.reason)
+  }
   activateFileTab(path)
   return true
 }
@@ -696,6 +817,9 @@ function closeFilePreview (path, sessionId) {
   for (const key of [...dirtyFileTabs]) {
     if (key.endsWith(`\u0000${path}`)) dirtyFileTabs.delete(key)
   }
+  // The jump target belongs to the open tab, not to the path forever.
+  fileLocations.delete(path)
+  fileLocationListeners.delete(path)
   ensureFileTabDecoration()
   // Prefer another open file over Chat so closing one of several tabs keeps the
   // file row; only the last close returns to the conversation.
@@ -1389,6 +1513,9 @@ function SourceGlyph () {
 function ConversationFileView (props) {
   const t = props.t
   const filePath = typeof props.filePath === 'string' ? props.filePath : ''
+  // The target lives in module state, not the slot props: re-opening an
+  // already-open path with a new line must reach this mounted view.
+  const location = useFileLocation(filePath)
   const givenSessionId = typeof props.sessionId === 'string'
     ? props.sessionId
     : (typeof props.session?.id === 'string' ? props.session.id : '')
@@ -1532,6 +1659,9 @@ function ConversationFileView (props) {
   // Two modes for documents, source only otherwise. The bar sits in flow, not
   // over the text. A dirty buffer keeps the preview button but refuses the
   // switch with a notice, because preview reads the file from disk.
+  // Markdown preview keeps the recorded target but neither scrolls nor
+  // highlights: a rendered document has no stable line mapping. Switching to
+  // source mounts the editor, which reads the same target.
   const modes = isDocument
     ? jsxs('div', { className: 'sshwsp-filepane-bar', children: [
         modeNotice === ''
@@ -1605,6 +1735,7 @@ function ConversationFileView (props) {
     'data-sshwsp-filepane': '1',
     'data-sshwsp-mode': sniffing ? 'sniffing' : (isMedia ? viewer : (isDocument ? mode : 'source')),
     'data-sshwsp-viewer': viewer,
+    'data-sshwsp-target-line': location?.line !== undefined ? String(location.line) : undefined,
     'aria-label': t('preview.title'),
     children: [
       jsxs('div', { className: 'sshwsp-filepane-head', children: [
@@ -1645,6 +1776,7 @@ function ConversationFileView (props) {
                   surface: 'conversation',
                   onClose: requestClose,
                   onDirtyChange,
+                  location,
                 }),
               }),
       }),
@@ -1692,6 +1824,8 @@ function ConversationFileView (props) {
       openSessions: [...sessionOpenFiles.entries()].map(([id, paths]) => [id, [...paths]]),
       registeredSession: registeredSessionId,
       dirtyFiles: [...dirtyFileTabs],
+      locations: Object.fromEntries([...fileLocations].map(([path, value]) => [path, { ...value }])),
+      locationDiagnostics: fileLocationDiagnostics.map(entry => ({ ...entry })),
       lastClick: lastPreviewDecision,
       styles: styleEvidence(),
     }),
@@ -1703,4 +1837,6 @@ export {
   CHUNK,
   fontTokensOf,
   installFileView,
+  normalizeLocationOptions,
+  subscribeFileLocation,
 }
