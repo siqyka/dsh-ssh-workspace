@@ -138,6 +138,13 @@ console.log('\n=== mutations smoke ===\n')
       client.includes("highlight: row.querySelector('button') ?? row") &&
       client.includes('setOsDropHighlight({ highlight: directory.highlight })') &&
       client.includes("dropEffect = 'move'"))
+  check('the drag bridge auto-scrolls the tree body at the drag edges',
+    client.includes('function treeAutoScrollDelta (container, clientY)') &&
+      client.includes('updateTreeAutoScroll(event)') &&
+      client.includes('const TREE_AUTOSCROLL_INACTIVITY_MS = 500'))
+  check('...and every drag end path stops the edge scrolling',
+    (client.match(/stopTreeAutoScroll\(\)/gu) ?? []).length >= 5,
+    `${(client.match(/stopTreeAutoScroll\(\)/gu) ?? []).length} stop call(s)`)
   check('a remote delete never follows a symlink',
     /typeof info\.isSymbolicLink === 'function' && info\.isSymbolicLink\(\)/u.test(routes) && /removeRemoteTree/u.test(routes))
   // The dialog passes `request.sessionId` through; the host-tree bridge has no
@@ -322,7 +329,11 @@ if (!coreRoot) {
         sandboxPolicy: { resolve: ({ session }) => ({ mode: session?.mode ?? 'workspace-write', workspaceRoot: session?.header?.cwd ?? 'C:\\fallback' }) },
       },
     }).ctx
-    const routes = makeRoutes({ engine, router, ctx, allowLan: false, allowedHosts: [] })
+    const notes = []
+    const routes = makeRoutes({
+      engine, router, ctx, allowLan: false, allowedHosts: [],
+      noteWrite: (alias, remotePath) => notes.push(`${alias ?? '-'} ${remotePath}`),
+    })
 
     // The body cap used to destroy the socket, so every caller could only say
     // "invalid JSON" (or nothing, in the browser). 413 is the status that tells
@@ -336,6 +347,8 @@ if (!coreRoot) {
     const rename = await post(routes, ROUTES.rename, { path: 'ssh://qy/srv/proj/a.txt', newName: 'b.txt', sessionId: 's-remote' })
     check('renaming a remote file moves it inside the root', rename.status === 200 && calls.renames.length === 1, JSON.stringify(rename))
     check('...and reports the new spelling', /b\.txt/u.test(rename.body), rename.body)
+    check('...and the write is reported for both spellings, old and new',
+      notes.length === 2 && notes[0].includes('/a.txt') && notes[1].includes('/b.txt'), JSON.stringify(notes))
 
     const empty = await post(routes, ROUTES.rename, { path: 'ssh://qy/srv/proj/a.txt', newName: '', sessionId: 's-remote' })
     check('an empty remote name is a 400', empty.status === 400, JSON.stringify(empty))
@@ -355,6 +368,8 @@ if (!coreRoot) {
       JSON.stringify({ moved, renames: calls.renames }))
     check('...and reports the destination spelling',
       JSON.parse(moved.body).renamedTo === 'ssh://qy/srv/proj/dir/move.txt', moved.body)
+    check('...and the move is reported for both spellings too',
+      notes.length === 4 && notes[2].includes('/move.txt') && notes[3].includes('/dir/move.txt'), JSON.stringify(notes))
     const moveCollision = await post(routes, ROUTES.rename, {
       path: 'ssh://qy/srv/proj/other.txt', newName: 'taken.txt', toDir: 'ssh://qy/srv/proj/dir', sessionId: 's-remote',
     })
@@ -385,9 +400,15 @@ if (!coreRoot) {
     check('moving to another host is a 400',
       moveOtherHost.status === 400 && /another host/u.test(moveOtherHost.body), JSON.stringify(moveOtherHost))
 
+    // From here to the successful mkdir every mutation is refused: the note
+    // count must not move across all of them.
+    const notesBeforeMkdir = notes.length
+
     const made = await post(routes, ROUTES.mkdir, { path: 'ssh://qy/srv/proj', name: 'created', sessionId: 's-remote' })
     check('creating a folder below the mounted root works',
       made.status === 200 && calls.mkdirs.includes('/srv/proj/created'), JSON.stringify(made))
+    check('...and the created folder is reported to noteWrite',
+      notes.length === notesBeforeMkdir + 1 && notes.at(-1).includes('/created'), JSON.stringify(notes))
     const madeExists = await post(routes, ROUTES.mkdir, { path: 'ssh://qy/srv/proj', name: 'dir', sessionId: 's-remote' })
     check('an existing folder name is a 409',
       madeExists.status === 409 && /already exists/u.test(madeExists.body), JSON.stringify(madeExists))
@@ -435,6 +456,7 @@ if (!coreRoot) {
       JSON.stringify(doubledRootDelete))
 
     // ---- remote create-file -------------------------------------------------
+    const notesBeforeCreate = notes.length
     const createdFile = await post(routes, ROUTES.createFile, { path: 'ssh://qy/srv/proj', name: 'notes.md', sessionId: 's-remote' })
     check('creating a file below the mounted root works',
       createdFile.status === 200 &&
@@ -447,6 +469,8 @@ if (!coreRoot) {
       JSON.parse(createdFile.body).path === 'ssh://qy/srv/proj/notes.md', createdFile.body)
     check('...and the handle is closed rather than leaked',
       calls.closes.includes('/srv/proj/notes.md'), JSON.stringify(calls.closes))
+    check('...and the created file is reported to noteWrite',
+      notes.length === notesBeforeCreate + 1 && notes.at(-1).includes('/notes.md'), JSON.stringify(notes))
 
     const createdTwice = await post(routes, ROUTES.createFile, { path: 'ssh://qy/srv/proj', name: 'notes.md', sessionId: 's-remote' })
     check('creating an existing file name is a 409',
@@ -455,6 +479,8 @@ if (!coreRoot) {
       socketPaths.get('/srv/proj/notes.md')?.size === 0 &&
         calls.opens.filter(([target]) => target === '/srv/proj/notes.md').length === 1,
       JSON.stringify({ entry: socketPaths.get('/srv/proj/notes.md'), opens: calls.opens }))
+    check('...and the refused create did not report to noteWrite',
+      notes.length === notesBeforeCreate + 1, String(notes.length))
 
     const createdDot = await post(routes, ROUTES.createFile, { path: 'ssh://qy/srv/proj', name: '.gitignore', sessionId: 's-remote' })
     check('a dot-leading file name is accepted', createdDot.status === 200, JSON.stringify(createdDot))
@@ -539,11 +565,16 @@ if (!coreRoot) {
 
     const linkDelete = await post(routes, ROUTES.deleteEntry, { path: 'ssh://qy/srv/proj/link', sessionId: 's-remote' })
     check('a remote symlink is unlinked, not resolved', linkDelete.status === 200 && calls.unlinks.includes('/srv/proj/link'), JSON.stringify(linkDelete))
+    check('...and the removal is reported to noteWrite',
+      notes.at(-1).includes('/link') && notes.length > notesBeforeCreate + 2, String(notes.length))
 
+    const notesBeforeDelete = notes.length
     const dirDelete = await post(routes, ROUTES.deleteEntry, { path: 'ssh://qy/srv/proj/dir', sessionId: 's-remote' })
     check('a remote directory is removed recursively', dirDelete.status === 200 &&
       calls.unlinks.includes('/srv/proj/dir/inner.txt') &&
       calls.rmdirs.includes('/srv/proj/dir'), JSON.stringify({ dirDelete, calls }))
+    check('...and the directory removal is reported to noteWrite',
+      notes.length === notesBeforeDelete + 1 && notes.at(-1).includes('/dir'), String(notes.length))
   }
 
   await remoteCases()

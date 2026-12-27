@@ -13,12 +13,13 @@ import { buildSupportBundle, diagnose, DIAGNOSIS_VERSION, renderDiagnosis } from
 import { ownershipSnapshotCopy } from './ownership.js'
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isRemotePath, parseRemotePath, remoteBasename, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
+import { formatRemotePath, isRemotePath, isRemotePathUnder, normalizeRemotePath, parseRemotePath, remoteBasename, unfoldRemoteSpelling, workspaceEntityPath } from '../core/protocol.js'
+import { parseCompilerDiagnostics } from '../core/compiler-diagnostics.js'
 import { transferTree } from '../transfer/packed.js'
 import { withSftpTimeout } from '../fs/sftp-timeout.js'
 import { transferFile } from '../transfer/transfer.js'
 import { isWithinLocalRoot } from '../transfer/transfer-rules.js'
-import { assertRemoteCommandAllowed, sessionPolicyOf, workspaceWriteScopeRefusal, writeModeRefusal, writeScopeRootOf } from '../core/mode-gate.js'
+import { assertRemoteCommandAllowed, extraRemoteRootsOf, sessionPolicyOf, workspaceWriteScopeRefusal, writeModeRefusal, writeScopeRootOf } from '../core/mode-gate.js'
 import { requirePeer } from '../core/peers.js'
 import { projectValue } from '../core/tool-schema.js'
 import { classifyTransferVerification, transferVerificationFields } from '../core/transfer-verification.js'
@@ -233,7 +234,7 @@ export function workspaceTools (ctx, engine, router, forwards, shells, reverseFo
     unmountTool(ctx, engine, router),
     enableTool(ctx, engine, router),
     statusTool(engine, router, forwards, shells, reverseForwards, remoteSkills),
-    execTool(ctx, engine, approvalOf),
+    execTool(ctx, engine, approvalOf, router),
     transferTool(engine, ctx, router),
     // Only offer shell persistence when a shell manager is actually wired.
     ...(shells === undefined ? [] : [shellTool(ctx, shells, approvalOf)]),
@@ -837,13 +838,226 @@ function statusTool (engine, router, forwards, shells, reverseForwards, remoteSk
   })
 }
 
+/** A diagnostic path that cannot be attributed stays raw and unopenable. */
+function unmappedExecPath (rawPath) {
+  return { path: rawPath, openable: false }
+}
+
+/** Remote absolute roots this alias currently serves, from `router.listRoots()`. */
+function remoteRootPaths (alias, roots) {
+  const paths = []
+  if (alias === '' || !Array.isArray(roots)) return paths
+  for (const root of roots) {
+    if (typeof root !== 'string' || !isRemotePath(root)) continue
+    try {
+      const parsed = parseRemotePath(unfoldRemoteSpelling(root))
+      if (parsed !== undefined && parsed.alias === alias) paths.push(parsed.remotePath)
+    } catch { /* a malformed root attributes nothing */ }
+  }
+  return paths
+}
+
+/** Canonical `ssh://alias/abs` when `remoteAbs` sits inside a mounted root. */
+function mountedTarget (alias, remoteAbs, roots) {
+  if (alias === '' || typeof remoteAbs !== 'string' || !remoteAbs.startsWith('/')) return undefined
+  let normalized
+  try {
+    normalized = normalizeRemotePath(remoteAbs)
+  } catch {
+    return undefined
+  }
+  for (const root of remoteRootPaths(alias, roots)) {
+    try {
+      if (isRemotePathUnder(root, normalized)) return formatRemotePath(alias, normalized)
+    } catch { /* an unusable root path matches nothing */ }
+  }
+  return undefined
+}
+
+/** Map an explicit `ssh://<alias>/...` spelling (never across hosts). */
+function mapRemoteSpelling (rawPath, alias, roots) {
+  let parsed
+  try {
+    parsed = parseRemotePath(unfoldRemoteSpelling(rawPath))
+  } catch {
+    return unmappedExecPath(rawPath)
+  }
+  if (parsed === undefined || parsed.alias !== alias) return unmappedExecPath(rawPath)
+  const target = mountedTarget(alias, parsed.remotePath, roots)
+  if (target === undefined) return unmappedExecPath(rawPath)
+  return { path: target, openable: true, target }
+}
+
+/** Map an absolute remote POSIX path, which must stay inside a mounted root. */
+function mapRemoteAbsolute (rawPath, alias, roots) {
+  const target = mountedTarget(alias, rawPath, roots)
+  if (target === undefined) return unmappedExecPath(rawPath)
+  return { path: target, openable: true, target }
+}
+
+/** Map a `local:` scheme or Windows drive path only through local passthrough. */
+function mapLocalPassthrough (rawPath, passthrough) {
+  if (typeof passthrough?.matches !== 'function') return unmappedExecPath(rawPath)
+  let matched = false
+  try {
+    matched = passthrough.matches(rawPath) === true
+  } catch {
+    matched = false
+  }
+  if (!matched) return unmappedExecPath(rawPath)
+  let target = rawPath
+  try {
+    const spelling = passthrough.localSpelling?.(rawPath)
+    if (typeof spelling === 'string' && spelling !== '') target = spelling
+  } catch { /* the matched spelling itself remains the target */ }
+  return { path: target, openable: true, target }
+}
+
+/** Base remote directory for a relative diagnostic path, or undefined. */
+function remoteBaseOf (cwd, sessionCwd, alias) {
+  for (const candidate of [cwd, sessionCwd]) {
+    if (typeof candidate !== 'string' || candidate === '') continue
+    if (candidate.startsWith('/')) return candidate
+    if (!isRemotePath(candidate)) continue
+    try {
+      const parsed = parseRemotePath(unfoldRemoteSpelling(candidate))
+      if (parsed !== undefined && parsed.alias === alias) return parsed.remotePath
+    } catch { /* try the next candidate */ }
+  }
+  return undefined
+}
+
+/** Map a relative path against exec cwd / session cwd, then the mounted roots. */
+function mapRelativeRemote (rawPath, alias, cwd, sessionCwd, roots) {
+  const base = remoteBaseOf(cwd, sessionCwd, alias)
+  if (base === undefined) return unmappedExecPath(rawPath)
+  let abs
+  try {
+    abs = normalizeRemotePath(`${base}/${rawPath}`)
+  } catch {
+    return unmappedExecPath(rawPath)
+  }
+  const target = mountedTarget(alias, abs, roots)
+  if (target === undefined) return unmappedExecPath(rawPath)
+  return { path: rawPath, openable: true, target }
+}
+
+/**
+ * Attribute one diagnostic path to a target the session may open.
+ *
+ * Pure and synchronous. Satisfies the FF/30 boundary: relative paths resolve
+ * against the exec/session cwd, absolute remote paths must stay inside a
+ * mounted root of the same host, `local:`/drive paths need local passthrough
+ * approval, and nothing is guessed across hosts. Attribution failure returns
+ * `openable: false` without a `target` key.
+ *
+ * @param {string} rawPath - path exactly as it appeared in the diagnostic.
+ * @param {{alias?: string, cwd?: string, sessionCwd?: string, roots?: string[], passthrough?: {matches?: Function, localSpelling?: Function}}} context
+ *   execution context assembled by `execDiagnosticContext`.
+ * @returns {{path: string, openable: boolean, target?: string}} mapping result.
+ */
+export function mapExecDiagnosticPath (rawPath, context) {
+  const raw = typeof rawPath === 'string' ? rawPath.trim() : ''
+  if (raw === '') return unmappedExecPath('')
+  const alias = typeof context?.alias === 'string' ? context.alias : ''
+  const cwd = typeof context?.cwd === 'string' && context.cwd !== '' ? context.cwd : undefined
+  const sessionCwd = typeof context?.sessionCwd === 'string' && context.sessionCwd !== '' ? context.sessionCwd : undefined
+  const roots = Array.isArray(context?.roots) ? context.roots : []
+  if (isRemotePath(raw)) return mapRemoteSpelling(raw, alias, roots)
+  if (raw.startsWith('/')) return mapRemoteAbsolute(raw, alias, roots)
+  if (raw.startsWith('local:') || /^[A-Za-z]:[\\/]/u.test(raw)) return mapLocalPassthrough(raw, context?.passthrough)
+  return mapRelativeRemote(raw, alias, cwd, sessionCwd, roots)
+}
+
+/** Session cwd for diagnostics: live workingDirectory, then header cwd. */
+function diagnosticSessionCwd (ctx, session) {
+  try {
+    const workingDirectory = ctx?.get?.('workingDirectory')
+    const live = workingDirectory?.get?.(session)
+    if (typeof live === 'string' && live !== '') return live
+  } catch { /* unreadable projection: fall back to header cwd */ }
+  try {
+    const cwd = session?.header?.cwd
+    if (typeof cwd === 'string' && cwd !== '') return cwd
+  } catch { /* unreadable session header */ }
+  return undefined
+}
+
+/** Served remote roots, read defensively from the router. */
+function diagnosticRoots (router) {
+  try {
+    const roots = router?.listRoots?.()
+    return Array.isArray(roots) ? roots.filter(root => typeof root === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** Conservative context for `mapExecDiagnosticPath`; never throws. */
+function execDiagnosticContext (ctx, router, args, exec) {
+  try {
+    const passthrough = (() => {
+      try { return router?.passthrough } catch { return undefined }
+    })()
+    return {
+      alias: String(args?.alias ?? ''),
+      cwd: typeof args?.cwd === 'string' && args.cwd !== '' ? args.cwd : undefined,
+      sessionCwd: diagnosticSessionCwd(ctx, exec?.agent?.session),
+      roots: diagnosticRoots(router),
+      passthrough,
+    }
+  } catch {
+    return { alias: '', cwd: undefined, sessionCwd: undefined, roots: [], passthrough: undefined }
+  }
+}
+
+/** Parse diagnostics from an exec result; failures never affect the call. */
+function collectExecDiagnostics (result, ctx, router, args, exec) {
+  try {
+    const stdout = typeof result?.stdout === 'string' ? result.stdout : ''
+    const stderr = typeof result?.stderr === 'string' ? result.stderr : ''
+    const text = [stdout, stderr].filter(part => part !== '').join('\n')
+    if (text === '') return []
+    const context = execDiagnosticContext(ctx, router, args, exec)
+    const parsed = parseCompilerDiagnostics(text, {
+      resolvePath: (rawPath) => mapExecDiagnosticPath(rawPath, context),
+    })
+    return parsed.diagnostics
+  } catch {
+    return []
+  }
+}
+
+/** One rendered diagnostic line for the plain-text exec renderer. */
+function diagnosticLine (diagnostic) {
+  const where = typeof diagnostic?.target === 'string' && diagnostic.target !== ''
+    ? diagnostic.target
+    : String(diagnostic?.path ?? '')
+  const col = diagnostic?.col !== undefined ? `:${diagnostic.col}` : ''
+  return `- [${diagnostic?.severity ?? 'info'}] ${where}:${diagnostic?.line ?? 0}${col} ${diagnostic?.message ?? ''}`
+}
+
+/** Append a bounded plain-text diagnostic list to an exec render body. */
+function appendExecDiagnostics (body, diagnostics) {
+  if (!Array.isArray(diagnostics) || diagnostics.length === 0) return body
+  const lines = diagnostics.slice(0, 50).map(diagnosticLine)
+  return `${body}\ndiagnostics (${diagnostics.length}):\n${lines.join('\n')}`
+}
+
+/** Render one exec result, keeping the background/promoted job branches. */
+function renderExecTool (value) {
+  if (value?.jobId === undefined) return text(appendExecDiagnostics(renderExec(value), value?.diagnostics))
+  return text(value.promoted === true
+    ? `the command is still running after the wait budget; promoted to background job ${value.jobId} on the remote host\ncollect it with job_output ${value.jobId} (job_kill to stop it)`
+    : `started background job ${value.jobId} on the remote host\ncollect it with job_output ${value.jobId} (job_kill to stop it)`)
+}
+
 /** Run a shell command on a remote host. */
-function execTool (ctx, engine, approvalOf) {
+function execTool (ctx, engine, approvalOf, router) {
   return defineTool({
     name: 'ssh_workspace_exec',
     host: 'independent',
-    description: 'Run a shell command on a remote SSH host without mounting (discovery, outside mounted roots, setup/build/test). Inside a mounted ssh:// workspace prefer pwsh/bash. run_in_background returns a job id. ' +
-      'timeoutMs is a wait budget: a command still running when it expires keeps running as a background job and the call returns its jobId with promoted: true (collect with job_output, stop with job_kill). Only without a job registry is the command terminated at the budget and timedOut reported. run_in_background starts a job immediately and ignores timeoutMs. ' +
+    description: 'Run a shell command on a remote SSH host without mounting (discovery, outside mounted roots, setup/build/test). Inside a mounted ssh:// workspace prefer pwsh/bash, and prefer native write / edit / apply_patch over shell redirection or rm for file writes and deletes (full ssh:// paths work across mounted hosts and keep diff cards and write fences). ' +
       'timeoutMs is a wait budget: a command still running when it expires keeps running as a background job and the call returns its jobId with promoted: true (collect with job_output, stop with job_kill). Only without a job registry is the command terminated at the budget and timedOut reported. run_in_background starts a job immediately and ignores timeoutMs. ' +
       'Never replayed after connection loss; outcome "unknown" means check before re-running. Remote commands have the login user\'s full rights and bypass the local sandbox: read-only refuses; workspace-write still runs remotely. ' +
       'Triggers: run on server, remote command, build on server.',
@@ -870,13 +1084,27 @@ function execTool (ctx, engine, approvalOf) {
           jobId: { type: 'string' },
           promoted: { type: 'boolean', description: 'Present when the wait budget expired and the command keeps running as a background job.' },
           error: { type: 'string' },
+          diagnostics: {
+            type: 'array',
+            description: 'Compiler diagnostics parsed from stdout/stderr (GCC/Clang and tsc). Optional: absent on refusals and background job results; empty when nothing was parsed.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                path: { type: 'string', required: true },
+                line: { type: 'integer', required: true },
+                col: { type: 'integer' },
+                severity: { type: 'string', enum: ['error', 'warning', 'note', 'info'], required: true },
+                message: { type: 'string', required: true },
+                code: { type: 'string' },
+                openable: { type: 'boolean', required: true },
+                target: { type: 'string' },
+              },
+            },
+          },
         },
       },
-      render: (_args, value) => text(value.jobId !== undefined
-        ? value.promoted === true
-          ? `the command is still running after the wait budget; promoted to background job ${value.jobId} on the remote host\ncollect it with job_output ${value.jobId} (job_kill to stop it)`
-          : `started background job ${value.jobId} on the remote host\ncollect it with job_output ${value.jobId} (job_kill to stop it)`
-        : renderExec(value)),
+      render: (_args, value) => renderExecTool(value),
     },
     async execute (args, exec) {
       const alias = String(args.alias ?? '')
@@ -972,7 +1200,7 @@ function execTool (ctx, engine, approvalOf) {
         return await runPromotedExec({ jobs, owner, engine, alias, command, options: { cwd }, exec, budget: waitBudget })
       }
       try {
-        return await engine.exec(alias, command, {
+        const result = await engine.exec(alias, command, {
           cwd,
           timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined,
           signal: exec?.signal,
@@ -980,6 +1208,7 @@ function execTool (ctx, engine, approvalOf) {
           origin: 'tool',
           sessionId: sessionIdOf(exec),
         })
+        return { ...result, diagnostics: collectExecDiagnostics(result, ctx, router, args, exec) }
       } catch (error) {
         return {
           success: false,
@@ -998,7 +1227,19 @@ function execTool (ctx, engine, approvalOf) {
 
 /** Find the job registry when it can actually start a job; `undefined` otherwise. */
 function jobsOf (ctx) {
-  const jobs = ctx?.get?.('jobs') ?? ctx?.jobs
+  if (ctx === undefined || ctx === null) return undefined
+  // Cordis traps non-injected property reads (`ctx.jobs` throws "without
+  // inject"), and `ctx.get` returns undefined when the service is absent —
+  // so the two lookups must each be guarded, as in `optionalService`.
+  let jobs
+  try {
+    jobs = typeof ctx.get === 'function' ? ctx.get('jobs') : undefined
+  } catch { /* not injected here — fall through */ }
+  if (jobs === undefined || jobs === null) {
+    try {
+      jobs = ctx.jobs
+    } catch { /* not injected here — absent, not broken */ }
+  }
   return jobs !== null && typeof jobs?.start === 'function' ? jobs : undefined
 }
 
@@ -1255,13 +1496,14 @@ async function startBackgroundExec (ctx, engine, alias, command, options, exec) 
 /**
  * The session's resolved sandbox policy for tools that mutate outside `ctx.fs`.
  * Returns the whole policy because upload/download also need `workspaceRoot`
- * and the `unresolved` mark.
+ * and the `unresolved` mark. `exec.parent.token` is forwarded so a nested call
+ * inside PTC inherits an execution escalation approved on the outer call.
  *
- * @returns {{mode: string, workspaceRoot?: string, unresolved?: true, reason?: string} | undefined}
+ * @returns {{mode: string, workspaceRoot?: string, additionalWritableRoots?: string[], unresolved?: true, reason?: string} | undefined}
  *   the policy, `undefined` when the composition confines nothing.
  */
 function sessionSandboxPolicy (ctx, exec) {
-  return sessionPolicyOf(ctx, exec?.agent?.session)
+  return sessionPolicyOf(ctx, exec?.agent?.session, exec?.parent?.token)
 }
 
 /**
@@ -1401,7 +1643,7 @@ function transferTool (engine, ctx, router) {
             alias,
             remotePath,
             displayPath: `ssh://${alias}${remotePath.startsWith('/') ? '' : '/'}${remotePath}`,
-          })
+          }, extraRemoteRootsOf(policy))
           if (scoped !== undefined) return { ok: false, error: scoped }
         }
         // Download writes THIS machine through `node:fs`, outside `ctx.fs`, so

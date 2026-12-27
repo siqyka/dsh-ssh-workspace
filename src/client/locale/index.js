@@ -94,6 +94,7 @@ const zh = {
   'hosts.source.store': '配置',
   'hosts.source.sshConfig': '~/.ssh/config',
   'hosts.configShadow': '~/.ssh/config 里有同名 Host 块：编辑和删除都在那个文件里做',
+  'hosts.jumpChain': '经 {route} → 本机',
   'editor.title.create': '添加 SSH 主机',
   'editor.title.edit': '编辑 SSH 主机',
   'editor.alias': '别名',
@@ -147,6 +148,16 @@ const zh = {
   'editor.agentForwardHint': '让远端命令用本机的 ssh-agent 密钥认证（如远端 git push），私钥无需复制到远端',
   'editor.compress': '压缩传输',
   'editor.compressHint': '以 CPU 换带宽，慢链路（如跨国 / 移动网络）下明显更快',
+  'editor.jumpChain': '跳板机链',
+  'editor.jumpAdd': '添加跳点',
+  'editor.jumpRemove': '删除跳点',
+  'editor.jumpUp': '上移跳点',
+  'editor.jumpDown': '下移跳点',
+  'editor.jumpAlias': '从已有主机选择',
+  'editor.jumpCustom': '自定义 / 手输',
+  'editor.jumpHint': '别名、user@host 或 user@host:port',
+  'editor.jumpPreview': '链路：经 {route}',
+  'editor.jumpAgentNote': '未登记的自定义跳点只用 SSH Agent 认证；需要密码/指定密钥请先建主机条目',
   'editor.required': '请填写{field}',
   'editor.badPort': '端口必须是 1-65535 的整数',
   'editor.save': '保存',
@@ -357,6 +368,9 @@ const zh = {
   'connections.retryFail': '重连失败',
   'connections.connecting': '连接中…',
   'connections.failed': '连接失败',
+  'connections.failureDetailTitle': '连接失败详情',
+  'connections.failureDetailHint': '点击查看失败详情',
+  'connections.copyFailure': '复制错误详情',
   'connections.awaitingTrust': '待确认指纹',
   'hosts.autoConnect': '开机自动连接',
   'hosts.autoConnectOn': '开机自动连接已开启：下次启动会连上这台主机（只记录，不会现在连接）',
@@ -439,7 +453,7 @@ const zh = {
   // Two levels: the zone the controls live in, and what the scheme box is.
   // They are separate keys because only the second one is also the input's
   // accessible name — renaming the zone must not rename the field.
-  'passthrough.group': '文件引用设置',
+  'passthrough.group': '文件设置',
   'passthrough.schemeLabel': '显式文件引用 scheme · 本机路径前缀',
   'passthrough.scheme': '本机路径前缀',
   'passthrough.schemeHint': '在 ssh:// 会话里用这个名字明确表示「这是本机路径」，例如 local:/Volumes/SSD/a.md。同一时间只能配置一个前缀。',
@@ -561,6 +575,17 @@ const zh = {
   'remote.createFail': '创建失败：{msg}',
   'remote.hostsFail': '无法获取主机列表：{msg}',
   'remote.defaultDirFallback': '默认目录 {path} 无法打开，已回退到登录目录',
+  // ---- edit workspace: add a remote folder to the edited workspace
+  'editFolder.remoteTitle': '添加远程文件夹',
+  'editFolder.remoteDesc': '选择要加入此工作区的远程目录（需可写）。保存后即向会话开放写入权限，并在会话附加目录（Other directories）中列出；访问时须用完整 ssh:// 路径。',
+  'editFolder.remoteAdd': '添加文件夹',
+  'editFolder.remoteAdding': '添加中…',
+  'editFolder.remoteAddFail': '添加远程文件夹失败：{msg}',
+  'editFolder.remotePicked': '将添加：{path}',
+  'editFolder.rootForbidden': '不能添加根目录 /：请选择一个具体的子目录。',
+  'editFolder.scopeConfirm': '所选目录 {path} 与工作区已有目录重叠（或为其上级目录）。确认并保存后，会话即可对该范围及子目录获得写权限。',
+  'editFolder.scopeConfirmOk': '确认添加',
+  'editFolder.scopeCancel': '取消',
   // ---- composer file bridge
   'mention.addToTask': '添加到任务',
   'mention.noComposer': '没有可插入的输入框',
@@ -594,14 +619,21 @@ const zh = {
   'transfer.networkFailFast': '请求没能到达服务端（{seconds} 秒内即失败）：应用可能正在重启，或该请求被浏览器扩展拦截',
   'transfer.retried': '（已自动重试一次）',
   'transfer.notRemote': '该文件不在远端工作区中',
-  // A folder drop is refused as a whole: walking it would turn one gesture
-  // into an unbounded number of queue items. The sentence names what was
-  // refused and offers the two paths that do work.
-  'osdrop.folders': '暂不支持拖入文件夹（{names}）；请拖文件或使用上传按钮',
-  // When the same drop also carried files, the refusal rides on the batch
-  // toast instead of opening a second one: two toasts replace each other and
-  // the sentence that matters disappears first.
-  'osdrop.foldersSkipped': '已跳过文件夹：{names}',
+  // A dropped folder is expanded into the same tree on the remote side; the
+  // batch note says how many folders were walked, and a big walk announces
+  // itself because the queue stays empty until it finishes.
+  'osdrop.folders': '已展开 {n} 个文件夹',
+  'osdrop.expanding': '正在展开本地目录…',
+  // Over the member cap the whole gesture is refused: half a tree would look
+  // like a completed drop.
+  'osdrop.tooMany': '拖入的目录超过 {limit} 项上限，未上传任何文件',
+  // Entries the browser refused to read ride on the batch toast, with the
+  // reason beside their names.
+  'osdrop.foldersSkipped': '跳过 {names}（{reason}）',
+  'osdrop.unreadable': '无法读取',
+  // Empty folders are created explicitly; a refusal that is not "already
+  // there" (409) is reported rather than silently leaving a missing folder.
+  'osdrop.mkdirFailed': '部分目录未能创建：{names}',
   'osdrop.local': '本地工作区不能接收系统文件；请把文件拖到远端工作区',
   // A cancel has no other visible trace on the batch paths, so it gets a
   // line of its own instead of the failure wording.
@@ -896,6 +928,7 @@ const en = {
   'hosts.source.store': 'config',
   'hosts.source.sshConfig': '~/.ssh/config',
   'hosts.configShadow': 'A Host block for this alias also lives in ~/.ssh/config — edit and delete it there',
+  'hosts.jumpChain': 'via {route} → target',
   'editor.title.create': 'Add SSH host',
   'editor.title.edit': 'Edit SSH host',
   'editor.alias': 'Alias',
@@ -949,6 +982,16 @@ const en = {
   'editor.agentForwardHint': 'Let remote commands authenticate with this machine\'s ssh-agent keys (e.g. a remote git push) without copying the private key to the host',
   'editor.compress': 'Compress transfer',
   'editor.compressHint': 'Trades CPU for bandwidth; noticeably faster on a slow link (cross-region or mobile)',
+  'editor.jumpChain': 'Jump chain',
+  'editor.jumpAdd': 'Add hop',
+  'editor.jumpRemove': 'Remove hop',
+  'editor.jumpUp': 'Move hop up',
+  'editor.jumpDown': 'Move hop down',
+  'editor.jumpAlias': 'Choose a saved host',
+  'editor.jumpCustom': 'Custom / type',
+  'editor.jumpHint': 'Alias, user@host or user@host:port',
+  'editor.jumpPreview': 'Route: via {route}',
+  'editor.jumpAgentNote': 'Unregistered custom hops use SSH Agent auth only; create a host entry for password or a specific key',
   'editor.required': '{field} is required',
   'editor.badPort': 'Port must be an integer between 1 and 65535',
   'editor.save': 'Save',
@@ -1147,6 +1190,9 @@ const en = {
   'connections.retryFail': 'Reconnect failed',
   'connections.connecting': 'Connecting…',
   'connections.failed': 'Connection failed',
+  'connections.failureDetailTitle': 'Connection failure details',
+  'connections.failureDetailHint': 'Click for failure details',
+  'connections.copyFailure': 'Copy error details',
   'connections.awaitingTrust': 'Fingerprint to confirm',
   'hosts.autoConnect': 'Connect on startup',
   'hosts.autoConnectOn': 'Connect on startup is on: this host is dialed when DSH starts (a record only — nothing connects now)',
@@ -1226,7 +1272,7 @@ const en = {
   'forwards.checking': 'Checking the port…',
   'forwards.lost': 'connection lost',
   // ---- local passthrough (host paths inside an ssh:// session)
-  'passthrough.group': 'File reference settings',
+  'passthrough.group': 'File settings',
   'passthrough.schemeLabel': 'Explicit file reference scheme · local path prefix',
   'passthrough.scheme': 'Host scheme',
   'passthrough.schemeHint': 'Name a path with this prefix to read it on THIS machine, e.g. local:/Volumes/SSD/a.md. Only one prefix can be configured at a time.',
@@ -1348,6 +1394,17 @@ const en = {
   'remote.createFail': 'Create failed: {msg}',
   'remote.hostsFail': 'Could not load hosts: {msg}',
   'remote.defaultDirFallback': 'Default directory {path} could not be opened; using the login directory instead',
+  // ---- edit workspace: add a remote folder to the edited workspace
+  'editFolder.remoteTitle': 'Add remote folder',
+  'editFolder.remoteDesc': 'Choose a remote directory to add to this workspace (it must be writable). Once saved, sessions can write to it right away and see it under Other directories; use the full ssh:// path to reach it.',
+  'editFolder.remoteAdd': 'Add folder',
+  'editFolder.remoteAdding': 'Adding…',
+  'editFolder.remoteAddFail': 'Could not add remote folder: {msg}',
+  'editFolder.remotePicked': 'Adding: {path}',
+  'editFolder.rootForbidden': 'The root directory / cannot be added: choose a specific subdirectory.',
+  'editFolder.scopeConfirm': 'The selected directory {path} overlaps the folders this workspace already lists (or contains them). Once confirmed and saved, the session can write to that scope and its subdirectories.',
+  'editFolder.scopeConfirmOk': 'Add anyway',
+  'editFolder.scopeCancel': 'Cancel',
   // ---- composer file bridge
   'mention.addToTask': 'Add to task',
   'mention.noComposer': 'No composer to insert into',
@@ -1371,13 +1428,15 @@ const en = {
   'transfer.networkFailFast': 'the request never reached the server (it failed within {seconds}s): the app may be restarting, or an extension blocked it',
   'transfer.retried': ' (retried once)',
   'transfer.notRemote': 'That file is not in a remote workspace',
-  // Folder drops are refused as a whole: walking one would turn a single
-  // gesture into an unbounded number of queue items.
-  'osdrop.folders': 'Folders cannot be dropped yet ({names}); drop files or use the upload button',
-  // When the same drop also carried files, the refusal rides on the batch
-  // toast instead of opening a second one: two toasts replace each other and
-  // the sentence that matters disappears first.
-  'osdrop.foldersSkipped': 'Skipped folders: {names}',
+  // A dropped folder is expanded into the same tree on the remote side; the
+  // batch note says how many folders were walked, and a big walk announces
+  // itself because the queue stays empty until it finishes.
+  'osdrop.folders': 'Expanded {n} folder(s)',
+  'osdrop.expanding': 'Expanding local folders…',
+  'osdrop.tooMany': 'The dropped folder has more than {limit} entries; nothing was uploaded',
+  'osdrop.foldersSkipped': 'Skipped {names} ({reason})',
+  'osdrop.unreadable': 'unreadable',
+  'osdrop.mkdirFailed': 'Some folders could not be created: {names}',
   'osdrop.local': 'A local workspace cannot take files from the system; drop them into a remote workspace',
   'transfer.pickCanceled': 'Cancelled: no destination folder was chosen',
   'transfer.doneDownload': 'Downloaded {name} ({size})',

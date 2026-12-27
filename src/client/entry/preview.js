@@ -439,6 +439,105 @@ function fileTabIdOf (path) {
 }
 
 /**
+ * Parse an `ssh://<alias>/<abs>` link href into a remote path and optional
+ * line. Host Markdown only binds clicks on http(s) anchors, so the click
+ * bridge below owns plain left clicks on `ssh://` anchors.
+ *
+ * @param {unknown} href raw `href` attribute value.
+ * @returns {{ path: string, line?: number } | null}
+ */
+function parseChatSshLinkHref (href) {
+  if (typeof href !== 'string' || href.slice(0, 6).toLowerCase() !== 'ssh://') return null
+  const hashAt = href.indexOf('#')
+  const body = hashAt < 0 ? href.slice(6) : href.slice(6, hashAt)
+  const slash = body.indexOf('/')
+  if (slash <= 0) return null
+  const alias = body.slice(0, slash)
+  if (!/^[^\s/?#@]+$/u.test(alias)) return null
+  const suffix = /:(\d+)(?::\d+|-\d+)?$/u.exec(body.slice(slash))
+  const rawPath = suffix === null ? body.slice(slash) : body.slice(slash).slice(0, -suffix[0].length)
+  const hashLine = hashAt < 0 ? null : /^L(\d+)/u.exec(href.slice(hashAt + 1))
+  const rawLine = hashLine !== null ? Number(hashLine[1]) : (suffix === null ? null : Number(suffix[1]))
+  let pathname
+  try {
+    pathname = decodeURIComponent(rawPath).replace(/\\/g, '/')
+  } catch {
+    return null
+  }
+  if (pathname.length === 0 || /[\u0000-\u001f\u007f]/u.test(pathname)) return null
+  const hasLine = rawLine !== null && Number.isSafeInteger(rawLine) && rawLine >= 1
+  return { path: `ssh://${alias}${pathname}`, ...(hasLine ? { line: rawLine } : {}) }
+}
+
+/** Build the host's `dsh-resource://file/session/...` address for a path. */
+function chatLinkFileAddress (sessionId, path) {
+  const encodePart = (part) => encodeURIComponent(part).replace(/%3A/giu, ':')
+  const normalized = path.replace(/\\/g, '/').replace(/^(?:\.\/)+/u, '')
+  const segments = normalized.split('/').map(encodePart).join('/')
+  return `dsh-resource://file/session/${encodePart(sessionId)}/${segments}`
+}
+
+/** Current chat session id, with the right sidebar's owning session as fallback. */
+function chatLinkSessionId (ctx) {
+  try {
+    const key = ctx?.get?.('uiSession')?.adapter?.current?.getSnapshot?.()?.key
+    if (typeof key === 'string' && key !== '') return key
+  } catch { /* fall back to the sidebar's owning session */ }
+  try {
+    const value = document.querySelector('[data-sidebar-right-session]')?.getAttribute('data-sidebar-right-session')
+    return typeof value === 'string' ? value : ''
+  } catch {
+    return ''
+  }
+}
+
+/** Open one parsed link in the host right preview, falling back to a plugin file tab. */
+function openChatSshLink (ctx, target, sessionId) {
+  if (sessionId === '') return false
+  let sidebarRight
+  try {
+    sidebarRight = ctx?.get?.('sidebarRight')
+  } catch {
+    sidebarRight = undefined
+  }
+  if (typeof sidebarRight?.openResource === 'function') {
+    try {
+      const address = chatLinkFileAddress(sessionId, target.path)
+      if (target.line === undefined) sidebarRight.openResource(address)
+      else sidebarRight.openResource(address, { params: { line: target.line } })
+      return true
+    } catch (error) {
+      console.warn('ssh-workspace: right preview failed for chat ssh:// link, trying conversation file tab', error)
+    }
+  }
+  return fileView?.open(sessionId, target.path, target.line === undefined ? undefined : { line: target.line }) === true
+}
+
+/**
+ * Claim plain left clicks on `a[href^="ssh://"]` without rewriting DOM or CSS:
+ * the host renders the anchor, the plugin only supplies the missing click action.
+ */
+function installChatSshLinkBridge (ctx) {
+  if (typeof document === 'undefined') return () => {}
+  const onClick = (event) => {
+    if (event.defaultPrevented === true) return
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const anchor = typeof event.target?.closest === 'function' ? event.target.closest('a') : null
+    const target = parseChatSshLinkHref(anchor?.getAttribute?.('href'))
+    if (target === null) return
+    const sessionId = chatLinkSessionId(ctx)
+    if (sessionId === '') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!openChatSshLink(ctx, target, sessionId)) {
+      console.warn('ssh-workspace: could not open ssh:// link in right preview', target.path)
+    }
+  }
+  document.addEventListener('click', onClick, true)
+  return () => { document.removeEventListener('click', onClick, true) }
+}
+
+/**
  * Fetch and install the chunk, then apply the saved preference.
  */
 async function installFileView (slots) {
@@ -470,10 +569,14 @@ export {
   FileEditActionSlot,
   ForgeTabWithHistory,
   applyPreferences,
+  chatLinkFileAddress,
   filePreviewDecision,
   fileView,
+  installChatSshLinkBridge,
   installFileView,
   noteServerCompatibility,
+  openChatSshLink,
+  parseChatSshLinkHref,
   pickerShowsFiles,
   saveEditorFontSize,
   savedViewPreferences,

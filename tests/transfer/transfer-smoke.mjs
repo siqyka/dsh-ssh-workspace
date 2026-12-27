@@ -27,12 +27,15 @@ if (!coreRoot) {
 process.env.DSH_PEER_ROOT = [coreRoot, process.env.DSH_PEER_ROOT].filter(Boolean).join(path.delimiter)
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const { transferFile, uploadTree, downloadTree, trackWriteFailure, endWriteStream } = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/transfer.js')).href)
+const {
+  transferFile, uploadTree, downloadTree, trackWriteFailure, endWriteStream,
+  normalizeTransferConcurrency, MAX_TRANSFER_CONCURRENCY,
+} = await import(pathToFileURL(path.join(pluginRoot, 'src/transfer/transfer.js')).href)
 
 import { createFakeSftp, fakeSftpEngine } from '../support/fake-sftp.mjs'
 import { sha256Engine } from '../support/fake-transfer-engine.mjs'
 import { createHost } from '../support/plugin-host.mjs'
-import { sidesOfTransfer } from '../../src/transfer/transfer-rules.js'
+import { resumableStagingName, resumeSidecarName, sidesOfTransfer } from '../../src/transfer/transfer-rules.js'
 
 let passed = 0
 let failures = 0
@@ -47,6 +50,15 @@ function check (label, ok, detail) {
 function sha256Of (bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
+
+/** Deterministic, non-repeating bytes for byte-identity checks. */
+function patternedBytes (size, seed = 1) {
+  const bytes = Buffer.alloc(size)
+  for (let index = 0; index < size; index += 1) bytes[index] = (index * 73 + seed * 19) % 251
+  return bytes
+}
+
+const LANE_CHUNK = 256 * 1024
 
 /**
  * The shared in-memory SFTP tree, which advertises posix-rename@openssh.com and
@@ -78,6 +90,83 @@ function fakeSftp (options = {}) {
       get unlinked () { return tree.unlinks },
     },
   }
+}
+
+/**
+ * A fake engine with two distinguishable SFTP lanes over one tree, plus
+ * instrumentation for in-flight byte requests, offsets and lane routing.
+ */
+function laneRig (base, options = {}) {
+  const stats = {
+    controlMethods: [],
+    transferMethods: [],
+    reads: [],
+    writes: [],
+    maxReads: 0,
+    maxWrites: 0,
+    readInFlight: 0,
+    writeInFlight: 0,
+  }
+  const notes = []
+  const facade = (lane) => new Proxy(base, {
+    get (target, prop) {
+      const value = target[prop]
+      if (prop === 'read' || prop === 'write') {
+        return (...args) => {
+          const callback = args[args.length - 1]
+          const info = { lane, position: args[4], length: args[3], path: args[0]?.path }
+          const list = prop === 'read' ? stats.reads : stats.writes
+          list.push(info)
+          const inflight = prop === 'read' ? 'readInFlight' : 'writeInFlight'
+          const field = prop === 'read' ? 'maxReads' : 'maxWrites'
+          stats[inflight] += 1
+          stats[field] = Math.max(stats[field], stats[inflight])
+          let settled = false
+          const finish = (error, ...rest) => {
+            if (settled) return
+            settled = true
+            stats[inflight] -= 1
+            if (prop === 'read') info.bytesRead = typeof rest[0] === 'number' ? rest[0] : 0
+            else info.bytesWritten = info.length
+            callback(error, ...rest)
+          }
+          const failure = (prop === 'read' ? options.failRead : options.failWrite)?.(info.position, info)
+          const delay = (prop === 'read' ? options.delayRead : options.delayWrite)?.(info.position, info) ?? 0
+          const run = () => {
+            if (failure !== undefined) { finish(failure); return }
+            try {
+              value.call(target, ...args.slice(0, -1), finish)
+            } catch (error) {
+              finish(error)
+            }
+          }
+          if (delay > 0) setTimeout(run, delay)
+          else queueMicrotask(run)
+        }
+      }
+      if (typeof value === 'function') {
+        return (...args) => {
+          if (lane === 'control') stats.controlMethods.push(String(prop))
+          else stats.transferMethods.push(String(prop))
+          return value.call(target, ...args)
+        }
+      }
+      return value
+    },
+  })
+  const control = facade('control')
+  const transfer = facade('transfer')
+  const engine = {
+    tuning: { transferConcurrency: options.concurrency ?? 1 },
+    async withSftp (_alias, operation, opts = {}) {
+      return await operation(opts.lane === 'transfer' ? transfer : control)
+    },
+    capabilities: new Map(),
+    diagnostics: { record (kind, detail) { notes.push({ kind, detail }) } },
+    async probeCapabilities () { return { rg: true, git: true } },
+    async exec () { return { success: true, exitCode: 0, stdout: '', stderr: '', timedOut: false, truncated: false, durationMs: 1 } },
+  }
+  return { engine, stats, notes, control, transfer }
 }
 
 /** An engine whose only job is to hand the double to withSftp. */
@@ -1256,9 +1345,10 @@ try {
   // --- verification reports itself honestly --------------------------------
   {
     // The hasher probe reports nothing installed: the copy is UNVERIFIED, which must not read as verified.
+    const { sftp } = fakeSftp({ dirs: ['/srv'] })
     const engine = {
       async withSftp (_alias, operation) {
-        return await operation(fakeSftp({ dirs: ['/srv'] }).sftp)
+        return await operation(sftp)
       },
       capabilities: new Map(),
       async probeCapabilities () { return { rg: true, git: true } },
@@ -1285,9 +1375,10 @@ try {
   // --- a real digest mismatch is reported as a mismatch ---------------------
   {
     // The engine claims a different digest for the remote copy — what a truncated upload looks like.
+    const { sftp } = fakeSftp({ dirs: ['/srv'] })
     const engine = {
       async withSftp (_alias, operation) {
-        return await operation(fakeSftp({ dirs: ['/srv'] }).sftp)
+        return await operation(sftp)
       },
       capabilities: new Map(),
       async probeCapabilities () { return { rg: true, git: true } },
@@ -1861,6 +1952,279 @@ console.log('\n[transfer deadlines]')
     } catch (error) { message = error.message }
     const elapsed = Date.now() - startedAt
     check('a stalled cleanup does not hang the failure', typeof message === 'string' && message.includes('transfer stalled') && elapsed < 2000, `${elapsed}ms`)
+  }
+
+  // --- lane separation: byte traffic never rides the control session ---------
+  {
+    const payload = patternedBytes(LANE_CHUNK + 1234, 7)
+    const source = path.join(scratch, 'lane-up.bin')
+    await writeFile(source, payload)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    const rig = laneRig(host.sftp, { delayWrite: () => 4 })
+    await transferFile(rig.engine, {
+      alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/lane-up.bin',
+    })
+    const stagedWrites = rig.stats.writes.filter(entry => !String(entry.path).endsWith('.json'))
+    check('upload byte writes use only the transfer lane',
+      stagedWrites.length > 0 && stagedWrites.every(entry => entry.lane === 'transfer'),
+      JSON.stringify(rig.stats.writes.map(entry => entry.lane)))
+    check('upload metadata stays on the control lane',
+      rig.stats.controlMethods.includes('stat') && !rig.stats.controlMethods.includes('open') &&
+      !rig.stats.controlMethods.includes('read') && !rig.stats.controlMethods.includes('write'),
+      JSON.stringify(rig.stats.controlMethods))
+    check('the transfer-lane upload is byte-identical',
+      Buffer.compare(Buffer.from(host.files.get('/srv/lane-up.bin') ?? []), payload) === 0)
+  }
+
+  {
+    const payload = patternedBytes(LANE_CHUNK + 1234, 11)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    host.files.set('/srv/lane-down.bin', new Uint8Array(payload))
+    const target = path.join(scratch, 'lane-down.bin')
+    const rig = laneRig(host.sftp, { delayRead: () => 4 })
+    const result = await transferFile(rig.engine, {
+      alias: 'test', direction: 'download', localPath: target, remotePath: '/srv/lane-down.bin',
+    })
+    check('download byte reads use only the transfer lane',
+      rig.stats.reads.length > 0 && rig.stats.reads.every(entry => entry.lane === 'transfer'),
+      JSON.stringify(rig.stats.reads.map(entry => entry.lane)))
+    check('download metadata stays on the control lane',
+      rig.stats.controlMethods.includes('stat') && !rig.stats.controlMethods.includes('open') &&
+      !rig.stats.controlMethods.includes('read') && !rig.stats.controlMethods.includes('write'),
+      JSON.stringify(rig.stats.controlMethods))
+    check('the transfer-lane download is byte-identical',
+      result.bytes === payload.length && Buffer.compare(await readFile(target), payload) === 0)
+  }
+
+  // --- concurrency defaults, clamping and the untouched serial path ----------
+  {
+    check('transfer concurrency defaults to 1',
+      normalizeTransferConcurrency(undefined) === 1 && normalizeTransferConcurrency('nope') === 1 && normalizeTransferConcurrency(0) === 1)
+    check('transfer concurrency clamps above 4 to the hard ceiling',
+      MAX_TRANSFER_CONCURRENCY === 4 && normalizeTransferConcurrency(9) === 4 && normalizeTransferConcurrency(3) === 3)
+    const payload = patternedBytes(3 * LANE_CHUNK + 1234, 3)
+    const source = path.join(scratch, 'serial-default.bin')
+    await writeFile(source, payload)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    const rig = laneRig(host.sftp, { delayWrite: () => 5 })
+    const progress = []
+    const result = await transferFile(rig.engine, {
+      alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/serial-default.bin',
+      onProgress: entry => progress.push(entry),
+    })
+    check('the default concurrency keeps one chunk write in flight',
+      rig.stats.maxWrites === 1, `maxWrites=${rig.stats.maxWrites}`)
+    check('serial progress advances chunk by chunk to the total',
+      progress.length === 4 && progress.every((entry, index) => index === 0 || entry.bytes > progress[index - 1].bytes) &&
+      progress.at(-1).bytes === payload.length, JSON.stringify(progress))
+    check('the serial upload is byte-identical',
+      result.bytes === payload.length && Buffer.compare(Buffer.from(host.files.get('/srv/serial-default.bin') ?? []), payload) === 0)
+  }
+
+  // A per-call value above the ceiling is clamped before any chunk is issued.
+  {
+    const size = 5 * LANE_CHUNK
+    const payload = patternedBytes(size, 23)
+    const source = path.join(scratch, 'clamped-up.bin')
+    await writeFile(source, payload)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    const rig = laneRig(host.sftp, { concurrency: 1, delayWrite: () => 5 })
+    const result = await transferFile(rig.engine, {
+      alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/clamped-up.bin', concurrency: 9,
+    })
+    check('a per-call concurrency above 4 is clamped to the ceiling',
+      rig.stats.maxWrites === 4, `maxWrites=${rig.stats.maxWrites}`)
+    check('the clamped upload is byte-identical',
+      result.bytes === size && Buffer.compare(Buffer.from(host.files.get('/srv/clamped-up.bin') ?? []), payload) === 0)
+  }
+
+  // --- concurrency 3: byte-identical upload and download ---------------------
+  {
+    const size = 3 * LANE_CHUNK + 1234
+    const payload = patternedBytes(size, 5)
+    const source = path.join(scratch, 'parallel-up.bin')
+    await writeFile(source, payload)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    const rig = laneRig(host.sftp, { concurrency: 3, delayWrite: () => 5 })
+    const progress = []
+    const result = await transferFile(rig.engine, {
+      alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/parallel-up.bin',
+      onProgress: entry => progress.push(entry),
+    })
+    const stagedWrites = rig.stats.writes.filter(entry => !String(entry.path).endsWith('.json'))
+    check('concurrency 3 uploads the complete byte-identical file',
+      result.bytes === size && Buffer.compare(Buffer.from(host.files.get('/srv/parallel-up.bin') ?? []), payload) === 0)
+    check('parallel upload keeps at most 3 writes in flight',
+      rig.stats.maxWrites <= 3 && rig.stats.maxWrites >= 2, `maxWrites=${rig.stats.maxWrites}`)
+    check('parallel upload progress is monotonic and ends at the total',
+      progress.length > 0 && progress.every((entry, index) => index === 0 || entry.bytes >= progress[index - 1].bytes) &&
+      progress.at(-1).bytes === size, JSON.stringify(progress))
+    const spans = stagedWrites
+      .map(entry => ({ start: entry.position, end: entry.position + entry.length }))
+      .sort((left, right) => left.start - right.start)
+    check('parallel upload chunks never overlap',
+      spans.length === 4 && spans.every((span, index) => index === 0 || span.start >= spans[index - 1].end),
+      JSON.stringify(spans))
+
+    const hostDown = fakeSftp({ dirs: ['/srv'] })
+    hostDown.files.set('/srv/parallel-down.bin', new Uint8Array(payload))
+    const target = path.join(scratch, 'parallel-down.bin')
+    const rigDown = laneRig(hostDown.sftp, { concurrency: 3, delayRead: () => 5 })
+    const progressDown = []
+    const resultDown = await transferFile(rigDown.engine, {
+      alias: 'test', direction: 'download', localPath: target, remotePath: '/srv/parallel-down.bin',
+      onProgress: entry => progressDown.push(entry),
+    })
+    check('concurrency 3 downloads the complete byte-identical file',
+      resultDown.bytes === size && Buffer.compare(await readFile(target), payload) === 0)
+    check('parallel download keeps at most 3 reads in flight',
+      rigDown.stats.maxReads <= 3 && rigDown.stats.maxReads >= 2, `maxReads=${rigDown.stats.maxReads}`)
+    check('parallel download progress is monotonic and ends at the total',
+      progressDown.length > 0 && progressDown.every((entry, index) => index === 0 || entry.bytes >= progressDown[index - 1].bytes) &&
+      progressDown.at(-1).bytes === size, JSON.stringify(progressDown))
+    const readSpans = rigDown.stats.reads
+      .map(entry => ({ start: entry.position, end: entry.position + entry.length }))
+      .sort((left, right) => left.start - right.start)
+    check('parallel download chunks never overlap and account for every byte',
+      readSpans.length === 5 && readSpans.every((span, index) => index === 0 || span.start >= readSpans[index - 1].end) &&
+      rigDown.stats.reads.reduce((sum, entry) => sum + (entry.bytesRead ?? 0), 0) === size,
+      JSON.stringify(rigDown.stats.reads.map(entry => ({ p: entry.position, l: entry.length, b: entry.bytesRead }))))
+  }
+
+  // --- out-of-order completions never report progress past a hole -------------
+  {
+    const size = 3 * LANE_CHUNK
+    const payload = patternedBytes(size, 13)
+    const source = path.join(scratch, 'out-of-order.bin')
+    await writeFile(source, payload)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    const rig = laneRig(host.sftp, {
+      concurrency: 3,
+      delayWrite: position => position === 0 ? 25 : 0,
+    })
+    const progress = []
+    const result = await transferFile(rig.engine, {
+      alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/out-of-order.bin',
+      onProgress: entry => progress.push(entry),
+    })
+    check('out-of-order completions do not advance progress past the hole',
+      progress.length > 0 && progress.every(entry => entry.bytes === size), JSON.stringify(progress))
+    check('the out-of-order upload still lands every byte',
+      result.bytes === size && Buffer.compare(Buffer.from(host.files.get('/srv/out-of-order.bin') ?? []), payload) === 0)
+  }
+
+  // --- parallel upload failure: stop dispatch, keep the contiguous prefix ----
+  {
+    const size = 6 * LANE_CHUNK
+    const payload = patternedBytes(size, 17)
+    const source = path.join(scratch, 'parallel-fail-up.bin')
+    await writeFile(source, payload)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    const staging = resumableStagingName('/srv/parallel-fail-up.bin')
+    const sidecar = resumeSidecarName('/srv/parallel-fail-up.bin')
+    const rig = laneRig(host.sftp, {
+      concurrency: 3,
+      failWrite: position => position === LANE_CHUNK ? new Error('simulated chunk failure') : undefined,
+      delayWrite: position => position === LANE_CHUNK ? 15 : position === 2 * LANE_CHUNK ? 35 : position === 3 * LANE_CHUNK ? 25 : 0,
+    })
+    let firstError
+    try {
+      await transferFile(rig.engine, {
+        alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/parallel-fail-up.bin', resume: true,
+      })
+    } catch (error) { firstError = error }
+    check('a chunk failure fails the parallel upload',
+      /simulated chunk failure/u.test(String(firstError?.message)), String(firstError?.message))
+    const firstPositions = rig.stats.writes
+      .filter(entry => !String(entry.path).endsWith('.json'))
+      .map(entry => entry.position)
+    check('no chunk is dispatched after the parallel upload failure stops the scheduler',
+      firstPositions.every(position => position < 4 * LANE_CHUNK) && firstPositions.filter(position => position === LANE_CHUNK).length === 1,
+      JSON.stringify(firstPositions))
+    check('a failed parallel upload does not publish',
+      host.state.renamed.length === 0 && !host.files.has('/srv/parallel-fail-up.bin'))
+    const staged = host.files.get(staging)
+    check('the staged upload is trimmed to the contiguous prefix',
+      staged !== undefined && staged.length === LANE_CHUNK &&
+      Buffer.compare(Buffer.from(staged), Buffer.from(payload.subarray(0, LANE_CHUNK))) === 0,
+      staged === undefined ? 'missing' : `size=${staged.length}`)
+    const recorded = JSON.parse(Buffer.from(host.files.get(sidecar) ?? []).toString('utf8'))
+    check('the resume sidecar records the contiguous prefix',
+      recorded.contiguousBytes === LANE_CHUNK, JSON.stringify(recorded))
+    check('parallel upload failure keeps at most 3 writes in flight',
+      rig.stats.maxWrites <= 3, `maxWrites=${rig.stats.maxWrites}`)
+
+    const second = laneRig(host.sftp, { concurrency: 3 })
+    const result = await transferFile(second.engine, {
+      alias: 'test', direction: 'upload', localPath: source, remotePath: '/srv/parallel-fail-up.bin', resume: true,
+    })
+    const secondWrites = second.stats.writes.filter(entry => !String(entry.path).endsWith('.json'))
+    check('the resumed parallel upload publishes the complete file',
+      result.bytes === size && Buffer.compare(Buffer.from(host.files.get('/srv/parallel-fail-up.bin') ?? []), payload) === 0)
+    check('the resumed upload starts at the contiguous prefix',
+      secondWrites.every(entry => entry.position >= LANE_CHUNK) && secondWrites.some(entry => entry.position === LANE_CHUNK),
+      JSON.stringify(secondWrites.map(entry => entry.position)))
+    check('the resumed upload sends only the missing bytes',
+      secondWrites.reduce((sum, entry) => sum + entry.length, 0) === size - LANE_CHUNK,
+      JSON.stringify(secondWrites.map(entry => entry.length)))
+    check('the resumed upload removes staging and sidecar',
+      !host.files.has(staging) && !host.files.has(sidecar))
+  }
+
+  // --- parallel download failure: stop dispatch, keep the local prefix -------
+  {
+    const size = 6 * LANE_CHUNK
+    const payload = patternedBytes(size, 19)
+    const host = fakeSftp({ dirs: ['/srv'] })
+    host.files.set('/srv/parallel-fail-down.bin', new Uint8Array(payload))
+    const target = path.join(scratch, 'parallel-fail-down.bin')
+    const staging = resumableStagingName(target)
+    const sidecar = resumeSidecarName(target)
+    const rig = laneRig(host.sftp, {
+      concurrency: 3,
+      failRead: position => position === LANE_CHUNK ? new Error('simulated read failure') : undefined,
+      delayRead: position => position === LANE_CHUNK ? 15 : position === 2 * LANE_CHUNK ? 35 : position === 3 * LANE_CHUNK ? 25 : 0,
+    })
+    let firstError
+    try {
+      await transferFile(rig.engine, {
+        alias: 'test', direction: 'download', localPath: target, remotePath: '/srv/parallel-fail-down.bin', resume: true,
+      })
+    } catch (error) { firstError = error }
+    check('a chunk failure fails the parallel download',
+      /simulated read failure/u.test(String(firstError?.message)), String(firstError?.message))
+    const firstPositions = rig.stats.reads.map(entry => entry.position)
+    check('no chunk is dispatched after the parallel download failure stops the scheduler',
+      firstPositions.every(position => position < 4 * LANE_CHUNK) && firstPositions.filter(position => position === LANE_CHUNK).length === 1,
+      JSON.stringify(firstPositions))
+    check('a failed parallel download does not publish', !existsSync(target))
+    const stagedExists = existsSync(staging)
+    const stagedSize = stagedExists ? (await stat(staging)).size : -1
+    const stagedMatches = stagedExists &&
+      Buffer.compare(await readFile(staging), Buffer.from(payload.subarray(0, LANE_CHUNK))) === 0
+    check('the local staged download keeps only the contiguous prefix',
+      stagedExists && stagedSize === LANE_CHUNK && stagedMatches, `exists=${stagedExists} size=${stagedSize}`)
+    const downloadRecord = JSON.parse(await readFile(sidecar, 'utf8'))
+    check('the download resume sidecar records the contiguous prefix',
+      downloadRecord.contiguousBytes === LANE_CHUNK, JSON.stringify(downloadRecord))
+    check('parallel download failure keeps at most 3 reads in flight',
+      rig.stats.maxReads <= 3, `maxReads=${rig.stats.maxReads}`)
+
+    const second = laneRig(host.sftp, { concurrency: 3 })
+    const result = await transferFile(second.engine, {
+      alias: 'test', direction: 'download', localPath: target, remotePath: '/srv/parallel-fail-down.bin', resume: true,
+    })
+    const secondReads = second.stats.reads
+    check('the resumed parallel download publishes the complete file',
+      result.bytes === size && Buffer.compare(await readFile(target), payload) === 0)
+    check('the resumed download starts at the contiguous prefix',
+      secondReads.every(entry => entry.position >= LANE_CHUNK) && secondReads.some(entry => entry.position === LANE_CHUNK),
+      JSON.stringify(secondReads.map(entry => entry.position)))
+    check('the resumed download reads only the missing bytes',
+      secondReads.reduce((sum, entry) => sum + (entry.bytesRead ?? 0), 0) === size - LANE_CHUNK,
+      JSON.stringify(secondReads.map(entry => ({ p: entry.position, b: entry.bytesRead }))))
+    check('the resumed download removes staging and sidecar',
+      !existsSync(staging) && !existsSync(sidecar))
   }
 }
 

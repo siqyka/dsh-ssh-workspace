@@ -102,6 +102,7 @@ export {
   isNetworkFailure,
   isUsableForgeSplit,
   joinLocalPath,
+  joinRemoteDir,
   lastPreviewDecision,
   localBlankTargetOf,
   makeLocalPicker,
@@ -133,6 +134,7 @@ export {
   referenceFor,
   refreshFilesPanel,
   refreshRemoteWorkspaceMarks,
+  relativeDirOf,
   relativeTimeText,
   rememberTreeSelection,
   remoteDirOf,
@@ -156,7 +158,6 @@ export {
   setOsDropHighlight,
   showDropCaret,
   sortPickerEntries,
-  splitDroppedFolders,
   splitForgeFace,
   splitOversizeFiles,
   streamIntoHandle,
@@ -191,6 +192,7 @@ export {
   treeSessionOfContainer,
   truncateTransferName,
   unfoldRemoteSpelling,
+  walkDroppedTree,
   zh,
 }
 
@@ -258,6 +260,7 @@ let isForgeTabEntry = undefined
 let isNetworkFailure = undefined
 let isUsableForgeSplit = undefined
 let joinLocalPath = undefined
+let joinRemoteDir = undefined
 let localBlankTargetOf = undefined
 let makeLocalPicker = undefined
 let mentionToken = undefined
@@ -280,6 +283,7 @@ let readComposerRoot = undefined
 let readResponseBlob = undefined
 let referenceFor = undefined
 let refreshFilesPanel = undefined
+let relativeDirOf = undefined
 let rememberTreeSelection = undefined
 let remoteDirOf = undefined
 let remoteTargetOf = undefined
@@ -297,7 +301,6 @@ let saveViaAnchor = undefined
 let selectToastDetail = undefined
 let setOsDropHighlight = undefined
 let showDropCaret = undefined
-let splitDroppedFolders = undefined
 let splitForgeFace = undefined
 let streamIntoHandle = undefined
 let subscribeTransferActionsSlot = undefined
@@ -325,6 +328,7 @@ let treeSelectionScopes = undefined
 let treeSelectionStates = undefined
 let treeSessionOfContainer = undefined
 let unfoldRemoteSpelling = undefined
+let walkDroppedTree = undefined
 let NS = 'dsh-ssh-workspace'
 let zh = {}
 let en = {}
@@ -401,19 +405,19 @@ function installBootBindings (loaded) {
     fetchReportText, filesTransferOf, firstClaim, focusSoleComposer,
     focusTreeCursor, focusableWithin, focusedElement, forgeFaceOf,
     forgeHookCache, forgetHostKeyFor, formatBytes, HostKeyMismatchCard, HostKeyFirstTrustCard, hasSlotTabHook, hideDropCaret, identity,
-    isForgeTabEntry, isNetworkFailure, isUsableForgeSplit, joinLocalPath,
+    isForgeTabEntry, isNetworkFailure, isUsableForgeSplit, joinLocalPath, joinRemoteDir,
     localBlankTargetOf, makeLocalPicker, mentionToken, modalLayer,
     mismatchOf, unpinnedOf, trustHostKeyFor, mutationPolicyOf, narrowDirectoryEntries, sortPickerEntries,
     nextMenuIndex, normalizeRoot,
     officialTranslateSeat, osDropPlan, pickDirTarget, pickFileTarget,
     pickLocalFiles, pollUntil, postFileInChunks, postUploadChunk, randomHexId,
-    readComposerRoot, readResponseBlob, referenceFor, refreshFilesPanel,
+    readComposerRoot, readResponseBlob, referenceFor, refreshFilesPanel, relativeDirOf,
     rememberTreeSelection, remoteDirOf, remoteTargetOf, renameAnchorOf,
     requestJson,
     hasForwardingDirectoryFlow, resolveBrowseFlow, resolveComposerTarget, resolveTargets,
     resolveTreeAnchor, responseErrorText, rowOfPath, rowReferenceKind,
     saveViaAnchor, selectToastDetail, setOsDropHighlight, showDropCaret,
-    splitDroppedFolders, splitForgeFace, streamIntoHandle,
+    splitForgeFace, streamIntoHandle,
     subscribeTransferActionsSlot, subscribeTransferQueue, toastActionOf,
     toastCopyText, toastError, toastModel, transferActionsSlotListeners,
     transferCancelledError, transferPausedError, transferQueueListeners,
@@ -421,7 +425,7 @@ function installBootBindings (loaded) {
     treeRootOfContainer, treeRowModel, treeRowSelectable, treeScopeKeyOf,
     treeSelectableRows, treeSelectedItems, treeSelectionContainers,
     treeSelectionScopes, treeSelectionStates, treeSessionOfContainer,
-    unfoldRemoteSpelling,
+    unfoldRemoteSpelling, walkDroppedTree,
   } = kernel)
 
   // `REMOTE_MARK_VIEWBOX` is a value read when marks initialize, not a lazy

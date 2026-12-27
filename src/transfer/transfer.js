@@ -20,7 +20,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { lstat, mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { formatRemotePath, normalizeRemotePath } from '../core/protocol.js'
@@ -49,6 +49,40 @@ import {
 
 /** SFTP read chunk, matching the filesystem half's own transfer size. */
 const CHUNK_BYTES = 256 * 1024
+
+/** Hard ceiling for parallel chunks within one single-file transfer. */
+export const MAX_TRANSFER_CONCURRENCY = 4
+
+/**
+ * Validate a transfer concurrency value: absent and unusable values mean the
+ * serial path (1); numeric values are floored and clamped to 1–4.
+ *
+ * @param {unknown} value - configured or per-call concurrency.
+ * @returns {number} an integer in [1, 4].
+ */
+export function normalizeTransferConcurrency (value) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return 1
+  return Math.min(MAX_TRANSFER_CONCURRENCY, Math.max(1, Math.floor(parsed)))
+}
+
+/**
+ * The contiguous-prefix mark stored beside the source identity in an upload
+ * resume sidecar. `parseResumeRecord` deliberately ignores unknown fields, so
+ * this is read separately; an absent or malformed mark falls back to the
+ * staged file's size, preserving the serial resume path.
+ */
+function contiguousBytesOf (text) {
+  if (typeof text !== 'string') return undefined
+  try {
+    const value = JSON.parse(text)
+    return value !== null && typeof value === 'object' && Number.isInteger(value.contiguousBytes) && value.contiguousBytes >= 0
+      ? value.contiguousBytes
+      : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Remember the first error a write stream reports.
@@ -278,10 +312,11 @@ export async function transferFile (engine, options) {
     return { bytes: 0, skipped: true, note: decision.note }
   }
   const target = decision.path ?? destination
+  const concurrency = normalizeTransferConcurrency(options.concurrency ?? engine.tuning?.transferConcurrency)
 
   const result = direction === 'upload'
-    ? await uploadFile(engine, { alias, localPath, remotePath: target, roots, signal, onProgress, resume: options.resume === true, verify: options.verify === true, maxBytes: options.maxBytes, ...timeouts })
-    : await downloadFile(engine, { alias, localPath: target, remotePath, signal, onProgress, resume: options.resume === true, verify: options.verify === true, maxBytes: options.maxBytes, ...timeouts })
+    ? await uploadFile(engine, { alias, localPath, remotePath: target, roots, signal, onProgress, resume: options.resume === true, verify: options.verify === true, maxBytes: options.maxBytes, concurrency, ...timeouts })
+    : await downloadFile(engine, { alias, localPath: target, remotePath, signal, onProgress, resume: options.resume === true, verify: options.verify === true, maxBytes: options.maxBytes, concurrency, ...timeouts })
 
   /** @type {object} */
   const outcome = { bytes: result.bytes, ...(decision.path === undefined ? {} : { path: decision.path }), ...(decision.note === undefined ? {} : { note: decision.note }) }
@@ -408,13 +443,28 @@ async function uploadFile (engine, request) {
   if (!info.isFile()) throw new Error(`not a regular file: ${localPath}`)
   const total = info.size
   if (total > maxBytes) throw new Error(oversizeMessage('upload', total, maxBytes))
+  const concurrency = normalizeTransferConcurrency(request.concurrency ?? engine.tuning?.transferConcurrency)
   const resumable = request.resume === true
   const withDigest = resumable && request.verify === true
   const identity = sourceIdentity({ size: info.size, mtimeMs: info.mtimeMs })
+  // A resumable upload uses a DETERMINISTIC staging name so a retry finds what
+  // the last attempt left; everything that conflicts with that (a source that
+  // changed, a partial of unknown origin, a partial bigger than the source) is
+  // refused by `planResume`, which is why the determinism is safe.
+  const staging = resumable ? resumableStagingName(remotePath) : stagingNameOf(remotePath, 'up')
+  const sidecar = resumable ? resumeSidecarName(remotePath) : undefined
+  let offset = 0
+  let sourceSha256
+  const sidecarBody = (contiguousBytes) => JSON.stringify({
+    ...resumeRecord({ identity, totalBytes: total, source: localPath, sha256: sourceSha256 }),
+    // The serial path writes strictly in order, so the staged size is already
+    // the contiguous prefix; only a parallel attempt needs the extra mark.
+    ...(concurrency > 1 ? { contiguousBytes } : {}),
+  })
+
+  // Control lane: fence, metadata and the resume decision stay on the shared
+  // browse/control session; only the byte stream uses the transfer session.
   await engine.withSftp(alias, async (sftp) => {
-    // Every awaited SFTP step below runs under this transfer's two deadlines
-    // (see deadline.js): a dead link parks an SFTP promise forever. The
-    // cleanup paths use the bounded twin, so they cannot hang either.
     const deadline = transferDeadline(alias, remotePath, timeouts)
     // Fence BEFORE any remote write: the destination must be reachable on this
     // deployment, and its real shape must stay inside that reach. Doing it here
@@ -425,54 +475,52 @@ async function uploadFile (engine, request) {
     // above still runs per file, but re-walking every path segment with a stat
     // was the dominant round-trip cost of a many-file upload.
     if (request.dirEnsured !== true) await deadline.step(() => sftpMkdirp(sftp, remoteParentOf(remotePath), remotePath))
-    // A resumable upload uses a DETERMINISTIC staging name so a retry finds what
-    // the last attempt left; everything that conflicts with that (a source that
-    // changed, a partial of unknown origin, a partial bigger than the source) is
-    // refused by `planResume`, which is why the determinism is safe.
-    const staging = resumable ? resumableStagingName(remotePath) : stagingNameOf(remotePath, 'up')
-    const sidecar = resumable ? resumeSidecarName(remotePath) : undefined
     // A destination-directory attacker can pre-create the deterministic name
     // as a link. Refuse it before any open follows it.
     await deadline.step(() => sftpAssertRegularOrAbsent(sftp, staging, remotePath))
     if (sidecar !== undefined) await deadline.step(() => sftpAssertRegularOrAbsent(sftp, sidecar, sidecar))
-    let offset = 0
-    let sourceSha256
-    if (resumable) {
-      const partial = await deadline.step(() => sftpStatOrNull(sftp, staging))
-      const recordText = await deadline.step(() => sftpReadTextOrNull(sftp, sidecar))
-      const record = parseResumeRecord(recordText)
-      // Resume+verify pays one extra full read of the local source here: this
-      // attempt's digest is both the resume decision's evidence and the value
-      // recorded in the sidecar for the next attempt.
-      sourceSha256 = withDigest ? await hashLocalFile(localPath, signal) : undefined
-      const plan = planResume({
-        partialBytes: partial?.size ?? 0,
-        recordedIdentity: record?.identity,
-        currentIdentity: identity,
-        totalBytes: total,
-        recordedSha256: record?.sha256,
-        currentSha256: sourceSha256,
-      })
-      if (plan.resume !== true) {
-        // The old partial belongs to a source this attempt is not sending, so
-        // it is not a prefix of anything: drop it rather than leave an
-        // unappendable file beside the destination forever.
-        if ((partial?.size ?? 0) > 0) {
-          try { await deadline.step(() => sftpUnlink(sftp, staging)) } catch { /* already gone */ }
-        }
+    if (!resumable) return
+    const partial = await deadline.step(() => sftpStatOrNull(sftp, staging))
+    const recordText = await deadline.step(() => sftpReadTextOrNull(sftp, sidecar))
+    const record = parseResumeRecord(recordText)
+    // Resume+verify pays one extra full read of the local source here: this
+    // attempt's digest is both the resume decision's evidence and the value
+    // recorded in the sidecar for the next attempt.
+    sourceSha256 = withDigest ? await hashLocalFile(localPath, signal) : undefined
+    const actualPartial = partial?.size ?? 0
+    const recordedContiguous = contiguousBytesOf(recordText)
+    // A parallel attempt can leave a hole with bytes beyond it; never let the
+    // staged size alone claim that tail as a prefix.
+    const safePartial = recordedContiguous === undefined ? actualPartial : Math.min(actualPartial, recordedContiguous)
+    const plan = planResume({
+      partialBytes: safePartial,
+      recordedIdentity: record?.identity,
+      currentIdentity: identity,
+      totalBytes: total,
+      recordedSha256: record?.sha256,
+      currentSha256: sourceSha256,
+    })
+    if (plan.resume !== true) {
+      // The old partial belongs to a source this attempt is not sending, so
+      // it is not a prefix of anything: drop it rather than leave an
+      // unappendable file beside the destination forever.
+      if (actualPartial > 0) {
+        try { await deadline.step(() => sftpUnlink(sftp, staging)) } catch { /* already gone */ }
       }
-      offset = plan.resume === true ? plan.offset : 0
-      engine.diagnostics?.record('forward', `resume ${plan.resume ? 'accepted' : 'declined'}: ${plan.reason}`, { alias })
     }
-    if (resumable) {
-      await deadline.step(() => sftpWriteText(sftp, sidecar, JSON.stringify(resumeRecord({
-        identity,
-        totalBytes: total,
-        source: localPath,
-        sha256: sourceSha256,
-      }))))
-    }
+    offset = plan.resume === true ? plan.offset : 0
+    engine.diagnostics?.record('forward', `resume ${plan.resume ? 'accepted' : 'declined'}: ${plan.reason}`, { alias })
+    await deadline.step(() => sftpWriteText(sftp, sidecar, sidecarBody(offset)))
+  }, { kind: 'write' })
+
+  // Transfer lane: the byte stream runs on the dedicated SFTP session.
+  await engine.withSftp(alias, async (sftp) => {
+    // Every awaited SFTP step below runs under this transfer's two deadlines
+    // (see deadline.js): a dead link parks an SFTP promise forever. The
+    // cleanup paths use the bounded twin, so they cannot hang either.
+    const deadline = transferDeadline(alias, remotePath, timeouts)
     let handle
+    let written = offset
     try {
       if (total === 0) {
         // An empty source: create the staging file and publish it, so the
@@ -489,25 +537,88 @@ async function uploadFile (engine, request) {
         // decision `planResume` already made.
         handle = await deadline.step(() => sftpOpenHandle(sftp, staging, resumable ? 'w' : 'wx', remotePath, DEFAULT_REMOTE_FILE_MODE))
       }
-      let written = offset
       if (offset < total) {
-        for await (const chunk of createReadStream(localPath, { start: offset, highWaterMark: CHUNK_BYTES })) {
-          signal?.throwIfAborted?.()
-          // `total` was the size when the transfer began. A source that grew
-          // since then must not sail past the same ceiling a stable source is
-          // held to.
-          if (written + chunk.length > maxBytes) throw new Error(oversizeMessage('upload', written + chunk.length, maxBytes))
-          // The offset matters: without it the tail overwrites the prefix the
-          // partial file already holds, producing a right-length wrong-content
-          // file that only a checksum can catch.
-          await deadline.step(() => sftpWriteHandle(sftp, handle, chunk, remotePath, written))
-          written += chunk.length
-          deadline.copied = written
-          onProgress?.({ bytes: written, totalBytes: total })
+        if (concurrency > 1) {
+          const local = await open(localPath, 'r')
+          try {
+            await runConcurrentChunks({
+              start: offset,
+              total,
+              concurrency,
+              signal,
+              runChunk: async (position, length) => {
+                // `total` was the size when the transfer began. A source that
+                // grew since then must not sail past the same ceiling.
+                if (position + length > maxBytes) throw new Error(oversizeMessage('upload', position + length, maxBytes))
+                const buffer = Buffer.allocUnsafe(length)
+                const { bytesRead } = await local.read(buffer, 0, length, position)
+                if (bytesRead !== length) {
+                  throw new Error(`the local source changed during the upload: expected ${length} bytes at offset ${position}, got ${bytesRead}`)
+                }
+                // The offset matters: without it the tail overwrites the
+                // prefix the partial file already holds.
+                await deadline.step(() => sftpWriteHandle(sftp, handle, buffer, remotePath, position))
+                return length
+              },
+              onContiguous: (bytes) => {
+                written = bytes
+                deadline.copied = bytes
+                onProgress?.({ bytes, totalBytes: total })
+              },
+              onGap: async (bytes) => {
+                if (sidecar === undefined) return
+                try {
+                  // A bounded write: recording the safe prefix must never hold
+                  // the transfer's cleanup hostage to a dead link.
+                  await deadline.bounded(() => sftpWriteText(sftp, sidecar, sidecarBody(bytes)))
+                } catch (error) {
+                  engine.diagnostics?.record('degraded', `could not record the contiguous upload prefix for resume: ${error instanceof Error ? error.message : String(error)}`, { alias })
+                }
+              },
+            })
+          } finally {
+            try { await local.close() } catch { /* read handle already closed */ }
+          }
+        } else {
+          for await (const chunk of createReadStream(localPath, { start: offset, highWaterMark: CHUNK_BYTES })) {
+            signal?.throwIfAborted?.()
+            // `total` was the size when the transfer began. A source that grew
+            // since then must not sail past the same ceiling a stable source is
+            // held to.
+            if (written + chunk.length > maxBytes) throw new Error(oversizeMessage('upload', written + chunk.length, maxBytes))
+            // The offset matters: without it the tail overwrites the prefix the
+            // partial file already holds, producing a right-length wrong-content
+            // file that only a checksum can catch.
+            await deadline.step(() => sftpWriteHandle(sftp, handle, chunk, remotePath, written))
+            written += chunk.length
+            deadline.copied = written
+            onProgress?.({ bytes: written, totalBytes: total })
+          }
         }
       }
       await deadline.step(() => sftpCloseHandle(sftp, handle))
       handle = undefined
+    } catch (error) {
+      if (handle !== undefined) { try { await deadline.bounded(() => sftpCloseHandle(sftp, handle)) } catch { /* already gone */ } }
+      // A RESUMABLE upload keeps its partial on failure: that is the whole
+      // point of the feature. A random-named one removes it, because nothing
+      // can ever resume into a name it will never pick again.
+      if (!resumable) {
+        try { await deadline.bounded(() => sftpUnlink(sftp, staging)) } catch { /* staging never created */ }
+      } else if (concurrency > 1) {
+        // A parallel attempt may have landed chunks after a hole; keep the
+        // staged file at the contiguous prefix so a resume cannot skip it.
+        try { await deadline.bounded(() => shrinkStagedUpload(sftp, localPath, staging, written)) } catch { /* the resume mark keeps the prefix safe */ }
+        try { await deadline.bounded(() => sftpWriteText(sftp, sidecar, sidecarBody(written))) } catch { /* a stale sidecar can only resume earlier */ }
+      }
+      throw error
+    }
+  }, { kind: 'write', lane: 'transfer' })
+
+  // Control lane again: publication metadata and cleanup.
+  await engine.withSftp(alias, async (sftp) => {
+    const deadline = transferDeadline(alias, remotePath, timeouts)
+    try {
       // Publish last: until the rename the destination keeps its old content.
       await deadline.step(() => sftpPublishRename(sftp, staging, remotePath, remotePath))
       await deadline.step(() => setRemoteMtime(sftp, remotePath, info.mtimeMs))
@@ -518,10 +629,6 @@ async function uploadFile (engine, request) {
         try { await deadline.step(() => sftpUnlink(sftp, sidecar)) } catch { /* already gone */ }
       }
     } catch (error) {
-      if (handle !== undefined) { try { await deadline.bounded(() => sftpCloseHandle(sftp, handle)) } catch { /* already gone */ } }
-      // A RESUMABLE upload keeps its partial on failure: that is the whole
-      // point of the feature. A random-named one removes it, because nothing
-      // can ever resume into a name it will never pick again.
       if (!resumable) {
         try { await deadline.bounded(() => sftpUnlink(sftp, staging)) } catch { /* staging never created */ }
       }
@@ -529,6 +636,109 @@ async function uploadFile (engine, request) {
     }
   }, { kind: 'write' })
   return { bytes: total }
+}
+
+/**
+ * Run one file's chunks with at most `concurrency` requests in flight.
+ *
+ * Chunks are issued at consecutive offsets derived from `start`, so no two
+ * requests overlap. `onContiguous` sees only the unbroken prefix of completed
+ * chunks: an out-of-order completion never advances the reported byte count.
+ * The first failure stops new dispatches, waits for in-flight requests to
+ * settle, and is rethrown; an abort behaves the same way before throwing its
+ * reason. A short or empty chunk marks EOF so no further offsets are issued.
+ *
+ * @returns {Promise<number>} the contiguous byte offset reached.
+ */
+async function runConcurrentChunks (options) {
+  const { start, total, concurrency, signal, runChunk, onContiguous, onGap } = options
+  let nextOffset = start
+  let prefix = start
+  let recordedPrefix = start
+  const completed = new Map()
+  const inFlight = new Set()
+  let failure
+  let stopped = false
+  let eof = false
+  let gapChain = Promise.resolve()
+
+  const dispatch = () => {
+    while (!stopped && !eof && signal?.aborted !== true && inFlight.size < concurrency && nextOffset < total) {
+      const offset = nextOffset
+      const length = Math.min(CHUNK_BYTES, total - offset)
+      nextOffset += length
+      const task = (async () => {
+        const bytes = await runChunk(offset, length)
+        if (bytes < length) eof = true
+        completed.set(offset, bytes)
+        let advanced = false
+        while (completed.has(prefix)) {
+          const size = completed.get(prefix)
+          completed.delete(prefix)
+          if (size <= 0) break
+          prefix += size
+          advanced = true
+        }
+        if (advanced) await onContiguous?.(prefix)
+        // Only an open hole needs a durable mark: without one the staged size
+        // alone could describe bytes that sit past the hole as a prefix.
+        if (completed.size > 0 && prefix !== recordedPrefix) {
+          recordedPrefix = prefix
+          const mark = prefix
+          gapChain = gapChain.then(() => onGap?.(mark)).catch(() => {})
+        }
+      })()
+      const tracked = task.catch((error) => {
+        if (failure === undefined) failure = error
+        stopped = true
+      }).finally(() => { inFlight.delete(tracked) })
+      inFlight.add(tracked)
+    }
+  }
+
+  while (true) {
+    if (signal?.aborted === true) stopped = true
+    dispatch()
+    if (inFlight.size === 0) break
+    await Promise.race(inFlight)
+  }
+  // Await gap marks so a late sidecar write cannot land after publication.
+  try { await gapChain } catch { /* onGap reports its own failures */ }
+  if (failure !== undefined) throw failure
+  if (signal?.aborted === true) signal.throwIfAborted?.()
+  return prefix
+}
+
+/**
+ * Rewrite a parallel upload's staging file down to its contiguous prefix.
+ *
+ * Out-of-order chunks can leave bytes beyond a failed hole. The sidecar's
+ * contiguous mark already prevents that tail from being trusted, but trimming
+ * the file keeps the ordinary "staged size is the prefix" rule true for the
+ * next attempt. Runs under the caller's bounded cleanup, so a dead link cannot
+ * hold the failure open.
+ */
+async function shrinkStagedUpload (sftp, localPath, staging, prefix) {
+  const staged = await sftpStatOrNull(sftp, staging)
+  if (staged === null) return
+  const size = typeof staged.size === 'number' ? staged.size : 0
+  if (size <= prefix) return
+  if (prefix <= 0) {
+    await sftpUnlink(sftp, staging)
+    return
+  }
+  // Re-open with 'w' truncates; the prefix is then copied from the same local
+  // source so the staging file holds no hole.
+  const handle = await sftpOpenHandle(sftp, staging, 'w', staging, DEFAULT_REMOTE_FILE_MODE)
+  try {
+    let position = 0
+    for await (const chunk of createReadStream(localPath, { start: 0, end: prefix - 1, highWaterMark: CHUNK_BYTES })) {
+      await sftpWriteHandle(sftp, handle, chunk, staging, position)
+      position += chunk.length
+    }
+  } finally {
+    await sftpCloseHandle(sftp, handle)
+  }
 }
 
 /**
@@ -599,6 +809,7 @@ async function downloadFile (engine, request) {
   const timeouts = transferTimeoutsOf(request)
   // Same injectable ceiling as the upload half (see `uploadFile`).
   const maxBytes = Number.isFinite(request.maxBytes) ? request.maxBytes : DEFAULT_MAX_BYTES
+  const concurrency = normalizeTransferConcurrency(request.concurrency ?? engine.tuning?.transferConcurrency)
   const resumable = request.resume === true
   const withDigest = resumable && request.verify === true
   // Resume+verify pays one extra full read of the remote source per attempt,
@@ -614,8 +825,17 @@ async function downloadFile (engine, request) {
   const sidecar = resumable ? resumeSidecarName(localPath) : undefined
   await assertLocalRegularOrAbsent(staging)
   if (sidecar !== undefined) await assertLocalRegularOrAbsent(sidecar)
+  // A parallel download can leave bytes beyond a hole in the local staging
+  // file; the sidecar records the contiguous mark so a later attempt never
+  // trusts that tail as a prefix. The serial path writes in order, so its
+  // staged size is already the prefix and the field stays absent.
+  const sidecarBody = (identity, totalBytes, contiguousBytes) => JSON.stringify({
+    ...resumeRecord({ identity, totalBytes, source: remotePath, sha256: sourceSha256 }),
+    ...(concurrency > 1 ? { contiguousBytes } : {}),
+  })
   let copied = 0
-  await engine.withSftp(alias, async (sftp) => {
+  // Control lane: remote metadata and the local resume decision.
+  const setup = await engine.withSftp(alias, async (sftp) => {
     // Same two deadlines as the upload half: every awaited SFTP step (and the
     // local backpressure wait, which a broken stream never settles) is raced
     // against them, and the cleanup close is bounded.
@@ -637,8 +857,10 @@ async function downloadFile (engine, request) {
       let recordText = null
       try { recordText = await readFile(sidecar, 'utf8') } catch { /* no sidecar */ }
       const record = parseResumeRecord(recordText)
+      const recordedContiguous = contiguousBytesOf(recordText)
+      const safePartial = recordedContiguous === undefined ? partialBytes : Math.min(partialBytes, recordedContiguous)
       const plan = planResume({
-        partialBytes,
+        partialBytes: safePartial,
         recordedIdentity: record?.identity,
         currentIdentity: identity,
         totalBytes: total,
@@ -653,12 +875,83 @@ async function downloadFile (engine, request) {
       engine.diagnostics?.record('reverse', `resume ${plan.resume ? 'accepted' : 'declined'}: ${plan.reason}`, { alias })
       // Rewriting the record is what makes the next attempt describe THIS
       // source; a stale sidecar would keep vouching for the bytes just dropped.
-      await writeFile(sidecar, JSON.stringify(resumeRecord({
-        identity,
-        totalBytes: total,
-        source: remotePath,
-        sha256: sourceSha256,
-      })))
+      await writeFile(sidecar, sidecarBody(identity, total, offset))
+    }
+    return { total, sourceMtimeMs, offset }
+  }, { kind: 'write' })
+  const { total, sourceMtimeMs, offset } = setup
+  copied = offset
+  if (offset > 0) onProgress?.({ bytes: copied, totalBytes: total })
+
+  // Transfer lane: only the remote byte reads use the dedicated session.
+  await engine.withSftp(alias, async (sftp) => {
+    const deadline = transferDeadline(alias, remotePath, timeouts)
+    if (concurrency > 1) {
+      let localHandle
+      let handle
+      try {
+        localHandle = await open(staging, offset > 0 ? 'r+' : 'wx')
+        handle = await deadline.step(() => sftpOpenHandle(sftp, remotePath, 'r', remotePath))
+        copied = await runConcurrentChunks({
+          start: offset,
+          total,
+          concurrency,
+          signal,
+          runChunk: async (position, length) => {
+            const chunk = await deadline.step(() => sftpReadHandle(sftp, handle, position, length, remotePath))
+            if (chunk.length === 0) return 0
+            // The remote stat is only the opening claim; enforce the ceiling
+            // on bytes actually read.
+            if (position + chunk.length > maxBytes) throw new Error(oversizeMessage('download', position + chunk.length, maxBytes))
+            await localHandle.write(chunk, 0, chunk.length, position)
+            return chunk.length
+          },
+          onContiguous: (bytes) => {
+            copied = bytes
+            deadline.copied = bytes
+            onProgress?.({ bytes, totalBytes: total })
+          },
+        })
+        // A file that grew after the stat: the serial path reads to EOF, so
+        // the tail past the stat size is copied too.
+        for (;;) {
+          signal?.throwIfAborted?.()
+          const chunk = await deadline.step(() => sftpReadHandle(sftp, handle, copied, CHUNK_BYTES, remotePath))
+          if (chunk.length === 0) break
+          if (copied + chunk.length > maxBytes) throw new Error(oversizeMessage('download', copied + chunk.length, maxBytes))
+          await localHandle.write(chunk, 0, chunk.length, copied)
+          copied += chunk.length
+          deadline.copied = copied
+          onProgress?.({ bytes: copied, totalBytes: total })
+        }
+        // Drop any out-of-order tail written past the contiguous prefix.
+        await localHandle.truncate(copied)
+        await localHandle.close()
+        localHandle = undefined
+        await deadline.step(() => sftpCloseHandle(sftp, handle))
+        handle = undefined
+      } catch (error) {
+        if (handle !== undefined) { try { await deadline.bounded(() => sftpCloseHandle(sftp, handle)) } catch { /* already gone */ } }
+        let dropStaging = !resumable
+        if (localHandle !== undefined) {
+          // A resumable parallel download keeps only the contiguous prefix;
+          // if the local file cannot be trimmed, drop it rather than let a
+          // hole look like a prefix on the next attempt.
+          let truncated = false
+          if (resumable) {
+            try { await localHandle.truncate(copied); truncated = true } catch { dropStaging = true }
+          }
+          try { await localHandle.close() } catch { /* already closed */ }
+          if (resumable && truncated && sidecar !== undefined) {
+            try {
+              await writeFile(sidecar, sidecarBody(sourceIdentity({ size: total, mtimeMs: sourceMtimeMs }), total, copied))
+            } catch { /* a stale mark can only resume earlier */ }
+          }
+        }
+        if (dropStaging) { try { await unlink(staging) } catch { /* staging never created */ } }
+        throw error
+      }
+      return
     }
     // 'wx' for a fresh start so two downloads to the same path cannot share a
     // staging file; 'r+' at the recorded offset when continuing, because 'w'
@@ -669,8 +962,6 @@ async function downloadFile (engine, request) {
     // was destroyed, not why.
     const writeFailure = trackWriteFailure(out)
     let handle
-    copied = offset
-    if (offset > 0) onProgress?.({ bytes: copied, totalBytes: total })
     try {
       handle = await deadline.step(() => sftpOpenHandle(sftp, remotePath, 'r', remotePath))
       for (;;) {
@@ -720,17 +1011,18 @@ async function downloadFile (engine, request) {
       }
       throw error
     }
-    await rename(staging, localPath)
-    // Same reasoning as `setRemoteMtime`, on this side: the incremental
-    // download's identity is the REMOTE file's `size:mtime`, so the local copy
-    // must carry that mtime or it will be fetched again on every pass.
-    if (Number.isFinite(sourceMtimeMs) && sourceMtimeMs > 0) {
-      try { await utimes(localPath, sourceMtimeMs / 1000, sourceMtimeMs / 1000) } catch { /* best effort */ }
-    }
-    if (sidecar !== undefined) {
-      try { await unlink(sidecar) } catch { /* already gone */ }
-    }
-  }, { kind: 'write' })
+  }, { kind: 'write', lane: 'transfer' })
+
+  await rename(staging, localPath)
+  // Same reasoning as `setRemoteMtime`, on this side: the incremental
+  // download's identity is the REMOTE file's `size:mtime`, so the local copy
+  // must carry that mtime or it will be fetched again on every pass.
+  if (Number.isFinite(sourceMtimeMs) && sourceMtimeMs > 0) {
+    try { await utimes(localPath, sourceMtimeMs / 1000, sourceMtimeMs / 1000) } catch { /* best effort */ }
+  }
+  if (sidecar !== undefined) {
+    try { await unlink(sidecar) } catch { /* already gone */ }
+  }
   return { bytes: copied }
 }
 

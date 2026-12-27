@@ -5,6 +5,7 @@ import {
   enqueueDownloadJob,
   enqueueUploads,
   oversizeTransferText,
+  uploadEntryOf,
 } from './queue.js'
 import {
   setTreeSelection,
@@ -24,10 +25,12 @@ import {
   entryNameOf,
   fetchJson,
   isNetworkFailure,
+  joinRemoteDir,
   normalizeRoot,
   pickFileTarget,
   pickLocalFiles,
   refreshFilesPanel,
+  relativeDirOf,
   remoteDirOf,
   remoteTargetOf,
   renameAnchorOf,
@@ -274,23 +277,56 @@ async function resolveUploadRenamePlan (alias, dir, conflicting, inputs, batchNa
  */
 async function decideUploadOnConflict (alias, dir, files) {
   if (transferPolicyOf() !== 'ask') return {}
-  const names = files.map(file => file.name)
-  if (names.length === 0 || names.length > TRANSFER_PROBE_NAME_CAP) return {}
-  const taken = await probeRemoteTakenNames(alias, dir, names)
-  if (taken === null) return {}
-  const conflicting = names.filter(name => taken.includes(name))
+  const entries = (Array.isArray(files) ? files : []).map(uploadEntryOf)
+  if (entries.length === 0 || entries.length > TRANSFER_PROBE_NAME_CAP) return {}
+  const conflicting = []
+  for (const group of uploadProbeGroups(dir, entries)) {
+    const taken = await probeRemoteTakenNames(alias, group.dir, group.names)
+    if (taken === null) return {}
+    const takenSet = new Set(taken)
+    for (let index = 0; index < group.entries.length; index += 1) {
+      if (takenSet.has(group.names[index])) conflicting.push(group.entries[index])
+    }
+  }
   if (conflicting.length === 0) return {}
-  const action = await openTransferConflictDialog({ direction: 'upload', names: conflicting })
+  const names = conflicting.map(entry => entry.relPath)
+  const action = await openTransferConflictDialog({ direction: 'upload', names })
   if (action === null) return { cancelled: true }
-  if (action === 'skip') return { skipNames: new Set(conflicting) }
+  if (action === 'skip') return { skipNames: new Set(names) }
   if (action === 'rename') {
-    const renameTo = await openTransferRenameDialog({ alias, dir, names: conflicting, batchNames: names })
+    const renameTo = await openTransferRenameDialog({
+      alias,
+      dir,
+      names,
+      batchNames: entries.map(entry => entry.relPath),
+    })
     if (renameTo === null) return { cancelled: true }
     return renameTo instanceof Map && renameTo.size > 0
       ? { onConflict: 'rename', renameTo }
       : { onConflict: 'rename' }
   }
   return { onConflict: action }
+}
+
+/**
+ * Group upload entries by the directory each lands in, so every probe asks the
+ * folder it will actually write to (a dropped tree spans several folders).
+ */
+function uploadProbeGroups (dir, entries) {
+  const groups = new Map()
+  for (const entry of entries) {
+    const destDir = joinRemoteDir(dir, relativeDirOf(entry.relPath))
+    const name = typeof entry.file?.name === 'string' && entry.file.name !== ''
+      ? entry.file.name
+      : entry.relPath.split('/').pop()
+    const group = groups.get(destDir)
+    if (group === undefined) groups.set(destDir, { dir: destDir, names: [name], entries: [entry] })
+    else {
+      group.names.push(name)
+      group.entries.push(entry)
+    }
+  }
+  return [...groups.values()]
 }
 
 /**
@@ -335,32 +371,128 @@ async function resolveDownloadConflicts (items, folder) {
 }
 
 /**
+ * Create one remote directory below `base`; true when it exists afterwards.
+ * 409 means another writer (or an earlier file upload) already made it, which
+ * is the desired state; any other refusal is reported by the caller.
+ */
+async function mkdirRemoteDir (alias, base, relDir, target) {
+  const extra = target ?? {}
+  const cut = relDir.lastIndexOf('/')
+  const parentRel = cut < 0 ? '' : relDir.slice(0, cut)
+  const name = cut < 0 ? relDir : relDir.slice(cut + 1)
+  const parent = joinRemoteDir(base, parentRel)
+  const body = {
+    path: `ssh://${alias}${parent}`,
+    name,
+    ...(typeof extra.root === 'string' && extra.root !== '' ? { root: extra.root } : {}),
+    ...(typeof extra.sessionId === 'string' && extra.sessionId !== '' ? { sessionId: extra.sessionId } : {}),
+  }
+  try {
+    const response = await fetch(API.mkdir, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return response.ok === true || response.status === 409
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Create each dropped empty directory (and any missing ancestor) once, shallow
+ * first: the mkdir route creates one level under an existing parent.
+ */
+async function ensureDroppedDirs (alias, dir, dirs, target) {
+  const failed = []
+  const attempted = new Set()
+  for (const relDir of dirs) {
+    const segments = String(relDir).split('/').filter(segment => segment !== '')
+    for (let depth = 1; depth <= segments.length; depth += 1) {
+      const rel = segments.slice(0, depth).join('/')
+      if (attempted.has(rel)) continue
+      attempted.add(rel)
+      if (!await mkdirRemoteDir(alias, dir, rel, target)) failed.push(rel)
+    }
+  }
+  return failed
+}
+
+/** Normalize the folder half of a tree upload (or the legacy skipped-name array). */
+function droppedTreeFolders (folders) {
+  if (Array.isArray(folders)) return { dirs: [], skipped: folders, expanded: 0 }
+  const value = folders !== null && typeof folders === 'object' ? folders : {}
+  return {
+    dirs: Array.isArray(value.dirs) ? value.dirs : [],
+    skipped: Array.isArray(value.skipped) ? value.skipped : [],
+    expanded: Number.isInteger(value.expanded) && value.expanded > 0 ? value.expanded : 0,
+  }
+}
+
+/**
+ * One opening note for a dropped tree: expanded folders, unreadable entries,
+ * mkdir failures, skipped collisions, then the collision policy in force.
+ */
+function treeUploadNote (tree, conflictNote, mkdirFailed, withPolicy) {
+  const parts = []
+  if (tree.expanded > 0) parts.push(translate('osdrop.folders', { n: tree.expanded }))
+  if (tree.skipped.length > 0) {
+    parts.push(translate('osdrop.foldersSkipped', {
+      names: dropFolderNames(tree.skipped),
+      reason: translate('osdrop.unreadable'),
+    }))
+  }
+  if (mkdirFailed.length > 0) parts.push(translate('osdrop.mkdirFailed', { names: dropFolderNames(mkdirFailed) }))
+  if (conflictNote !== '') parts.push(conflictNote)
+  // The collision policy is a statement about files that travel; a folder
+  // drop that creates only empty directories has no name to collide.
+  if (withPolicy && tree.expanded > 0) parts.push(translate(transferPolicyOf() === 'overwrite' ? 'queue.overwrite' : 'queue.ask'))
+  return parts.join(' · ')
+}
+
+/**
  * Queue local files for paths without an inline error surface (row picker,
  * OS drop), so both split, queue, and report oversize refusals identically.
+ * A dropped tree arrives as `{ file, relPath }` entries plus the folders half
+ * `{ dirs, skipped, expanded }`; `target` carries the root/session the mkdir
+ * route needs to prove ownership.
  */
-async function queueTreeUploads (alias, dir, files, skippedFolders) {
-  const skipped = Array.isArray(skippedFolders) ? skippedFolders : []
+async function queueTreeUploads (alias, dir, files, folders, target) {
+  const tree = droppedTreeFolders(folders)
+  const entries = (Array.isArray(files) ? files : []).map(uploadEntryOf)
   // The policy gate runs before anything is queued: its answers are about
   // WHICH files travel, not about how the queue treats the ones that do.
-  const decision = await decideUploadOnConflict(alias, dir, files)
+  const decision = await decideUploadOnConflict(alias, dir, entries)
   if (decision.cancelled === true) {
     notifyUser(translate('transfer.conflictCanceled'), 'muted')
     return { accepted: [], rejected: [] }
   }
-  let accepted = files
+  let accepted = entries
   let conflictNote = ''
   if (decision.skipNames instanceof Set && decision.skipNames.size > 0) {
-    accepted = files.filter(file => !decision.skipNames.has(file.name))
+    accepted = entries.filter(entry => !decision.skipNames.has(entry.relPath))
     if (accepted.length === 0) {
-      notifyUser(translate('transfer.conflictSkippedAll', { count: files.length }), 'muted')
+      notifyUser(translate('transfer.conflictSkippedAll', { count: entries.length }), 'muted')
       return { accepted: [], rejected: [] }
     }
-    conflictNote = translate('transfer.conflictSkippedNote', { count: files.length - accepted.length })
+    conflictNote = translate('transfer.conflictSkippedNote', { count: entries.length - accepted.length })
   }
-  const folderNote = skipped.length === 0
-    ? ''
-    : translate('osdrop.foldersSkipped', { names: dropFolderNames(skipped) })
-  const note = [folderNote, conflictNote].filter(part => part !== '').join(' · ')
+  const mkdirFailed = await ensureDroppedDirs(alias, dir, tree.dirs, target)
+  const note = treeUploadNote(tree, conflictNote, mkdirFailed, accepted.length > 0)
+  if (accepted.length === 0) {
+    // Nothing will be queued, so the note is the whole outcome and must not be
+    // lost on a batch toast that never opens.
+    if (mkdirFailed.length > 0) {
+      notifyUser(toastError(
+        translate('osdrop.mkdirFailed', { names: dropFolderNames(mkdirFailed) }),
+        mkdirFailed,
+        'SSHWSP-E-OSDROP-MKDIR',
+      ))
+    } else if (note !== '') {
+      notifyUser(note, 'ok')
+    }
+    return { accepted: [], rejected: [] }
+  }
   const split = enqueueUploads(alias, dir, accepted, note, decision.onConflict, decision.renameTo)
   if (split.rejected.length > 0) {
     notifyUser(toastError(oversizeTransferText(split.rejected), split.rejected, 'SSHWSP-E-TRANSFER-SIZE'))

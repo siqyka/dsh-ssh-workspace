@@ -82,21 +82,30 @@ function renderCard (conn, overrides = {}) {
   }
   const jsx = (type, props) => ({ type, props })
   const jsxs = jsx
+  const hookCells = overrides.hookCells ?? []
+  let hookIndex = 0
   const React = {
-    // HostCard only reads state during this render; every setter is reached
-    // from an onClick that this suite never fires.
-    useState: (initial) => [initial, () => {}],
+    // Hook state lives in `hookCells` across renders of one card so tests can
+    // fire onClick handlers and re-render to observe the resulting tree.
+    useState: (initial) => {
+      const index = hookIndex++
+      if (!(index in hookCells)) hookCells[index] = initial
+      return [hookCells[index], (next) => {
+        hookCells[index] = typeof next === 'function' ? next(hookCells[index]) : next
+      }]
+    },
     createElement: (type, props) => ({ type, props }),
   }
   const t = (key) => key
+  const translate = overrides.t ?? t
   const relativeTimeText = () => 'now'
   // eslint-disable-next-line no-new-func
   const factory = new Function('React', 'jsx', 'jsxs', 't', 'relativeTimeText',
     `${cardSource}; return HostCard`)
-  const HostCard = factory(React, jsx, jsxs, t, relativeTimeText)
+  const HostCard = factory(React, jsx, jsxs, translate, relativeTimeText)
   return HostCard({
     host,
-    t,
+    t: translate,
     conn,
     onTest: () => {},
     onBrowse: () => {},
@@ -135,7 +144,8 @@ function actionKeyed (tree, key) {
 
 /** The text of the first span whose child is that exact string. */
 function hasText (tree, text) {
-  return [...elementsOf(tree)].some(node => node.type === 'span' && node.props?.children === text)
+  return [...elementsOf(tree)].some(node =>
+    (node.type === 'span' || node.type === 'button') && node.props?.children === text)
 }
 
 /** The connection badge span, if this card has one. */
@@ -207,9 +217,26 @@ check('a connecting retry is labelled as connecting',
 check('a gave-up retry is labelled as stopped',
   hasText(renderCard(retryRow('gave-up')), 'connections.gaveUp'))
 
-const failingCard = renderCard(retryRow('waiting', { lastError: 'authentication failed' }))
-check('a retry that carries an error prints it',
-  [...elementsOf(failingCard)].some(node => node.props?.children === 'authentication failed'))
+// Failure detail lives in a toast (on new failure) and a click-open dialog —
+// NOT as a big red `sshwsp-error` block taking up the card body.
+const hasInlineFailureBox = (tree, text) => [...elementsOf(tree)].some(node =>
+  node.type === 'div' && node.props?.className === 'sshwsp-error' && node.props?.children === text)
+const failureButtonOf = (tree) => [...elementsOf(tree)].find(node =>
+  node.type === 'button' && node.props?.key === 'failureDetail')
+const openedFailures = []
+const retryErrConn = retryRow('waiting', { lastError: 'authentication failed' })
+const failingCard = renderCard(retryErrConn, {
+  handlers: { onShowFailure: (alias, detail) => openedFailures.push([alias, detail]) },
+})
+check('a retry error is not printed inline as a red block on the card',
+  !hasInlineFailureBox(failingCard, 'authentication failed'))
+check('...its status label is a clickable underlined link button',
+  failureButtonOf(failingCard) !== undefined &&
+    failureButtonOf(failingCard).props.className.includes('sshwsp-linktext'))
+failureButtonOf(failingCard)?.props.onClick?.()
+check('...clicking it asks the panel to open the failure detail dialog',
+  JSON.stringify(openedFailures) === JSON.stringify([['alpha', 'authentication failed']]),
+  JSON.stringify(openedFailures))
 
 // ---- connection intent (autoConnect switch + connecting/failed badges) ------
 
@@ -303,8 +330,91 @@ check('a failed connect is labelled connection failed',
   hasText(failedConnect, 'connections.failed') && !hasText(failedConnect, 'connections.broken'))
 check('a failed connect paints the error dot',
   [...elementsOf(failedConnect)].some(node => node.props?.className === 'sshwsp-dot sshwsp-dot-err'))
-check('a failed connect prints the reason even with no retry row',
-  [...elementsOf(failedConnect)].some(node => node.props?.children === 'handshake failed'))
+check('a failed connect does not print the reason inline on the card',
+  !hasInlineFailureBox(failedConnect, 'handshake failed'))
+const failClicks = []
+const failedLive = renderCard({ alias: 'alpha', state: 'broken', inFlight: 0, failure: 'handshake failed' }, {
+  handlers: { onShowFailure: (alias, detail) => failClicks.push([alias, detail]) },
+})
+failureButtonOf(failedLive)?.props.onClick?.()
+check('...clicking 连接失败 hands the full reason even with no retry row to the detail opener',
+  JSON.stringify(failClicks) === JSON.stringify([['alpha', 'handshake failed']]), JSON.stringify(failClicks))
+
+{
+  // The status-diff pure helper decides what gets toasted on /status refreshes.
+  const helpersBundle = clientPartSource(pluginRoot, 'client.panel.js')
+  const fnAt = helpersBundle.indexOf('function nextConnectionFailureNotices (prevMap, status) {')
+  if (fnAt < 0) throw new Error('panel/helpers.js no longer defines nextConnectionFailureNotices')
+  const fnEnd = endOfBlock(helpersBundle, helpersBundle.indexOf(') {', fnAt) + 2)
+  const nextNotices = new Function(`${helpersBundle.slice(fnAt, fnEnd)}\nreturn nextConnectionFailureNotices`)()
+
+  const s0 = { failures: [{ alias: 'old', error: 'already broken' }], reconnecting: [] }
+  const seed = nextNotices(null, s0)
+  check('first status load seeds failure baseline WITHOUT toasting old failures',
+    seed.added.length === 0 && seed.map.get('old') === 'already broken')
+  const s1 = { failures: [{ alias: 'alpha', error: 'jump hop timed out' }], reconnecting: [{ alias: 'alpha', lastError: 'older retry text' }] }
+  const n1 = nextNotices(seed.map, s1)
+  check('a NEW failure is queued once, with `failures` winning over retry lastError for the same alias',
+    n1.added.length === 1 && n1.added[0].alias === 'alpha' && n1.added[0].error === 'jump hop timed out',
+    JSON.stringify(n1.added))
+  check('...the same failure on the next poll is NOT toasted again', nextNotices(n1.map, s1).added.length === 0)
+  const cleared = nextNotices(n1.map, { failures: [], reconnecting: [] })
+  check('recovery removes the remembered failure', cleared.map.size === 0 && cleared.added.length === 0)
+  check('a recurrence AFTER recovery toasts again', nextNotices(cleared.map, s1).added.length === 1)
+
+  const panelPart = clientPartSource(pluginRoot, 'client.panel.js')
+  check('panel wires failure-diff toasts on both initial load and status refresh',
+    panelPart.includes('notifyConnectionFailures(statusData)') && panelPart.includes('notifyConnectionFailures(data)'))
+  check('manual reconnect failure skips the diff toast so it toasts its retryFail reason only once',
+    panelPart.includes('await refreshStatus({ notifyFailures: false })'))
+  check('panel passes onShowFailure and renders ConnectionFailureDialog via DialogSlot',
+    panelPart.includes('onShowFailure: (alias, detail) => setFailureDetailModal({ alias, detail })') &&
+      panelPart.includes('component: ConnectionFailureDialog'))
+}
+
+{
+  // Lift and exercise ConnectionFailureDialog from the dialogs chunk.
+  const dialogsPart = clientPartSource(pluginRoot, 'client.dialogs.js')
+  const dlgAt = dialogsPart.indexOf('function ConnectionFailureDialog (')
+  if (dlgAt < 0) throw new Error('client.dialogs.js no longer defines ConnectionFailureDialog')
+  const dlgEnd = endOfBlock(dialogsPart, dialogsPart.indexOf(') {', dlgAt) + 2)
+  const jsxStub = (type, props) => ({ type, props })
+  const ReactStub = {
+    useRef: (initial) => ({ current: initial }),
+    createElement: (type, props) => ({ type, props }),
+  }
+  const DialogComp = new Function('React', 'jsx', 'jsxs', 'useDialogA11y', 'modalLayer', 'backdropDismiss', 'CloseIcon',
+    `${dialogsPart.slice(dlgAt, dlgEnd)}\nreturn ConnectionFailureDialog`)(
+    ReactStub, jsxStub, jsxStub,
+    () => ({ props: { role: 'dialog' }, bodyRef: { current: null }, titleId: 'dlg-title' }),
+    (node) => node,
+    () => ({ onPointerDown: () => {}, onPointerUp: () => {} }),
+    (props) => ({ type: 'svg', props }))
+  let closes = 0
+  let copies = 0
+  const tree = DialogComp({
+    alias: 'alpha',
+    detail: 'jump hop "word" could not open a channel',
+    onClose: () => { closes += 1 },
+    onCopy: async () => { copies += 1; return true },
+    t: (key) => key,
+  })
+  check('ConnectionFailureDialog renders the full failure detail in a selectable pre block',
+    [...elementsOf(tree)].some(node => node.type === 'pre' && node.props?.children === 'jump hop "word" could not open a channel'))
+  check('...and shows the host alias above it',
+    [...elementsOf(tree)].some(node => node.type === 'p' && node.props?.children === 'alpha'))
+  check('...and has a titled header with an icon close button',
+    [...elementsOf(tree)].some(node => node.type === 'h2' && node.props?.children === 'connections.failureDetailTitle') &&
+      [...elementsOf(tree)].some(node => node.type === 'button' && node.props?.className === 'sshwsp-icon-btn'))
+  const closeButtons = [...elementsOf(tree)].filter(node =>
+    node.type === 'button' && (node.props?.children === 'dialog.close' || node.props?.className === 'sshwsp-icon-btn'))
+  closeButtons.forEach(node => node.props.onClick())
+  check('...both close buttons call onClose', closeButtons.length === 2 && closes === 2)
+  const copyBtn = [...elementsOf(tree)].find(node =>
+    node.type === 'button' && node.props?.children === 'connections.copyFailure')
+  await copyBtn?.props.onClick?.()
+  check('...and the copy button runs onCopy', copyBtn !== undefined && copies === 1)
+}
 
 // ---- edges the status map can produce ---------------------------------------
 
@@ -401,6 +511,30 @@ console.log('\n[host card: alias and tag tooltips]')
     node.type === 'span' && node.props?.children === 'cluster-prod-eu-west-1')
   check('the alias carries its full value in a tooltip too',
     aliasNode?.props?.title === 'cluster-prod-eu-west-1', JSON.stringify(aliasNode?.props))
+}
+
+// ---------------------------------------------------------------------------
+// Jump-chain route on the card
+// ---------------------------------------------------------------------------
+console.log('\n[host card: jump-chain route]')
+{
+  const label = (key, params) => (params === undefined ? key : `${key}(${Object.values(params).join(',')})`)
+  const jumped = renderCard(undefined, {
+    host: { jumpDescription: 'via jumpA → jumpB' },
+    t: label,
+  })
+  const jumpNode = [...elementsOf(jumped)].find(node => node.props?.className === 'sshwsp-host-jump')
+  check('a host with a jump chain shows the localized route pill',
+    jumpNode?.props?.children === 'hosts.jumpChain(jumpA → jumpB)', JSON.stringify(jumpNode?.props))
+  const addrNode = [...elementsOf(jumped)].find(node => node.props?.className?.includes?.('sshwsp-host-addr'))
+  check('the jump route sits right after user@host:port inside the address row, not on its own line',
+    Array.isArray(addrNode?.props?.children) &&
+    addrNode.props.children.length === 2 &&
+    String(addrNode.props.children[0]?.props?.children ?? '').includes('@') &&
+    addrNode.props.children[1] === jumpNode,
+    JSON.stringify(addrNode?.props))
+  check('a direct host carries no jump-chain line',
+    [...elementsOf(renderCard(undefined, { t: label }))].every(node => node.props?.className !== 'sshwsp-host-jump'))
 }
 
 // ---------------------------------------------------------------------------
@@ -950,6 +1084,92 @@ console.log('\n[workspace rows for a host that is gone]')
   const cappedBody = cappedCall?.init?.body === undefined ? null : JSON.parse(cappedCall.init.body)
   check('the editor caps tags at the first 7 after splitting and deduplication',
     JSON.stringify(cappedBody?.tags) === '["t1","t2","t3","t4","t5","t6","t7"]', JSON.stringify(cappedBody?.tags))
+}
+
+console.log('\n[host editor: jump chain rows, preview and save payload]')
+{
+  const hopInputsOf = (tree) => findAll(tree, element =>
+    element.type === 'input' && element.props['aria-label'] === 'editor.jumpHop')
+  const hopActionOf = (tree, action, index) => findAll(tree, element =>
+    element.type === 'button' && element.props['data-hop-action'] === action &&
+      element.props['data-hop-index'] === index)[0]
+  const jumpAddOf = (tree) => findAll(tree, element =>
+    element.type === 'button' && element.props.children === 'editor.jumpAdd')[0]
+  const previewOf = (tree) => findAll(tree, element =>
+    element.type === 'div' && element.props.className === 'sshwsp-host-jump-preview')[0]
+  const savedBodies = (calls) => calls.filter(call => call.url === '/api/hostSave')
+    .map(call => JSON.parse(call.init.body))
+
+  const page = createHookPage()
+  const deps = editorDeps(page)
+  let saved = 0
+  const tree = await page.mount(deps.component, {
+    host: hostRow({ proxyJump: ['jumpA', 'deploy@jumpB:2222'] }),
+    aliases: ['jumpA', 'jumpB', 'box'],
+    t: tLabel,
+    onClose: () => {},
+    onSaved: () => { saved += 1 },
+  })
+  check('editing a host with a saved chain opens the advanced section automatically',
+    advancedToggleOf(tree)?.props['aria-expanded'] === true)
+  check('the saved chain is prefilled in order',
+    JSON.stringify(hopInputsOf(tree).map(node => node.props.value)) ===
+      JSON.stringify(['jumpA', 'deploy@jumpB:2222']),
+    JSON.stringify(hopInputsOf(tree).map(node => node.props.value)))
+  const selects = findAll(tree, element => element.type === 'select' && element.props['aria-label'] === 'editor.jumpAlias')
+  const options = selects[0]?.props.children.flat().map(option => option.props.value)
+  check('each hop offers an alias dropdown excluding the edited alias',
+    selects.length === 2 && JSON.stringify(options) === JSON.stringify(['', 'jumpA', 'jumpB']),
+    JSON.stringify({ selects: selects.length, options }))
+  check('the form previews the chain with describeChain-style arrows',
+    previewOf(tree)?.props.children === 'editor.jumpPreview(jumpA → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(tree)?.props))
+  check('the form warns that unregistered hops only use SSH Agent',
+    textOf(tree).includes('editor.jumpAgentNote'))
+
+  await page.act(() => jumpAddOf(page.tree()).props.onClick())
+  check('adding a hop appends a blank row', hopInputsOf(page.tree()).length === 3)
+  await page.act(() => hopInputsOf(page.tree())[2].props.onChange({ target: { value: 'deploy@custom.example:2200' } }))
+  check('the preview follows edits to the rows',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(jumpA → deploy@jumpB:2222 → deploy@custom.example:2200)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => hopActionOf(page.tree(), 'up', 2).props.onClick())
+  check('moving a hop up preserves the visible order in the preview',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(jumpA → deploy@custom.example:2200 → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => hopActionOf(page.tree(), 'down', 0).props.onClick())
+  check('moving a hop down preserves the visible order in the preview',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(deploy@custom.example:2200 → jumpA → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => hopActionOf(page.tree(), 'remove', 1).props.onClick())
+  check('removing a hop updates the preview',
+    previewOf(page.tree())?.props.children ===
+      'editor.jumpPreview(deploy@custom.example:2200 → deploy@jumpB:2222)',
+    JSON.stringify(previewOf(page.tree())?.props))
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const body = savedBodies(deps.calls.fetch)[0]
+  check('saving posts the edited chain array in visible order',
+    JSON.stringify(body?.proxyJump) === JSON.stringify(['deploy@custom.example:2200', 'deploy@jumpB:2222']),
+    JSON.stringify(body?.proxyJump))
+  check('...and calls onSaved once', saved === 1)
+
+  // Choosing a saved alias fills that row, and clearing every row posts [].
+  await page.act(() => selects[0] && findAll(page.tree(), element =>
+    element.type === 'select' && element.props['aria-label'] === 'editor.jumpAlias')[0]
+    .props.onChange({ target: { value: 'jumpA' } }))
+  check('choosing an alias from the dropdown fills the hop token',
+    hopInputsOf(page.tree())[0]?.props.value === 'jumpA',
+    String(hopInputsOf(page.tree())[0]?.props.value))
+  await page.act(() => hopActionOf(page.tree(), 'remove', 1).props.onClick())
+  await page.act(() => hopActionOf(page.tree(), 'remove', 0).props.onClick())
+  check('an empty chain shows no preview', previewOf(page.tree()) === undefined)
+  await page.act(() => saveButtonOf(page.tree()).props.onClick())
+  const clearBody = savedBodies(deps.calls.fetch).at(-1)
+  check('clearing every hop posts an empty array for direct connection',
+    JSON.stringify(clearBody?.proxyJump) === '[]', JSON.stringify(clearBody?.proxyJump))
 }
 
 console.log(`\n=== ${passed} passed, ${failures.length} failed ===`)

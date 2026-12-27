@@ -64,24 +64,35 @@
 | `host` / `port` / `user` | 连接目标，端口缺省 22 |
 | `auth` | 认证方式与**非机密**输入，见第四节 |
 | `description` / `tags` | 备注（最多 70 个 Unicode 字符，编辑框与存储层同步限制）与标签（最多 7 个，去重后超出部分只保留前 7 个）；`tags` 支持中英文逗号 `,` / `，` 分隔，规范化去空白、去重，空数组清空，请求未携带 `tags` 则保留原值。面板「主机」页搜索框与 `ssh_workspace_hosts` 的 `query`、`GET /hosts?query=` 都会匹配别名、地址、用户、备注和标签，支持空格或逗号分隔多个词（全部命中才列出） |
-| `defaultDir` | 可选，新建远程工作区时优先打开的远端绝对目录（必须以 `/` 开头）；编辑器可手输或用「浏览…」（`DirectoryBrowser` 只选目录模式）回填，浏览本身不触发挂载。未携带该字段的保存保留原值，传空串清除 |
 | `agentForward` | 布尔，逐通道转发本机 ssh-agent |
 | `compress` | 布尔，传输压缩 |
-| `proxyJump` | 跳板机链，字符串或数组 |
+| `proxyJump` | 跳板机链，规范化为字符串数组（`[]` 表示直连；旧的手写字符串仍可读，面板保存时写回数组） |
+| `defaultDir` | 可选的远端默认目录；新建远程工作区时优先打开，只接受以 `/` 开头的绝对 POSIX 路径 |
 | `enabled` | 布尔，**opt-out**：缺省为开，只有显式 `false` 才是「停用」 |
 | `createdAt` / `updatedAt` | 时间戳 |
 
 `agentForward` / `compress` 是**可选布尔**：缺省等于 ssh2 默认，所以老版本写的条目与新版本字节级兼容；
 面板里勾掉即**删除该键**，不会残留 `false`。`enabled` 同理：重新启用时删键而不是写 `true`。
 
-`proxyJump` 是唯一**面板改不了**的字段——主机编辑器没有跳板机输入框，新建条目一律写 `[]`，
-而编辑走的是字段级合并，所以手工写进文件的链在面板保存后仍然保留。要加跳板机，手改文件。
+`proxyJump` 可在主机编辑器「高级选项」的「跳板机链」里有序编辑：每行从已有别名下拉选择，或手输
+`[user@]host[:port]` token，支持添加、删除、上移、下移，并显示链路预览；保存与测试共用该数组，
+`POST /hosts/save` 只接受字符串数组（`[]` 清空，`['none']` 等价清空，未携带保留已存链，非数组报 400），
+创建与更新共用 `parseJumpChain` / `checkJumpChain` 校验与 8 跳上限，存储层写入前再验一次。
+未登记的自定义跳点只用 SSH Agent 认证直连（需显式用户 `user@host` 或 `user@host:port`，端口省略默认 22；未写明用户明确报错）；
+需要密码或指定密钥的跳点须先建主机条目。`GET /hosts` 的 `jumpDescription` 只回传链路描述字符串，
+从不回传凭据。
+
+每一跳的握手与隧道开通（`direct-tcpip`）都受 `engine.connectTimeoutMs`（默认 15 秒）约束：隧道开通期间
+跳板断开、发起方取消或等待超时都会立即让本次 `acquire` 失败退出，清掉在途标记并关闭已建立的跳板会话
+（目标握手失败时同样关闭，不留下孤儿跳板连接）。因此跳板失败后主机卡会落到「连接失败」或后台重连状态，
+不会一直停在「连接中」；手动「立即重连」在途期间按后台重连展示，失败后立即刷新状态。
+
+`defaultDir` 是可选字符串：保存前 trim，空串删除该键；非空必须是以 `/` 开头、且不含控制字符的远端绝对路径，否则保存返回 400（`STORE_INVALID`）。编辑时未携带该字段不会清除已存值；`GET /hosts` 的存储行回传 `defaultDir`，供主机编辑器与新建远程工作区对话框预填。来自 `~/.ssh/config` 的主机没有这个字段，面板也不提供编辑。默认目录在保存后仍可能不可读：新建对话框遇到列目录失败会回退登录目录并提示。
 
 ### 校验与错误码
 
 别名必须非空、≤64 字符、不以 `-` 开头，且不含空白、`/`、`\`、引号与 `*?`；
-`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`。
-`defaultDir` 非空时必须是以 `/` 开头的远端绝对路径，含控制字符也拒绝（均返回 `STORE_INVALID`）。
+`host` / `user` 必填；`port` 必须是 1–65535 的整数；`auth.kind` 只能是 `key` / `password` / `agent`；`defaultDir` 非 `undefined` 时必须是以 `/` 开头且不含控制字符的远端绝对路径（否则返回 `STORE_INVALID`）；`proxyJump` 须为字符串数组，逐项 trim、去空后按 `parseJumpChain` / `checkJumpChain` 校验（超过 8 跳、自引用、重复跳点、`none` 混入、非法端口均拒绝并指出具体跳点或原因，返回 `STORE_INVALID`）。
 
 | 错误码 | HTTP | 含义 |
 | --- | --- | --- |
@@ -134,6 +145,42 @@
 配置里插件不采纳的设置会**逐主机**报告（`unsupported`），判定分三种：`lost`（支持但只在字面块生效，
 例如 `Host *` 里写的 `IdentityFile`）、`refused`（`ProxyCommand`，整台主机被拒）、`ignored`（与本插件无关）。
 
+### OpenSSH 配置支持子集与差异分类
+
+`tests/hosts/ssh-config-golden-smoke.mjs` 是黄金对比套件：用本机 `ssh -G -F <fixture> <别名>` 的输出作黄金期望，
+在下面声明支持的字段上与插件 `HostStore.resolve` 的展开结果做归一化比较（fixture 全部落在临时目录，
+不读也不依赖用户真实的 `~/.ssh/config`；本机缺 `ssh` 时整个套件按 SKIP 处理）。**`ssh -G` 只出现在这个测试
+套件里，不进入任何生产代码路径。** 在声明支持的字段上，对比未发现语义差异（本机实测
+OpenSSH_for_Windows_9.5p2）；全部差异属于下面两类。
+
+支持字段与规范化口径：
+
+| 字段 | 读取范围 | 与 `ssh -G` 的对齐与规范化说明 |
+| --- | --- | --- |
+| `HostName` / `Port` / `User` | 顶部全局段或精确 `Host <别名>` 块，first-wins | 一致（first-obtained）；`user` 缺省依次 `$USER` / `$USERNAME` / `root`，`port` 缺省 22 |
+| `IdentityFile` | 同上 | OpenSSH 对多值选项是累加列表，插件按单凭据语义取第一个可用项（多份 `IdentityFile` 只会得到更少的候选密钥，不会得到错误的）；`~` 与 `%d` 在插件侧展开为本机家目录（`ssh -G` 原样保留、连接时才展开，对比时按展开后归一） |
+| `ForwardAgent` / `Compression` | 同上 | 只有显式 `yes` 算开，未设置返回「未设置」而不是 `false`，与 ssh 默认一致 |
+| `ProxyJump` | 所有匹配的块（含 `Host *` 与 `Match` 求值结果），first-wins | `ssh -G` 输出原样字符串；插件解析为跳链，支持 `[::1]:22` 方括号 IPv6、`user@host:port`、`none`（任意大小写、必须是整值）强制直连 |
+| `Include` | 按指令位置原样拼接 | 相对路径按 `~/.ssh` 解析、段内 `*` / `?` / `[...]`、深度上限 8，均与 OpenSSH 一致 |
+| `Match host / originalhost / all` | 求值后与 `Host` 块同权参与 first-wins | 否定（`!`）与逗号多条件支持，与 OpenSSH 一致 |
+
+有意差异（intentional，不是缺陷，黄金套件按插件行为断言）：
+
+| 项 | 插件行为 | OpenSSH 行为与理由 |
+| --- | --- | --- |
+| 通配符 `Host` 块 / `Match` 块贡献身份 | 不采纳，`unsupported` 报 `lost` | OpenSSH 会采纳；本插件禁止「从 `Host *` 连成别人的账号」「凭据来自另一台机器」的静默降级 |
+| `ProxyCommand` | 整台主机拒绝（`refused`） | OpenSSH 执行本地命令；配置文件是数据，不能变成「读配置 = 执行程序」 |
+| `Match exec` | 该条件拒绝（`refused`） | 同上：判定这个条件本身就要执行本地命令 |
+| 自引用 / 重复跳链、超过 8 跳 | 解析期拒绝并指出具体跳点 | OpenSSH 会原样打印自引用链；插件 fail-fast，配置错误不该留到连接期 |
+| `Include` 环 / 重复拼接 / 缺失 / glob 无匹配 | 记为问题并继续读其余配置 | OpenSSH 对环整份拒绝（`Too many recursive configuration includes`）；插件选择报告 + 降级，一份坏配置不该让全部主机消失 |
+| `ProxyJump` 逗号带空格（`a, b`） | 接受 | OpenSSH 报 `Invalid ProxyJump`；插件更宽容，不算放宽安全语义 |
+
+暂缓项（deferred，触发条件出现时再评估）：
+
+| 项 | 现状 | 触发条件 |
+| --- | --- | --- |
+| `Match user / localuser / address / localaddress / port / final` | 判定为「不选中任何人」（需要活连接信息才能判定） | 出现按登录用户 / 来源地址分流配置的真实使用需求 |
+
 ## 四、认证与凭据
 
 `auth` 只记录**方式**与非机密输入：
@@ -155,6 +202,7 @@
   搬进 `secrets` 段并加密回写，没有明文就**不写文件**（不惊动 mtime）。
 - 密钥文件丢了或被换掉，已有密文解不开，连接会明确报
   `cannot read the stored secret for host "x": …`（`STORE_UNREADABLE`）；在面板重新保存该主机即可恢复。
+- **主密钥可迁入系统保险箱**：默认仍是上面的文件模式；面板「设置 → 凭据保险箱」或 `POST /api/dsh-ssh-workspace/vault`（`{ action: 'enable' | 'disable' }`）可在文件锁内把主密钥迁到 Windows DPAPI / macOS Keychain（`security`，服务名 `dsh-ssh-workspace`、账户 `master-key`）/ Linux libsecret（`secret-tool`），成功后删除 `dsh-ssh.key`。迁移只搬 32 字节主密钥，`enc:v1:` 密文原封不动；`GET` 同一路由与 `/status.vault` 返回 `{ mode, backend, available, reason? }`，不含密钥或密文。
 - **密文从不回传浏览器**：编辑时密码 / 口令框永远为空，**留空表示保持原值**。
   这也是「测试」按钮需要 `originalAlias` 的原因——编辑模式下的空密码框不等于没有密码。
 - 切换认证方式（key ↔ password ↔ agent）带不过旧凭据：切到 password 必须有新密码（`a password is required for password auth`），

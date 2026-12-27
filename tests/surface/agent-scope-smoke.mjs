@@ -45,6 +45,7 @@ function run (version, announceToAgent = true) {
     if (announceToAgent) {
       const guidance = SSH_WORKSPACE_GUIDANCE + '\n\n' + LOCAL_PASSTHROUGH_GUIDANCE
       assert.equal(section.text({ session: remote.session }), guidance)
+      assert.ok(guidance.includes('优先用原生 write / edit / apply_patch'), 'guidance steers file writes to native file tools')
       assert.equal(section.text({ scope: remote }), guidance)
       for (const scope of [local, windows, malformed, undefined]) assert.equal(section.text({ scope }), '')
     } else assert.equal(section, undefined)
@@ -166,6 +167,9 @@ try {
   run('0.3', false)
   run('0.2.2')
   run('0.2.1')
+  assert.ok(SSH_WORKSPACE_GUIDANCE.includes('[a.txt](ssh://build-host/srv/app/src/a.txt)'), 'guidance shows markdown link to full ssh:// target with neutral example')
+  assert.ok(!SSH_WORKSPACE_GUIDANCE.includes('qiyk'), 'guidance uses no user-specific alias or directory example')
+  passed++
   console.log(`=== agent scope: ${passed} passed, 0 failed ===`)
 } finally {
   rmSync(process.env.DSH_HOME, { recursive: true, force: true })

@@ -49,7 +49,7 @@ if (process.env.DSH_CORE_ROOT) {
 }
 
 const skills = await import(pathToFileURL(path.join(pluginRoot, 'src', 'surface', 'remote-skills.js')).href)
-const { RemoteSkillsProvider, normalizeRemoteSkillsConfig, parseFrontmatter, parseMapping, parseSkillText, REMOTE_SKILL_RANK, PROVIDER_NAME } = skills
+const { RemoteSkillsProvider, normalizeRemoteSkillsConfig, normalizeUserSkillDirs, parseFrontmatter, parseMapping, parseSkillText, REMOTE_SKILL_RANK, REMOTE_SKILL_LIMITS, PROVIDER_NAME } = skills
 
 let passed = 0
 let failures = 0
@@ -209,15 +209,25 @@ function providerFor (tree, options) {
       calls.push('connect ' + alias)
       return await operation(sftp)
     },
+    // The HOME probe is the only exec the provider issues, and it is issued
+    // exactly once per alias: counting these lines is how "the config is off, so
+    // HOME is never touched" is proven.
+    async exec (alias, command) {
+      calls.push('exec ' + alias + ' ' + command)
+      if (options?.execFails !== undefined) throw new Error(options.execFails)
+      const home = options?.home
+      return { stdout: typeof home === 'string' ? home + '\n' : '', stderr: '', exitCode: 0 }
+    },
   }
   const provider = new RemoteSkillsProvider({
     engine: () => engine,
     roots: () => (options?.roots ?? [ROOT]),
     config: options?.config ?? { enabled: true, hosts: { box: {} } },
+    userDirs: options?.userDirs,
     logger: options?.logger,
     diagnostics: options?.diagnostics,
   })
-  return { provider, calls, failNext }
+  return { provider, calls, failNext, remoteTree }
 }
 
 console.log('\n=== remote skills ===\n')
@@ -418,6 +428,149 @@ console.log('\n=== remote skills ===\n')
   const described = provider.describe()
   check('describe() reports the allowlist', described.enabled === true && described.hosts.length === 1)
   check('describe() carries the last pass, not the bodies', described.last?.skills === 1 && JSON.stringify(described.last).includes('deploy') === false)
+}
+
+const execCount = (calls) => calls.filter(call => call.startsWith('exec ')).length
+
+{
+  console.log('\n[user dir config]')
+  const warnings = []
+  const logger = { warn: (message) => warnings.push(message) }
+  check('the user root list defaults to empty', normalizeUserSkillDirs(undefined, { logger }).length === 0)
+  check('a non-array is an empty list, not a crash', normalizeUserSkillDirs('.dsh/skills', { logger }).length === 0)
+  check('relative entries pass and are trimmed',
+    JSON.stringify(normalizeUserSkillDirs(['.dsh/skills', ' skills '], { logger })) === JSON.stringify(['.dsh/skills', 'skills']))
+  const refused = ['/abs', 'C:/tmp', '~/.dsh', 'a/../b', 'wild*', 'que?', 'brack[et]', 'ctl\u0007', '']
+  const kept = normalizeUserSkillDirs(refused, { logger })
+  check('absolute, drive-letter, ~, .., wildcard, control and empty entries are all refused', kept.length === 0, JSON.stringify(kept))
+  check('...and every refusal leaves a warning', warnings.length === refused.length, String(warnings.length))
+}
+
+{
+  console.log('\n[user roots discovery]')
+  const tree = {}
+  tree[ROOT + '/.agents/skills/deploy-notes/SKILL.md'] = { type: 'file', text: SKILL_MD }
+  tree['/home/u/.dsh/skills/home-skill/SKILL.md'] = { type: 'file', text: '---\nname: home-skill\ndescription: From the user HOME\n---\nbody' }
+  const { provider, calls } = providerFor(tree, { userDirs: ['.dsh/skills'], home: '/home/u' })
+  const observation = await provider.list({ cwd: ROOT })
+  const names = observation.candidates.map(candidate => candidate.name)
+  check('a HOME skill is discovered next to the workspace skill',
+    names.includes('deploy-notes') && names.includes('home-skill'), JSON.stringify(names))
+  check('...workspace roots first, user roots after',
+    names.indexOf('deploy-notes') < names.indexOf('home-skill'), JSON.stringify(names))
+  check('the pass is complete even with user roots', observation.complete === true)
+  await provider.list({ cwd: ROOT })
+  check('HOME is probed once per alias and cached across lookups', execCount(calls) === 1, String(execCount(calls)))
+}
+
+{
+  console.log('\n[user roots default off]')
+  const tree = {}
+  tree['/home/u/.dsh/skills/home-skill/SKILL.md'] = { type: 'file', text: '---\nname: home-skill\ndescription: From the user HOME\n---\nbody' }
+  const { provider, calls } = providerFor(tree)
+  const observation = await provider.list({ cwd: ROOT })
+  check('without the config the HOME skill is invisible', observation.candidates.length === 0 && observation.complete === true)
+  check('...and HOME is never probed', execCount(calls) === 0, String(execCount(calls)))
+}
+
+{
+  console.log('\n[HOME probe failure]')
+  const tree = {}
+  tree[ROOT + '/.agents/skills/deploy-notes/SKILL.md'] = { type: 'file', text: SKILL_MD }
+  tree['/home/u/.dsh/skills/home-skill/SKILL.md'] = { type: 'file', text: '---\nname: home-skill\ndescription: From the user HOME\n---\nbody' }
+  const refusals = []
+  const { provider } = providerFor(tree, {
+    userDirs: ['.dsh/skills'],
+    execFails: 'shell unavailable',
+    diagnostics: { record: (kind, message) => refusals.push({ kind, message }) },
+  })
+  const failed = await provider.list({ cwd: ROOT })
+  check('a failed probe keeps the workspace roots working', failed.candidates.length === 1 && failed.candidates[0].name === 'deploy-notes')
+  check('...the user root is simply absent, not reported empty-and-complete for it', failed.complete === true)
+  check('...and the degradation is diagnosed', refusals.some(entry => entry.kind === 'degraded' && /user skill roots unavailable/u.test(entry.message)), JSON.stringify(refusals))
+  // A probe that answers junk is the same refusal.
+  const junk = providerFor(tree, { userDirs: ['.dsh/skills'], home: 'notty' })
+  const junked = await junk.provider.list({ cwd: ROOT })
+  check('a probe answer without a leading / is rejected', junked.candidates.length === 1)
+  // Failure is not cached: a recovered host is probed again on the next pass.
+  junk.provider.invalidate()
+  await junk.provider.list({ cwd: ROOT })
+  check('a failed probe is retried on the next pass, not remembered as broken',
+    execCount(junk.calls) === 2, String(execCount(junk.calls)))
+}
+
+{
+  console.log('\n[get stays fenced with user roots]')
+  const tree = {}
+  tree['/home/u/.dsh/skills/home-skill/SKILL.md'] = { type: 'file', text: '---\nname: home-skill\ndescription: From the user HOME\n---\nbody' }
+  tree['/home/u/other/secret.md'] = { type: 'file', text: '---\nname: secret\ndescription: escaped\n---\nbody' }
+  const refusals = []
+  const { provider } = providerFor(tree, { userDirs: ['.dsh/skills'], home: '/home/u', diagnostics: { record: (kind, message) => refusals.push({ kind, message }) } })
+  const observation = await provider.list({ cwd: ROOT })
+  const good = observation.candidates.find(candidate => candidate.name === 'home-skill')
+  check('the HOME skill is discovered', good !== undefined)
+  const loaded = good === undefined ? undefined : await provider.get(good, {})
+  check('...and its body loads through the fence', loaded !== undefined && loaded.content === 'body')
+  const escaped = {
+    name: 'secret', description: 'escaped',
+    invocation: { modelInvocable: true, userInvocable: true },
+    provider: PROVIDER_NAME, source: 'remote', rank: REMOTE_SKILL_RANK,
+    locator: { alias: 'box', remotePath: '/home/u/other/secret.md', displayPath: 'ssh://box/home/u/other/secret.md', directoryDisplay: 'ssh://box/home/u/other', maxBytes: 65536 },
+    resourceBase: { kind: 'directory', path: 'ssh://box/home/u/other' },
+    path: 'ssh://box/home/u/other/secret.md',
+  }
+  const refused = await provider.get(escaped, {})
+  check('a configured sibling of the user root is refused by get()', refused === undefined)
+  check('...and the refusal is diagnosed', refusals.some(entry => entry.message.includes('secret.md')), JSON.stringify(refusals))
+}
+
+{
+  console.log('\n[write invalidation]')
+  const tree = {}
+  tree[ROOT + '/.agents/skills/deploy-notes/SKILL.md'] = { type: 'file', text: SKILL_MD }
+  const { provider, calls, remoteTree } = providerFor(tree, { userDirs: ['.dsh/skills'], home: '/home/u' })
+  const hostInvalidations = []
+  provider.attach({ invalidate: () => hostInvalidations.push(1) })
+  await provider.list({ cwd: ROOT })
+  const afterFirst = calls.length
+  // The write route reports a path that is now on disk; the fake gets the same
+  // fact here, so the re-discovery below can actually find it.
+  remoteTree['/data/proj/.dsh/skills/fresh/SKILL.md'] = { type: 'file', text: '---\nname: fresh\ndescription: Just written\n---\nbody' }
+  check('noteWrite inside a workspace skill root invalidates',
+    provider.noteWrite('box', ROOT.slice('ssh://box'.length) + '/.dsh/skills/fresh/SKILL.md') === true)
+  check('...the host registration is told to rebuild', hostInvalidations.length === 1, String(hostInvalidations.length))
+  const again = await provider.list({ cwd: ROOT })
+  check('the next lookup re-discovers immediately, without waiting for the TTL',
+    again.candidates.some(candidate => candidate.name === 'fresh') && calls.length > afterFirst)
+  check('an ssh:// spelling of the written path matches too',
+    provider.noteWrite('box', ROOT + '/.agents/skills/deploy-notes/SKILL.md') === true && hostInvalidations.length === 2)
+  await provider.list({ cwd: ROOT })
+  const beforeOrdinary = calls.length
+  check('a write outside every skill root does not invalidate',
+    provider.noteWrite('box', ROOT.slice('ssh://box'.length) + '/src/app.js') === false && hostInvalidations.length === 2)
+  await provider.list({ cwd: ROOT })
+  check('...and the cached catalog still serves the next lookup', calls.length === beforeOrdinary)
+  check('a write inside the configured user root invalidates',
+    provider.noteWrite('box', '/home/u/.dsh/skills/another/SKILL.md') === true && hostInvalidations.length === 3)
+  check('a write in a HOME directory that is NOT a configured user root does not',
+    provider.noteWrite('box', '/home/u/notes/SKILL.md') === false && hostInvalidations.length === 3)
+  check('an unknown host never matches', provider.noteWrite('other', '/.dsh/skills/x/SKILL.md') === false)
+  check('a provider with no cache answers no invalidation', providerFor({}).provider.noteWrite('box', '/.dsh/skills/x/SKILL.md') === false)
+}
+
+{
+  console.log('\n[TTL still applies]')
+  const tree = {}
+  tree[ROOT + '/.agents/skills/deploy-notes/SKILL.md'] = { type: 'file', text: SKILL_MD }
+  const { provider, calls } = providerFor(tree)
+  await provider.list({ cwd: ROOT })
+  const afterFirst = calls.length
+  await provider.list({ cwd: ROOT })
+  check('a fresh entry is served from the cache', calls.length === afterFirst)
+  const realNow = Date.now
+  Date.now = () => realNow() + REMOTE_SKILL_LIMITS.ttlMs + 1000
+  try { await provider.list({ cwd: ROOT }) } finally { Date.now = realNow }
+  check('an expired entry is re-discovered', calls.length > afterFirst)
 }
 
 console.log('\n=== remote skills: ' + passed + ' passed, ' + failures + ' failed ===\n')

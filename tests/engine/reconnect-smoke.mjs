@@ -422,6 +422,89 @@ console.log('\n[manual retry and cancellation]')
   scheduler.dispose()
 }
 
+{
+  // While `retryNow` is dialing, `/status` must expose it as `retry.phase =
+  // 'connecting'` — otherwise the card only sees `connecting` with no retry
+  // row and mislabels a manual reconnect as an unlabelled first dial.
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  let seenPhase
+  const { scheduler } = makeScheduler({
+    outcome: async () => { await gate; return { alias: 'box' } },
+  })
+  const running = scheduler.retryNow('box')
+  seenPhase = scheduler.stateOf('box')?.phase
+  check('an in-flight manual retry is visible in scheduler state as connecting',
+    seenPhase === 'connecting' && scheduler.list().some(row => row.alias === 'box' && row.phase === 'connecting'),
+    JSON.stringify(seenPhase))
+  release()
+  await running
+  check('...and is removed once the manual retry succeeds', scheduler.stateOf('box') === undefined)
+  scheduler.dispose()
+}
+
+{
+  // `cancel` during an in-flight manual retry must abort its signal and NOT
+  // let the cancelled attempt write itself back into `entries` afterwards.
+  let rejectAttempt
+  const attemptPromise = new Promise((resolve, reject) => { rejectAttempt = reject })
+  let receivedSignal
+  const { scheduler, clock } = makeScheduler({
+    outcome: async (_alias) => {
+      return await attemptPromise
+    },
+  })
+  // Replace attempt to observe the signal ReconnectScheduler passes internally.
+  scheduler.attempt = (_alias, signal) => {
+    receivedSignal = signal
+    signal.addEventListener('abort', () => rejectAttempt(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+    return attemptPromise
+  }
+  const running = scheduler.retryNow('box')
+  check('the manual retry registered a cancellable entry', scheduler.stateOf('box')?.phase === 'connecting')
+  check('cancel reports success for an in-flight manual retry',
+    scheduler.cancel('box', 'user switched the host off') === true, JSON.stringify(scheduler.stateOf('box')))
+  check('cancel aborts the in-flight attempt signal', receivedSignal?.aborted === true)
+  await running
+  check('...and the cancelled attempt does NOT re-enter scheduler state',
+    scheduler.stateOf('box') === undefined && clock.pending() === 0,
+    JSON.stringify({ state: scheduler.stateOf('box'), timers: clock.pending() }))
+  scheduler.dispose()
+}
+
+{
+  // Starting a second manual retry while the first is still dialing must abort
+  // the first attempt's signal so two dials do not race on one slot.
+  const signals = []
+  const { scheduler } = makeScheduler({ outcome: async () => ({ alias: 'box' }) })
+  let call = 0
+  scheduler.attempt = (_alias, signal) => {
+    call += 1
+    const mine = call
+    signals.push(signal)
+    if (mine === 1) {
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('superseded'), { name: 'AbortError' })), { once: true })
+      })
+    }
+    // Second attempt stays in flight until we release it below.
+    return new Promise((resolve) => { scheduler.__releaseSecond = resolve })
+  }
+  const first = scheduler.retryNow('box')
+  check('first manual retry is in flight before the second starts', signals.length === 1)
+  const second = scheduler.retryNow('box')
+  check('superseding retryNow aborts the previous in-flight attempt signal',
+    signals[0]?.aborted === true && signals[1]?.aborted === false)
+  await first
+  check('the superseded attempt settling does NOT delete the newer retry entry',
+    scheduler.stateOf('box')?.phase === 'connecting', JSON.stringify(scheduler.stateOf('box')))
+  scheduler.__releaseSecond?.()
+  await second
+  check('...and the newer attempt clears its own entry on completion',
+    scheduler.stateOf('box') === undefined, JSON.stringify(scheduler.stateOf('box')))
+  scheduler.dispose()
+}
+
 // ------------------------------------------------------------------- safety
 console.log('\n[safety of the surface itself]')
 

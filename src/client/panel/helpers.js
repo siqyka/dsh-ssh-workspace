@@ -22,6 +22,7 @@ export {
   findingLevelOf,
   findingTitleOf,
   missingHostOf,
+  nextConnectionFailureNotices,
   osVaultName,
   panelTabIdOf,
   selfCheckSummary,
@@ -374,6 +375,39 @@ function connectionRowsOf (status) {
 }
 
 /**
+ * Diff one `/status` snapshot against the failure messages already toasted, so
+ * a failure is toasted ONCE when it appears (or changes) and re-toasted only
+ * after it clears and happens again. `prevMap === null` seeds the baseline
+ * without toasting, so opening the panel never replays old failures.
+ *
+ * @param {Map<string, string>|null} prevMap - previously seen failure per alias.
+ * @param {object} status - `/status` payload (`failures` and `reconnecting`).
+ * @returns {{map: Map<string, string>, added: Array<{alias: string, error: string}>}}
+ */
+function nextConnectionFailureNotices (prevMap, status) {
+  const current = new Map()
+  for (const row of status?.reconnecting ?? []) {
+    if (typeof row?.alias === 'string' && typeof row?.lastError === 'string' && row.lastError !== '') {
+      current.set(row.alias, row.lastError)
+    }
+  }
+  for (const row of status?.failures ?? []) {
+    // `failures` is the latest explicit connect failure; it wins over an
+    // older `retry.lastError` for the same alias.
+    if (typeof row?.alias === 'string' && typeof row?.error === 'string' && row.error !== '') {
+      current.set(row.alias, row.error)
+    }
+  }
+  const added = []
+  if (prevMap !== null) {
+    for (const [alias, error] of current) {
+      if (prevMap.get(alias) !== error) added.push({ alias, error })
+    }
+  }
+  return { map: current, added }
+}
+
+/**
  * A workspace's stored title, falling back to the last path segment when the
  * record is unregistered or untitled.
  *
@@ -409,10 +443,11 @@ function selfCheckRowsOf (status, checkReports) {
 }
 
 /**
- * Settings preferences in four cards on a two-column grid: file references &
- * viewing, local-session SSH tools & transfers, credential vault, diagnostic
- * report. Each control only saves its setting; the panel owns the request,
- * busy states and passthrough draft.
+ * Settings preferences in four cards on a two-column grid: file settings
+ * (file-reference fields and file-viewing / transfer controls separated by a
+ * divider), local-session SSH tools & transfers, credential vault, and the
+ * diagnostic report. Each control only saves its setting; the panel owns the
+ * request, busy states and passthrough draft.
  */
 function PreferenceControls ({
   t,
@@ -500,6 +535,7 @@ function FileReferenceCard (props) {
         onChange: (event) => saveFileViewPreference({ showFiles: event.target.checked }),
       }),
     ] }),
+    jsx('div', { className: 'sshwsp-pref-divider' }),
     jsx(PrefSegmentRow, {
       label: t('fileview.target'),
       value: status.preferences?.fileView ?? 'sidebar',

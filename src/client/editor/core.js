@@ -29,6 +29,7 @@ export {
   indentFor,
   insertAtCaret,
   isDirty,
+  lineColTarget,
   lineCount,
   lineCountCached,
   lineHeightFor,
@@ -245,6 +246,41 @@ function lineIndexOf (text, index) {
     if (source.charCodeAt(at) === 10) line += 1
   }
   return line
+}
+
+/**
+ * Resolve a 1-based `{ line, col }` target against `text` into the whole
+ * line's character span, so the editor can select and scroll to it.
+ * A line past the end is clamped to the last line (empty text is one
+ * empty line for this purpose). The row `start`..`end` excludes its
+ * `\n`/`\r`, and `colOffset` is a 0-based offset within that row clamped
+ * to its length (end-of-line caret). An invalid line returns null; an
+ * invalid or absent col yields `colOffset: 0`, with `col` always the
+ * effective 1-based column (`colOffset + 1`).
+ *
+ * @param {string} text
+ * @param {unknown} line - 1-based line number.
+ * @param {unknown} [col] - optional 1-based column.
+ * @returns {{ line: number, col: number, colOffset: number, start: number, end: number } | null}
+ */
+function lineColTarget (text, line, col) {
+  if (!Number.isInteger(line) || line < 1) return null
+  const source = typeof text === 'string' ? text : ''
+  const clampedLine = Math.min(line, lineCount(source))
+  let start = 0
+  let current = 1
+  for (let at = 0; at < source.length && current < clampedLine; at += 1) {
+    if (source.charCodeAt(at) === 10) {
+      current += 1
+      start = at + 1
+    }
+  }
+  let end = source.indexOf('\n', start)
+  if (end < 0) end = source.length
+  if (end > start && source.charCodeAt(end - 1) === 13) end -= 1
+  const length = end - start
+  const colOffset = Number.isInteger(col) && col >= 1 ? Math.min(col - 1, length) : 0
+  return { line: clampedLine, col: colOffset + 1, colOffset, start, end }
 }
 
 /**

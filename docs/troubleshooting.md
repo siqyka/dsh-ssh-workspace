@@ -9,7 +9,7 @@
 | 错误码 | 判据 / 处置 |
 | --- | --- |
 | `FS_OUTSIDE_WORKSPACE` | 写入不在任何挂载根下、也不在该主机 `/tmp` 下；升权无用，先 `mount`。写前对父目录做服务器 `realpath`，符号链接越界同拒 |
-| `FS_SANDBOX_DENIED` | `read-only` 下远端 write / edit；`workspace-write` 要求目标在会话自己的工作区或该主机 `/tmp`；模式字符串不认识也回此码。策略解析失败同码（`sessionPolicyOf`）；`ctx.fs` 的 write / edit 只认 `sandboxPolicy.mode` |
+| `FS_SANDBOX_DENIED` | `read-only` 下远端 write / edit；`workspace-write` 要求目标在会话自己的工作区、会话远端附加目录（环境 `resources` 中已挂载的 `ssh://` 项）或 policy `additionalWritableRoots`（不含根 `/`）、该主机 `/tmp`；模式字符串不认识也回此码。策略解析失败同码（`sessionPolicyOf`）；`ctx.fs` 的 write / edit 只认 `sandboxPolicy.mode` |
 | `FS_NOT_FOUND` | 目标不存在 / 非法远端路径；查拼写 |
 | `FS_PERMISSION_DENIED` | 远端账号权限不足，或工作区已停用（文案带 `the remote workspace is detached`） |
 | `FS_STALE_VERSION` / `FS_NOT_OBSERVED` | 并发改 / 未读先写；重读再写 |
@@ -28,7 +28,7 @@
 | 报错 | 判据 | 处置 |
 | --- | --- | --- |
 | `FS_PERMISSION_DENIED` + `the remote workspace is detached` | 工作区被 `detach` | 面板「启用」或 `ssh_workspace_enable` |
-| `FS_SANDBOX_DENIED` | `read-only`，或 `workspace-write` 越界 | 切 `workspace-write` / `danger-full-access`；越界先 `mount` |
+| `FS_SANDBOX_DENIED` | `read-only`，或 `workspace-write` 越界（目标不在会话主根、会话远端附加目录、`additionalWritableRoots` 或同机 `/tmp`） | 切 `workspace-write` / `danger-full-access`；确认目录已在「编辑工作区」保存、已挂载且未停用；越界先 `mount` |
 | `FS_OUTSIDE_WORKSPACE` + `outside every mounted remote workspace` | 不在挂载根、也不在该主机 `/tmp` 下 | 先 `mount` |
 | `EXECUTOR_UNAVAILABLE: … only git and ripgrep (rg) are supported over the remote subprocess bridge` | dsh-ops 把会话 `ssh://` cwd 交给本机 worker | 换入口：远端用 `exec` / `shell`，见第六节 |
 | `invalid workdir: must be an existing directory` | 带 `ssh://` workdir 的 `ops_bash` | 同上 |
@@ -39,10 +39,11 @@
 | --- | --- | --- |
 | `windows-acl workspace and temp directory resolution failed: … realpath 'C:\…\ssh:\…'` | 被 realpath 的是 `ssh://` 拼写，Windows 当驱动器相对路径拼到 cwd（ACL 问题是 `EPERM`） | 看 `PATCH-sandbox` 的 `installed` / `failed` / `absent`；绕过用 `danger-full-access` 或 `exec` |
 | `failed to ensure project directory "ssh://…": … mkdir 'C:\…\.dsh\profiles\…\ssh:\…'` | 宿主建会话前要 `mkdir` 一次 cwd，落在本机 | `PATCH-fs` 必须 `installed`；一条都没有＝插件没激活。修好**必须重启 DSH** |
+| 侧栏「文件」树显示「远程工作区 读取失败：path must be an absolute path」 | 宿主原生 `workspaceFiles` 授权器只认本机 POSIX / 盘符路径，收到 `ssh://` 后先拒；需 `PATCH-workspace-files` 接缝桥接 | 看 `seams[]` 里 `PATCH-workspace-files` 是否 `installed`（`failed` 多为宿主改了 `location` 参数位置）；升级或重启 DSH |
 | `SEAM NOT INSTALLED: PATCH-… — shape mismatch: …` | 服务在、方法在，参数位置变了 | 升级插件，或把 `@deepseek-ai/*` 降到 `peerDependencies` 范围 |
 | `SEAM NOT INSTALLED: PATCH-… — shape unverified: …` | 形状读不满（Proxy 包成 `[native code]`） | **不是报错**，接缝照常工作；只看有没有 `failed` |
 
-`unprobeable` 不关接缝。掉线范围：`PATCH-fs`＝远端文件不走 `ctx.fs`；`PATCH-sandbox` / `PATCH-subprocess` / `PATCH-shell` / `PATCH-terminal` / `PATCH-ptc` / `PATCH-shell-discovery`＝对应入口仍按本机路径。`exec` 与持久 `shell` 不经接缝。
+`unprobeable` 不关接缝。掉线范围：`PATCH-fs`＝远端文件不走 `ctx.fs`；`PATCH-sandbox` / `PATCH-subprocess` / `PATCH-shell` / `PATCH-terminal` / `PATCH-ptc` / `PATCH-shell-discovery`＝对应入口仍按本机路径；`PATCH-workspace-files` 未装＝宿主原生侧栏文件树在 `ssh://` 根上仍报 `path must be an absolute path`。`exec` 与持久 `shell` 不经接缝。
 
 > 本部署 `ctx.logger` 没有出口（无 console exporter）。看 `status` 的 `seams` / `events` / `diagnosis`。
 
@@ -67,6 +68,18 @@ cannot access "ssh://myserver/home/user/project/src/app.ts": the remote workspac
 | `cannot run a remote command …: the session sandbox mode is "read-only"` | 同上，目标是命令 | 切模式；插件工具没有 `sandbox_permissions` 字段 |
 
 其余两种（`FS_OUTSIDE_WORKSPACE`、`FS_PERMISSION_DENIED` + detached）见第二节。
+
+### 编辑工作区保存了附加目录，模型写仍报 `FS_SANDBOX_DENIED`
+
+| 可能原因 | 判据 | 怎么办 |
+| --- | --- | --- |
+| 目录未保存或挂载根已被回收 | 只选路径未点「保存」，或取消保存后被租约对账摘根；会话附加目录只授权仍被挂载根覆盖的目录 | 在「编辑工作区」点「保存」；必要时 `ssh_workspace_mount` 确认已挂载 |
+| 停用主机 / 已停用（detached）目标 / 根路径 `/` | 停用主机目录不授权；落入停用目标的目录不授权；`ssh://box` 归一成 `/` 被硬剔除 | 先启用主机或 `ssh_workspace_enable`；改选具体子目录 |
+| 模型用了裸相对路径 | 会话 cwd 不变，`Other directories` 只列完整 `ssh://` 路径；裸相对名仍解析到会话主目录 | 让模型用完整 `ssh://<别名>/<路径>` 写附加目录 |
+| 跨主机目录不在会话跟随的环境中 | 跨主机授权要求该目录出现在会话跟随环境的 `resources` 中 | 确认已为当前工作区在「编辑工作区」保存该跨主机目录（保存并挂载后立即生效） |
+| 落盘前 `realpath` 挂载根围栏 | 词法上在授权根内，但目标（或父目录）的 `realpath` 逃出挂载根集合与该主机 `/tmp` | 检查符号链接落点，或先挂载真实目录 |
+
+`workspace-write` 的授权根只是词法范围；`realpath` 围栏仍只查「挂载根 + 同机 `/tmp`」，不因附加根或跨主机授权额外放宽。另：面板条目路由（`mkdir` / `rename` / `delete` / `create-file`）与浏览器 `/upload` 不核对 `workspace-write` 范围（既存边界），它们的拒绝原因不是 `additionalWritableRoots` 未命中。
 
 ## 四、打开远端会话报「历史加载失败」
 
@@ -133,7 +146,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 
 ### 配好的 `file:` 突然不生效
 
-上一版允许 `file` / `sftp` / `dsh-app` 与 1–2 字符名字作前缀，这一版全拒：`file:///` 正是插件为远端路径写出的 URI，`c:` 会和 Windows 盘符抢同一段文本。存量旧值读回时降级到默认前缀，面板「文件引用设置」顶部出现
+上一版允许 `file` / `sftp` / `dsh-app` 与 1–2 字符名字作前缀，这一版全拒：`file:///` 正是插件为远端路径写出的 URI，`c:` 会和 Windows 盘符抢同一段文本。存量旧值读回时降级到默认前缀，面板「文件设置」卡顶部出现
 
 > 已保存的前缀 `file` 现在不可用（…），当前生效的是 `local`；请重新保存以确认。
 
@@ -226,7 +239,7 @@ dsh-ops 把会话 cwd 原样交给本机 `dsh-ops-worker.exe`，而远端桥（`
 | 不确定哪一环 | — | 面板「测试连接」实测一次，成功 / 失败以 toast 明示（测试只做握手级探测：可达 + 主机密钥状态，不验证凭据） |
 | unknown SSH host | 别名不在 `$DSH_HOME/dsh-ssh-workspace/dsh-ssh.json`（旧版 `$DSH_HOME/dsh-ssh.json` 仍可读并自动迁移），也无具体 `Host` 块；`Include` 跟随、`Match` 求值，通配符 `Host` 块不贡献身份字段 | 补主机条目或写具体 `Host` |
 | 认证失败 | `key` 列「就绪」/「密钥缺失」（`check-key`）只做 `existsSync(keyPath)`，通过只说明路径存在 | 核对 `600`、私钥不带口令、`ssh -i <keyPath> user@host` 对照；密码认证看存储密码；agent 认证看 `SSH_AUTH_SOCK`（或 `agentPath`）。`cannot read the stored secret for host …`＝`$DSH_HOME/dsh-ssh-workspace/dsh-ssh.key` 缺失或被更换 || 主机密钥不匹配 | `the server presented a different host key than the one recorded on first connect` + `recorded` / `presented` 指纹，或响应体 `code: 'hostKeyMismatch'` + `mismatch` | 可能重装或轮换，也可能中间人——先与管理员核对；可信后在恢复卡上确认「忘记并重试」（只清该别名密钥记录并重放原操作），未确认不会忘记记录 |
-| `ProxyJump` 链建不起来 | 报错点名哪一跳哪条链（`ProxyJump hop "bastion" (via bastion → target): …`） | 别名没解析、某跳凭据 / 主机密钥不匹配、跳板机拒 `direct-tcpip`（`AllowTcpForwarding`）、链里自引用或重复跳 |
+| `ProxyJump` 链建不起来 | 报错点名哪一跳哪条链（`ProxyJump hop "bastion" (via bastion → target): …`，或 `jump hop "…" could not open a channel to …`）；旧版本在隧道开通无应答/跳板中途断开时可能一直停在「连接中」，当前版本已加超时、断链与取消兜底。另外若刚改过主机配置（如去掉失效跳板链）后「测试连接」握手成功但卡片仍显示「连接中…」，通常是修改前发起的旧 `acquire` 仍在内存中悬挂：新版本中编辑保存/断开/关电源（`forget`）会立即中止旧拨号并清理 `acquiring` 槽位（不记假失败、不染红卡片），无池内连接时的断开也会清掉在途拨号与开机恢复排队项；关闭「开机自动连接」会立刻移除尚未开拨的排队标记。若仍在旧宿主进程里残留了修改前的悬挂拨号，完全重启一次 DSH 即可清掉内存槽位并加载新逻辑 | 别名没解析、某跳凭据 / 主机密钥不匹配、跳板机拒 `direct-tcpip`（`AllowTcpForwarding`）或跳板到下一跳地址不可达、链里自引用或重复跳 |
 | 端口 / 网络 | 本地 `ssh -p <port> user@host` 能通 | 查凭据与来源（store 覆盖 `~/.ssh/config`） |
 | 面板接口 403 | 只服务本机（回环地址且 `Host` 头为 `localhost` / `127.0.0.1` / `[::1]`） | 反代或自定义域名访问被拒属预期——防 DNS rebinding |
 
@@ -266,8 +279,8 @@ error: command timed out after 60000 ms
 | 限制 | 判据 / 表现 | 处置 |
 | --- | --- | --- |
 | 远端搜索与变更追踪依赖远端工具 | glob / grep 用远端 `rg`，缺失时远端桥先 `command -v` 再以退出码 **127** 结束并在 stderr 打安装提示（`apt install ripgrep` / `brew install ripgrep`）；变更追踪用远端 `git`，缺失时同样 127 加 `git is not installed on this remote host`，面板「最近提交」显示一条失败行、会话不受影响；目录不是 git 仓库则显示「当前目录不是 Git 仓库」 | 装工具；挂载时能力探测会报出缺项（mount 的 note、主机卡片 `caps.*`、`status` 的 `capabilities`） |
-| shell 命令落点由 `workdir` 决定 | `workdir` 是 `ssh://` 时在远端执行、按 POSIX 语义、不受本机文件沙箱约束；远端会话下 `workdir` 为裸 POSIX 绝对路径（如 `/srv/other`、`/tmp`）也归会话主机，本机直通前缀除外，Windows 反斜杠与宿主二次拼接拼写自动还原；盘符、UNC、相对路径与 `local:` 仍在本机、仍受围栏 | 要跑到未挂载路径或确认命令在哪台机器执行，用 `exec` |
-| `workspace-write` 不收窄远端命令 | 文件写入被收窄到会话工作区与该主机 `/tmp`，命令没有——限制进程需要内核边界，跨不过 SSH | 远端命令以登录用户完整权限运行 |
+| shell 命令落点由 `workdir` 决定 | `workdir` 是 `ssh://` 时在远端执行、按 POSIX 语义、不受本机文件沙箱约束；远端会话下 `workdir` 为裸 POSIX 绝对路径（如附加目录 `/srv/other`、`/tmp`）也归会话主机，本机直通前缀除外，Windows 反斜杠与宿主二次拼接拼写自动还原；盘符、UNC、相对路径与 `local:` 仍在本机、仍受围栏 | 要跑到未挂载路径或确认命令在哪台机器执行，用 `exec` |
+| `workspace-write` 不收窄远端命令 | 文件写入被收窄到会话工作区、会话 `additionalWritableRoots`（剔除 `/`）与该主机 `/tmp`，命令没有——限制进程需要内核边界，跨不过 SSH | 远端命令以登录用户完整权限运行 |
 | 变更监视：优先事件推送，否则轮询 | 有 `inotifywait` 时走 `-m` 事件流；没有时回落轮询（基础约 2 秒、空闲目录退避到 5–10 秒、任一变更立即回到 2 秒，读路径另有 1.5 秒元数据缓存）。轮询下 SFTP 元数据没有亚秒时间戳——同一秒内等长的连续改写可能不触发刷新（增、删、改名总能感知） | 推送通道意外中断会自动重新挂上轮询 |
 | 终端的 shell 偏好是全局单值 | 浏览器只记一个路径、不区分主机，切换主机时偏好路径在另一台不存在，菜单回落到那台发现列表的第一项；菜单列的是该主机上真的存在的 shell，主机不可达时显示 failed 并可重试、不会退回本机列表；没选 shell 直接开时宿主给的 `shellPath` 来自本机 `resolveShell`，插件按家族换成该主机发现到的那一支，没有该家族才回落 `sh -l` | 清单只在重连时重探。默认 80×24，并发数受 `maxTerminals` 上限 |
 | `ProxyCommand` 不支持 | 仅 `ProxyJump` 支持 | 排查见「十、连接问题」 |

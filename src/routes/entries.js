@@ -936,8 +936,18 @@ export async function assertLocalParentInside (realRoot, target) {
 /**
  * Build the entry route descriptors.
  *
+ * `noteWrite` reports successful REMOTE mutations to the remote-skill provider
+ * (dependency injection; routes never import it). Only the remote branch
+ * reports — local writes belong to no host — and only on success, because a
+ * refused or failed mutation changed nothing on disk.
+ *
  */
-export function entryRoutes ({ engine, router, ctx, guard }) {
+export function entryRoutes ({ engine, router, ctx, guard, noteWrite }) {
+  /** The success-path report for one remote mutation outcome. */
+  const noteMutation = (outcome) => {
+    if (typeof outcome?.path === 'string') noteWrite?.(undefined, outcome.path)
+    if (typeof outcome?.renamedTo === 'string') noteWrite?.(undefined, outcome.renamedTo)
+  }
   return [
     {
       kind: 'exact',
@@ -1138,12 +1148,14 @@ export function entryRoutes ({ engine, router, ctx, guard }) {
         const body = await readJsonBody(req)
         if (refuseJsonBody(res, body)) return
         try {
+          const remote = isRemotePath(body?.path)
           const outcome = await withOperationJournal(engine, { kind: 'rename', target: body?.path }, () => (
-            isRemotePath(body?.path)
+            remote
               ? renameRemoteEntry(engine, router, ctx, body)
               : renameLocalEntry(engine, router, ctx, body)
           ))
           auditMutation(engine, 'renamed', typeof outcome?.path === 'string' ? `${outcome.path} -> ${outcome?.renamedTo ?? body?.newName ?? '?'}` : body?.path)
+          if (remote) noteMutation(outcome)
           writeJson(res, 200, { ok: true, ...outcome })
         } catch (error) {
           auditMutation(engine, 'refused to rename', body?.path)
@@ -1160,12 +1172,14 @@ export function entryRoutes ({ engine, router, ctx, guard }) {
         const body = await readJsonBody(req)
         if (refuseJsonBody(res, body)) return
         try {
+          const remote = isRemotePath(body?.path)
           const outcome = await withOperationJournal(engine, { kind: 'delete', target: body?.path }, () => (
-            isRemotePath(body?.path)
+            remote
               ? deleteRemoteEntry(engine, router, ctx, body)
               : deleteLocalEntry(engine, router, ctx, body)
           ))
           auditMutation(engine, 'removed', typeof outcome?.path === 'string' ? outcome.path : body?.path)
+          if (remote) noteMutation(outcome)
           writeJson(res, 200, { ok: true, ...outcome })
         } catch (error) {
           auditMutation(engine, 'refused to remove', body?.path)
@@ -1182,12 +1196,14 @@ export function entryRoutes ({ engine, router, ctx, guard }) {
         const body = await readJsonBody(req)
         if (refuseJsonBody(res, body)) return
         try {
+          const remote = isRemotePath(body?.path)
           const outcome = await withOperationJournal(engine, { kind: 'mkdir', target: body?.path }, () => (
-            isRemotePath(body?.path)
+            remote
               ? mkdirRemoteEntry(engine, router, ctx, body)
               : mkdirLocalEntry(engine, router, ctx, body)
           ))
           auditMutation(engine, 'made directory', typeof outcome?.path === 'string' ? outcome.path : body?.path)
+          if (remote) noteMutation(outcome)
           writeJson(res, 200, { ok: true, ...outcome })
         } catch (error) {
           auditMutation(engine, 'refused to make directory', body?.path)
@@ -1204,11 +1220,13 @@ export function entryRoutes ({ engine, router, ctx, guard }) {
         const body = await readJsonBody(req)
         if (refuseJsonBody(res, body)) return
         try {
+          const remote = isRemotePath(body?.path)
           const outcome = await withOperationJournal(engine, { kind: 'create', target: body?.path, detail: body?.name }, () => (
-            isRemotePath(body?.path)
+            remote
               ? createFileRemoteEntry(engine, router, ctx, body)
               : createFileLocalEntry(engine, router, ctx, body)
           ))
+          if (remote) noteMutation(outcome)
           writeJson(res, 200, { ok: true, ...outcome })
         } catch (error) {
           writeJson(res, statusForActionError(error, 500), mutationFailure(error))

@@ -20,6 +20,7 @@ import {
   indentFor,
   insertAtCaret,
   isDirty,
+  lineColTarget,
   lineCountCached,
   lineHeightFor,
   lineIndexOf,
@@ -47,9 +48,42 @@ import {
 
 export {
   FileEditorPanel,
+  revealLineLocation,
 }
 
-function FileEditorPanel ({ path: requestedPath, sessionId, t, rect, onClose, onSaved, onDirtyChange, surface = 'preview', inline = false, fontSize: fontSizeProp, onFontSize }) {
+/**
+ * Reveal a 1-based `{ line, col }` target in whichever editor is mounted.
+ * The engine selects and centres the line; the textarea fallback selects it
+ * and scrolls it into the upper third, or focuses the caret when wrapping
+ * (wrapped rows have no fixed pitch to do arithmetic on).
+ *
+ * @returns {boolean} whether an editor accepted the target.
+ */
+function revealLineLocation ({ view, textarea, text, location, lineHeight, wrap, findRef }) {
+  const target = lineColTarget(text, location?.line, location?.col)
+  if (target === null) return false
+  if (view !== null && view !== undefined && typeof view.reveal === 'function') {
+    view.reveal(target.start, target.end)
+    return true
+  }
+  if (textarea === null || textarea === undefined) return false
+  textarea.setSelectionRange?.(target.start, target.end)
+  if (wrap !== true) {
+    textarea.scrollTop = revealScrollTop(target.line - 1, textarea.clientHeight, lineHeight)
+    return true
+  }
+  // Mirror revealMatch: focusing the area lets the browser scroll the caret
+  // into view, then focus returns to the find box when it owns it.
+  if (typeof textarea.focus === 'function') {
+    textarea.focus()
+    const scrolled = textarea.scrollTop
+    findRef?.current?.focus?.()
+    textarea.scrollTop = scrolled
+  }
+  return true
+}
+
+function FileEditorPanel ({ path: requestedPath, sessionId, t, rect, onClose, onSaved, onDirtyChange, surface = 'preview', inline = false, location, fontSize: fontSizeProp, onFontSize }) {
   // File shown; `requestedPath` only seeds it, then the tab strip decides.
   const [target, setTarget] = React.useState(requestedPath)
   const [tabPaths, setTabPaths] = React.useState(() => openTabs.list(sessionId))
@@ -411,6 +445,26 @@ function FileEditorPanel ({ path: requestedPath, sessionId, t, rect, onClose, on
       viewRef.current = null
     }
   }, [engineModule, target, state.phase])
+
+  // Reveal the open target once the buffer is on screen. Declared AFTER the
+  // engine-creation effect so React has already assigned `viewRef.current`
+  // when both run for the same commit. `state.text` is deliberately NOT a
+  // dependency: every keystroke would otherwise yank the selection and the
+  // scroll back to the opened line; the live text is read via the state ref.
+  // `engineModule` re-runs it when CodeMirror replaces the textarea fallback.
+  React.useEffect(() => {
+    if (state.phase !== 'ready' || target !== requestedPath) return
+    if (!Number.isInteger(location?.line) || location.line < 1) return
+    revealLineLocation({
+      view: viewRef.current,
+      textarea: textareaRef.current,
+      text: stateRef.current.text,
+      location,
+      lineHeight,
+      wrap: wrapRef.current === true,
+      findRef,
+    })
+  }, [location?.revision, state.phase, target, engineModule, lineHeight])
 
   // Push external buffers (load, reload, conflict reload) into the engine,
   // comparing against `cmTextRef` so keystrokes are not re-dispatched and

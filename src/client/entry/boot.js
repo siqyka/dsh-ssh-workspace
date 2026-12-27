@@ -76,10 +76,10 @@ function useDialogA11y (options) {
   React.useEffect(() => {
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
-        // A dialog that is mid-request must not be dismissed by Esc: the
-        // POST would continue with nothing on screen to explain it.
-        if (busyRef.current) return
+        // Stop the event on the way down so an enclosing host Modal's own
+        // document listener never sees Escape — not even while we are busy.
         event.stopPropagation()
+        if (busyRef.current) return
         closeRef.current()
         return
       }
@@ -184,6 +184,7 @@ const HostEditor = lazyDialog('HostEditor')
 const DirectoryBrowser = lazyDialog('DirectoryBrowser')
 const HostPowerDialog = lazyDialog('HostPowerDialog')
 const HostKeyTrustDialog = lazyDialog('HostKeyTrustDialog')
+const ConnectionFailureDialog = lazyDialog('ConnectionFailureDialog')
 const ReportDialog = lazyDialog('ReportDialog')
 
 // Pure picker helpers are boot-loaded: render paths need real values before
@@ -293,6 +294,56 @@ function FlowSlot (props) {
 // forwarders, so only the shipped occupant is counted.
 FlowSlot.sshwspFlowSlot = true
 
+/**
+ * Lazy occupant of the edit-workspace dialog's `workspace.dialogs.directoryFlow`
+ * hole. The dialog renders that hole unconditionally, so this wrapper returns
+ * null while the flow is closed and only fetches the add-workspace chunk when
+ * `open` is true — same contract and same chunk as {@link FlowSlot}.
+ *
+ * Lease tokens are held here, not inside the inner flow: returning null above
+ * unmounts the inner flow on EVERY picker close (`open` -> false), which right
+ * after a pick happens seconds before the outer edit dialog's save RPC commits
+ * the folder into `resources`. Releasing tokens on inner unmount unmounted a
+ * folder still sitting unsaved in the dialog, and no reconcile ran again until
+ * the periodic sweep after save committed. This wrapper's lifetime IS the outer
+ * dialog's: save closes it after the RPC settles, cancel closes it without
+ * committing, so releasing every collected token here is right for both.
+ */
+const LazyEditProjectDirectoryFlow = React.lazy(async () => {
+  const loaded = await addWorkspaceModule()
+  return { default: loaded.EditProjectDirectoryFlow }
+})
+
+function EditProjectFlowSlot (props) {
+  const tokensRef = React.useRef(null)
+  if (tokensRef.current === null) tokensRef.current = new Set()
+  const reconcileRef = React.useRef(props.reconcileLeases)
+  reconcileRef.current = props.reconcileLeases
+
+  const registerLeaseToken = (token) => {
+    if (typeof token === 'string' && token !== '') tokensRef.current.add(token)
+  }
+
+  React.useEffect(() => () => {
+    const release = [...tokensRef.current]
+    tokensRef.current.clear()
+    if (release.length === 0 || typeof reconcileRef.current !== 'function') return
+    try {
+      const pending = reconcileRef.current({ release })
+      if (pending != null && typeof pending.catch === 'function') {
+        pending.catch((err) => console.warn('ssh-workspace: lease release failed', err))
+      }
+    } catch (err) {
+      console.warn('ssh-workspace: lease release failed', err)
+    }
+  }, [])
+
+  if (props.open !== true) return null
+  return jsx(React.Suspense, { fallback: null, children: jsx(LazyEditProjectDirectoryFlow, { ...props, registerLeaseToken }) })
+}
+// Same marker as FlowSlot: this plugin's own occupant, never a shipped forwarder.
+EditProjectFlowSlot.sshwspFlowSlot = true
+
 // =========================================================================
 // Panel icon (sidebar row glyph)
 // =========================================================================
@@ -333,9 +384,11 @@ export {
   HostEditor,
   HostPowerDialog,
   HostKeyTrustDialog,
+  ConnectionFailureDialog,
   ReportDialog,
   usePathDraftPreview,
   FlowSlot,
+  EditProjectFlowSlot,
   flowMenuPosition,
   trackTriggerRects,
   RemoteWorkspaceIcon,

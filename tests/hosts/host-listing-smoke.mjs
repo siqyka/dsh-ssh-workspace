@@ -220,6 +220,10 @@ console.log('\n[4b] a store entry carries its jump chain too')
     JSON.stringify(resolved.jump?.hops?.[1]))
   check('the listing still shows the host', store.listing().rows.some(row => row.alias === 'behind'),
     JSON.stringify(store.listing().rows.map(row => row.alias)))
+  const behindRow = store.listing().rows.find(row => row.alias === 'behind')
+  check('the listing describes the store chain for the host card',
+    behindRow?.jumpDescription === 'via jump1 → deploy@jump2:2222',
+    JSON.stringify(behindRow))
 
   // `ProxyJump: []` is what the store writes for "no jump host" — it must not
   // become an empty chain that then fails to connect.
@@ -229,6 +233,9 @@ console.log('\n[4b] a store entry carries its jump chain too')
   check('an empty proxyJump array means direct',
     plainStore.store.resolve('plainbox').jump?.kind === 'direct',
     JSON.stringify(plainStore.store.resolve('plainbox').jump))
+  check('a direct host carries no jumpDescription',
+    plainStore.store.listing().rows.find(row => row.alias === 'plainbox')?.jumpDescription === undefined,
+    JSON.stringify(plainStore.store.listing().rows))
 
   // A store entry with a self-reference is refused, not silently dialed.
   const selfRef = { alias: 'loop', host: 'l.example', port: 22, user: 't', auth: { kind: 'agent' }, proxyJump: ['loop'] }
@@ -259,6 +266,9 @@ console.log('\n[5] `none` cancels a proxy instead of configuring one')
     aliases.includes('cmdCleared'), JSON.stringify(aliases))
   check('a real jump host is LISTED, not refused',
     aliases.includes('stillJumps'), JSON.stringify(aliases))
+  check('the listing describes an ssh-config chain for the host card too',
+    listing.rows.find(row => row.alias === 'stillJumps')?.jumpDescription === 'via bastion',
+    JSON.stringify(listing.rows.find(row => row.alias === 'stillJumps')))
   check('and nothing is skipped for a proxy reason',
     (listing.skipped ?? []).length === 0, JSON.stringify(listing.skipped))
   // The route matters: a listed host that silently connects DIRECTLY is the

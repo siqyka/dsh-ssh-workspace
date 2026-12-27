@@ -23,6 +23,7 @@ import { VAULT_ERROR, VAULT_UNAVAILABLE, createSecretVault } from './secret-vaul
 import { DEFAULT_PREFERENCES, DEFAULT_TRANSFER_POLICY, EDITOR_FONT_MAX, EDITOR_FONT_MIN, FILE_VIEW_MODES, TRANSFER_POLICIES, clampFontSize, preferencesOf } from './preferences.js'
 import { normalizeLocalToolGroups } from '../core/tool-groups.js'
 import { isValidHostKeyType } from '../core/shared.js'
+import { checkJumpChain, normalizeJumpChain, parseJumpChain } from './ssh-config.js'
 import {
   AUDIT_CAPACITY,
   AUDIT_DISK_BYTES_DEFAULT,
@@ -180,7 +181,31 @@ function validateHostEntry (entry) {
     const defaultDirError = defaultDirProblem(entry.defaultDir)
     if (defaultDirError !== undefined) problems.push(defaultDirError)
   }
+  // A hand-written store entry may keep the legacy string spelling, so the
+  // writer validates through the same parser the engine uses rather than the
+  // array-only rule applied to form submissions.
+  const jumpProblem = jumpChainProblem(entry?.proxyJump, entry?.alias)
+  if (jumpProblem !== undefined) problems.push(`proxyJump: ${jumpProblem}`)
   return problems
+}
+
+/** Why a stored `proxyJump` is unusable, or undefined when it is fine. */
+function jumpChainProblem (value, alias) {
+  try {
+    const verdict = checkJumpChain(parseJumpChain(value), alias)
+    return verdict.ok === true ? undefined : verdict.error
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** Normalize a payload's `proxyJump` to the canonical array, or STORE_INVALID. */
+function normalizeStoredJump (value, alias) {
+  try {
+    return normalizeJumpChain(value, alias)
+  } catch (error) {
+    throw storeError(`proxyJump: ${error instanceof Error ? error.message : String(error)}`, STORE_INVALID)
+  }
 }
 
 /**
@@ -259,13 +284,16 @@ function requiredSecret (auth, current) {
 /** Build a fresh store entry from an editor payload. */
 function buildEntry (payload) {
   const now = Date.now()
+  const alias = String(payload?.alias ?? '').trim()
   const entry = {
-    alias: String(payload?.alias ?? '').trim(),
+    alias,
     host: String(payload?.host ?? '').trim(),
     port: Number.isInteger(payload?.port) ? payload.port : 22,
     user: String(payload?.user ?? '').trim(),
     auth: normalizeAuthForStore(payload?.auth),
-    proxyJump: [],
+    proxyJump: payload?.proxyJump === undefined
+      ? []
+      : normalizeStoredJump(payload.proxyJump, alias),
     // Tags are a user-visible index, not free text: the panel's search box and
     // the agent tool both match against them, so `['prod ', 'prod']` must not
     // become two entries that show as one label. Trimmed, blank-dropped and
@@ -328,6 +356,15 @@ function mergeEntry (current, patch) {
   // Absent keeps the stored tags (an unrelated edit must not wipe them);
   // an explicit array replaces and normalizes them, [] clears them.
   if (patch?.tags !== undefined) merged.tags = normalizeTags(patch.tags)
+  // Absent keeps the stored chain; any write normalizes to the string array,
+  // so a hand-written legacy string becomes an array on the next save.
+  const storedJump = merged.proxyJump
+  const jumpInput = patch?.proxyJump !== undefined
+    ? patch.proxyJump
+    : typeof storedJump === 'string'
+      ? storedJump.split(',').map(item => item.trim()).filter(item => item !== '')
+      : (storedJump ?? [])
+  merged.proxyJump = normalizeStoredJump(jumpInput, merged.alias)
   // The editor always posts a boolean, so an unchecked box clears the flag
   // rather than leaving the previous value behind.
   for (const flag of ['agentForward', 'compress']) {

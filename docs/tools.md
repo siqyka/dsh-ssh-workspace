@@ -54,7 +54,9 @@
 
 不依赖挂载，在远端跑**一次全新进程**：`cd`、导出变量、后台任务都不保留，要保留用 `shell`。
 
-`alias` / `command`（必填）、`cwd`、`timeoutMs`（默认 60000，**等待预算**）、`run_in_background`（立即返回 job id，任务**无时间上限**，要停只能 `job_kill` 或面板「终止」，此模式下 `timeoutMs` 被忽略）。非 `run_in_background` 调用超过 `timeoutMs` 预算仍未跑完时，若部署提供后台任务注册表，命令**不终止远端进程**，而是提升为后台任务并返回 `promoted: true` 与 `jobId`（随后用 `job_output` 收取、`job_kill` 终止，部分 stdout/stderr 随返回带回）；只有没有后台任务注册表时才在预算到期终止并返回 `timedOut: true`。返回 `success` `exitCode` `timedOut` `stdout` `stderr` `truncated` `durationMs` `error`；后台或提升任务另有 `jobId`，提升另有 `promoted`。断连返回 `outcome: 'unknown'`——**可能已跑过**，故不重放。`cwd` 在已停用工作区内被拒；**不带 `cwd`（登录目录）或 cwd 在工作区外照常执行**。
+`alias` / `command`（必填）、`cwd`、`timeoutMs`（默认 60000 的**等待预算**，后台忽略）、`run_in_background`（立即返回 job id，任务**无时间上限**，要停只能终止）。返回 `success` `exitCode` `timedOut` `stdout` `stderr` `truncated` `durationMs` `error`；后台或超时转后台另有 `jobId`（用 `job_output` 取输出、`job_kill` 停止），超时转后台还带 `promoted: true`（此时 `timedOut: false`、`exitCode: null`）。部署没有任务注册表（jobs）、缺少会话归属或 `timeoutMs` 非正数时仍内联执行、超时终止并置 `timedOut: true`；预算内完成的调用不返回 `jobId`，但任务列表会保留一条已完成记录。断连返回 `outcome: 'unknown'`——**可能已跑过**，故不重放。`cwd` 在已停用工作区内被拒；**不带 `cwd`（登录目录）或 cwd 在工作区外照常执行**。新建 / 修改 / 删除文件优先用原生 `write` / `edit` / `apply_patch`（传完整 `ssh://` 路径，支持跨主机附加目录），它们过 `workspace-write` 目录写入围栏、带版本守卫并生成 diff 卡片；`exec` 不查目录写入围栏，应留给必须跑进程的构建、测试等任务。
+
+内联完成的返回还带有可选字段 `diagnostics`（编译诊断数组，解析不到时为 `[]`；拒绝执行、立即后台或超时转后台的返回不带该字段）。每项含 `path`（`openable: true` 时按规则改写后的路径）、`line`、`col?`、`severity`（`error` / `warning` / `note` / `info`）、`message`（已脱敏，单条上限 240 字）、`code?`（如 `TS2345`、`Wunused-variable`）、`openable` 与 `target?`（可打开的 `ssh://...` 地址或本机路径；`openable: false` 时不含 `target`）。支持 gcc / clang 的 `path:line[:col]: severity: message`（含 `fatal error` 归 `error`、行尾 `[-W...]` 提取为 `code`、剥 ANSI 颜色码）与 tsc 的 `(line,col): error TSxxxx:` 及 `line:col - error TSxxxx:` 两种格式。路径归属不跨机猜测：`ssh://` 只接受同别名且在已挂载根内；远端绝对路径须在已挂载根内；相对路径先相对 `cwd` 再相对会话 cwd 解析并核挂载根；`local:` 或 Windows 盘符路径须命中 `localPassthrough` 才允许打开。单次解析上限 200 条（超出的计入 `unparsed` 不返回数组）；文本 `render` 在有诊断时在输出末尾追加 `diagnostics (N):` 纯文本列表（最多列前 50 行），不伪造可点击的链接标记。
 
 ## ssh_workspace_shell
 
@@ -76,7 +78,7 @@
 | `verify` | 否 | 只对单文件与 packed（incremental / per-file 无 `verified`）；需 `sha256sum`/`shasum`/`openssl`；packed 比归档 SHA-256，`verification: 'archive'` |
 
 - `mode`（`packed`/`incremental`/`per-file`）无参数，按能力自动选：有 `tar` → packed，否则 incremental，再退 per-file。返回 `ok` `bytes` `files`（递归）`error`；`skip` 带 `skipped: true` + `note`；递归另有 `skippedFiles`、`excludedPaths`（0 时缺席）、`skippedLinks[]`；上限 1 GiB/文件（413）、20000 成员、解包 4 GiB，均转移前拒。
-- 上传**写同级暂存名再 rename 发布**、下载读至 EOF；冲突按文件判定、`../` 成员整体中止、暂存成败都删。上传围栏同 `write`、任何字节前判定：沙箱模式、会话范围（`workspace-write` 限会话工作区或该主机 `/tmp`）、挂载根、符号链接落点（父目录逃出即拒），递归对每个新建目录同样判定。
+- 上传**写同级暂存名再 rename 发布**、下载读至 EOF；冲突按文件判定、`../` 成员整体中止、暂存成败都删。上传围栏同 `write`、任何字节前判定：沙箱模式、会话范围（`workspace-write` 限会话工作区、会话远端附加目录与 `sessionPolicyOf` 的 `additionalWritableRoots`（均剔除 `/`）或该主机 `/tmp`）、挂载根、符号链接落点（父目录逃出即拒），递归对每个新建目录同样判定。
 - 下载写**本机**、走 `node:fs`、不经 `ctx.fs`，**answer 同一 mode**：`read-only` 拒；`workspace-write` 限本机临时目录或会话自己的**本地**工作区根（远端会话无本地根）；`danger-full-access` 任意；读不懂的模式一律拒（fail closed），被拒时不创建任何文件与目录。面板 `/transfer`、`/download` 不受此约束（模式管 agent 不管用户）。
 
 ## ssh_workspace_forward
@@ -97,6 +99,7 @@
 
 - 路径用 `ssh://` **实际拼写**（不含显示用的 `@`）。错误与 `ctx.fs` 同套 `FS_*` 码，另加远端专用 `FS_OUTSIDE_WORKSPACE`；面板侧另有 `SSHWSP-E-*`。
 - `read-only` 拒 `write` / `edit`（`FS_SANDBOX_DENIED`）与 `exec` / `shell`；`transfer` 上传是写入、下载写本机，两者都受模式约束（自己解析 `sandboxPolicy`，不经 `ctx.fs`）。`shell` 的 `close: true` 不受限。
+- 在 PTC（`run_code`）里嵌套调用时，`exec` / `shell` / `transfer` 会把自己解析 `sandboxPolicy` 的请求带上外层执行令牌 `exec.parent.token`：若该令牌登记了一次已批准的单次执行升级（`registerExecutionMode`），嵌套调用继承这次升级，而不是退回会话常驻模式；未登记或过期的令牌仍按会话模式判定（fail-closed）。普通直调没有 `exec.parent`，不继承。宿主旧版忽略请求里的 `parent` 字段，行为不变。
 - glob / grep 用**远端 ripgrep**（需 `rg`，缺失时退出码 127 + 安装提示）；变更追踪用**远端 git**（未装自动降级）；有 `inotifywait` 走事件推送，否则轮询。远端命令非零退出以 `[exit code: N]` 标记；**已停用工作区**对读写 / 命令 / 传输一律拒（文案 `the remote workspace is detached`）。
 
 ## 相关

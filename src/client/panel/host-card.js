@@ -14,7 +14,7 @@ export {
 // Host card
 // =========================================================================
 // Rendered only by the panel; kept out of the boot bundle.
-function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForgetKey, onDisconnect, onReconnect, onSetIntent, onTogglePower, powerBusy, testState, mismatchBusy, mismatchError, onMismatchConfirm, onUnpinnedConfirm, onShowTrust, deleteError, deleting }) {
+function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForgetKey, onDisconnect, onReconnect, onSetIntent, onTogglePower, powerBusy, testState, mismatchBusy, mismatchError, onMismatchConfirm, onUnpinnedConfirm, onShowTrust, onShowFailure, deleteError, deleting }) {
   // null | 'delete' | 'forget' — only one confirmation row shows at a time.
   const [confirming, setConfirming] = React.useState(null)
   const [disconnecting, setDisconnecting] = React.useState(false)
@@ -167,6 +167,12 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
   // connection failure: show "awaiting trust" instead of the refusal text.
   const awaitingTrust = !live && conn?.hostKeyUnpinned === true
   const failed = !live && !starting && !awaitingTrust && (typeof conn?.failure === 'string' && conn.failure !== '')
+  // Long failure text no longer sits inline on the card: it is toasted on
+  // arrival and opened in the panel's detail dialog from this label.
+  const failureDetail = awaitingTrust
+    ? undefined
+    : (failed && typeof conn?.failure === 'string' && conn.failure !== '' ? conn.failure : undefined) ??
+      (retry !== undefined && typeof retry.lastError === 'string' && retry.lastError !== '' ? retry.lastError : undefined)
   const stateLabel = starting
     ? t('connections.connecting')
     : awaitingTrust
@@ -241,22 +247,36 @@ function HostCard ({ host, t, conn, onTest, onBrowse, onEdit, onDelete, onForget
                 onClick: () => onShowTrust?.(host.alias),
                 children: stateLabel,
               })
-            : jsx('span', {
-                className: starting
-                  ? 'sshwsp-conn-state sshwsp-conn-state-idle'
-                  : retry !== undefined || !live
-                    ? 'sshwsp-conn-state sshwsp-conn-state-bad'
-                    : 'sshwsp-conn-state sshwsp-conn-state-good',
-                children: stateLabel,
-              }),
+            : failureDetail !== undefined
+              ? jsx('button', {
+                  key: 'failureDetail',
+                  type: 'button',
+                  className: 'sshwsp-conn-state sshwsp-conn-state-bad sshwsp-linktext',
+                  title: t('connections.failureDetailHint'),
+                  onClick: () => onShowFailure?.(host.alias, failureDetail),
+                  children: stateLabel,
+                })
+              : jsx('span', {
+                  className: starting
+                    ? 'sshwsp-conn-state sshwsp-conn-state-idle'
+                    : retry !== undefined || !live
+                      ? 'sshwsp-conn-state sshwsp-conn-state-bad'
+                      : 'sshwsp-conn-state sshwsp-conn-state-good',
+                  children: stateLabel,
+                }),
           conn?.inFlight > 0 && jsx('span', { className: 'sshwsp-conn-busy', children: t('connections.inFlight', { n: conn.inFlight }) }),
         ]}),
       ]}),
-      retry !== undefined && retry.lastError !== '' && !awaitingTrust && jsx('div', { className: 'sshwsp-error', children: retry.lastError }),
-      // A fatal failure arms no retry row, so show its reason here; a
-      // switched-off host hides stale failures (engine keeps the record).
-      failed && typeof conn.failure === 'string' && conn.failure !== '' && jsx('div', { className: 'sshwsp-error', children: conn.failure }),
-      jsx('div', { className: 'sshwsp-host-addr', children: `${host.user}@${host.host}:${host.port}` }),
+      jsxs('div', { className: 'sshwsp-host-addr sshwsp-host-card-addr', children: [
+        jsx('span', { children: `${host.user}@${host.host}:${host.port}` }),
+        // Straight from the listing's describeChain string; no credentials and no
+        // second connection path, just the route the engine will take. Shown as a
+        // pill right after the address so the route and endpoint read together.
+        typeof host.jumpDescription === 'string' && host.jumpDescription !== '' && jsx('span', {
+          className: 'sshwsp-host-jump',
+          children: t('hosts.jumpChain', { route: host.jumpDescription.replace(/^via /u, '') }),
+        }),
+      ] }),
       testUnpinned == null && testState?.status === 'failed' && typeof testState.error === 'string' && testState.error !== '' &&
         jsx('div', { className: 'sshwsp-error', children: testState.error }),
       testMismatch != null && jsx(HostKeyMismatchCard, {

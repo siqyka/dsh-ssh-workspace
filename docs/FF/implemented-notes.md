@@ -1,7 +1,7 @@
-# 已完成任务书的实现记录（13 / 15 / 20）
+# 已完成任务书的实现记录（13 / 15 / 20 与 O 前缀任务书）
 
-> 这个文件只回答一个问题：**13、15、20 三份任务书实施完之后，那些「与方案不同」的决定与「没能验证」的部分现在记在哪。**
-> 任务书正文已按 [README](./README.md) 的约定删除（02–10 当年也是这么处理的）；行为本身写进
+> 这个文件只回答一个问题：**13、15、20 以及 28/29/34/35/36/39（以 O 前缀保留）这些任务书实施完之后，那些「与方案不同」的决定与「没能验证」的部分现在记在哪。**
+> 任务书正文已按 [README](./README.md) 的约定删除（02–10 当年也是这么处理的），28/29/34/35/36/39 以 O 前缀保留；行为本身写进
 > `docs/features.md`、`docs/architecture.md`、`docs/development.md` 与 `CHANGELOG.md`，这里保留的是
 > **方案里看不到、落地时才确定**的取舍，以及反向验证与未验证清单。行号会漂，按函数名找。
 
@@ -48,7 +48,7 @@
 4. 下载的冲突判定在解包到暂存**之后**，所以 `refuse` 仍能在目标目录落第一个文件之前失败；代价是一次额外的本地 rename（跨文件系统退化为 copyFile）。
 5. `packedUpload` 在 `verify` 失败时抛错而不是返回 `matches:false`。
 
-真机修正（**未合入主线**）：`.tmp/wt-ff15` 的 `ff15-fix` 分支（提交 `018f3ab`）修掉两处只有在真机才暴露的问题——Windows 的 Node 对目录/文件一律报 `0o666`/`0o444`，于是 tar 里带出不可进入的目录（改为本地平台决定：win32 目录 `0o755`、文件 `0o644`，其余保留 `| 0o100`）；上传后补 `sftp.utimes`、下载后补本地 `utimes`，否则 `size:mtime` 身份永远不相等，incremental 一次都跳不过（同时把身份取整到秒，与 SFTP/tar/find 的口径一致）。主线上的 70 / 38 两个套件是用替身跑的，**没有**这两个用例。
+真机修正（**已合入主线（v0.4.1）**）：`.tmp/wt-ff15` 的 `ff15-fix` 分支（提交 `018f3ab`）修掉两处只有在真机才暴露的问题——Windows 的 Node 对目录/文件一律报 `0o666`/`0o444`，于是 tar 里带出不可进入的目录（改为本地平台决定：win32 目录 `0o755`、文件 `0o644`，其余保留 `| 0o100`）；上传后补 `sftp.utimes`、下载后补本地 `utimes`，否则 `size:mtime` 身份永远不相等，incremental 一次都跳不过（同时把身份取整到秒，与 SFTP/tar/find 的口径一致）。主线上的 70 / 38 两个套件是用替身跑的，**没有**这两个用例。
 
 反向验证：incremental 身份比较改成恒真 → 3 条红；packed 的 `refuse` 预判改成恒假 → 4 条红（含「宿主写入计数为 0」）；`tar` 探测门由 capabilities-smoke 的 GNU / bsdtar / BusyBox / 无版本行四个用例钉住。
 
@@ -123,7 +123,7 @@
 
 S1 真机下载 `verify` 往返：经真实工具路径（`ssh_workspace_transfer`）对 `qiyk`（Linux 6.11，`/usr/bin/sha256sum`）下载三笔、全部 `verify: true`——42 字节正文、0 字节、名字含单引号的 `it's.txt`——三笔都回 `(sha256 verified)`。本机侧摘要另用 `crypto.createHash('sha256')` 独立复核，与远端 `sha256sum` 参考值逐一相等；0 字节两侧同为 `e3b0c44…` 仍判 verified，含单引号路径的远端哈希命令没有 match 失败成「文件不存在」。替身证明不了的「远端真有 sha256sum 且路径真对」就此销账；手动项补进 `docs/manual-test-checklist.md` 的 6.8。
 
-S2 被发版事实超越：兼容批（`3f953ee`）与超时批（`69ab41f`）各自独立成提交，审查修复随 FF/22 批（`0114124`）同行，0.4.3 / 0.4.4 已上 npm（registry 记录的 gitHead 与两个 v tag 一致），切分与版本归属就此落定。遗留：两个 release 提交只含版本号 bump，v0.4.4 的当版 CHANGELOG 落在 tag 后一提交（`20b3389`），该版 npm 包内更新日志缺当版条目——下一版把 CHANGELOG 并进 release 提交即自愈。
+S2 被发版事实超越：兼容批（`3f953ee`）与超时批（`69ab41f`）各自独立成提交，审查修复随 FF/22 批（`0114124`）同行，0.4.3 / 0.4.4 已上 npm（registry 记录的 gitHead 与两个 v tag 一致），切分与版本归属就此落定。遗留：两个 release 提交只含版本号 bump，v0.4.4 的当版 CHANGELOG 落在 tag 后一提交（`20b3389`），该版 npm 包内更新日志缺当版条目——下一版把 CHANGELOG 并进 release 提交即自愈；0.4.8 release 提交 `b428d1c` 已含 CHANGELOG。
 
 ---
 
@@ -166,3 +166,172 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 - `exportText()` 的命令计数改用内存环条数；`/audit` 无磁盘写入器时先算完整 `total` 再截取 `limit`；`auditRetentionPatchOf()` 真正只接受 `retention`；面板不再用本进程 `sequence` 充当总记录数。
 
 验证：`node tests/run.mjs audit shell-audit redaction-report panel-ctx client-shape client-deps command-log command-log-multiprocess host-intent` 9 套件全绿（含新增 180 + 17 与 client-deps 195 项）；`npm run check` 全绿（lint 256 模块；`run.mjs` 93 passed / 3 partial / 7 skipped / 0 failed，103 套件、7885 条断言；pack dry-run 通过）。
+
+---
+
+## FF/28 `ssh_workspace_exec` 超时转后台（2026-12-25，已随 0.4.8 发布）
+
+落点：
+
+- `src/surface/tools.js`：前台 `execTool` 在 jobs 接缝、owner 与正预算都满足时先登记后台 job 并只等待预算；预算内完成返回内联结果，超预算返回 `jobId` 与 `promoted: true`（`promoted` 进 output schema 与 `render`）；无 jobs / 无归属 / 非正预算回退内联超时终止。外层 signal 取消等待会中止 job 控制器并清理 timer/listener；promote 后任务独立运行。`startBackgroundExec` 同时补了 job 结束后的 listener 清理。
+- 测试：`tests/engine/transport-smoke.mjs`（102 项，+42）、`tests/surface/tool-results-smoke.mjs`（42 项，+5）、`tests/surface/tool-schemas-smoke.mjs`（render 用例）。
+
+有意偏差：
+
+1. 外层 signal 已预先中止时直接走内联路径，不建无用 job。
+2. promote 返回后解除对外层 signal 的监听，避免已结束的工具调用 context 把后台任务误杀掉；后续停止走 `job_kill`。
+3. 预算内完成的前台命令仍会在任务列表里留下一条已完成的 job（方案已明确接受这一可见性）。
+
+验证：`node tests/run.mjs transport tool-results tool-schemas`（102 / 42 全过，`tool-schemas` 因无真实 `@deepseek-ai/dsh-tools` peer 按基线 SKIP）；`lib/surface/tools.js` 已用统一 esbuild 参数单独构建。未在真实 SSH 主机上验证转后台与 `job_kill`。
+
+---
+
+## FF/39 传输完整性校验（2026-12-25，仅在 ff-26 分支，未随 0.4.8 发布）
+
+落点：
+
+- `tests/transfer/archive-smoke.mjs`：128 → 159 项。新增 data descriptor 字节布局断言（bit 3、本地头 CRC/大小为 0、`0x08074b50` 签名、CRC/大小与源字节及中央目录一致、非 ZIP64 16 字节、紧接下一本地头或中央目录）、ZIP64 形状（版本 45、24 字节描述符、8 字节大小字段与 `0xffffffff` 哨兵，不建大文件）、无签名描述符由 Python `zipfile` 读取通过、多文件完整 ZIP 的 Python `testzip()` 与逐条 sha256 校验、系统 `unzip -t` 外部校验（本地缺 `unzip` SKIP，`CI=true` 缺失 FAIL）。
+- `scripts/reverse/reverse-verify-archive.mjs`：`lib/transfer/*` 改为测试实际 import 的 `src/transfer/*`；浏览器 mutation 改为 `readPartSource` 读取的 `src/client/<part>/` 真实锚点；`after` 按修改文件去重生成；新增 4 个 data descriptor 变异。
+- `.github/workflows/ci.yml`：`npm test` 前确保 `unzip` 安装。
+
+有意偏差：
+
+1. 未实现「writer 可配置不写签名」，只验证 writer 默认写签名、且测试解析器与外部读者接受不带签名的合法描述符（任务书明确签名可选，配置化不在本期）。
+2. `tests/transfer/archive-smoke.mjs` 约 1179 行，超过 1000 行软上限：字节布局断言与独立外部读者都服务于同一个 archive 契约，按扁平套件职责集中在一处。
+
+验证：`node tests/run.mjs archive` → 159 passed / 0 failed（本机无 `unzip`，1 行 SKIP 使套件为 partial）；`CI=true node tests/run.mjs archive` 本地实测缺 `unzip` 变红（159 passed / 1 failed）；`scripts/reverse/reverse-verify-archive.mjs` 实跑 24/24 变异全部 RED、无 UTF-8 损坏。运行时 `src/` 行为未改动。
+
+---
+
+## FF/35 凭据主密钥迁入 OS 保险箱（2026-12-25，已随 0.4.8 发布）
+
+落点：`src/hosts/secret-vault.js` 提供 DPAPI / Keychain / libsecret 三平台同步适配器（密钥只走 stdin），`HostConfigStore.enableVault/disableVault/vaultStatus` 在文件锁内迁移并读回校验、保留 `enc:v1:` 密文；`GET/POST /api/dsh-ssh-workspace/vault` 与 `/status.vault` 暴露状态（不返回密钥），设置页非对称四卡右列「凭据保险箱」卡。
+
+有意偏差：
+1. 三平台适配器用同步 `spawnSync` 而不是异步子进程，因为 `SecretCodec` 的加解密在 `readDocument` 等同步路径中调用，改成全异步会牵动 store 全部同步接口；平台工具调用带 15 秒超时与 4 MiB maxBuffer 封顶，且可用性探测缓存 30 秒，避免 `/status` 轮询每次起子进程。
+2. Windows DPAPI 把加密后的 blob 写进 `vault/dpapi.bin`（0600 原子写）再经 DPAPI 保护，macOS 用 `security -i` 从 stdin 读写入脚本避免密钥进 argv；不新增原生 npm 依赖，保持 `ssh2` 为唯一运行期依赖。
+3. `routes.js` import `vaultRoutes` 形成与既有路由模块同型的模块循环引用（`graph-cycles` 24 个），未用独立包绕开。
+
+验证：`store-secrets` 146（基线 81，+65）、`routes` 419（+17）、`panel-ctx` 19（+5）、`client-shape` 478、`client-deps` 196 全绿；本机真实 Windows DPAPI 做过临时目录往返（enable 后删除 key 文件且旧密文可解、disable 后恢复 key 文件）。macOS / Linux 只经假 runner 验证，未在真实 macOS / Linux 上点过面板。
+
+---
+
+## FF/36 SFTP 多路复用与并发传输（2026-12-25，仅在 ff-26 分支，未随 0.4.8 发布）
+
+落点：`src/engine/engine.js` 在连接记录上惰性单飞打开 `record.transferSftp`（`withSftp` 新增 `lane: 'control' | 'transfer'`），传输会话打开失败发 `degraded` 诊断并抛错，不回退 control；`closeRecord` 与通道失效清理两条会话。`src/transfer/transfer.js` 把 `uploadFile` 拆为 control（围栏/mkdirp/暂存与续传判定）→ transfer（字节流）→ control（元数据与发布），`downloadFile` 为 control（stat/续传判定）→ transfer（读字节+本地暂存）→ 本地发布。并发经 `transferConcurrency`（顶层配置、`engine.transferConcurrency` 或 `transferFile` options 均可，1–4，默认 1）开启：`runConcurrentChunks` 按偏移不重叠派发，进度与续传只按连续完成前缀推进（并发 sidecar 多一个 `contiguousBytes`），失败/取消停止派发并把暂存收缩到连续前缀（上传同步更新 sidecar；下载 truncate 本地暂存，失败则删暂存）。
+
+有意偏差：
+1. **默认并发保持 1**：任务书要求「没有可重复性能基线时不改变默认并发度」，因此 lane 分离默认生效（只隔离会话、不改串行语义），分片并发能力完整实现但默认关闭，需显式配置 `transferConcurrency: 2`–`4` 才开启。
+2. 超过 4 的并发值夹到 4 而不报错（非数值回落 1）；只有并发路径的 sidecar 写 `contiguousBytes`，串行路径字节格式完全不变。
+3. 打包传输 `packed` 的 `readRemoteChunks` 不在单文件字节流范围，仍走 control lane；`uploadTree`/`downloadTree` 的逐文件分支自动复用 `uploadFile`/`downloadFile` 的 lane 与并发配置。
+4. 既有超限文件 `engine.js`（2180 行）与 `transfer.js`（1534 行）的新增逻辑按职责放在同文件小函数，未新建文件以控制跨域依赖。
+
+验证：`connection-lifecycle` 77（基线 51，+26）、`transfer` 256（基线 213，+43）、`transfer-retry` 8、`transfer-packed` 84、`transfer-incremental` 41、`transfer-conflict` 38 全绿，`npm run lint` 通过；仅有 fake SFTP / 假 SSH server 证据，未在真实 SSH 主机上验证第二会话吞吐与断线表现。
+
+---
+
+## FF/29 已存转发行内编辑与逐条自动开启（2026-12-25，已随 0.4.8 发布）
+
+落点：`SavedForwardManager.update(id, input)` 快照旧行后关闭 listener、探测端口、按同 id/createdAt 覆盖并 reopen；失败回滚旧配置并返回 `forward`/`restored`/`restoreError`（回滚失败 409、未知 id 404）。`normalizeForwardEntry` 加 `autoStart`，`forwards()` 在文件锁内一次性把旧 `settings.autoStart` 迁入各条目并写 `autoStartMigrated`；`autoStart()` 与 `reopenEnabled(alias)` 只开 `enabled && autoStart` 的行。面板移除全局复选框、改为每行自动开启与行内编辑表单。`reverseForwardTool` 首次对 `(alias, remoteHost, remotePort)` 调 `confirmRemoteCommand`（强制 `mode: 'all'`、`toolName: 'ssh_workspace_reverse_forward'`）后才 `open`，进程内 Set 记住已确认组合。
+
+有意偏差：
+1. 反向转发的「首次确认」是每进程内存集合、不持久化，且不受命令确认策略开关影响——重开 DSH 后第一次再开监听仍会提示远端监听风险；审批原因文字沿用 `confirmRemoteCommand` 既有格式（带目标说明），`toolName` 改为真实工具名。
+2. 逐条 `autoStart` 复选框通过 `POST /forward/toggle` 传 `{ id, autoStart }` 写入，不改动运行中的 listener；`/forward/settings` 与 `setForwardAutoStart` 保留兼容返回。
+3. `src/hosts/store.js` 的 forwards 段改动在并行窗口内已随 `bf81e0b` 先行入库，`lib/hosts/store.js` 在 `d33c3e4` 对齐；其余 `src/forward/forward.js`、路由、面板、locale 与工具改动在 `e97f0ef` 提交。
+
+验证：`forwarding` 239（基线 180，+59）、`client-deps` 196、`store-secrets` 146、`routes` 419、`tool-results` 42、`command-approval` 97、`host-intent` 46 全绿；未在真实主机与真实浏览器 GUI 中点击新表单。
+
+---
+
+## FF/34 面板与工作区小项（2026-12-25，已随 0.4.8 发布）
+
+落点：`buildEntry`/`mergeEntry` 支持 `defaultDir`（trim、空删、`/` 开头且无控制字符，`STORE_INVALID`→400）；`POST /hosts/save` 仅在携带该字段时透传。主机编辑器加「默认目录」输入与「浏览…」，`DirectoryBrowser` 加 `mode='pick'`/`initialPath`/`onPick`（只回调不挂载，Escape 先关浏览框）。新建对话框 `loadDir` 返回 `'ok'|'failed'|'stale'`，默认目录失败回退登录目录一次并显示 `remote.defaultDirFallback`；`nameTouched` 前名称跟随选中目录 basename（根 `/` 用别名），手改后不覆盖。未归属主机工作区在无已存标题时用路径别名兜底，别名与标签加 `title`。
+
+有意偏差与边界：
+1. 「浏览…」依赖服务端按别名解析目标，因此**尚未保存/改名的新别名**点「浏览…」会列出错误（手输默认目录不受影响）；已保存主机与 `~/.ssh/config` 主机正常。
+2. 顺手把 FF/29 与 FF/35 定义但未绑定的文案键接入控件（自动开启保存失败 toast、行内恢复提示、保险箱可用/原因、自动开启 `aria-label`），并删掉已由服务端审批覆盖而未在界面使用的 `forwards.reverseListenConfirm`，使 `locale-register` 通过。
+3. 客户端共享 `client.kernel.js` 里补上了先前漏重建的 `API.vault` 键（FF/35 提交时未重跑 `build`）。
+
+验证：`host-card` 84（基线 55）、`edit-workspace-flow` 127（基线 103）、`routes` 436（基线 419）、`store-secrets` 146、`locale-register` 64、`client-shape` 478、`client-deps` 196 全绿；未在真实浏览器与真实主机实点。
+
+---
+
+## FF/21 本地文件夹拖入远端文件树（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：walker 放在 `src/client/kernel/os-drop.js`（`walkDroppedTree` / `readDroppedDirectoryEntries` 循环到空 / 20,000 成员上限整批 `overflow`），入队与目录补齐在 `src/client/entry/file-panel-actions.js`（`dropTreeInto`）、`src/client/entry/selection.js`（`queueTreeUploads` / `ensureDroppedDirs`）与 `src/client/entry/queue.js`（`enqueueUploads` 以 `relativeDirOf(relPath)` 拼父目录、`name` 保持单段基名）。`postFileInChunks` 的 `dir` 参数语义明确为最终父目录。中英文案与 `docs/features.md` / `docs/ui.md` / `CHANGELOG.md` 同步。
+
+有意偏差与边界：
+1. 源码按现有分块职责落在 `os-drop.js` 与 `entry/queue.js` / `selection.js` / `file-panel-actions.js`，而非全塞进 `entry/index.js`（入口 index 只做转发），未改服务端协议。
+2. 只对**无文件后代**的空目录显式调 `POST /mkdir`，并在 `ensureDroppedDirs` 内按深度补齐祖先（`/mkdir` 路由只建单级）；非空目录父链仍由 `sftpMkdirp` 顺带创建，`409` 视为已存在。
+3. 反向验证 `scripts/reverse/reverse-verify-os-drop.mjs` 首轮抓到「去掉 `relativeDirOf` 测试仍绿」的盲区：原用例把 `enqueueUploads` 整体打桩只断言到入队参数，随后在 `tree-os-drop-smoke.mjs` 增加真实 `enqueueUploads` 提升执行用例，断言 `remotePath` / `dir` / 单段 `name` 与 `runUploadJob` 目标目录，复跑变异变红。
+
+验证：`npm run check` 全绿（110 套件）；`reverse-verify-os-drop.mjs` 4 个变异全红、还原后 `tree-os-drop` 91 项全绿；未在真实浏览器向真实 SSH 主机拖入含子目录/空目录的本地文件夹做实机核验。
+
+---
+
+## FF/27 跳板机链面板配置（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：纯跳板解析与校验函数（`parseHop`/`parseJumpChain`/`checkJumpChain`/`describeChain`/`normalizeJumpChain`/`MAX_JUMPS`）放在无内部依赖的 `src/hosts/ssh-config.js` 并由 `src/hosts/hosts.js` 原样再导出（外部引用路径不变），`normalizeJumpChain` 做数组形状校验 + trim/去空/拆逗号后复用 `parseJumpChain` / `checkJumpChain`，`HostStore.listing()` 在 store 与 `~/.ssh/config` 两类行上附 `jumpDescription`（`describeChain` 结果，直连不附），`descriptorForForm` 透传表单 `proxyJump` 使「测试」探测的是屏幕上的链。`src/hosts/store.js` 的 `buildEntry` / `mergeEntry` / `validateHostEntry` 统一规范化并复核写入，`STORE_INVALID` → 400；`src/routes/hosts.js` 的 `POST /hosts/save` 仅在携带时透传 `proxyJump`（`[]` 清空、`['none']` 等价清空、非数组 400），`GET /hosts` 回传 `proxyJump` 供回填。`src/engine/engine.js` 的 `#openJumpChain` 抽出 `#resolveJumpHop`：先 `store.resolve`；仅当报 `unknown SSH host` 且 token 带显式 `user`（`user@host` 或 `user@host:port`，端口省略默认 22）时以 agent 认证直连并按 `host:port` 固定该跳主机密钥，缺 user 明确报错，其他 resolve 错误保留原拒绝。主机编辑器「高级选项」增加行控件（别名下拉排除自身别名、手输 token、添加/删除/上移/下移、`describeChain` 风格预览、agent 边界提示），保存与测试共用 `buildPayload()`；`HostCard` 按 `hosts.jumpChain` 显示「经 A → B」。
+
+有意偏差与边界：
+1. 验收时将跳板纯函数放进 `src/hosts/ssh-config.js`（原本只依赖 `core/shared.js` 的纯解析层），`store.js` 改从 `./ssh-config.js` 引入校验，消除了子 Agent 初版在 `store.js → hosts.js → store.js` 上引入的新增模块环（`graph-cycles` 保持基线 24 个既有环、不新增文件）。
+2. 未登记跳点只强制显式 `user`、端口省略时默认 22（子 Agent 初版强制要求显式 `:port`，验收按任务书原文「没有显式 user 时报错」放宽）：缺凭据边界（不猜密码/私钥、只用 agent）保持不变，错误文案写明 `user@host` 或 `user@host:port` 均可且仅用 SSH Agent 认证。
+3. 表单只做 token 编辑与顺序预览，不自行解析合法性；`none` 混用、自引用、重复、超 8 跳、非法端口等由服务端统一拒绝并返回 400（`STORE_INVALID`）。旧的手写字符串 `proxyJump` 仍可读，下一次保存写回规范数组。
+4. 既有超限文件 `src/client/dialogs/index.js`（1376 行）与 `src/engine/engine.js`（2207 行）的新增逻辑留在同文件的小函数，未新建无归属文件。
+
+验证：`host-card` 64、`host-listing` 64、`store-secrets` 156、`routes` 460、`jump-tunnels` 92、`locale-register` 64、`client-shape` 486、`client-deps` 198 全绿，`npm run build` 与 `npm run check` 全绿。`jump-tunnels-smoke` 原有「跳板机密钥变化」拒绝用例，本次补「目标密钥变化」拒绝、未登记 `user@host:port` 走 agent 直连与缺 user 明确报错。**未在真实主机跑真实两跳链**，也未在真实浏览器 GUI 中实点新表单；认证边界由假 SSH server 与构建的 connect 配置断言覆盖。
+
+---
+
+## FF/31 远端技能写后即时失效与可选 HOME 根（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：`src/surface/remote-skills.js` 新增 `normalizeUserSkillDirs`（每项须为相对 HOME 的非空目录；`/` 开头、盘符、`~`、`..` 段、通配符 `* ? [`、控制字符与空项被丢弃并 `logger.warn`，不阻断激活）、`noteWrite(alias, remotePath)`（支持 `ssh://` 拼写与裸远端路径；与 `#invalidationRootsOf(alias)` 得到的「缓存中该 alias 各 cwd 的工作区根 ∪ 已知用户根」做词法匹配，命中才 `invalidate()` 清缓存并通知宿主 registration）、`#homeOf(alias)`（`engine.exec(alias, 'printf \'%s\' "$HOME"', { replay: 'safe' })` 只读探测，`/` 开头才接受，按别名缓存且跨 `invalidate` 保留——HOME 不因写技能而变；探测失败不缓存，下次重试）、`#rootSpecs`（工作区根在前、用户根在后，发现顺序确定）、`#userFenceRootsOf`（`get()` 围栏根 = 工作区根 ∪ 各 `<HOME>/<dir>` 本身，不含 HOME）。`src/index.js` 透传 `config.remoteUserSkillDirs`。写路由注入经组合点 `src/routes/routes.js`（`deps.noteWrite ?? remoteSkills 桥`，路由不 import provider）：`src/routes/entries.js` 的 create-file / rename（含 `toDir`，新旧路径都报）/ delete / mkdir 四条远端成功分支，`src/routes/text.js` 的 `saveText`（`write-text` / `edit-text` 共用，落盘即报、verification 重读之前），`src/routes/transfers.js` 的单文件上传与分片上传 `published: true` 分支（probe / abort / 中间暂存分片不报）。
+
+有意偏差与取舍：
+1. **仅用户根降级时 `complete` 仍为 `true` + 诊断**：核实宿主对 `complete: false` 的处理是保留旧目录不丢弃候选——若如实返回 `complete: false`，宿主会冻住旧 catalog，新工作区技能反而不可见。用户根探测失败因此不降级 `complete`，只记 `degraded` 诊断（`remote user skill roots unavailable on <alias>: ...`），工作区根照常发现；探测失败不入缓存，下次 `list` 重新探测。
+2. `noteWrite` 的匹配根是「缓存中已有该 alias cwd 的工作区根 ∪ 已知用户根」，不是重新扫描：写路径保持同步、零 SSH 往返；从未 `list` 过的 cwd 或未知 HOME 的写不触发失效（下一次 `list` 本来就会重新发现）。
+3. HOME 缓存跨 `invalidate()` 保留，仅在 provider 销毁（`attach` 换 control）时清空；关闭 `remoteUserSkillDirs` 后 `#rootSpecs` 不再请求 HOME，不再探测也不再读取。
+4. 失效通知对路由侧是即发即忘：`routes.js` 桥与 provider 内部都 try/catch，失效失败绝不影响已落盘的写。
+
+覆盖的写路由清单：`POST /create-file`、`POST /rename`（含 `toDir`）、`POST /delete`、`POST /mkdir`（`src/routes/entries.js`）；`POST /write-text`、`POST /edit-text`（`src/routes/text.js`）；`POST /upload`、`POST /upload-chunk`（仅最终发布分支，`src/routes/transfers.js`）。`src/routes/transfer-bytes.js` 的 `writeRemoteFromRequest` / `writeUploadChunk` 本身不改，上报挂在路由层成功分支。
+
+未验证项：未在真实主机上验证 HOME 探测与用户根发现（覆盖到 `engine.exec` 替身层）；未在真实浏览器 GUI 里实点「新建技能 → 下一次查询立即可见」。
+
+---
+
+## FF/37 OpenSSH 配置兼容性收敛（2026-12-26，ff-batch1 分支，未随 0.4.8 发布）
+
+落点：新增黄金对比套件 `tests/hosts/ssh-config-golden-smoke.mjs`（106 项）——以本机 `ssh -G -F <fixture> <别名>` 为黄金期望，在插件声明支持的字段（hostname / user / port / identityfile / forwardagent / compression / proxyjump）上与 `HostStore.resolve` 归一化比较；`ssh` 缺失时整套 SKIP 并打印原因，绝不伪造输出。8 组 fixture 覆盖顶部全局段、first-obtained（`Host *` 在前压不住字面块、全局段 Port 压过字面块）、`Include` 位置语义与 glob / 循环 / 重复拼接、`Match`（host / originalhost / all、否定、exec 拒绝、deferred 条件）、`ProxyJump` 各形态（`none` 任意大小写、方括号 IPv6、`user@host:port`、块内 first-wins、`none` 抵消通配、自引用拒绝、逗号空格）与 `IdentityFile` 累积 / `~` 展开；注册进 `tests/run.mjs` 的 `SUITES` 与 `tests/support/suite-files.mjs`。`scripts/reverse/reverse-verify-config-subset.mjs` 重写（见偏差 1）并新增 4 个黄金契约变异。`docs/hosts.md` §三新增「OpenSSH 配置支持子集与差异分类」小节。任务书按 O 前缀惯例改名为 `docs/FF/O37-openssh-config-convergence-prompt.md`。**未改任何 `src/` 生产代码——对比子集内没有发现 bug 类差异。**
+
+有意偏差与边界：
+
+1. 反向脚本原来变异的是 `lib/`，而仓库套件 import 的是 `src/`（变异后套件仍 202 项全过，实证变异完全无效）。重写为变异 `src/hosts/hosts.js` 与 `src/hosts/ssh-config.js`，`finally` 逐字节还原；12 个变异（Include 拼接位置 / 环 / 深度 / glob 顺序 / 目录当配置、Match exec 求值、deferred 当真、Match 否定忽略、selects 忽略 Match、first-wins 倒转、ProxyJump none、`~` 不展开）全部让对应套件变红，其中 5 个同时打红黄金套件。
+2. 分类结论：对比子集内未发现 bug 类差异。全部差异归入两类并落进 `docs/hosts.md` 支持表——**intentional**：通配符 / `Match` 块不贡献身份（O-17 / O-18 既有设计，audit 逐主机报告 `lost`）、`ProxyCommand` / `Match exec` 拒绝、自引用 / 重复跳链与 8 跳上限护栏、`Include` 环「报告 + 继续」vs OpenSSH 整份拒绝（插件报告机制合理：一份坏配置不该让全部主机消失）；**插件更宽容**：跳链逗号空格（`a, b`，OpenSSH 报 `Invalid ProxyJump`）、`~` / `%d` 展开。deferred 维持既有判定（`Match user / localuser / address / localaddress / port / final` 需活连接），无新增。没有为凑反向变异编造生产代码改动——反向变异钉住的是现有契约。
+3. 平台怪癖记录：Windows OpenSSH 9.5p2 下 `Include` 出现在 `Host` 块之后时，被包含文件里的 `Host *` 只对已被前面块匹配的别名生效——与本插件和常规 OpenSSH 语义都不同，黄金 fixture 一律把 `Include` 放顶部绕开，不作为对齐目标。
+4. 归一化口径：`ssh -G` 的 `identityfile` 原样保留 `~`（连接时才展开）、未设置时列出默认密钥、多值为累加列表，插件按单凭据语义取第一个可用项——按语义比较（插件密钥必须是 OpenSSH 候选之一），不按列表相等；`forwardagent` / `compression` 未设置时插件返回「未设置」而非 `false`，与 OpenSSH 显式默认按语义归类、不判差。
+5. 不在 `ssh -G` 上评估 `Match exec`（判定即执行本地命令，正是插件拒绝的行为），该字段只断言插件侧拒绝；fixture 全部使用 192.0.2.0/24 文档保留地址与不存在的假密钥路径。
+
+验证：`ssh-config-golden` 106 项 0 失败；`node tests/run.mjs ssh-config ssh-config-golden jump-tunnels store-secrets host-listing host-card` 6 套件全绿；`reverse-verify-config-subset.mjs` 12 变异全红、还原后绿、exit 0、git 工作树无残留；`npm run doc-numbers` 已跑（111 套件）；真实 `~/.ssh/config` 副本脱敏核对完成（临时脚本与副本已删除）：1 个别名、7 个支持字段全部一致、无差异、无插件拒绝。
+
+## FF/30 文件:行号 与编译诊断跳转（2026-12-26，`ff30-diagnostic-jump` 分支，基于 `ff-batch1`，未随 0.4.8 发布）
+
+落点：
+
+- 解析与归属：新增纯模块 `src/core/compiler-diagnostics.js`（零 `import`，导出 `parseCompilerDiagnostics(text, options)` 与 `redactDiagnosticMessage(message)`），支持 GCC/Clang `path:line[:col]: severity: message`（`fatal error` → `error`、`remark` → `info`、行尾 `[-W...]` 入 `code`、剥 ANSI 颜色码）与 tsc `(line,col): error TSxxxx:` / `line:col - error TSxxxx:` 格式；上限默认 `maxDiagnostics: 200`、`maxMessageChars: 240`、`maxInputLines: 20000`。`src/surface/tools.js` 的 `mapExecDiagnosticPath(rawPath, context)` 纯函数做路径归属（远端绝对/`ssh://` 限同 `alias` 且在挂载根内；相对路径按 `cwd` → 会话 `sessionCwd` 解析后核挂载根；`local:` / 盘符路径须 `passthrough.matches` 通过，`target` 取 `localSpelling` 或原拼写）。`execTool` 在内联完成分支返回 `{ ...result, diagnostics }`，schema 中 `diagnostics` 为非必填数组，`render` 经 `appendExecDiagnostics` 在有诊断时追加 `diagnostics (N):` 纯文本列表（最多 50 行）。
+- 客户端定位：`src/client/editor/core.js` 导出 `lineColTarget(text, line, col)`；`src/client/editor/editor-panel.js` 导出 `revealLineLocation(...)` 并给 `FileEditorPanel` 加 `location` prop（CodeMirror `view.reveal` 或回退 `textarea.setSelectionRange` + 滚动）；`src/client/fileview/index.js` 给 `openFilePreview(sessionId, path, options)` 加第三参、`normalizeLocationOptions`、`subscribeFileLocation` 与模块级定位存储，`<section data-sshwsp-target-line>` 暴露当前行并给 `<Editor>` 传 `location`；`closeFilePreview` / `closeEveryFileTab` 清理定位，`probe()` 暴露 `locations` 与 `locationDiagnostics`（上限 20 条）。`src/client/entry/preview.js` 的 `openChatSshLink` 在右侧栏不可用回退到插件文件标签时把 `target.line` 作为 `{ line }` 传入。chunk 新增导出 `normalizeLocationOptions`、`subscribeFileLocation`，`CHUNK.borrows` 不变。
+
+有意偏差与取舍：
+
+1. **不伪造可点击诊断链接，也不打宿主补丁**：核查真实宿主 `app.asar` 源码确认，宿主内部有 `openFile(path, { line })`（调 `ctx.sidebarRight.openResource(address, { params: { line } })`），会话右侧栏文档预览确实会从 `navigation.params.line` 取行号定位，且聊天 `ssh://` 链接桥接已经走这条路；但宿主 Markdown 链接点击处理器没有解析 `path:line` / `#L` 并调 `openFile` 的入口。按任务书「先确认宿主是否已有 `file:line` 入口」的结论，不为了可点击文本去改宿主或引入临时补丁，`execTool` 的 `render` 保持纯文本，`diagnostics[].target` 作为结构化字段交给后续消费方或人工/工具打开。
+2. **`diagnostics` 在 output schema 中为非必填**：模式拒绝、审批拒绝与立即后台/超时转后台返回不经过诊断解析；强制必填会迫使拒绝路径伪造空数组或触发 schema 投影丢字段。不变量由 `tool-results-smoke` 覆盖（`openable: true` 必有 `target`，`openable: false` 无 `target`；空结果给 `[]`）。
+3. **消息脱敏只脱密钥不脱路径**：`redactDiagnosticMessage` 针对 `key=value` / `--flag value` / `Authorization` / `Bearer` / URL query token 脱敏，刻意不调 `maskText`，避免把诊断里的 `/home/...` 项目路径抹掉。
+4. **定位 `useEffect` 依赖含 `engineModule` 而不含 `state.text`**：CodeMirror 引擎是异步加载的，若不含 `engineModule`，首开时定位先落在兜底 `textarea` 上、随后切到 CodeMirror 时不再 reveal；若含 `state.text`，则磁盘正文返回或用户每次编辑都会把选区抢回旧行。
+5. **Markdown 预览只记定位、不自动切源码**：`DocumentPreview` 分支仅透传 `data-sshwsp-target-line`，用户切到源码标签时编辑器读取已存定位高亮，避免悄悄改变「`.md` 默认排版预览」的用户设置语义。
+6. **开发环境隔离与真实宿主 peer 验证**：外层工作树当时有并行分支工作，本项在独立 git worktree（`.agents/worktrees/ff30-diagnostic-jump`）与独立分支 `ff30-diagnostic-jump` 上实施。为使 `tool-schemas`（宿主真实 `assertSupportedJsonSchema`）与 `client-chunk`（宿主模块加载器替身）不以替身 SKIP 过关，从本机安装的 `app.asar` 提取宿主 `node_modules` 到本工作树未跟踪的 `temp/host-peers/node_modules` 并以 `DSH_CORE_ROOT` 指向它跑测试（`temp/` 不入库）。
+
+验证：
+
+- 专项套件在真实 `DSH_CORE_ROOT` 下全绿、0 SKIP：`diagnostics`（117 条，新增 52 条解析与脱敏断言）、`tool-results`（91 条，新增 49 条 schema 归属断言，含 `openable`/`target` 不变量与旧执行路径零投影丢弃）、`file-preview`（聊天链接行号解析与回退传 `{ line }` 等）、`file-editor`（`lineColTarget` 边界、`revealLineLocation` 的 CodeMirror / textarea / 换行分支、定位 effect 依赖与卸载清理）、`tool-schemas`（184 条，真实宿主 schema 校验器）、`client-chunk`（33 条，真实 peer 替身树下的 chunk 图与 borrows）。
+- 全量 `npm run check`（设 `DSH_CORE_ROOT` 指向提取的宿主 `node_modules`）全绿：`104 passed, 4 partial, 2 skipped, 0 failed`（共 110 套件），采样通过断言总数 **10,022**（2026-12-26）。4 个 partial 与 2 个 skipped 的环境原因：2 个 skipped 为需真实 SSH 主机的 `live-smoke` / `acceptance-smoke`（未设 `DSH_WS_TEST_ALIAS`）；4 个 partial 分别为 `archive-smoke`（本机 Windows 未安装 `unzip`，跳过 `unzip -t` 外部校验，159 条通过）、`local-changes-remote-smoke`、`dirs-listing-smoke`、`boot-smoke`（后三者的 live/权限远端段需真实 SSH 主机或 Unix chmod 语义）。
+
+未验证项：未在真实浏览器 GUI 里实际跑一条编译命令后点击诊断或打开 `ssh://...:行号` 查看右侧栏滚动与高亮效果（代码路径与组件测试已覆盖到 `openResource` 参数与编辑器 reveal 调用）；`diagnostics[].target` 目前由工具返回，尚未接到宿主 Markdown 自动链接或插件自建点击卡片上（属任务书明确保留的边界）。

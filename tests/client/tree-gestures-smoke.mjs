@@ -961,6 +961,160 @@ await (async () => {
     check('a drop from another session is refused', canMoveTreeDrop({ root: '/a', sessionId: 's2' }, dir) === false)
   }
 
+  console.log('\n=== the tree edge auto-scroll ===\n')
+
+  // ---- the pure decision ----------------------------------------------------
+  let treeAutoScrollDelta
+  try {
+    const decision = clientRegion(pluginRoot, {
+      start: 'function treeAutoScrollDelta (container, clientY) {',
+      end: 'function installTreeDragBridge (ctx) {',
+    })
+    if (decision === '') throw new Error('the browser half no longer marks the auto-scroll decision')
+    treeAutoScrollDelta = new Function(`${decision}\n  return { treeAutoScrollDelta }`)().treeAutoScrollDelta
+  } catch (error) {
+    console.log(`  FAIL  the auto-scroll decision could be lifted out of the bundle — ${error.message}`)
+    process.exit(1)
+  }
+
+  {
+    // The host double's rect is top 100 / bottom 500, so the hot zones are
+    // 100-148 and 452-500. scrollHeight 900 over clientHeight 400 makes 500
+    // the maximum scrollTop.
+    const dom = makeTreeDom()
+    const body = dom.make({ tag: 'div', attrs: { 'data-files-body': '' } })
+    body.clientHeight = 400
+    body.scrollHeight = 900
+    body.scrollTop = 200
+    check('a pointer 30px into the top zone scrolls up one step', treeAutoScrollDelta(body, 130) === -11, String(treeAutoScrollDelta(body, 130)))
+    check('...and digging nearer the edge scrolls faster', Math.abs(treeAutoScrollDelta(body, 105)) === 20, String(treeAutoScrollDelta(body, 105)))
+    check('a pointer mid-list scrolls nothing', treeAutoScrollDelta(body, 300) === 0, String(treeAutoScrollDelta(body, 300)))
+    check('a pointer 30px into the bottom zone scrolls down one step', treeAutoScrollDelta(body, 470) === 11, String(treeAutoScrollDelta(body, 470)))
+    check('...and the very bottom edge is the fastest', treeAutoScrollDelta(body, 495) === 20, String(treeAutoScrollDelta(body, 495)))
+    check('a pointer outside the container is no delta', treeAutoScrollDelta(body, 600) === 0 && treeAutoScrollDelta(body, 50) === 0)
+    body.scrollTop = 0
+    check('a list already at the top never scrolls up', treeAutoScrollDelta(body, 105) === 0, String(treeAutoScrollDelta(body, 105)))
+    body.scrollTop = 500
+    check('a list already at the bottom never scrolls down', treeAutoScrollDelta(body, 495) === 0, String(treeAutoScrollDelta(body, 495)))
+    check('a null container is no delta', treeAutoScrollDelta(null, 130) === 0)
+    check('a node without a rect is no delta', treeAutoScrollDelta({}, 130) === 0)
+    check('a rect-less answer is no delta', treeAutoScrollDelta({ getBoundingClientRect: () => null }, 130) === 0)
+    check('a pointer position we cannot read is no delta', treeAutoScrollDelta(body, undefined) === 0)
+  }
+
+  // ---- the real bridge ------------------------------------------------------
+  let installAutoScrollBridge
+  try {
+    const bridge = clientRegion(pluginRoot, {
+      start: 'function installTreeDragBridge (ctx) {',
+      end: 'function installTreeMenuBridge (ctx) {',
+    })
+    if (bridge === '') throw new Error('the browser half no longer marks the drag bridge')
+    installAutoScrollBridge = new Function(
+      'Element', 'document', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame',
+      `${bridge}\n  return { installTreeDragBridge }`,
+    )
+  } catch (error) {
+    console.log(`  FAIL  the drag bridge could be lifted out of the bundle — ${error.message}`)
+    process.exit(1)
+  }
+
+  const realNow = Date.now.bind(Date)
+  const makeAutoScrollDom = () => {
+    const dom = makeTreeDom()
+    // A Files panel shaped like the host's: page > header(button) + tree(body).
+    const page = dom.make({ tag: 'div', attrs: { 'data-files-page': '' } })
+    const header = dom.make({ tag: 'div' })
+    header.appendChild(dom.make({ tag: 'button', attrs: { 'data-sshwsp-dir': '/a', 'data-sshwsp-alias': 'dev' } }))
+    const tree = dom.make({ tag: 'aside', attrs: { 'data-files-state': 'tree', 'data-files-root': 'ssh://dev/a' } })
+    const body = dom.make({ tag: 'div', attrs: { 'data-files-body': '' } })
+    const list = dom.make({ tag: 'ul' })
+    const dir = dom.make({ tag: 'li', attrs: { 'data-files-entry': 'directory', 'data-files-path': 'ssh://dev/a/dir' } })
+    const dirButton = dom.make({ tag: 'button' })
+    dir.appendChild(dirButton)
+    const fileRow = dom.make({ tag: 'li', attrs: { 'data-files-entry': 'file', 'data-files-path': 'ssh://dev/a/b.txt' } })
+    list.append(dir, fileRow)
+    body.appendChild(list)
+    tree.appendChild(body)
+    const content = dom.make({ tag: 'div' })
+    content.appendChild(tree)
+    page.append(header, content)
+    dom.document.body.appendChild(page)
+    body.clientHeight = 400
+    body.scrollHeight = 900
+    return { dom, body, header, dirButton, fileRow }
+  }
+
+  {
+    // A resting Chromium pointer still fires dragover every 100-350ms, so the
+    // frame loop is what keeps the list moving between events; the tests drive
+    // that loop by hand the same way the browser would.
+    let frameId = 0
+    const frames = []
+    const raf = fn => { frameId += 1; frames.push({ id: frameId, fn }); return frameId }
+    const rafCancel = id => { const at = frames.findIndex(entry => entry.id === id); if (at >= 0) frames.splice(at, 1) }
+    const rafFlush = () => { for (const frame of frames.splice(0, frames.length)) frame.fn() }
+    const rafPending = () => frames.length
+    class FakeDate extends Date {}
+    let timeSkew = 0
+    FakeDate.now = () => realNow() + timeSkew
+
+    const { dom, body, header, dirButton, fileRow } = makeAutoScrollDom()
+    const { installTreeDragBridge } = installAutoScrollBridge(Object, dom.document, FakeDate, raf, rafCancel)
+    const detach = installTreeDragBridge({})
+    const dragover = (target, clientY, types = []) => dom.document.dispatch('dragover', {
+      type: 'dragover', target, clientY, dataTransfer: { types },
+    })
+
+    dom.document.dispatch('dragstart', {
+      type: 'dragstart', target: fileRow,
+      dataTransfer: { setData () {}, effectAllowed: null },
+    })
+    body.scrollTop = 200
+    dragover(fileRow, 130)
+    check('an internal drag at the top edge steps the list up at once', body.scrollTop === 189, String(body.scrollTop))
+    rafFlush()
+    check('...and the frame loop keeps it moving while the pointer rests', body.scrollTop === 178 && rafPending() === 1, `${body.scrollTop}, ${rafPending()} frame(s)`)
+    dragover(fileRow, 300)
+    rafFlush()
+    rafFlush()
+    check('a pointer mid-list stops the loop without moving the list', body.scrollTop === 178 && rafPending() === 0, `${body.scrollTop}, ${rafPending()} frame(s)`)
+    dragover(fileRow, 470)
+    check('the bottom edge steps the list down at once', body.scrollTop === 189, String(body.scrollTop))
+
+    dragover(dirButton, 470, ['Files'])
+    check('an OS drag onto a real tree destination scrolls too', body.scrollTop === 200, String(body.scrollTop))
+    dragover(header, 470, ['Files'])
+    const outside = body.scrollTop
+    rafFlush()
+    check('an OS drag that missed every tree destination neither scrolls nor keeps the loop',
+      body.scrollTop === outside && rafPending() === 0, `${body.scrollTop}, ${rafPending()} frame(s)`)
+
+    dragover(fileRow, 470)
+    const quiet = body.scrollTop
+    timeSkew = 1000
+    rafFlush()
+    check('a drag gone quiet for over 500ms stops scrolling on its own', body.scrollTop === quiet && rafPending() === 0, `${body.scrollTop}, ${rafPending()} frame(s)`)
+    timeSkew = 0
+
+    dragover(fileRow, 470)
+    dom.document.dispatch('drop', { type: 'drop', target: fileRow, dataTransfer: { types: [] } })
+    const dropped = body.scrollTop
+    rafFlush()
+    check('a landed drop stops the auto-scroll', body.scrollTop === dropped && rafPending() === 0, `${body.scrollTop}, ${rafPending()} frame(s)`)
+
+    dragover(fileRow, 470)
+    dom.document.dispatch('dragend', { type: 'dragend', target: fileRow })
+    const ended = body.scrollTop
+    rafFlush()
+    check('a dragend stops the auto-scroll and cancels the queued frame',
+      body.scrollTop === ended && rafPending() === 0, `${body.scrollTop}, ${rafPending()} frame(s)`)
+
+    detach()
+    dragover(fileRow, 470)
+    check('a disposed bridge no longer scrolls the list', body.scrollTop === ended, String(body.scrollTop))
+  }
+
   totalPassed += passed
   totalFailures += failures.length
 })()

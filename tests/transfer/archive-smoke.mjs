@@ -2,7 +2,7 @@
  * The archive writers, verified against independent readers.
  *
  * The tar writer, the exclude rules and the zip writer all live in
- * `lib/transfer/archive.js`, and they share one lesson: a hand-written
+ * `src/transfer/archive.js`, and they share one lesson: a hand-written
  * encoder checked by another hand-written decoder proves only that the two
  * agree. So both sections decode with a real tool when one is available —
  * `python -m tarfile` for tar, `zipfile` for zip — and the earlier suite
@@ -12,14 +12,15 @@
  * Run: node tests/transfer/archive-smoke.mjs
  */
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { rmSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { fakeSftpEngineFromTree } from '../support/fake-sftp.mjs'
 import { clientSource } from '../support/client-source.mjs'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 let totalPassed = 0
 let totalFailures = 0
@@ -686,7 +687,7 @@ await (async () => {
  * CRC-32 that readers check before they will show any content, the data
  * descriptor that only matters because we stream.
  *
- * So this script builds archives with `lib/transfer/archive.js` and then opens them with
+ * So this script builds archives with `src/transfer/archive.js` and then opens them with
  * Python's `zipfile`, which is an independent implementation that verifies CRCs
  * on read. If Python is unavailable the script still checks structure, and says
  * loudly that the real-reader half did not run.
@@ -695,7 +696,7 @@ await (async () => {
  */
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '../..')
-const { crc32Update, dosDateTime, zipStream, localHeader, centralHeader } = await import(
+const { crc32Update, dosDateTime, zipStream, localHeader, centralHeader, dataDescriptor, zip64Extra } = await import(
   pathToFileURL(path.join(pluginRoot, 'src', 'transfer', 'archive.js')).href
 )
 
@@ -778,80 +779,347 @@ console.log('\n[header structure]')
   check('a directory entry uses method 0 (stored)', dir.readUInt16LE(8) === 0)
 }
 
-// ------------------------------------------------------- against a real reader
-console.log('\n[against Python zipfile]')
-const scratch = await mkdtemp(path.join(tmpdir(), 'dsh-zip-'))
-let pythonAvailable = true
-try {
-  execFileSync('python', ['-c', 'import zipfile'], { stdio: 'pipe' })
-} catch {
-  try { execFileSync('python3', ['-c', 'import zipfile'], { stdio: 'pipe' }) } catch { pythonAvailable = false }
+// ------------------------------------------------------- data descriptor
+console.log('\n[data descriptor bytes]')
+
+/** Locate the end-of-central-directory record by signature. */
+function eocdOffsetOf (buffer) {
+  const floor = Math.max(0, buffer.length - 65_557)
+  for (let at = buffer.length - 22; at >= floor; at -= 1) {
+    if (buffer.readUInt32LE(at) === 0x06054b50) return at
+  }
+  throw new Error('no end-of-central-directory record')
 }
 
-if (!pythonAvailable) {
-  console.log('  SKIP  no Python with zipfile — the real-reader half did NOT run')
-} else {
-  // A tree with the shapes that break archives: a nested directory, an empty
-  // file, a file whose name needs UTF-8, and a file large enough to span more
-  // than one deflate block.
-  const big = Buffer.alloc(700_000)
-  for (let index = 0; index < big.length; index += 1) big[index] = index % 251
-  const archive = await collect(async function * () {
-    yield { path: 'project/', type: '5', mtime: 1700000000 }
-    yield fileEntry('project/readme.txt', [Buffer.from('hello archive\n')])
-    yield fileEntry('project/empty.txt', [])
-    yield fileEntry('project/子目录/数据.bin', [big.subarray(0, 300_000), big.subarray(300_000)])
-    yield fileEntry('project/nested/deep/file.txt', [Buffer.from('deep\n')])
-  })
-  const archivePath = path.join(scratch, 'tree.zip')
-  await writeFile(archivePath, archive)
-  console.log(`  (built a ${archive.length}-byte archive)`)
+/** Parse the central directory of an archive this writer produced. */
+function readCentralDirectory (buffer) {
+  const eocd = eocdOffsetOf(buffer)
+  const count = buffer.readUInt16LE(eocd + 10)
+  const cdOffset = buffer.readUInt32LE(eocd + 16)
+  const entries = []
+  let at = cdOffset
+  for (let index = 0; index < count; index += 1) {
+    if (buffer.readUInt32LE(at) !== 0x02014b50) throw new Error(`central entry ${index} has the wrong signature at ${at}`)
+    const nameLength = buffer.readUInt16LE(at + 28)
+    const extraLength = buffer.readUInt16LE(at + 30)
+    const commentLength = buffer.readUInt16LE(at + 32)
+    entries.push({
+      flags: buffer.readUInt16LE(at + 8),
+      method: buffer.readUInt16LE(at + 10),
+      crc: buffer.readUInt32LE(at + 16),
+      compressed: buffer.readUInt32LE(at + 20),
+      uncompressed: buffer.readUInt32LE(at + 24),
+      localOffset: buffer.readUInt32LE(at + 42),
+      name: buffer.subarray(at + 46, at + 46 + nameLength).toString('utf8'),
+    })
+    at += 46 + nameLength + extraLength + commentLength
+  }
+  return { eocd, cdOffset, entries }
+}
 
-  const script = `
-import json, sys, zipfile
+/** Parse one local file header. */
+function readLocalHeader (buffer, offset) {
+  if (buffer.readUInt32LE(offset) !== 0x04034b50) throw new Error(`no local file header at ${offset}`)
+  const nameLength = buffer.readUInt16LE(offset + 26)
+  const extraLength = buffer.readUInt16LE(offset + 28)
+  return {
+    version: buffer.readUInt16LE(offset + 4),
+    flags: buffer.readUInt16LE(offset + 6),
+    method: buffer.readUInt16LE(offset + 8),
+    crc: buffer.readUInt32LE(offset + 14),
+    compressed: buffer.readUInt32LE(offset + 18),
+    uncompressed: buffer.readUInt32LE(offset + 22),
+    name: buffer.subarray(offset + 30, offset + 30 + nameLength).toString('utf8'),
+    dataOffset: offset + 30 + nameLength + extraLength,
+  }
+}
+
+/**
+ * Read a data descriptor in either legal shape: the signature is optional.
+ * Widths come from the caller because bit 3 makes the central directory the
+ * authority for whether the entry is zip64.
+ */
+function readDescriptor (buffer, offset, zip64 = false) {
+  const signed = buffer.readUInt32LE(offset) === 0x08074b50
+  const body = signed ? offset + 4 : offset
+  const crc = buffer.readUInt32LE(body)
+  const compressed = zip64 ? Number(buffer.readBigUInt64LE(body + 4)) : buffer.readUInt32LE(body + 4)
+  const uncompressed = zip64 ? Number(buffer.readBigUInt64LE(body + 12)) : buffer.readUInt32LE(body + 8)
+  const length = (signed ? 4 : 0) + 4 + (zip64 ? 16 : 8)
+  return { signed, crc, compressed, uncompressed, length, next: offset + length }
+}
+
+{
+  const first = Buffer.from('descriptor payload '.repeat(8))
+  const second = Buffer.from('second entry bytes')
+  const zip = await collect(async function * () {
+    yield fileEntry('first.txt', [first])
+    yield fileEntry('second.txt', [second])
+  })
+  const central = readCentralDirectory(zip)
+  check('the central directory lists both file entries', central.entries.length === 2, String(central.entries.length))
+
+  const firstLocal = readLocalHeader(zip, central.entries[0].localOffset)
+  check('the first local header starts the archive', central.entries[0].localOffset === 0)
+  check('a streamed file sets flag bit 3 (data descriptor)', (firstLocal.flags & 0x0008) !== 0, `flags=0x${firstLocal.flags.toString(16)}`)
+  check('...and leaves CRC and sizes zero in the local header',
+    firstLocal.crc === 0 && firstLocal.compressed === 0 && firstLocal.uncompressed === 0,
+    `${firstLocal.crc}/${firstLocal.compressed}/${firstLocal.uncompressed}`)
+
+  const firstCentral = central.entries[0]
+  const firstDescriptorAt = firstLocal.dataOffset + firstCentral.compressed
+  check('the descriptor carries the optional 0x08074b50 signature',
+    zip.readUInt32LE(firstDescriptorAt) === 0x08074b50, `0x${zip.readUInt32LE(firstDescriptorAt).toString(16)}`)
+  const firstDescriptor = readDescriptor(zip, firstDescriptorAt)
+  check('the descriptor CRC matches the source bytes and the central directory',
+    firstDescriptor.crc === crc32Update(0, first) && firstDescriptor.crc === firstCentral.crc,
+    `${firstDescriptor.crc} vs ${crc32Update(0, first)} / ${firstCentral.crc}`)
+  check('the descriptor compressed size matches the bytes written',
+    firstDescriptor.compressed === firstCentral.compressed,
+    `${firstDescriptor.compressed} vs ${firstCentral.compressed}`)
+  check('the descriptor uncompressed size matches the source length',
+    firstDescriptor.uncompressed === first.length && firstDescriptor.uncompressed === firstCentral.uncompressed,
+    `${firstDescriptor.uncompressed} vs ${first.length} / ${firstCentral.uncompressed}`)
+  check('a non-zip64 descriptor is 16 bytes including its signature', firstDescriptor.length === 16, String(firstDescriptor.length))
+  check('the next local header begins right after the descriptor',
+    firstDescriptor.next === central.entries[1].localOffset &&
+      zip.readUInt32LE(firstDescriptor.next) === 0x04034b50,
+    `descriptor end ${firstDescriptor.next}, next local ${central.entries[1].localOffset}`)
+
+  const secondLocal = readLocalHeader(zip, central.entries[1].localOffset)
+  const secondDescriptor = readDescriptor(zip, secondLocal.dataOffset + central.entries[1].compressed)
+  check('the last descriptor ends exactly at the central directory',
+    secondDescriptor.next === central.cdOffset && zip.readUInt32LE(secondDescriptor.next) === 0x02014b50,
+    `descriptor end ${secondDescriptor.next}, central directory ${central.cdOffset}`)
+
+  // Non-descriptor path: zipStream uses it only for directory entries. This
+  // writer streams every file, so it never writes a CRC/size into a local
+  // header — a non-descriptor header keeps bit 3 clear and the values at zero,
+  // and the central directory carries the truth.
+  const plain = localHeader({ name: Buffer.from('plain.txt'), directory: false, descriptor: false, zip64: false, mtime: 0 })
+  check('a non-descriptor local header keeps bit 3 clear',
+    (plain.readUInt16LE(6) & 0x0008) === 0, `flags=0x${plain.readUInt16LE(6).toString(16)}`)
+  check('...and this writer leaves CRC/sizes for the central directory',
+    plain.readUInt32LE(14) === 0 && plain.readUInt32LE(18) === 0 && plain.readUInt32LE(22) === 0)
+}
+
+// ---------------------------------------------------- ZIP64 descriptor shape
+console.log('\n[ZIP64 descriptor shape]')
+{
+  const header = localHeader({ name: Buffer.from('big.bin'), directory: false, descriptor: true, zip64: true, mtime: 0 })
+  check('a zip64 entry announces version 45', header.readUInt16LE(4) === 45, String(header.readUInt16LE(4)))
+  check('...still sets flag bit 3', (header.readUInt16LE(6) & 0x0008) !== 0)
+  check('...and declares no local extra field: the 8-byte widths live in the descriptor',
+    header.readUInt16LE(28) === 0, String(header.readUInt16LE(28)))
+
+  const descriptor = dataDescriptor(0x12345678, 0x100000001, 0x200000002, true)
+  check('a zip64 descriptor is 24 bytes including its signature', descriptor.length === 24, String(descriptor.length))
+  check('...with CRC at 4 and the 8-byte compressed size at 8',
+    descriptor.readUInt32LE(0) === 0x08074b50 &&
+      descriptor.readUInt32LE(4) === 0x12345678 &&
+      descriptor.readBigUInt64LE(8) === 0x100000001n,
+    `${descriptor.readUInt32LE(0).toString(16)} ${descriptor.readUInt32LE(4).toString(16)} ${descriptor.readBigUInt64LE(8)}`)
+  check('...and the 8-byte uncompressed size at 16',
+    descriptor.readBigUInt64LE(16) === 0x200000002n, String(descriptor.readBigUInt64LE(16)))
+
+  const small = dataDescriptor(0x12345678, 0x100, 0x200, false)
+  check('a non-zip64 descriptor keeps 4-byte sizes',
+    small.length === 16 && small.readUInt32LE(8) === 0x100 && small.readUInt32LE(12) === 0x200)
+
+  // The fixed central-directory fields are replaced by 0xffffffff sentinels
+  // when they overflow, and the real 8-byte values move into zip64Extra.
+  const central = centralHeader({
+    name: Buffer.from('big.bin'), crc: 0x12345678, compressed: 0x100000001, uncompressed: 0x200000002,
+    offset: 0xffffffff, directory: false, zip64: true, mtime: 0,
+  })
+  check('the central directory writes the 0xffffffff sentinels',
+    central.readUInt32LE(20) === 0xffffffff && central.readUInt32LE(24) === 0xffffffff && central.readUInt32LE(42) === 0xffffffff)
+  check('...and carries the real values in the zip64 extra field',
+    central.includes(zip64Extra({ compressed: 0x100000001, uncompressed: 0x200000002, offset: 0xffffffff })))
+}
+
+// ------------------------------------------------------- external readers
+console.log('\n[against Python zipfile]')
+const scratch = await mkdtemp(path.join(tmpdir(), 'dsh-zip-'))
+
+/** A Python interpreter that can import zipfile, or undefined. */
+function pythonWithZipfile () {
+  for (const candidate of ['python', 'python3']) {
+    try {
+      execFileSync(candidate, ['-c', 'import zipfile'], { stdio: 'pipe' })
+      return candidate
+    } catch { /* try the next spelling */ }
+  }
+  return undefined
+}
+
+/** True when a real `unzip` is installed. */
+function unzipAvailable () {
+  const probe = spawnSync('unzip', ['-v'], { encoding: 'utf8' })
+  return probe.error === undefined && probe.status === 0
+}
+
+const python = pythonWithZipfile()
+const pythonAvailable = python !== undefined
+
+try {
+  // ------------------------------------- a descriptor without the optional signature
+  console.log('\n[a descriptor without the optional signature]')
+  {
+    const payload = Buffer.from('unsigned descriptor payload\n')
+    const zip = await collect(async function * () { yield fileEntry('unsigned.txt', [payload]) })
+    const central = readCentralDirectory(zip)
+    const local = readLocalHeader(zip, central.entries[0].localOffset)
+    const descriptorAt = local.dataOffset + central.entries[0].compressed
+    const signed = readDescriptor(zip, descriptorAt)
+    check('the writer emits the signature by default', signed.signed === true)
+
+    // The format allows the signature to be omitted. Strip those four bytes
+    // and repair the one absolute offset that points past them (the EOCD's
+    // start of central directory), producing a legal unsigned-descriptor zip.
+    const cdOffset = zip.readUInt32LE(eocdOffsetOf(zip) + 16)
+    const unsignedZip = Buffer.concat([zip.subarray(0, descriptorAt), zip.subarray(descriptorAt + 4)])
+    unsignedZip.writeUInt32LE(cdOffset - 4, eocdOffsetOf(unsignedZip) + 16)
+    const repaired = readCentralDirectory(unsignedZip)
+    const repairedLocal = readLocalHeader(unsignedZip, repaired.entries[0].localOffset)
+    const unsignedDescriptor = readDescriptor(unsignedZip, repairedLocal.dataOffset + repaired.entries[0].compressed)
+    check('the test parser reads an unsigned descriptor',
+      unsignedDescriptor.signed === false &&
+        unsignedDescriptor.crc === crc32Update(0, payload) &&
+        unsignedDescriptor.compressed === repaired.entries[0].compressed &&
+        unsignedDescriptor.uncompressed === payload.length,
+      JSON.stringify(unsignedDescriptor))
+    check('...and lands exactly on the central directory afterwards',
+      unsignedDescriptor.next === repaired.cdOffset &&
+        unsignedZip.readUInt32LE(repaired.cdOffset) === 0x02014b50,
+      `descriptor end ${unsignedDescriptor.next}, central directory ${repaired.cdOffset}`)
+
+    if (python === undefined) {
+      console.log('  SKIP  no Python with zipfile — the unsigned-descriptor archive was not read by an external tool')
+    } else {
+      const unsignedPath = path.join(scratch, 'unsigned-descriptor.zip')
+      await writeFile(unsignedPath, unsignedZip)
+      const script = [
+        'import sys, zipfile',
+        'path = sys.argv[1]',
+        'with zipfile.ZipFile(path) as archive:',
+        '    bad = archive.testzip()',
+        '    data = archive.read("unsigned.txt")',
+        '    print("OK" if bad is None and len(data) == int(sys.argv[2]) else "BAD")',
+      ].join('\n')
+      let output = ''
+      let readError
+      try {
+        output = execFileSync(python, ['-c', script, unsignedPath, String(payload.length)], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+      } catch (error) {
+        readError = String(error.stderr ?? error.message)
+      }
+      check('Python zipfile accepts a descriptor without the signature',
+        readError === undefined && output === 'OK', readError ?? output)
+    }
+  }
+
+  // ------------------------------------- complete multi-file archive
+  console.log('\n[against Python zipfile: complete archive]')
+  {
+    const readme = Buffer.from('hello archive\n')
+    const deep = Buffer.from('deep\n')
+    const random = randomBytes(60_000)
+    const repeated = Buffer.from('repeat block '.repeat(5000))
+    const expected = new Map([
+      ['project/readme.txt', readme],
+      ['project/empty.txt', Buffer.alloc(0)],
+      ['project/子目录/数据.bin', random],
+      ['project/repeat.txt', repeated],
+      ['project/nested/deep/file.txt', deep],
+    ])
+    const archive = await collect(async function * () {
+      yield { path: 'project/', type: '5', mtime: 1700000000 }
+      yield fileEntry('project/readme.txt', [readme])
+      yield fileEntry('project/empty.txt', [])
+      yield fileEntry('project/子目录/数据.bin', [random.subarray(0, 25_000), random.subarray(25_000)])
+      yield fileEntry('project/repeat.txt', [repeated.subarray(0, 40_000), repeated.subarray(40_000)])
+      yield fileEntry('project/nested/deep/file.txt', [deep])
+    })
+    const archivePath = path.join(scratch, 'tree.zip')
+    await writeFile(archivePath, archive)
+    console.log(`  (built a ${archive.length}-byte archive)`)
+
+    if (!pythonAvailable) {
+      console.log('  SKIP  no Python with zipfile — the real-reader half did NOT run')
+    } else {
+      const script = `
+import hashlib, json, sys, zipfile
 path = sys.argv[1]
-result = {"names": [], "errors": [], "contents": {}}
+result = {"names": [], "errors": [], "contents": {}, "testzip": None}
 with zipfile.ZipFile(path) as archive:
     bad = archive.testzip()
+    result["testzip"] = bad
     if bad is not None:
         result["errors"].append("CRC mismatch in " + bad)
     for info in archive.infolist():
         result["names"].append(info.filename)
         if not info.is_dir():
             data = archive.read(info.filename)
-            result["contents"][info.filename] = {"len": len(data), "crc": info.CRC}
+            result["contents"][info.filename] = {
+                "len": len(data),
+                "crc": info.CRC,
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
 print(json.dumps(result))
 `
-  const scriptPath = path.join(scratch, 'inspect.py')
-  await writeFile(scriptPath, script)
-  const python = (() => {
-    try { execFileSync('python', ['-c', 'pass'], { stdio: 'pipe' }); return 'python' } catch { return 'python3' }
-  })()
-  let parsed
-  let readError
-  try {
-    const output = execFileSync(python, [scriptPath, archivePath], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
-    parsed = JSON.parse(output)
-  } catch (error) {
-    readError = String(error.stderr ?? error.message)
-  }
+      const scriptPath = path.join(scratch, 'inspect.py')
+      await writeFile(scriptPath, script)
+      let parsed
+      let readError
+      try {
+        const output = execFileSync(python, [scriptPath, archivePath], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+        parsed = JSON.parse(output)
+      } catch (error) {
+        readError = String(error.stderr ?? error.message)
+      }
 
-  check('a real reader opens the archive', readError === undefined, readError)
-  if (parsed !== undefined) {
-    check('no entry fails its CRC check', parsed.errors.length === 0, parsed.errors.join('; '))
-    check('every entry is present', parsed.names.length === 5, parsed.names.join(','))
-    check('directory entry keeps its trailing slash', parsed.names.includes('project/'))
-    check('nested UTF-8 name survives', parsed.names.includes('project/子目录/数据.bin'), parsed.names.join(','))
-    check('small file has the right length', parsed.contents['project/readme.txt']?.len === 14, JSON.stringify(parsed.contents['project/readme.txt']))
-    check('empty file is a real zero-length entry', parsed.contents['project/empty.txt']?.len === 0)
-    check('700 KB file survives the round trip', parsed.contents['project/子目录/数据.bin']?.len === 700_000)
-    // The CRC the READER reports must equal the one this writer computed over
-    // the source bytes. Python already verified it on read (testzip), but
-    // comparing the numbers catches a writer that reports a right CRC for the
-    // wrong bytes.
-    const readerCrc = parsed.contents['project/readme.txt']?.crc
-    check('reader CRC matches the source bytes', readerCrc === crc32Update(0, Buffer.from('hello archive\n')), `${readerCrc}`)
+      check('a real reader opens the archive', readError === undefined, readError)
+      if (parsed !== undefined) {
+        check('zipfile.testzip() returns None', parsed.testzip === null, String(parsed.testzip))
+        check('no entry fails its CRC check', parsed.errors.length === 0, parsed.errors.join('; '))
+        check('every entry is present', parsed.names.length === 6, parsed.names.join(','))
+        check('directory entry keeps its trailing slash', parsed.names.includes('project/'))
+        check('nested UTF-8 name survives', parsed.names.includes('project/子目录/数据.bin'), parsed.names.join(','))
+        check('small file has the right length', parsed.contents['project/readme.txt']?.len === 14, JSON.stringify(parsed.contents['project/readme.txt']))
+        check('empty file is a real zero-length entry', parsed.contents['project/empty.txt']?.len === 0)
+        for (const [name, bytes] of expected) {
+          const actual = parsed.contents[name]
+          const expectedHash = createHash('sha256').update(bytes).digest('hex')
+          check(`reader content matches the source bytes for ${name}`,
+            actual?.len === bytes.length && actual?.sha256 === expectedHash,
+            `${actual?.len} bytes, sha256 ${actual?.sha256 ?? 'missing'}`)
+        }
+        // The CRC the READER reports must equal the one this writer computed over
+        // the source bytes. Python already verified it on read (testzip), but
+        // comparing the numbers catches a writer that reports a right CRC for the
+        // wrong bytes.
+        const readerCrc = parsed.contents['project/readme.txt']?.crc
+        check('reader CRC matches the source bytes', readerCrc === crc32Update(0, readme), `${readerCrc}`)
+      }
+    }
+
+    console.log('\n[system unzip -t]')
+    if (!unzipAvailable()) {
+      if (process.env.CI === 'true' || process.env.CI === '1') {
+        check('unzip is available in CI', false, 'unzip -v failed; the external unzip -t reader must run in CI')
+      } else {
+        console.log('  SKIP  unzip is not installed, skipping unzip -t external check')
+      }
+    } else {
+      const result = spawnSync('unzip', ['-t', archivePath], { encoding: 'utf8' })
+      const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
+      check('unzip -t exits with status 0', result.status === 0,
+        `status=${String(result.status)}${result.error === undefined ? '' : ` error=${result.error.message}`} ${output.split('\n').slice(0, 4).join(' | ')}`)
+    }
   }
+} finally {
+  rmSync(scratch, { recursive: true, force: true })
 }
 
 // ------------------------------------------------------------- stored vs deflate
@@ -899,10 +1167,6 @@ console.log('\n[declared size enforcement]')
   }
   check('an over-long entry throws too', overThrew !== undefined)
 }
-
-// ------------------------------------------------------------------- cleanup
-await rm(scratch, { recursive: true, force: true })
-
 
   totalPassed += passed
   totalFailures += failures.length

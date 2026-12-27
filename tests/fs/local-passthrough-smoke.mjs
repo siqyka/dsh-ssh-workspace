@@ -6,14 +6,17 @@
  * Run: node tests/fs/local-passthrough-smoke.mjs
  */
 
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import nodePath from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { createHost } from '../support/plugin-host.mjs'
+import { createFakeSftp, fakeSftpEngine } from '../support/fake-sftp.mjs'
 import { routeSource } from '../support/route-source.mjs'
 import { modulePaths } from '../support/lib-modules.mjs'
+import { diffFileSystemInterface, parseFileSystemMethodNames, readDshFsInterface } from '../support/fs-interface.mjs'
 
 const pluginRoot = nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -45,8 +48,49 @@ const { PassthroughSettings } = await import(pathToFileURL(nodePath.join(pluginR
 const { RemoteFileSystem } = await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 const { installBuiltinBridge, uninstallBuiltinBridge } =
   await import(pathToFileURL(nodePath.join(pluginRoot, 'src/fs/fs-shim.js')).href)
-const { installRemoteFileSystem, uninstallRemoteFileSystem } =
+const { installRemoteFileSystem, uninstallRemoteFileSystem, REMOTE_METHODS } =
   await import(pathToFileURL(nodePath.join(pluginRoot, 'src/patch/patch-fs.js')).href)
+
+/**
+ * Compare the takeover list with the host's own `FileSystem` interface.
+ *
+ * Prints its verdicts through `check` (so they count toward the suite) and a
+ * `SKIP` line when there is no host declaration to compare against. Probe mode
+ * calls only this function, which is how the child-process drift scenarios
+ * below prove the check turns red on real drift.
+ */
+async function checkHostInterfaceDiff () {
+  const result = readDshFsInterface(process.env.DSH_CORE_ROOT)
+  if (result.state === 'real') {
+    check('the host FileSystem declaration yields public instance methods',
+      Array.isArray(result.methods) && result.methods.length > 0,
+      'the declaration parsed to an empty method list')
+    const diff = diffFileSystemInterface(result.methods, REMOTE_METHODS)
+    check('REMOTE_METHODS covers every method the host FileSystem declares',
+      diff.missingFromTakeover.length === 0,
+      diff.missingFromTakeover.length === 0
+        ? undefined
+        : `host FileSystem added method(s) not in REMOTE_METHODS: ${diff.missingFromTakeover.join(', ')} — implement on RemoteFileSystem and add to REMOTE_METHODS, or explicitly justify exclusion`)
+    check('REMOTE_METHODS has no entry the host FileSystem no longer declares',
+      diff.staleInTakeover.length === 0,
+      diff.staleInTakeover.length === 0
+        ? undefined
+        : `host FileSystem no longer declares: ${diff.staleInTakeover.join(', ')} — remove stale entries from REMOTE_METHODS (runtime already tolerates missing local methods)`)
+    return result
+  }
+  if (result.state === 'broken') {
+    check('host FileSystem interface diff', false, result.reason)
+    return result
+  }
+  console.log(`  SKIP  host FileSystem interface diff (${result.reason})`)
+  return result
+}
+
+if (process.env.DSH_LOCAL_PASSTHROUGH_PROBE_ONLY === '1') {
+  await checkHostInterfaceDiff()
+  console.log(`\n=== ${passed} passed, ${failures} failed ===`)
+  process.exit(failures === 0 ? 0 : 1)
+}
 
 const ALIAS = 'passthroughhost'
 const REMOTE_ROOT = '/home/dev/proj'
@@ -1341,6 +1385,230 @@ console.log('\n[11] the scheme rules')
   check('...and it publishes the degraded-value warning beside them',
     /schemeWarning: passthroughSettings\.warning\?\.\(\) \?\? null/u.test(routesSource),
     'the route no longer ships schemeWarning')
+}
+
+// ---- the write-family seams -------------------------------------------------
+// writeBytes, patchText, deleteFile and moveFile existed on the router only:
+// `ctx.fs` handed `ssh://` targets straight to the local backend. These checks
+// check the takeover list against the host's own FileSystem declaration, the
+// routing of each method, and the uninstall restore.
+//
+// A hard-coded list of host method names is blind to the host adding a method
+// and turns a harmless host removal into a false alarm. The only fixed list
+// left is the contract the plugin owes the native file tools: the write
+// primitives `edit` and `apply_patch` call must be taken over.
+
+const NATIVE_WRITE_PRIMITIVES = ['writeText', 'editText', 'patchText', 'deleteFile', 'moveFile']
+
+check('REMOTE_METHODS is non-empty and names each method once',
+  REMOTE_METHODS.length > 0 && new Set(REMOTE_METHODS).size === REMOTE_METHODS.length,
+  JSON.stringify(REMOTE_METHODS))
+
+const uncoveredWritePrimitives = NATIVE_WRITE_PRIMITIVES.filter((name) => !REMOTE_METHODS.includes(name))
+check('REMOTE_METHODS covers the write primitives the native edit and apply_patch tools call',
+  uncoveredWritePrimitives.length === 0,
+  `missing write primitive(s): ${uncoveredWritePrimitives.join(', ')}`)
+
+// ---- the interface detector's own sensitivity (offline) ---------------------
+{
+  const sample = [
+    'export abstract class FileSystem extends Service {',
+    '  /** @deprecated use writeText — readFile( in prose is not a member */',
+    '  constructor(ctx: Context) {',
+    '    super(ctx)',
+    '  }',
+    '',
+    '  get sandboxMode(): SandboxMode {',
+    '    return this.mode',
+    '  }',
+    '',
+    '  private secretHelper(target: unknown): void {',
+    '    void target',
+    '  }',
+    '',
+    '  abstract resolve(path: string, opts?: { cwd?: string }): Promise<string>',
+    '  abstract stat(',
+    '    target: FsTarget,',
+    '    opts?: { follow?: boolean },',
+    '  ): Promise<Stats>',
+    '  writeText(target: FsTarget, text: string): Promise<void> {',
+    '    return Promise.resolve()',
+    '  }',
+    '  abstract patchText(target: FsTarget): Promise<void>',
+    '}',
+  ].join('\n')
+  const parsed = parseFileSystemMethodNames(sample)
+  check('the FileSystem declaration parser finds exactly the public instance methods',
+    JSON.stringify(parsed) === JSON.stringify(['patchText', 'resolve', 'stat', 'writeText']),
+    JSON.stringify(parsed))
+}
+{
+  const added = diffFileSystemInterface(['resolve', 'futureMethod', 'watch'], ['resolve', 'watch'])
+  check('the interface diff reports a host method the takeover does not implement',
+    JSON.stringify(added) === JSON.stringify({ missingFromTakeover: ['futureMethod'], staleInTakeover: [] }),
+    JSON.stringify(added))
+  const dropped = diffFileSystemInterface(['resolve'], ['resolve', 'watch'])
+  check('the interface diff reports a takeover method the host no longer declares',
+    JSON.stringify(dropped) === JSON.stringify({ missingFromTakeover: [], staleInTakeover: ['watch'] }),
+    JSON.stringify(dropped))
+  const same = diffFileSystemInterface(['resolve', 'watch'], ['watch', 'resolve'])
+  check('the interface diff is empty when both sides agree',
+    same.missingFromTakeover.length === 0 && same.staleInTakeover.length === 0,
+    JSON.stringify(same))
+}
+
+// ---- end-to-end proof that real drift turns the probe red -------------------
+{
+  const selfPath = fileURLToPath(import.meta.url)
+  const probeRoot = mkdtempSync(nodePath.join(tmpdir(), 'dsh-ws-fs-interface-'))
+  const baselineTs = 'export abstract class FileSystem {\n' +
+    '  get sandboxMode() { return undefined }\n' +
+    REMOTE_METHODS.map((name) => `  abstract ${name}(a: unknown): Promise<unknown>`).join('\n') +
+    '\n}\n'
+  const writeSyntheticRoot = (label, declaration) => {
+    const root = nodePath.join(probeRoot, label, 'node_modules')
+    const packageDir = nodePath.join(root, '@deepseek-ai', 'dsh-fs')
+    mkdirSync(nodePath.join(packageDir, 'src'), { recursive: true })
+    writeFileSync(nodePath.join(packageDir, 'package.json'), JSON.stringify({
+      name: '@deepseek-ai/dsh-fs',
+      version: '9.9.9',
+      type: 'module',
+      main: 'index.mjs',
+      exports: { '.': './index.mjs', './package.json': './package.json' },
+    }, null, 2), 'utf8')
+    writeFileSync(nodePath.join(packageDir, 'index.mjs'), '', 'utf8')
+    writeFileSync(nodePath.join(packageDir, 'src', 'index.ts'), declaration, 'utf8')
+    return root
+  }
+  const runProbe = (root) => spawnSync(process.execPath, [selfPath], {
+    cwd: pluginRoot,
+    encoding: 'utf8',
+    env: { ...process.env, DSH_CORE_ROOT: root, DSH_LOCAL_PASSTHROUGH_PROBE_ONLY: '1' },
+  })
+  const tail = (result) => `${result.stdout ?? ''}${result.stderr ?? ''}`
+    .trim().split(/\r?\n/u).slice(-4).join(' | ')
+  try {
+    const hostAdded = baselineTs.replace('\n}\n', '\n  abstract futureFsOp(target: unknown): Promise<void>\n}\n')
+    const resultAdded = runProbe(writeSyntheticRoot('host-added', hostAdded))
+    const outAdded = `${resultAdded.stdout ?? ''}${resultAdded.stderr ?? ''}`
+    check('a host FileSystem that adds a method turns the interface probe red',
+      resultAdded.status !== 0 && outAdded.includes('futureFsOp') && outAdded.includes('FAIL'),
+      `status=${resultAdded.status} out=${tail(resultAdded)}`)
+
+    const hostDropped = baselineTs.replace('  abstract moveFile(a: unknown): Promise<unknown>\n', '')
+    const resultDropped = runProbe(writeSyntheticRoot('host-dropped', hostDropped))
+    const outDropped = `${resultDropped.stdout ?? ''}${resultDropped.stderr ?? ''}`
+    check('a host FileSystem that drops a method turns the interface probe red',
+      resultDropped.status !== 0 && outDropped.includes('moveFile') && outDropped.includes('FAIL'),
+      `status=${resultDropped.status} out=${tail(resultDropped)}`)
+
+    const resultSame = runProbe(writeSyntheticRoot('host-same', baselineTs))
+    const outSame = tail(resultSame)
+    check('a host FileSystem matching the takeover list passes the interface probe without a SKIP',
+      resultSame.status === 0 && outSame.includes('PASS') && !/^\s*SKIP\s/mu.test(`${resultSame.stdout ?? ''}${resultSame.stderr ?? ''}`),
+      `status=${resultSame.status} out=${outSame}`)
+  } finally {
+    rmSync(probeRoot, { recursive: true, force: true })
+  }
+}
+
+await checkHostInterfaceDiff()
+
+{
+  const temp = mkdtempSync(nodePath.join(tmpdir(), 'dsh-ws-patch-seam-'))
+  const remoteTree = createFakeSftp({
+    files: {
+      '/data/patch.txt': 'one\ntwo\n',
+      '/data/bytes.bin': 'old',
+      '/data/del.txt': 'gone\n',
+      '/data/move.txt': 'm\n',
+    },
+    dirs: ['/data', '/tmp'],
+  })
+  const engine = fakeSftpEngine(remoteTree.sftp)
+  const host = createHost({ local: { cwd: temp } })
+  const router = host.installRemote({ engine, RemoteFileSystem })
+  router.addRoot('box', '/data')
+  const ctx = host.ctx
+  const fs = ctx.get('fs')
+  const policy = { mode: 'danger-full-access' }
+  const spelling = (value) => ({ targetKey: value, displayPath: value })
+  try {
+    const missing = REMOTE_METHODS.filter((name) => typeof router[name] !== 'function')
+    check('every REMOTE_METHODS entry is a function on the router', missing.length === 0, missing.join(', '))
+
+    const patched = await (async () => await fs.patchText(spelling('ssh://box/data/patch.txt'),
+      [{ lineNumber: 1, oldLines: ['two'], newLines: ['TWO'], isEndOfFile: false }], undefined, undefined, policy))()
+      .then((value) => value, (error) => error)
+    check('ctx.fs.patchText routes a remote target to the router',
+      patched?.after === 'one\nTWO\n' && remoteTree.tree.read('/data/patch.txt') === 'one\nTWO\n', JSON.stringify(patched))
+
+    const deleted = await fs.deleteFile(spelling('ssh://box/data/del.txt'), undefined, undefined, policy)
+    check('ctx.fs.deleteFile routes a remote target to the router',
+      deleted.before === 'gone\n' && !remoteTree.tree.has('/data/del.txt'), JSON.stringify(deleted))
+
+    const written = await fs.writeBytes(spelling('ssh://box/data/bytes.bin'), new Uint8Array([65, 66]), undefined, undefined, policy)
+    check('ctx.fs.writeBytes routes a remote target to the router',
+      written.operation === 'update' && remoteTree.tree.read('/data/bytes.bin') === 'AB', JSON.stringify(written))
+
+    const moved = await fs.moveFile(
+      spelling('ssh://box/data/move.txt'), spelling('ssh://box/data/moved.txt'), {}, undefined, policy)
+    check('ctx.fs.moveFile routes a remote target to the router',
+      moved.sourceDeleted === true && remoteTree.tree.read('/data/moved.txt') === 'm\n' &&
+        !remoteTree.tree.has('/data/move.txt'), JSON.stringify(moved))
+
+    const localPatch = nodePath.join(temp, 'local.txt')
+    writeFileSync(localPatch, 'local one\nlocal two\n', 'utf8')
+    const localPatched = await fs.patchText(spelling(localPatch),
+      [{ lineNumber: 1, oldLines: ['local two'], newLines: ['LOCAL TWO'], isEndOfFile: false }], undefined, undefined, policy)
+    check('ctx.fs.patchText hands a local target to the local backend',
+      localPatched.after === 'local one\nLOCAL TWO\n' && readFileSync(localPatch, 'utf8') === 'local one\nLOCAL TWO\n',
+      JSON.stringify(localPatched))
+
+    const localDeletedPath = nodePath.join(temp, 'local-del.txt')
+    writeFileSync(localDeletedPath, 'bye\n', 'utf8')
+    const localDeleted = await fs.deleteFile(spelling(localDeletedPath), undefined, undefined, policy)
+    check('ctx.fs.deleteFile hands a local target to the local backend',
+      localDeleted.before === 'bye\n' && !existsSync(localDeletedPath), JSON.stringify(localDeleted))
+
+    const localBytes = nodePath.join(temp, 'local.bin')
+    writeFileSync(localBytes, 'before', 'utf8')
+    const localWritten = await fs.writeBytes(spelling(localBytes), new Uint8Array([1, 2, 3]), undefined, undefined, policy)
+    check('ctx.fs.writeBytes hands a local target to the local backend',
+      localWritten.operation === 'update' && readFileSync(localBytes).length === 3, JSON.stringify(localWritten))
+
+    const localMoveFrom = nodePath.join(temp, 'move-from.txt')
+    const localMoveTo = nodePath.join(temp, 'move-to.txt')
+    writeFileSync(localMoveFrom, 'local move\n', 'utf8')
+    const localMoved = await fs.moveFile(spelling(localMoveFrom), spelling(localMoveTo), {}, undefined, policy)
+    check('ctx.fs.moveFile hands two local targets to the local backend',
+      localMoved.sourceDeleted === true && readFileSync(localMoveTo, 'utf8') === 'local move\n' && !existsSync(localMoveFrom),
+      JSON.stringify(localMoved))
+
+    const localMoveSource = nodePath.join(temp, 'cross-move.txt')
+    writeFileSync(localMoveSource, 'stay local\n', 'utf8')
+    const crossMove = await fs.moveFile(
+      spelling(localMoveSource), spelling('ssh://box/data/landing.txt'), {}, undefined, policy)
+      .then(() => undefined, (error) => error)
+    check('a local-to-remote moveFile routes to the router and fails with FS_IO_ERROR',
+      crossMove?.code === 'FS_IO_ERROR', String(crossMove?.code ?? crossMove))
+    check('...without touching the local file', readFileSync(localMoveSource, 'utf8') === 'stay local\n')
+    check('...and without creating the remote destination', !remoteTree.tree.has('/data/landing.txt'))
+
+    check('remote calls never reached the local backend',
+      host.local.writes.every((entry) => !String(entry.file).startsWith('ssh://')),
+      JSON.stringify(host.local.writes))
+
+    uninstallRemoteFileSystem(fs)
+    const stillOwn = ['writeBytes', 'patchText', 'deleteFile', 'moveFile'].filter((name) => Object.hasOwn(fs, name))
+    check('uninstallRemoteFileSystem removes the four owned overrides', stillOwn.length === 0, stillOwn.join(', '))
+    const notRestored = ['writeBytes', 'patchText', 'deleteFile', 'moveFile'].filter((name) => typeof fs[name] !== 'function')
+    check('...and the local prototype methods answer again', notRestored.length === 0, notRestored.join(', '))
+  } finally {
+    uninstallRemoteFileSystem(ctx.get('fs'))
+    host.dispose()
+    rmSync(temp, { recursive: true, force: true })
+  }
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

@@ -1528,9 +1528,10 @@ console.log('\n[a11y: the fourth dialog, the rows, and the row menu]')
   check('...and every dialog opens with a title AND a close button',
     !/sshwsp-dialog-title/u.test(clientPartSource(packageRoot, 'client.dialogs.js')) &&
       !/title\.className = 'sshwsp-dialog-title'/u.test(source) &&
-      // Six in the dialog chunk (host editor, directory browser, local key browser,
-      // report, power-off, host-key trust), plus the new-workspace wizard chunk.
-      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 7,
+      // Seven in the dialog chunk (host editor, directory browser, local key browser,
+      // report, power-off, host-key trust, connection failure detail), plus the
+      // new-workspace wizard chunk.
+      (source.match(/className: 'sshwsp-dlg-head'/gu) ?? []).length === 8,
     'a plain title bar left the picker and the host editor with the footer button as their only exit')
 
   // The menu: focus moves in, arrows navigate, Escape/Tab close, and it opens without a mouse.
@@ -1904,7 +1905,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
     'a drift here is a 413 after sending bytes the picker should have refused')
   check('oversized picks are refused as a list, before the queue',
     /function splitOversizeFiles \(files, limit/u.test(client) &&
-      /const split = splitOversizeFiles\(files\)/u.test(client),
+      /const split = splitOversizeFiles\(entries\.map\(entry => entry\.file\)\)/u.test(client),
     'a batch would discover the limit one failure at a time')
   check('progress cannot move backwards in the store',
     /bytes <= item\.bytesDone/u.test(client) && /capped <= item\.bytesDone/u.test(client),
@@ -2015,7 +2016,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
       /'transfer\.conflictRename'/u.test(client),
     'an answer without an executor would look like a choice and act like none')
   check('the upload rename answer opens the per-file rename dialog with the batch names',
-    /if \(action === 'rename'\) \{\s*\n\s*const renameTo = await openTransferRenameDialog\(\{ alias, dir, names: conflicting, batchNames: names \}\)/u.test(client) &&
+    /if \(action === 'rename'\) \{\s*\n\s*const renameTo = await openTransferRenameDialog\(\{\s*\n\s*alias,\s*\n\s*dir,\s*\n\s*names,\s*\n\s*batchNames: entries\.map\(entry => entry\.relPath\),\s*\n\s*\}\)/u.test(client) &&
       /resolveUploadRenamePlan\(request\.alias, request\.dir, request\.names, inputs\.map\(input => input\.value\), request\.batchNames \?\? request\.names\)/u.test(client),
     'Rename would silently auto-name files instead of letting the user edit each one')
   check('the rename dialog leaves untouched fields to the engine rule and keeps typed names per file',
@@ -2025,7 +2026,7 @@ console.log('\n[provenance] the panel admits how old the cached sections are')
     'the outside name.1/name.2 rule or the per-file map would be lost on the way to the queue')
   check('a custom upload name travels through the queue item into every chunk',
     /const targetName = typeof chosen === 'string' && chosen !== '' \? chosen : undefined/u.test(client) &&
-      /runUploadJob\(\{ alias, dir, file, ctx, uploadId, identity, onConflict, targetName \}\)/u.test(client) &&
+      /runUploadJob\(\{ alias, dir: parent, file, ctx, uploadId, identity, onConflict, targetName \}\)/u.test(client) &&
       /\.\.\.\(typeof targetName === 'string' && targetName !== '' \? \{ targetName \} : \{\}\)/u.test(client) &&
       /const targetName = typeof hooks\?\.targetName === 'string' && hooks\.targetName !== '' \? hooks\.targetName : file\.name/u.test(client) &&
       /name: targetName,/u.test(client),
@@ -2135,10 +2136,11 @@ console.log('\n[the file-reference zone: two titles, and they are not interchang
   check('the file-reference zone has its own heading key, in both dictionaries',
     (source.match(/'passthrough\.group':/gu) ?? []).length === 2,
     `${(source.match(/'passthrough\.group':/gu) ?? []).length} definition(s) — zh and en both need one`)
-  check('...and the zone heading is the new name',
-    source.includes("'passthrough.group': '文件引用设置'") &&
-      source.includes("'passthrough.group': 'File reference settings'"),
-    'the zone heading still reads as the old single title')
+  check('...and the zone heading is the file-settings title',
+    source.includes("'passthrough.group': '文件设置'") &&
+      source.includes("'passthrough.group': 'File settings'") &&
+      !source.includes("'passthrough.group': '文件引用设置'"),
+    'the zone heading does not carry the file-settings name')
   check('the scheme field is labelled with the prototype\'s one line',
     source.includes("'passthrough.schemeLabel': '显式文件引用 scheme · 本机路径前缀'") &&
       source.includes("'passthrough.schemeLabel': 'Explicit file reference scheme · local path prefix'"),
@@ -2164,6 +2166,19 @@ console.log('\n[the file-reference zone: two titles, and they are not interchang
       return head >= 0 && field > head
     })(),
     'the field renders above the zone it belongs to')
+  check('horizontal dividers separate the passthrough, show-files, view-target and transfer rows',
+    (() => {
+      const card = source.slice(source.indexOf('function FileReferenceCard (props) {'), source.indexOf('function PassthroughFields'))
+      const rule = "jsx('div', { className: 'sshwsp-pref-divider' })"
+      const fields = card.indexOf('jsx(PassthroughFields,')
+      const r1 = card.indexOf(rule, fields)
+      const showFiles = card.indexOf("t('fileview.showFiles')")
+      const r2 = card.indexOf(rule, showFiles)
+      const viewTarget = card.indexOf("label: t('fileview.target')")
+      const r3 = card.lastIndexOf(rule, card.indexOf("label: t('transfer.policy')"))
+      return fields >= 0 && r1 > fields && showFiles > r1 && r2 > showFiles && viewTarget > r2 && r3 > viewTarget
+    })(),
+    'a divider between the file-reference, show-files, view-target and transfer groups is missing')
   check('the scheme box keeps its own accessible name',
     source.includes("'aria-label': t('passthrough.scheme')") &&
       source.includes("'passthrough.scheme': '本机路径前缀'"),

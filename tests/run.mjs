@@ -52,12 +52,14 @@ const SUITES = [
   'hostkey-recovery',
   'host-listing',
   'ssh-config',
+  'ssh-config-golden',
   'repo-checks',
   'doc-numbers',
   'upstream-contract',
   'host-shapes',
   'patch-sandbox',
   'remote-fs',
+  'workspace-files-bridge',
   'read-window',
   'patch-ptc',
   'audit',
@@ -148,6 +150,10 @@ const SUITES = [
   'operation-journal',
   'operation-controller',
   'acceptance',
+  'multi-root-write',
+  'extra-dir-lease',
+  'edit-workspace-flow',
+  'edit-workspace-icons',
 ]
 
 const requested = process.argv.slice(2)

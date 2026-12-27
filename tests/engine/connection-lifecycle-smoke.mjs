@@ -233,6 +233,137 @@ console.log('\n[P34] streamChannel timeout clears the in-flight slot and degrade
     JSON.stringify(engine.diagnostics.list().map(entry => entry.message)))
 }
 
+// ---------------------------------------------------------------- SFTP lanes
+console.log('\n[LANE] transfer lane opens lazily, stays separate and is reused')
+{
+  const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
+  track(() => server.close())
+  const engine = await engineOver(server)
+  const record = await engine.acquire('fake')
+  const channelsBefore = server.sftpChannels
+  let controlSeen
+  await engine.withSftp('fake', async (sftp, current) => {
+    controlSeen = sftp === current.sftp
+  }, { kind: 'read' })
+  check('withSftp defaults to the control SFTP session', controlSeen === true)
+  check('the transfer session is absent until requested', record.transferSftp === undefined && server.sftpChannels === channelsBefore,
+    `channels=${server.sftpChannels}`)
+
+  let first
+  await engine.withSftp('fake', async (sftp) => { first = sftp }, { kind: 'read', lane: 'transfer' })
+  check('lane transfer lazily opens a second SFTP session',
+    first !== undefined && first !== record.sftp && record.transferSftp === first && server.sftpChannels === channelsBefore + 1,
+    `channels=${server.sftpChannels}`)
+  let second
+  await engine.withSftp('fake', async (sftp) => { second = sftp }, { kind: 'read', lane: 'transfer' })
+  check('the transfer session is reused across operations',
+    second === first && server.sftpChannels === channelsBefore + 1, `channels=${server.sftpChannels}`)
+  let controlAgain
+  await engine.withSftp('fake', async (sftp) => { controlAgain = sftp }, { kind: 'read' })
+  check('the control lane still gets the original control session',
+    controlAgain === record.sftp && controlAgain !== first)
+  check('both lanes release the in-flight counter', record.inFlight === 0, `inFlight=${record.inFlight}`)
+}
+
+console.log('\n[LANE] closeRecord ends and clears both SFTP sessions')
+{
+  const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
+  track(() => server.close())
+  const engine = await engineOver(server)
+  const record = await engine.acquire('fake')
+  await engine.withSftp('fake', async () => {}, { kind: 'read', lane: 'transfer' })
+  const control = record.sftp
+  const transfer = record.transferSftp
+  let controlEnded = false
+  let transferEnded = false
+  const controlEnd = control.end.bind(control)
+  const transferEnd = transfer.end.bind(transfer)
+  control.end = (...args) => { controlEnded = true; return controlEnd(...args) }
+  transfer.end = (...args) => { transferEnded = true; return transferEnd(...args) }
+  engine.closeRecord('fake', record)
+  check('closeRecord ends the control SFTP session', controlEnded)
+  check('closeRecord ends the transfer SFTP session', transferEnded)
+  check('closeRecord clears both channel references',
+    record.sftp === undefined && record.transferSftp === undefined)
+  await sleep(30)
+  check('closing the record closes the SSH connection', server.liveConnections === 0,
+    `live=${server.liveConnections}`)
+}
+
+console.log('\n[LANE] a transport drop invalidates both sessions and the next use reopens both')
+{
+  const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
+  track(() => server.close())
+  const engine = await engineOver(server)
+  const record = await engine.acquire('fake')
+  await engine.withSftp('fake', async () => {}, { kind: 'read', lane: 'transfer' })
+  const transfer = record.transferSftp
+  let controlClosed = false
+  let transferClosed = false
+  record.sftp.on('close', () => { controlClosed = true })
+  transfer.on('close', () => { transferClosed = true })
+  server.dropAll()
+  await sleep(80)
+  check('a dropped transport marks the record broken', record.broken === true)
+  check('a dropped transport removes the pooled record', engine.pool.get('fake') === undefined)
+  check('both lane sessions close with the transport', controlClosed && transferClosed,
+    `control=${controlClosed} transfer=${transferClosed}`)
+  const fresh = await engine.withSftp('fake', async (sftp) => sftp, { kind: 'read', lane: 'transfer' })
+  const nextRecord = engine.pool.get('fake')
+  check('the next transfer reconnects and opens a fresh transfer session',
+    nextRecord !== record && fresh !== transfer && nextRecord.transferSftp === fresh)
+}
+
+console.log('\n[LANE] a failed transfer-lane open fails explicitly without control fallback')
+{
+  const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
+  track(() => server.close())
+  const engine = await engineOver(server)
+  const record = await engine.acquire('fake')
+  const control = record.sftp
+  record.client.sftp = (callback) => {
+    queueMicrotask(() => callback(new Error('subsystem limit reached')))
+  }
+  let ran = false
+  let error
+  try {
+    await engine.withSftp('fake', async () => { ran = true }, { kind: 'write', lane: 'transfer' })
+  } catch (caught) {
+    error = caught
+  }
+  check('a failing transfer-lane open fails the operation explicitly',
+    error instanceof Error && /transfer SFTP channel/u.test(error.message), String(error?.message))
+  check('the operation never runs on the control session as a fallback', ran === false)
+  check('the transfer session stays unset after the failure', record.transferSftp === undefined)
+  check('the control session and record stay usable',
+    record.sftp === control && record.broken === false && engine.pool.get('fake') === record)
+  check('the failed open is reported in diagnostics',
+    engine.diagnostics.list().some(entry => entry.kind === 'degraded' && /transfer channel unavailable/u.test(entry.message)),
+    JSON.stringify(engine.diagnostics.list().map(entry => entry.message)))
+  let controlStill
+  await engine.withSftp('fake', async (sftp) => { controlStill = sftp }, { kind: 'read' })
+  check('control operations still use the control session', controlStill === control)
+  check('the in-flight counter is released after the failed open', record.inFlight === 0,
+    `inFlight=${record.inFlight}`)
+}
+
+console.log('\n[LANE] a transfer-session error invalidates both lanes')
+{
+  const server = await startFakeSshServer({ pluginRoot, password: 'sekret' })
+  track(() => server.close())
+  const engine = await engineOver(server)
+  const record = await engine.acquire('fake')
+  await engine.withSftp('fake', async () => {}, { kind: 'read', lane: 'transfer' })
+  record.transferSftp.emit('error', new Error('transfer sftp exploded'))
+  await sleep(30)
+  check('a transfer-session error marks the record broken and clears the pool',
+    record.broken === true && engine.pool.get('fake') === undefined)
+  check('...and releases the control session too', record.sftp === undefined && record.transferSftp === undefined)
+  check('...and records a transfer-lane diagnostic',
+    engine.diagnostics.list().some(entry => entry.kind === 'degraded' && /SFTP transfer channel error: transfer sftp exploded/u.test(entry.message)),
+    JSON.stringify(engine.diagnostics.list().map(entry => entry.message)))
+}
+
 // ---------------------------------------------------------------- P35: transport loss
 console.log('\n[P35] synchronous Not connected marks the record and replays safe reads once')
 {
@@ -429,6 +560,24 @@ console.log('\n[P36] readJsonBody settles when the client disconnects mid-body')
   const truncatedBody = await truncatedPromise
   check('a body shorter than its declared Content-Length is parsed by its actual bytes',
     truncatedBody?.ok === true, JSON.stringify(truncatedBody))
+}
+
+// The transfer lane's parallel chunk budget is opt-in and capped before it
+// ever reaches a transfer: absent or non-numeric means the serial path.
+{
+  const defaults = new SshWorkspaceEngine({ reconnect: false, sweepIntervalMs: 3_600_000 })
+  const clamped = new SshWorkspaceEngine({ reconnect: false, sweepIntervalMs: 3_600_000, transferConcurrency: 9 })
+  const fractional = new SshWorkspaceEngine({ reconnect: false, sweepIntervalMs: 3_600_000, transferConcurrency: 2.9 })
+  const low = new SshWorkspaceEngine({ reconnect: false, sweepIntervalMs: 3_600_000, transferConcurrency: 0 })
+  check('engine transfer concurrency defaults to 1',
+    defaults.tuning.transferConcurrency === 1, String(defaults.tuning.transferConcurrency))
+  check('engine transfer concurrency is clamped to 1..4',
+    clamped.tuning.transferConcurrency === 4 && fractional.tuning.transferConcurrency === 2 && low.tuning.transferConcurrency === 1,
+    JSON.stringify([clamped.tuning.transferConcurrency, fractional.tuning.transferConcurrency, low.tuning.transferConcurrency]))
+  defaults.dispose()
+  clamped.dispose()
+  fractional.dispose()
+  low.dispose()
 }
 
 for (const cleanup of cleanups.reverse()) {

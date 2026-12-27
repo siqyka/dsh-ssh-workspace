@@ -112,6 +112,7 @@ export function fingerprintOf (publicKeyLine) {
  * @param {string} [options.password] - when set, password auth is accepted.
  * @param {boolean} [options.allowPublicKey] - accept any public key (default true).
  * @param {boolean} [options.acceptSftp] - answer `sftp` subsystem requests; false leaves them pending so a test can exercise the open timeout (default true).
+ * @param {boolean} [options.holdTcpip] - with `allowForwarding`, leave `direct-tcpip` requests pending without answering (exercises tunnel open deadlines and hop drops).
  * @param {(channel: object) => void} [options.onExec] - called per exec request with `{command, stream}`.
  * @param {(sftp: object) => void} [options.onSftp] - called once per SFTP channel.
  * @returns {Promise<object>} the running server handle.
@@ -251,6 +252,9 @@ export async function startFakeSshServer (options = {}) {
             rejectTcpip()
             return
           }
+          // Simulates a bastion whose channel-open never gets an answer (an
+          // upstream SYN blackhole): neither accepted nor rejected.
+          if (options.holdTcpip === true) return
           const upstream = net.connect(info.destPort, info.destIP)
           upstream.once('connect', () => {
             // The LOCAL port this tunnel leaves from. Comparing it with what

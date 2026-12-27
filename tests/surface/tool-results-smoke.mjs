@@ -51,7 +51,7 @@ function check (name, condition, detail) {
 
 console.log(`\n=== tool result conformance (${pluginRoot}) ===\n`)
 
-const { workspaceTools, defineTool, drainProjectionDrops } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
+const { workspaceTools, defineTool, drainProjectionDrops, mapExecDiagnosticPath } = await import(pathToFileURL(path.join(pluginRoot, 'src/surface/tools.js')).href)
 const { SshWorkspaceEngine } = await import(pathToFileURL(path.join(pluginRoot, 'src/engine/engine.js')).href)
 const { RemoteFileSystem } = await import(pathToFileURL(path.join(pluginRoot, 'src/fs/remote-fs.js')).href)
 const { Diagnostics } = await import(pathToFileURL(path.join(pluginRoot, 'src/core/diagnostics.js')).href)
@@ -435,6 +435,286 @@ console.log('\n[the projection primitives still detect, in isolation]')
   check('validateValue reports a nested undeclared key',
     nested.some(line => line.includes('rows[0].extra')),
     JSON.stringify(nested))
+}
+
+// ---------------------------------------------------------------------------
+// FF/30: compiler diagnostics and the diagnostic path mapping boundary
+// ---------------------------------------------------------------------------
+console.log('\n[mapExecDiagnosticPath: attribution stays inside mounted roots]')
+{
+  const roots = ['ssh://devbox/srv/app', 'ssh://other/srv/other']
+  const base = { alias: 'devbox', roots }
+  const mapped = (result, expectedPath, expectedTarget) =>
+    result.path === expectedPath && result.openable === true && result.target === expectedTarget
+  const unmapped = (result, expectedPath) =>
+    result.path === expectedPath && result.openable === false && !('target' in result)
+
+  const inside = mapExecDiagnosticPath('/srv/app/src/a.c', base)
+  check('an absolute path inside a mounted root maps to an openable ssh:// target',
+    mapped(inside, 'ssh://devbox/srv/app/src/a.c', 'ssh://devbox/srv/app/src/a.c'), JSON.stringify(inside))
+
+  const outside = mapExecDiagnosticPath('/etc/passwd', base)
+  check('an absolute path outside mounted roots stays unopenable with no target',
+    unmapped(outside, '/etc/passwd'), JSON.stringify(outside))
+
+  const lexical = mapExecDiagnosticPath('/srv/app/src/../ok.c', base)
+  check('a .. that stays inside the root still opens',
+    mapped(lexical, 'ssh://devbox/srv/app/ok.c', 'ssh://devbox/srv/app/ok.c'),
+    JSON.stringify(lexical))
+  const escaped = mapExecDiagnosticPath('/srv/app/../../etc/passwd', base)
+  check('a .. that escapes the root becomes unopenable',
+    unmapped(escaped, '/srv/app/../../etc/passwd'), JSON.stringify(escaped))
+
+  const sshInside = mapExecDiagnosticPath('ssh://devbox/srv/app/src/a.c', base)
+  check('an ssh:// spelling inside a root maps to its canonical target',
+    mapped(sshInside, 'ssh://devbox/srv/app/src/a.c', 'ssh://devbox/srv/app/src/a.c'), JSON.stringify(sshInside))
+  const sshEscaped = mapExecDiagnosticPath('ssh://devbox/srv/app/../../etc/passwd', base)
+  check('an ssh:// spelling whose .. escapes the root stays unopenable',
+    unmapped(sshEscaped, 'ssh://devbox/srv/app/../../etc/passwd'), JSON.stringify(sshEscaped))
+  const crossHost = mapExecDiagnosticPath('ssh://other/srv/other/a.c', base)
+  check('a cross-host ssh:// spelling is never guessed openable',
+    unmapped(crossHost, 'ssh://other/srv/other/a.c'), JSON.stringify(crossHost))
+  const sameHostOutsideRoot = mapExecDiagnosticPath('ssh://devbox/opt/x.c', base)
+  check('an ssh:// spelling outside the same host roots is unopenable',
+    unmapped(sameHostOutsideRoot, 'ssh://devbox/opt/x.c'), JSON.stringify(sameHostOutsideRoot))
+  const malformed = mapExecDiagnosticPath('ssh://devbox', base)
+  check('a malformed ssh:// spelling is rejected safely', unmapped(malformed, 'ssh://devbox'), JSON.stringify(malformed))
+
+  const relative = mapExecDiagnosticPath('a.c', { ...base, cwd: '/srv/app/src' })
+  check('a relative path resolves against the exec cwd, keeping its raw spelling',
+    relative.path === 'a.c' && relative.openable === true && relative.target === 'ssh://devbox/srv/app/src/a.c',
+    JSON.stringify(relative))
+  const relativeEscape = mapExecDiagnosticPath('../../etc/passwd', { ...base, cwd: '/srv/app/src' })
+  check('a relative path escaping the mounted root stays unopenable',
+    unmapped(relativeEscape, '../../etc/passwd'), JSON.stringify(relativeEscape))
+  const sshCwd = mapExecDiagnosticPath('src/a.c', { ...base, cwd: 'ssh://devbox/srv/app' })
+  check('an ssh:// exec cwd on the same host resolves relative paths',
+    sshCwd.openable === true && sshCwd.target === 'ssh://devbox/srv/app/src/a.c', JSON.stringify(sshCwd))
+  const sessionRelative = mapExecDiagnosticPath('b.c', { alias: 'devbox', roots, sessionCwd: 'ssh://devbox/srv/app' })
+  check('the session cwd is the fallback base for relative paths',
+    sessionRelative.openable === true && sessionRelative.target === 'ssh://devbox/srv/app/b.c', JSON.stringify(sessionRelative))
+  const otherHostCwd = mapExecDiagnosticPath('x.c', { ...base, cwd: 'ssh://other/srv/other' })
+  check('an exec cwd on another host is not used as a base',
+    unmapped(otherHostCwd, 'x.c'), JSON.stringify(otherHostCwd))
+  const noBase = mapExecDiagnosticPath('b.c', base)
+  check('a relative path without any cwd base is unopenable', unmapped(noBase, 'b.c'), JSON.stringify(noBase))
+
+  let passthroughSeen = []
+  const passthrough = {
+    matches (spelling) {
+      passthroughSeen.push(spelling)
+      return spelling === 'local:C:\\work\\a.c' || spelling === 'C:\\work\\b.c' || spelling === 'C:/src/c.c'
+    },
+    localSpelling: spelling => spelling.startsWith('local:') ? spelling.slice('local:'.length) : spelling,
+  }
+  const localCtx = { ...base, passthrough }
+  const localScheme = mapExecDiagnosticPath('local:C:\\work\\a.c', localCtx)
+  check('a matched local: scheme opens at its local spelling',
+    mapped(localScheme, 'C:\\work\\a.c', 'C:\\work\\a.c'), JSON.stringify(localScheme))
+  const drive = mapExecDiagnosticPath('C:\\work\\b.c', localCtx)
+  check('a matched Windows drive path opens as itself',
+    mapped(drive, 'C:\\work\\b.c', 'C:\\work\\b.c'), JSON.stringify(drive))
+  const forward = mapExecDiagnosticPath('C:/src/c.c', localCtx)
+  check('a forward-slash drive path is checked through the same passthrough',
+    forward.openable === true && forward.target === 'C:/src/c.c', JSON.stringify(forward))
+  const unlisted = mapExecDiagnosticPath('C:\\work\\unlisted.c', localCtx)
+  check('an unmatched local path stays unopenable', unmapped(unlisted, 'C:\\work\\unlisted.c'), JSON.stringify(unlisted))
+  const schemeUnlisted = mapExecDiagnosticPath('local:C:\\work\\unlisted.c', localCtx)
+  check('an unmatched local: spelling stays unopenable',
+    unmapped(schemeUnlisted, 'local:C:\\work\\unlisted.c'), JSON.stringify(schemeUnlisted))
+  check('passthrough.matches received the exact spellings', passthroughSeen.includes('local:C:\\work\\a.c') && passthroughSeen.includes('C:\\work\\b.c'),
+    JSON.stringify(passthroughSeen))
+  const noPassthrough = mapExecDiagnosticPath('C:\\work\\b.c', base)
+  check('a drive path without passthrough configured is unopenable',
+    unmapped(noPassthrough, 'C:\\work\\b.c'), JSON.stringify(noPassthrough))
+  const throwingPassthrough = { matches () { throw new Error('boom') } }
+  const thrown = mapExecDiagnosticPath('C:\\work\\b.c', { ...base, passthrough: throwingPassthrough })
+  check('a throwing passthrough.matches fails closed',
+    unmapped(thrown, 'C:\\work\\b.c'), JSON.stringify(thrown))
+  const truthyPassthrough = { matches: () => 'yes' }
+  const nonBoolean = mapExecDiagnosticPath('C:\\work\\b.c', { ...base, passthrough: truthyPassthrough })
+  check('only a literal true from passthrough.matches opens a local path',
+    unmapped(nonBoolean, 'C:\\work\\b.c'), JSON.stringify(nonBoolean))
+
+  let localChecks = 0
+  const alwaysLocal = { matches: () => { localChecks += 1; return true }, localSpelling: s => s }
+  const absoluteOutside = mapExecDiagnosticPath('/etc/passwd', { ...base, passthrough: alwaysLocal })
+  check('an absolute POSIX path is judged as remote, never as local passthrough',
+    unmapped(absoluteOutside, '/etc/passwd') && localChecks === 0, `${JSON.stringify(absoluteOutside)} checks=${localChecks}`)
+
+  const junkRoots = mapExecDiagnosticPath('/srv/app/x.c', { alias: 'devbox', roots: ['not-a-remote', 'ssh://bad', 'ssh://devbox/srv/app'] })
+  check('malformed root entries are skipped rather than doing harm',
+    junkRoots.openable === true && junkRoots.target === 'ssh://devbox/srv/app/x.c', JSON.stringify(junkRoots))
+  const noRoots = mapExecDiagnosticPath('/srv/app/x.c', { alias: 'devbox', roots: 'nope' })
+  check('a non-array roots value attributes nothing', unmapped(noRoots, '/srv/app/x.c'), JSON.stringify(noRoots))
+  const empty = mapExecDiagnosticPath('', base)
+  check('an empty path is unopenable and has no target', unmapped(empty, ''), JSON.stringify(empty))
+}
+
+console.log('\n[ssh_workspace_exec: diagnostics round-trip through execute and schema]')
+{
+  const roots = ['ssh://devbox/srv/app']
+  let execResult = {
+    success: false,
+    exitCode: 1,
+    timedOut: false,
+    stdout: '[1/2] Building\n',
+    stderr: [
+      "src/main.c:12:5: error: 'x' undeclared",
+      "/home/dev/my proj/a.c:7: warning: unused variable 'y' [-Wunused-variable]",
+      'C:\\work\\local.c:2:1: error: local passthrough',
+      'src/util.c:3:1: note: declared here',
+    ].join('\n'),
+    truncated: false,
+    durationMs: 7,
+  }
+  let execCalls = 0
+  const stubEngine = {
+    audit: { record () {} },
+    assertNotDisabled () {},
+    async exec () {
+      execCalls += 1
+      return execResult
+    },
+  }
+  const passthrough = {
+    matches: spelling => spelling.startsWith('C:\\'),
+    localSpelling: spelling => spelling,
+  }
+  const stubRouter = { listRoots: () => roots, passthrough }
+  const workingDirectory = { get: () => 'ssh://devbox/srv/app' }
+  const stubCtx = {
+    config: {},
+    get: name => (name === 'workingDirectory' ? workingDirectory : undefined),
+  }
+  const stubTools = workspaceTools(stubCtx, stubEngine, stubRouter, { list: () => [] }, { list: () => [] })
+  const execTool = stubTools.find(tool => tool.name === 'ssh_workspace_exec')
+  const exec = { agent: { session: { id: 'sess-1', header: { cwd: 'ssh://devbox/srv/app' } } } }
+
+  drainProjectionDrops()
+  const value = await execTool.execute({ alias: 'devbox', command: 'make', cwd: '/srv/app' }, exec)
+  check('execTool returned without throwing', value?.success === false && value.exitCode === 1, JSON.stringify(value?.error))
+  const drops = drainProjectionDrops()
+  check('diagnostics projection drops nothing', drops.length === 0, JSON.stringify(drops))
+  check('the compiler output becomes four diagnostics',
+    Array.isArray(value.diagnostics) && value.diagnostics.length === 4,
+    JSON.stringify(value.diagnostics))
+  const [first, second, third, fourth] = value.diagnostics ?? []
+  check('a relative gcc diagnostic maps into the mounted root',
+    first?.path === 'src/main.c' && first.line === 12 && first.col === 5 && first.severity === 'error' &&
+      first.openable === true && first.target === 'ssh://devbox/srv/app/src/main.c',
+    JSON.stringify(first))
+  check('an out-of-root absolute diagnostic keeps its text without a target',
+    second?.path === '/home/dev/my proj/a.c' && second.line === 7 && second.severity === 'warning' &&
+      second.code === '-Wunused-variable' && second.openable === false && !('target' in (second ?? {})),
+    JSON.stringify(second))
+  check('a passthrough-approved local diagnostic opens at its local path',
+    third?.path === 'C:\\work\\local.c' && third.openable === true && third.target === 'C:\\work\\local.c',
+    JSON.stringify(third))
+  check('a note diagnostic maps too',
+    fourth?.path === 'src/util.c' && fourth.line === 3 && fourth.severity === 'note' &&
+      fourth.openable === true && fourth.target === 'ssh://devbox/srv/app/src/util.c',
+    JSON.stringify(fourth))
+
+  const schema = execTool.output.schema
+  const projection = projectValue(schema, value)
+  check('the returned value is already a fixed point of the output schema',
+    projection.dropped.length === 0, JSON.stringify(projection.dropped))
+  const schemaErrors = validateValue(schema, projection.value)
+  check('the diagnostics-bearing result satisfies the output schema',
+    schemaErrors.length === 0, schemaErrors.join('; '))
+  check('diagnostics is declared as an optional schema property',
+    schema.properties?.diagnostics?.type === 'array' &&
+      !schema.required?.includes('diagnostics') &&
+      schema.properties.diagnostics.required !== true)
+
+  const rendered = execTool.output.render({}, projection.value)
+  const renderedText = rendered.map(block => block.text).join('\n')
+  check('render() stays a plain text block list',
+    Array.isArray(rendered) && rendered.every(block => block.type === 'text' && typeof block.text === 'string'),
+    JSON.stringify(rendered))
+  check('render() appends a diagnostic list with targets and raw paths',
+    renderedText.includes('diagnostics (4):') &&
+      renderedText.includes('- [error] ssh://devbox/srv/app/src/main.c:12:5 \'x\' undeclared') &&
+      renderedText.includes('- [warning] /home/dev/my proj/a.c:7 unused variable') &&
+      renderedText.includes('- [error] C:\\work\\local.c:2:1 local passthrough'),
+    renderedText)
+  check('render() does not fabricate markdown links', !renderedText.includes(']('), renderedText)
+
+  execResult = {
+    success: true,
+    exitCode: 0,
+    timedOut: false,
+    stdout: '12:30:00 build ok\nsrc/foo.c:12: unused\n',
+    stderr: '',
+    truncated: false,
+    durationMs: 3,
+  }
+  const clean = await execTool.execute({ alias: 'devbox', command: 'true' }, exec)
+  check('ordinary output returns diagnostics: []',
+    Array.isArray(clean.diagnostics) && clean.diagnostics.length === 0,
+    JSON.stringify(clean.diagnostics))
+  const cleanText = execTool.output.render({}, clean).map(block => block.text).join('\n')
+  check('render() leaves a diagnostic-free result unchanged',
+    cleanText.includes('[exit code: 0]') && cleanText.includes('stdout:\n12:30:00 build ok') && !cleanText.includes('diagnostics ('),
+    cleanText)
+
+  const unfilled = {
+    success: false,
+    exitCode: null,
+    timedOut: false,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    durationMs: 0,
+    error: 'refused',
+  }
+  check('a refusal result without diagnostics satisfies the schema',
+    validateValue(schema, unfilled).length === 0, validateValue(schema, unfilled).join('; '))
+  const job = {
+    success: true,
+    exitCode: null,
+    timedOut: false,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    durationMs: 12,
+    jobId: 'job-1',
+    promoted: true,
+  }
+  check('a background job result without diagnostics satisfies the schema',
+    validateValue(schema, job).length === 0, validateValue(schema, job).join('; '))
+  const jobText = execTool.output.render({}, job).map(block => block.text).join('\n')
+  check('a background job render still names the job', jobText.includes('job-1') && jobText.includes('job_output'), jobText)
+
+  // The read-only refusal path returns before engine.exec, so its result has no
+  // diagnostics key at all and must still pass schema validation.
+  let refusedExecCalls = 0
+  const refusedEngine = {
+    audit: { record () {} },
+    assertNotDisabled () {},
+    async exec () { refusedExecCalls += 1; return execResult },
+  }
+  const readOnlyCtx = {
+    config: {},
+    get: name => {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'read-only' }) }
+      return undefined
+    },
+  }
+  const refusedTools = workspaceTools(readOnlyCtx, refusedEngine, stubRouter, { list: () => [] }, { list: () => [] })
+  const refusedTool = refusedTools.find(tool => tool.name === 'ssh_workspace_exec')
+  const refusal = await refusedTool.execute({ alias: 'devbox', command: 'make' }, exec)
+  check('a read-only session refusal runs nothing and carries no diagnostics',
+    refusal.success === false && refusedExecCalls === 0 && !('diagnostics' in refusal),
+    JSON.stringify(refusal))
+  check('the refusal result still satisfies the output schema',
+    validateValue(refusedTool.output.schema, refusal).length === 0,
+    validateValue(refusedTool.output.schema, refusal).join('; '))
+  const refusalText = refusedTool.output.render({}, refusal).map(block => block.text).join('\n')
+  check('a refusal renders its error text',
+    refusalText.includes('cannot run a remote command') && refusalText.includes('read-only') && !refusalText.includes('diagnostics ('),
+    refusalText)
 }
 
 engine.dispose()

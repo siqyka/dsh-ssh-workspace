@@ -166,6 +166,7 @@ export default `
   --sshwsp-z-mask: 100;
   --sshwsp-z-dialog: 200;
   --sshwsp-z-menu: 300;
+  --sshwsp-z-nested: 1300;
 }
 
 /* The light layer overrides ONLY what the Host's own light palette cannot
@@ -275,6 +276,20 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-host-addr { margin-top: 4px; font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); font-family: var(--sshwsp-mono); }
 .sshwsp-host-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 6px; font-variant-numeric: tabular-nums; }
 .sshwsp-host-desc { font-size: var(--sshwsp-font-xs); color: var(--sshwsp-muted); margin-top: 6px; overflow-wrap: anywhere; }
+.sshwsp-host-card-addr { flex-wrap: wrap; row-gap: 4px; column-gap: 8px; }
+.sshwsp-host-jump {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: var(--sshwsp-radius-pill);
+  font-size: var(--sshwsp-font-2xs);
+  line-height: 1.5;
+  color: var(--sshwsp-accent);
+  background: var(--sshwsp-accent-soft);
+  overflow-wrap: anywhere;
+}
 .sshwsp-host-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sshwsp-host-lastused { font-size: var(--sshwsp-font-2xs); color: var(--sshwsp-faint); margin-top: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sshwsp-host-auto-row { position: absolute; top: 9px; right: 11px; display: inline-flex; align-items: center; gap: 10px; }
@@ -858,7 +873,12 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-dot-warn { background: var(--sshwsp-warn); }
 .sshwsp-dot-off { background: var(--sshwsp-muted); }
 .sshwsp-error { color: var(--sshwsp-danger); font-size: var(--sshwsp-font-xs); margin-top: 4px; }
+.sshwsp-failure-detail-text { margin: 0; max-height: 50vh; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--sshwsp-track) transparent; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-xs); line-height: 1.55; color: var(--sshwsp-text); user-select: text; cursor: text; }
 .sshwsp-backdrop { position: fixed; inset: 0; background: var(--sshwsp-mask); display: flex; align-items: center; justify-content: center; z-index: var(--sshwsp-z-mask); animation: sshwsp-fade-in 120ms ease-out; }
+/* Opened from inside a host Modal (host modal root layer is 1000) and
+   portalled to body alongside it: without this layer the host backdrop and
+   dialog paint over our dialog. Above host menus, below host alert tiers. */
+.sshwsp-backdrop-nested { z-index: var(--sshwsp-z-nested); }
 .sshwsp-dialog { background: var(--sshwsp-surface-3); border: 1px solid var(--sshwsp-border); border-radius: var(--sshwsp-radius-md); width: 620px; max-width: 90vw; max-height: min(86vh, 720px); display: flex; flex-direction: column; box-shadow: var(--sshwsp-shadow); animation: sshwsp-dialog-in 140ms ease-out; }
 .sshwsp-dialog-narrow { width: 480px; }
 /* Dialogs whose body holds a scrolling list need a HEIGHT, not just a cap: with

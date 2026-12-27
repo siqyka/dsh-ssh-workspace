@@ -83,6 +83,13 @@ for (const file of cssFiles) {
   bareBackticks += [...raw.slice(open + 1, close).matchAll(/(?<!\\)(?:\\\\)*\u0060/gu)].length
 }
 
+// `injectStyles` appends the capability-dependent folder-icon rules after the
+// `*.css.js` sheets; the test vm has no global `CSS`, so `supportsHasSelector()`
+// is false and the fallback rules are the exact text it appends.
+const stylesIndexMod = await import(pathToFileURL(path.join(stylesDir, 'index.js')).href)
+css += stylesIndexMod.folderIconRules(false)
+cssMin += stylesIndexMod.folderIconRules(false)
+
 // ---- 0. the sheet the runtime produces IS the sheet checked below -----------
 //
 // Everything after this point reads the CSS as TEXT, and text survives a broken

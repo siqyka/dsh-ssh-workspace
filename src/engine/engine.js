@@ -77,10 +77,12 @@ export class SshWorkspaceEngine {
   /**
    * @param {object} [options.logger] - a Cordis logger, when available.
    * @param {object} [options.reconnect] - background-reconnect policy overrides, or `false` to disable background retry.
+   * @param {number} [options.transferConcurrency] - parallel chunks per single-file transfer, clamped to 1–4 (default 1).
    */
   constructor (options = {}) {
     this.store = options.store ?? new HostStore()
     this.logger = options.logger
+    const rawTransferConcurrency = Number(options.transferConcurrency)
     this.tuning = {
       idleTimeoutMs: tuningOf(options.idleTimeoutMs, DEFAULTS.idleTimeoutMs),
       connectTimeoutMs: tuningOf(options.connectTimeoutMs, DEFAULTS.connectTimeoutMs),
@@ -89,6 +91,10 @@ export class SshWorkspaceEngine {
       sweepIntervalMs: tuningOf(options.sweepIntervalMs, DEFAULTS.sweepIntervalMs),
       sftpOpenTimeoutMs: tuningOf(options.sftpOpenTimeoutMs, DEFAULTS.sftpOpenTimeoutMs),
       sftpOperationTimeoutMs: tuningOf(options.sftpOperationTimeoutMs, DEFAULTS.sftpOperationTimeoutMs),
+      // One is the historical serial path; four is the hard parallel ceiling.
+      transferConcurrency: Number.isFinite(rawTransferConcurrency)
+        ? Math.min(4, Math.max(1, Math.floor(rawTransferConcurrency)))
+        : 1,
     }
     /** @type {Map<string, object>} alias → live connection record. */
     this.pool = new Map()
@@ -107,6 +113,8 @@ export class SshWorkspaceEngine {
     this.generations = new Map()
     /** @type {Map<string, Promise<object>>} alias → in-flight acquire. */
     this.acquiring = new Map()
+    /** @type {Map<string, {controller: AbortController, timer: object}>} alias → cancel handle for `acquiring`. */
+    this.acquiringControls = new Map()
     /**
      * Aliases the boot auto-connect restore queued or is dialing, so `/status`
      * reports "connecting" from the first poll.
@@ -677,6 +685,8 @@ export class SshWorkspaceEngine {
     if (this.disposed) return
     this.disposed = true
     clearInterval(this.sweeper)
+    for (const alias of [...this.acquiringControls.keys()]) this.abortAcquire(alias)
+    this.autoConnectPending?.clear?.()
     this.reconnector?.dispose()
     for (const [alias, record] of this.pool) this.closeRecord(alias, record)
     this.pool.clear()
@@ -741,21 +751,50 @@ export class SshWorkspaceEngine {
     }
     const sftp = record.sftp
     const streamSftp = record.streamSftp
+    const transferSftp = record.transferSftp
     // Clear before ending so the lifecycle listeners see a stale channel and
     // do not re-enter closeRecord for this deliberate teardown.
     record.sftp = undefined
     record.streamSftp = undefined
+    record.transferSftp = undefined
     try { sftp?.end?.() } catch { /* channel already gone */ }
     try { streamSftp?.end?.() } catch { /* channel already gone */ }
+    try { transferSftp?.end?.() } catch { /* channel already gone */ }
     try { record.client.end() } catch { /* socket already gone */ }
     // Hops are separate connections; closing the target does not close them.
     try { record.jumpChain?.close?.() } catch { /* already gone */ }
+  }
+
+  /**
+   * Cancel an in-flight pooled dial (or a boot auto-connect entry still queued
+   * behind an earlier dial) for one alias, without touching its pool record.
+   * Slots are removed BEFORE aborting so the dying attempt's `finally` cannot
+   * clear a newer slot and a later acquire dials fresh settings immediately.
+   *
+   * @param {string} alias - host alias.
+   * @returns {boolean} true when an in-flight dial or queued entry was present.
+   */
+  abortAcquire (alias) {
+    const target = String(alias)
+    const hadPending = this.acquiring.has(target) || this.autoConnectPending?.has(target) === true
+    this.autoConnectPending?.delete(target)
+    this.acquiring.delete(target)
+    const control = this.acquiringControls.get(target)
+    this.acquiringControls.delete(target)
+    if (control !== undefined) {
+      clearTimeout(control.timer)
+      try { control.controller.abort() } catch { /* teardown must not throw on abort */ }
+    }
+    return hadPending
   }
 
   /** Drop the pooled connection because its configuration changed; next use reconnects. */
   forget (alias) {
     // A host edit or delete invalidates any fingerprint capture still in flight.
     this.#bumpHostKeyEpoch(String(alias))
+    // A dial started under the OLD descriptor must not keep holding the
+    // `connecting` badge or make future acquires join its stale socket.
+    this.abortAcquire(alias)
     // A deliberate disconnect / config edit cancels background retry: retrying
     // the old descriptor would fight the edit, and the close handler is
     // identity-guarded.
@@ -1222,30 +1261,74 @@ export class SshWorkspaceEngine {
       this.closeRecord(alias, existing)
     }
     const pending = this.acquiring.get(alias)
-    if (pending !== undefined) return await pending
-    const task = this.#connect(alias, options.signal)
+    if (pending !== undefined) return await this.#joinAcquire(pending, options.signal)
+    const { controller, timer, forwardAbort } = this.#acquireController(alias, options.signal)
+    const task = this.#connect(alias, controller.signal)
     this.acquiring.set(alias, task)
+    this.acquiringControls.set(alias, { controller, timer })
     try {
       return await task
     } catch (error) {
-      // Remember the failure before any retry decision: it is the only status
-      // channel for a fatal failure that arms no loop row.
-      this.failures.set(alias, error instanceof Error ? error.message : String(error))
-      // Foreground failures are a status transition; background attempts and
-      // caller aborts are handled elsewhere.
-      if (options.background !== true && error?.name !== 'AbortError' && options.signal?.aborted !== true) {
-        const kind = typeof error?.kind === 'string' ? error.kind : 'unknown'
-        const headline = String(error instanceof Error ? error.message : error).split('\n')[0]
-        this.diagnostics.record(KINDS.connectFailed, `connect failed (${kind}): ${headline}`, { alias })
-      }
-      // Hand a failed foreground acquire to the background loop so recovery
-      // does not depend on the next user action; never retry fatal failures.
-      if (options.background !== true && this.reconnector !== undefined && error?.fatal !== true) {
-        this.reconnector.noteLost(alias, error instanceof Error ? error.message : String(error))
-      }
+      this.#acquireFailed(alias, error, options.background === true)
       throw error
     } finally {
+      clearTimeout(timer)
+      options.signal?.removeEventListener?.('abort', forwardAbort)
       if (this.acquiring.get(alias) === task) this.acquiring.delete(alias)
+      if (this.acquiringControls.get(alias)?.controller === controller) this.acquiringControls.delete(alias)
+    }
+  }
+
+  /** Await an existing in-flight acquire while still honouring this caller's abort signal. */
+  async #joinAcquire (pending, signal) {
+    if (signal === undefined || typeof signal.addEventListener !== 'function') return await pending
+    return await new Promise((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort)
+        reject(signal.reason ?? Object.assign(new Error('connection attempt aborted'), { name: 'AbortError' }))
+      }
+      if (signal.aborted === true) { onAbort(); return }
+      signal.addEventListener('abort', onAbort, { once: true })
+      pending.then(
+        (value) => { signal.removeEventListener('abort', onAbort); resolve(value) },
+        (error) => { signal.removeEventListener('abort', onAbort); reject(error) },
+      )
+    })
+  }
+
+  /** Build the engine-owned controller and overall deadline for one fresh acquire task. */
+  #acquireController (alias, externalSignal) {
+    const controller = new AbortController()
+    const forwardAbort = () => { controller.abort(externalSignal?.reason) }
+    if (externalSignal !== undefined) {
+      if (externalSignal.aborted === true) forwardAbort()
+      else externalSignal.addEventListener?.('abort', forwardAbort, { once: true })
+    }
+    // Bounds multi-hop chains whose per-hop timeouts alone could add up (and
+    // callers that pass no signal/deadline of their own at all).
+    const budgetMs = Math.max(this.tuning.connectTimeoutMs * 4, 60_000)
+    const timer = setTimeout(() => {
+      const timeout = new Error(`connection attempt to ${JSON.stringify(alias)} timed out after ${budgetMs} ms`)
+      timeout.code = 'ETIMEDOUT'
+      controller.abort(timeout)
+    }, budgetMs)
+    if (typeof timer.unref === 'function') timer.unref()
+    return { controller, timer, forwardAbort }
+  }
+
+  /** Record a real acquire failure (never a deliberate abort) and arm background recovery. */
+  #acquireFailed (alias, error, background) {
+    // Deliberate cancellation is not a failure and must not paint the card red.
+    if (error?.name === 'AbortError') return
+    this.failures.set(alias, error instanceof Error ? error.message : String(error))
+    if (background) return
+    const kind = typeof error?.kind === 'string' ? error.kind : 'unknown'
+    const headline = String(error instanceof Error ? error.message : error).split('\n')[0]
+    this.diagnostics.record(KINDS.connectFailed, `connect failed (${kind}): ${headline}`, { alias })
+    // Hand a failed foreground acquire to the background loop so recovery
+    // does not depend on the next user action; never retry fatal failures.
+    if (this.reconnector !== undefined && error?.fatal !== true) {
+      this.reconnector.noteLost(alias, error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -1294,6 +1377,12 @@ export class SshWorkspaceEngine {
         reject(enrichConnectError(resolved.alias, resolved, error, this.tuning.connectTimeoutMs))
       }
       const onAbort = () => {
+        // Preserve an explicit abort reason (e.g. overall budget timeout with
+        // code ETIMEDOUT); a plain abort() carries the default AbortError.
+        if (signal?.reason instanceof Error) {
+          fail(signal.reason)
+          return
+        }
         const aborted = new Error(`connection attempt to ${JSON.stringify(resolved.alias)} was aborted`)
         aborted.name = 'AbortError'
         fail(aborted)
@@ -1349,22 +1438,31 @@ export class SshWorkspaceEngine {
     // Each hop is its own SSH connection chained through forwarded TCP channels,
     // tied to this record's lifetime (see `closeRecord`).
     const chain = await this.#openJumpChain(resolved, signal)
-    // An agent attached only for forwarding must answer before joining; a dead
-    // Pageant would otherwise replace the real auth error. Agent AUTH still
-    // wants its endpoint regardless.
-    if (config.agent !== undefined && resolved.auth?.kind !== 'agent') {
-      if (!await agentIsReachable(config.agent)) {
-        // Inert, not fatal: the command channels simply open without the flag.
-        config.agent = undefined
-        this.logger?.info?.(`ssh-workspace: ${alias} asks for agent forwarding but no agent is reachable; commands run without it`)
+    let client
+    try {
+      // An agent attached only for forwarding must answer before joining; a dead
+      // Pageant would otherwise replace the real auth error. Agent AUTH still
+      // wants its endpoint regardless.
+      if (config.agent !== undefined && resolved.auth?.kind !== 'agent') {
+        if (!await agentIsReachable(config.agent)) {
+          // Inert, not fatal: the command channels simply open without the flag.
+          config.agent = undefined
+          this.logger?.info?.(`ssh-workspace: ${alias} asks for agent forwarding but no agent is reachable; commands run without it`)
+        }
       }
+      if (chain.sock !== undefined) config.sock = chain.sock
+      // A refused host key is recorded here because ssh2's transport error cannot
+      // carry the details.
+      const hostKey = { mismatch: undefined, unpinned: undefined }
+      config.hostVerifier = this.#makeHostKeyVerifier(resolved, hostKey)
+      client = await this.#dial(config, resolved, hostKey, signal)
+    } catch (error) {
+      // The target never entered the pool to own `chain` (closeRecord only runs
+      // on pooled records): close the bastion sessions opened for this attempt,
+      // or a failed target dial leaks live hop connections indefinitely.
+      try { chain.close() } catch { /* already closed */ }
+      throw error
     }
-    if (chain.sock !== undefined) config.sock = chain.sock
-    // A refused host key is recorded here because ssh2's transport error cannot
-    // carry the details.
-    const hostKey = { mismatch: undefined, unpinned: undefined }
-    config.hostVerifier = this.#makeHostKeyVerifier(resolved, hostKey)
-    const client = await this.#dial(config, resolved, hostKey, signal)
 
     /** @type {object} */
     // `holds` counts long-lived consumers (port forwards) so the sweeper keeps
@@ -1373,7 +1471,7 @@ export class SshWorkspaceEngine {
     this.generations.set(alias, (this.generations.get(alias) ?? 0) + 1)
     // Mirror the host's forwarding wish for per-channel opens; SFTP stays
     // without it.
-    const record = { alias, client, sftp: undefined, streamSftp: undefined, idleAt: Date.now(), inFlight: 0, holds: 0, broken: false, jumpChain: chain, generation: this.generations.get(alias), createdAt: Date.now(), agentForward: resolved.agentForward === true,
+    const record = { alias, client, sftp: undefined, streamSftp: undefined, transferSftp: undefined, idleAt: Date.now(), inFlight: 0, holds: 0, broken: false, jumpChain: chain, generation: this.generations.get(alias), createdAt: Date.now(), agentForward: resolved.agentForward === true,
       // Stamp taken after `resolve()` so a file changing between the two steps
       // cannot leave the record believing it is current.
       configStamp: this.store.configStamp() }
@@ -1441,18 +1539,7 @@ export class SshWorkspaceEngine {
     /** @type {Array<{alias: string, user: string, host: string, port: number, auth: object, agentForward?: boolean, compress?: boolean}>} */
     const plan = []
     for (const hop of chain.hops) {
-      let hopResolved
-      try {
-        hopResolved = this.store.resolve(hop.host)
-      } catch (error) {
-        throw new Error(`ProxyJump hop ${JSON.stringify(hop.host)} (${describeChain(chain)}): ${error instanceof Error ? error.message : String(error)}`)
-      }
-      plan.push({
-        ...hopResolved,
-        // `user@` / `:port` in the chain override the resolved entry.
-        ...(hop.user === undefined ? {} : { user: hop.user }),
-        ...(hop.port === undefined ? {} : { port: hop.port }),
-      })
+      plan.push(this.#resolveJumpHop(hop, chain))
     }
     /** @type {Array<{client: any, alias: string}>} */
     const opened = []
@@ -1468,62 +1555,13 @@ export class SshWorkspaceEngine {
         signal?.throwIfAborted?.()
         const hop = plan[index]
         const hopConfig = await this.connectConfig(hop)
+        signal?.throwIfAborted?.()
         if (sock !== undefined) hopConfig.sock = sock
         const hopKeyState = { mismatch: undefined, unpinned: undefined }
         hopConfig.hostVerifier = probe
           ? this.#makeProbeHostKeyVerifier({ ...hop }, hopKeyState, { refuseUnrecorded: true })
           : this.#makeHostKeyVerifier({ ...hop }, hopKeyState)
-        const hopClient = await new Promise((resolve, reject) => {
-          const candidate = new Client()
-          let settled = false
-          const fail = (error) => {
-            if (settled) return
-            settled = true
-            try { candidate.destroy() } catch { /* already closed */ }
-            if (hopKeyState.error !== undefined) {
-              reject(hopKeyState.error)
-              return
-            }
-            if (hopKeyState.unpinned !== undefined) {
-              if (probe) {
-                // The hop's key was refused before any credential left this
-                // machine; remember the fingerprint it showed so the panel
-                // offers 「待确认指纹」 for the hop after a failed test.
-                this.#rememberPendingHostKey(hop.alias, hopKeyState.unpinned)
-              }
-              reject(hostKeyUnpinnedError(hop.alias, hop, hopKeyState.unpinned, error))
-              return
-            }
-            if (hopKeyState.mismatch !== undefined) {
-              reject(hostKeyMismatchError(hop.alias, hop, hopKeyState.mismatch, error))
-              return
-            }
-            reject(error instanceof Error ? error : new Error(String(error)))
-          }
-          candidate.once('ready', () => {
-            if (settled) return
-            settled = true
-            resolve(candidate)
-          })
-          candidate.on('keyboard-interactive', (name, instructions, lang, prompts, finish) => {
-            if (hopConfig.password !== undefined && prompts.length > 0 && prompts.every(prompt => /password/iu.test(prompt.prompt))) {
-              finish(prompts.map(() => hopConfig.password))
-              return
-            }
-            fail(new Error(`authentication to jump hop ${JSON.stringify(hop.alias)} failed (keyboard-interactive): ${prompts.map(prompt => prompt.prompt.trim()).join(', ') || 'unsupported challenge'}`))
-          })
-          // An error after 'ready' belongs to the hop's lifetime, not this
-          // handshake.
-          candidate.on('error', (error) => {
-            if (settled) this.logger?.warn?.(`ssh-workspace: jump hop ${hop.alias} errored: ${error.message ?? String(error)}`)
-            else fail(error)
-          })
-          try {
-            candidate.connect(hopConfig)
-          } catch (error) {
-            fail(error)
-          }
-        })
+        const hopClient = await this.#dialJumpHop(hop, hopConfig, hopKeyState, signal, probe)
         opened.push({ client: hopClient, alias: hop.alias, host: hop.host, port: hop.port, user: hop.user })
         if (!probe) {
           this.diagnostics.record(
@@ -1538,13 +1576,7 @@ export class SshWorkspaceEngine {
           ? { host: plan[index + 1].host, port: plan[index + 1].port }
           // The LAST hop resolves the target's name, as the bastion sees it.
           : { host: resolved.host, port: resolved.port }
-        sock = await new Promise((resolve, reject) => {
-          hopClient.forwardOut('127.0.0.1', 0, next.host, next.port, (error, stream) => {
-            if (error !== undefined && error !== null) {
-              reject(new Error(`jump hop ${JSON.stringify(hop.alias)} could not open a channel to ${next.host}:${next.port}: ${error.message ?? String(error)}`))
-            } else resolve(stream)
-          })
-        })
+        sock = await this.#openJumpTunnel(hopClient, hop, next, signal)
       }
       return {
         sock,
@@ -1575,6 +1607,195 @@ export class SshWorkspaceEngine {
   }
 
   /**
+   * Handshake one bastion client. Besides ssh2's `readyTimeout`, honours the
+   * caller's `signal` and a premature socket close so a dead hop cannot leave
+   * `#openJumpChain` (and therefore `engine.acquiring`) pending.
+   */
+  async #dialJumpHop (hop, hopConfig, hopKeyState, signal, probe) {
+    return new Promise((resolve, reject) => {
+      const candidate = new Client()
+      let settled = false
+      const onAbort = () => {
+        const error = new Error(`jump hop ${JSON.stringify(hop.alias)} connection aborted`)
+        error.name = 'AbortError'
+        fail(error)
+      }
+      const cleanup = () => {
+        signal?.removeEventListener?.('abort', onAbort)
+      }
+      const fail = (error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        try { candidate.destroy() } catch { /* already closed */ }
+        if (hopKeyState.error !== undefined) {
+          reject(hopKeyState.error)
+          return
+        }
+        if (hopKeyState.unpinned !== undefined) {
+          if (probe) {
+            // The hop's key was refused before any credential left this
+            // machine; remember the fingerprint it showed so the panel
+            // offers 「待确认指纹」 for the hop after a failed test.
+            this.#rememberPendingHostKey(hop.alias, hopKeyState.unpinned)
+          }
+          reject(hostKeyUnpinnedError(hop.alias, hop, hopKeyState.unpinned, error))
+          return
+        }
+        if (hopKeyState.mismatch !== undefined) {
+          reject(hostKeyMismatchError(hop.alias, hop, hopKeyState.mismatch, error))
+          return
+        }
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+      if (signal?.aborted === true) {
+        onAbort()
+        return
+      }
+      signal?.addEventListener?.('abort', onAbort, { once: true })
+      candidate.once('ready', () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(candidate)
+      })
+      candidate.once('close', () => {
+        if (!settled) fail(new Error(`jump hop ${JSON.stringify(hop.alias)} closed before handshake completed`))
+      })
+      candidate.on('keyboard-interactive', (name, instructions, lang, prompts, finish) => {
+        if (hopConfig.password !== undefined && prompts.length > 0 && prompts.every(prompt => /password/iu.test(prompt.prompt))) {
+          finish(prompts.map(() => hopConfig.password))
+          return
+        }
+        fail(new Error(`authentication to jump hop ${JSON.stringify(hop.alias)} failed (keyboard-interactive): ${prompts.map(prompt => prompt.prompt.trim()).join(', ') || 'unsupported challenge'}`))
+      })
+      // An error after 'ready' belongs to the hop's lifetime, not this
+      // handshake.
+      candidate.on('error', (error) => {
+        if (settled) this.logger?.warn?.(`ssh-workspace: jump hop ${hop.alias} errored: ${error.message ?? String(error)}`)
+        else fail(error)
+      })
+      try {
+        candidate.connect(hopConfig)
+      } catch (error) {
+        fail(error)
+      }
+    })
+  }
+
+  /**
+   * Open one `direct-tcpip` tunnel with a deadline, abort handling and hop-drop
+   * detection. ssh2 gives `forwardOut` no timeout of its own: a bastion that
+   * stalls on the channel-open request (or drops without answering it) used to
+   * hang the whole `acquire` forever, pinning the host in "connecting".
+   */
+  async #openJumpTunnel (hopClient, hop, next, signal) {
+    const timeoutMs = this.tuning.connectTimeoutMs
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const label = `jump hop ${JSON.stringify(hop.alias)} could not open a channel to ${next.host}:${next.port}`
+      const cleanup = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener?.('abort', onAbort)
+        hopClient.removeListener('close', onClose)
+        hopClient.removeListener('error', onError)
+      }
+      const fail = (detail, code) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        const error = new Error(`${label}: ${detail}`)
+        if (code !== undefined) {
+          error.code = code
+          if (code === 'ABORT_ERR') error.name = 'AbortError'
+        }
+        reject(error)
+      }
+      const onAbort = () => {
+        const reason = signal?.reason
+        if (reason instanceof Error && reason.name !== 'AbortError') {
+          if (settled) return
+          settled = true
+          cleanup()
+          reject(reason)
+          return
+        }
+        fail('aborted', 'ABORT_ERR')
+      }
+      const onClose = () => fail('the hop connection closed before the tunnel opened')
+      const onError = () => { /* the close event or callback reports the failure */ }
+      const timer = setTimeout(() => {
+        fail(`timed out after ${timeoutMs} ms waiting for the bastion's channel-open answer`)
+      }, timeoutMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      if (signal?.aborted === true) {
+        onAbort()
+        return
+      }
+      signal?.addEventListener?.('abort', onAbort, { once: true })
+      hopClient.once('close', onClose)
+      hopClient.once('error', onError)
+      try {
+        hopClient.forwardOut('127.0.0.1', 0, next.host, next.port, (error, stream) => {
+          if (settled) {
+            // Late answer after timeout/abort: never hand out a stream nobody owns.
+            try { stream?.destroy?.() } catch { /* already gone */ }
+            return
+          }
+          if (error !== undefined && error !== null) {
+            fail(error.message ?? String(error))
+          } else {
+            settled = true
+            cleanup()
+            resolve(stream)
+          }
+        })
+      } catch (error) {
+        fail(error?.message ?? String(error))
+      }
+    })
+  }
+
+  /**
+   * Resolve one parsed hop to the descriptor `#openJumpChain` will dial.
+   *
+   * Registered hosts keep their stored auth and host key. A custom hop absent
+   * from the store and `~/.ssh/config` has no credentials to inherit, so it is
+   * dialed with SSH Agent auth only using the explicit `user` (`user@host`, port
+   * defaulting to 22): a missing user is refused rather than guessed.
+   */
+  #resolveJumpHop (hop, chain) {
+    let hopResolved
+    try {
+      hopResolved = this.store.resolve(hop.host)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/^unknown SSH host /u.test(message)) {
+        throw new Error(`ProxyJump hop ${JSON.stringify(hop.host)} (${describeChain(chain)}): ${message}`)
+      }
+      const token = `${hop.user === undefined ? '' : `${hop.user}@`}${hop.host}${hop.port === undefined ? '' : `:${hop.port}`}`
+      if (hop.user === undefined) {
+        throw new Error(`ProxyJump hop ${JSON.stringify(token)} (${describeChain(chain)}) is not registered in the host store or ~/.ssh/config; custom hops need an explicit user (user@host or user@host:port) and use SSH Agent auth only (create a host entry for password or key auth)`)
+      }
+      const port = hop.port ?? 22
+      return {
+        alias: `${hop.host}:${port}`,
+        host: hop.host,
+        port,
+        user: hop.user,
+        auth: { kind: 'agent' },
+        source: 'jump-custom',
+      }
+    }
+    return {
+      ...hopResolved,
+      // `user@` / `:port` in the chain override the resolved entry.
+      ...(hop.user === undefined ? {} : { user: hop.user }),
+      ...(hop.port === undefined ? {} : { port: hop.port }),
+    }
+  }
+
+  /**
    * Run one SFTP operation against a live connection, reconnecting once when the
    * transport dies. Replay is safe only for READS (a lost write reply may mean
    * the write committed). The caller declares the class: `'read'` (default)
@@ -1582,16 +1803,24 @@ export class SshWorkspaceEngine {
    * with the outcome marked unknown.
    * @template T
    * @param {'read'|'write'} [options.kind] - replay class; 'read' by default.
+   * @param {'control'|'transfer'} [options.lane] - which SFTP session to use:
+   *   the shared control session (default) or the lazily opened transfer
+   *   session reserved for large byte streams.
    */
   async withSftp (alias, operation, options = {}) {
     const replayable = options.kind !== 'write'
+    if (options.lane !== undefined && options.lane !== 'control' && options.lane !== 'transfer') {
+      throw new Error(`unknown SFTP lane ${JSON.stringify(options.lane)}; expected "control" or "transfer"`)
+    }
+    const lane = options.lane === 'transfer' ? 'transfer' : 'control'
     let lastError
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const record = await this.acquire(alias)
       record.idleAt = Date.now()
       record.inFlight += 1
       try {
-        return await operation(record.sftp, record)
+        const sftp = lane === 'transfer' ? await this.transferChannel(record) : record.sftp
+        return await operation(sftp, record)
       } catch (error) {
         lastError = error
         // Replay only when the transport died, never for a logic error on a
@@ -1611,6 +1840,65 @@ export class SshWorkspaceEngine {
       }
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError))
+  }
+
+  /**
+   * The record's dedicated transfer-lane SFTP session, opened lazily.
+   *
+   * Unlike `streamChannel`, a failing open never degrades to the control
+   * session: a byte transfer must not quietly share the browse/control
+   * session, so the failure is reported and thrown. The session is reused by
+   * later transfers on the same connection; an error or unexpected close
+   * invalidates the whole record (and with it both lanes), so a write whose
+   * reply was lost keeps the "outcome unknown" classification.
+   */
+  async transferChannel (record) {
+    if (record.transferSftp !== undefined) return record.transferSftp
+    // Single-flight: concurrent transfers open and share exactly one channel.
+    let opening = record.transferOpening
+    if (opening === undefined) {
+      opening = openSftpChannel(record.client, this.tuning.sftpOpenTimeoutMs)
+      record.transferOpening = opening
+    }
+    let channel
+    try {
+      channel = await opening
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      this.diagnostics.record(KINDS.degraded, `transfer channel unavailable: ${reason}`, { alias: record.alias })
+      const wrapped = new Error(`host ${JSON.stringify(record.alias)}: could not open the transfer SFTP channel: ${reason}`)
+      if (typeof error?.code === 'string') wrapped.code = error.code
+      throw wrapped
+    } finally {
+      if (record.transferOpening === opening) record.transferOpening = undefined
+    }
+    // The record may have been closed or marked broken while the open was in
+    // flight; never hand out a channel belonging to a dead connection.
+    if (record.broken || this.pool.get(record.alias) !== record) {
+      try { channel.end?.() } catch { /* channel already gone */ }
+      throw new Error(`host ${JSON.stringify(record.alias)}: the connection closed while the transfer SFTP channel was opening`)
+    }
+    channel.dshSshWorkspaceOperationTimeoutMs = this.tuning.sftpOperationTimeoutMs
+    const drop = () => {
+      if (record.transferSftp !== channel) return
+      record.transferSftp = undefined
+      record.broken = true
+      this.closeRecord(record.alias, record)
+    }
+    channel.on?.('error', (error) => {
+      if (record.transferSftp !== channel) return
+      const message = error instanceof Error ? error.message : String(error)
+      this.diagnostics.record(KINDS.degraded, `SFTP transfer channel error: ${message}`, { alias: record.alias })
+      drop()
+    })
+    channel.on?.('end', drop)
+    channel.on?.('close', () => {
+      if (record.transferSftp !== channel) return
+      this.diagnostics.record(KINDS.degraded, 'SFTP transfer channel closed unexpectedly', { alias: record.alias })
+      drop()
+    })
+    record.transferSftp = channel
+    return channel
   }
 
   /**

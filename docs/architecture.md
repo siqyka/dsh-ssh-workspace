@@ -76,6 +76,16 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
 `EXECUTOR_UNAVAILABLE`。"本地进程 + 远端根"是结构性问题，插件不假装覆盖，只在系统提示里
 说明边界与替代入口。
 
+`REMOTE_METHODS` 共接管 19 个方法，覆盖原生 `read` / `write` / `edit` / `apply_patch` 在
+`dsh-tool-fs` 中直调的全部 `ctx.fs` 入口（含 `writeBytes`、`patchText`、`deleteFile`、`moveFile`），
+避免未接管的方法落回宿主本机后端处理 `ssh://` 目标。`patchText` 的文本匹配与宿主
+`dsh-fs-patch` 的 NormalizeToLf 规则一致（源码在 `src/fs/hunk-apply.js`）；`editText` /
+`patchText` / `deleteFile` 的 `expected` 接受宿主 `{ version }` 契约（`editText` 同时兼容旧的裸
+字符串版本）。`moveFile` 支持远端到远端（含跨主机）移动，源与目标都要过写入围栏；一端本机、
+一端远端时拒绝并抛 `FS_IO_ERROR`（跨世界搬字节走 `ssh_workspace_transfer`，不让宿主误触发
+沙箱权限升级提示）；目标已发布而源删除失败时不回滚目标，按契约返回 `sourceDeleted: false`
+与 `sourceFailure`。
+
 ### 写入围栏、沙箱模式与符号链接裁决
 
 | 围栏 | 问的是 | 错误码 |
@@ -87,9 +97,10 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
 - **模式要在远端重做一次**：本机的 `checkedTarget` 是**原型上的方法**，被自有属性覆盖后从不
   执行。少了它 `read-only` 会话照样能改写远端文件，而模型的系统提示还要求它"不要仅凭策略就
   拒绝、先试"，越权在它看来完全合规。
-- 模式取自 `writeText` / `editText` 的**第 5 个参数**，缺席时回落到后端默认——缺席不等于
+- 模式取自 `writeText` / `editText` / `patchText` / `moveFile` 的**第 5 个参数**（`deleteFile` 是
+  **第 4 个**），缺席时回落到后端默认——缺席不等于
   "不限制"。读不懂的模式字符串一律拒绝，只有 `undefined` 才不受限。
-- `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），与本地一致。
+- `workspace-write` **比较会话自己的工作区根**（那个 `ssh://` 拼写可直接比较），并核对会话远端附加目录与 policy 的 `additionalWritableRoots`：会话附加目录由 `makeRemoteSessionDirectories()` 从会话跟随的环境 `resources` 现读（读 `environment` 投影，回落工作区 `defaultEnvironmentId`，子代理再回落存活 creator 的环境），按原生 `usableDirectories` 词法规则过滤（只留非 `/` 的 `ssh://`、剔除主根子树与冗余嵌套项），再经 `isUsable` 核对未停用主机、未落入停用目标、仍被 `router.listRoots()` 覆盖；跨主机目标只有显式命中集合才放行（`workspaceWriteScopeRefusal()`，`src/core/mode-gate.js`）。这些 `ssh://` 根**不写进宿主 `sandboxPolicy.resolve()` 的返回值**（避免宿主 `dsh-fs-sandbox` 对额外根跑 `realpathSync` 炸掉本机写）：`#assertWritable` 按第 5 参 `sessionId` 现查会话附加根，供模型 `write` / `edit` 用；`sessionPolicyOf()` 把会话附加根并入其返回值的 `additionalWritableRoots`，供面板文本写 / 改和上传用。附加目录保存进 `resources` 且挂载根在位即生效，不等下一轮；模型上下文由 `dsh-ssh-workspace:other-directories`（序位 `OTHER_DIRECTORIES + 1 = 106`，`required: true`）以原生同款 `Other directories of this session: [...]` 列出，宿主已列出的根去重跳过，cwd 不移动。
 - **词法围栏只是快路径**：写 / 删落盘前还要看目标**父目录**的服务器 `realpath`，否则围栏内
   一个指向外部的符号链接就能越界。
 - **读面窄一档**：`ctx.fs` 的读只有「停用」一道围栏，不问挂载根，因此不做 `realpath` 裁决；
@@ -98,11 +109,17 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
 - **命令约束不了**：限制进程需要内核边界，它跨不过 SSH。
 
 写围栏用**原始挂载根 + 该主机 `/tmp`**（与本地把 `/tmp` 列为可写根一致）；放宽只在写围栏
-生效，读探针、`node:fs` 桥、停用围栏仍按原始根作答。
+生效，读探针、`node:fs` 桥、停用围栏仍按原始根作答。落盘前的 `assertFencedRealpath` 仍只校验
+「解析后仍在挂载根集合（含该主机 `/tmp`）内」，不因 `workspace-write` 的附加授权根而放宽——
+词法范围按授权根，realpath 围栏防的是逃出挂载根集合。
 
 插件工具**不经 `ctx.fs`**，各自解析一次策略：`ssh_workspace_transfer` 的**上传**四道围栏与
 `write` / `edit` 完全同步、**下载**不门禁；浏览器面板的上传过挂载根与 realpath、不过模式
-（那是用户自己的动作）。`node:fs` 桥刻意不看模式：它服务宿主的记账调用，本地同一批调用同样
+（那是用户自己的动作）。面板的文本写 / 改（`saveText` / `editText`）经 `router.writeText`
+进入同一个 `#assertWritable`，与模型同范围（`sessionPolicyOf` 并入的会话附加根与按 `sessionId` 现查的结果一致）；
+面板的条目路由（`mkdir` / `rename` / `delete` / `create-file`）只查模式与挂载根，不核对
+`workspace-write` 范围；浏览器 `/upload` 只查挂载根与启用状态，不查模式（既存边界）。
+`node:fs` 桥刻意不看模式：它服务宿主的记账调用，本地同一批调用同样
 不受沙箱约束，而且它只看得到部署默认。
 
 ### 远端变更监视与流式读取
@@ -226,8 +243,8 @@ shell / subprocess 补丁把 `ssh://` 翻译成裸拼写给远端，变更追踪
 经学习表（`capture-paths.js`）回到 SFTP。**判断某个调用要哪一种，看它是要"身份"还是要
 "执行"**：比对、记账、当 key 用 → `ssh://`；喂给进程、喂给 git → 裸路径。
 
-宿主 `bash` / `pwsh` 会在接缝之前按宿主平台规则解析模型给的 `workdir`：远端会话下的裸 POSIX 绝对路径
-是 `/srv/other` 这样的形式，Windows 宿主拼相对路径则得到 `ssh://box/ws\sub`；Windows 的
+宿主 `bash` / `pwsh` 会在接缝之前按宿主平台规则解析模型给的 `workdir`：远端会话下附加目录的裸 POSIX 绝对路径
+（如 `/srv/other`），Windows 宿主拼相对路径则得到 `ssh://box/ws\sub`；Windows 的
 `isAbsolute('ssh://…')` 也是 false，模型直接传完整 `ssh://` 时 `bash` 会拼出 `ssh://box/ws\ssh://…`，
 `pwsh` 用 `path.resolve` 则会把相对 `workdir` 拼成本机盘符路径 `F:\…\ssh:\box\ws\sub`（接缝按末段独立
 `ssh:/` 恢复别名与已归一路径）。
@@ -268,12 +285,36 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 - **失败不能升级成插件下线**：安装函数形状不对时是 `throw` 的，而它跑在 `ctx.inject` 回调里。
   `installSeam()` 把抛出改成记录 + 退化成 `undefined`，代价限制在受影响的那一项能力上。
 
+### `workspaceFiles` 的 `ssh://` 桥（src/fs/workspace-files.js，接缝 `PATCH-workspace-files`）
+
+宿主原生侧栏「文件」树、侧栏搜索框和 `dsh-resource://file/session/...` 资源读取走的是宿主自己的 `ctx.workspaceFiles` Remote 服务（`list` / `stat` / `read` / `readBytes` / `changes` / `search` 共 6 个方法），位置参数是 `location = { path, hostId? }`（`path` 取自会话 `workingDirectory`）。对远端会话这个 `path` 是 `ssh://<alias>/<abs>`，而宿主的 `workspaceFiles` 授权器用自写的 POSIX / `\` / 盘符 `assertAbsolutePath` 判绝对路径，**在到达 `ctx.fs` 之前就拒绝 `ssh://`**，报 `gateway/bad-request: path must be an absolute path`（界面显示「远程工作区 读取失败：path must be an absolute path」）。
+
+本桥只做普通 own-property 包装（不修改宿主源码、不进 `src/patch/`、不登记 `upstream-contract` 或上游 workaround 编号，因为它是补 `ssh://` 能力的接缝桥，不是绕上游缺陷的临时补丁）：
+
+- `ctx.inject(['fs', 'workspaceFiles'])` 同时等服务就绪后，经 `installSeam('PATCH-workspace-files', ...)` 安装并登记 6 个 `workspaceFiles.*` 形状（`location` 必须在第 2 参，`read` 的 `range` 与 `readBytes` 的 `options` 在第 3 参；`search.location` 允许参数个数 `>= 3` 以兼容旧版三参 `search(scope, request, signal)`）；卸载时恢复每个方法的原始属性描述符（原本继承自原型就 delete own property，Gateway 的 `Reflect.get` 自然落回原型方法）。
+- 只接管 `unfoldRemoteSpelling` 后仍为 `ssh://` 的位置（`search` 还要求第 3 参 `request.query` 为字符串，旧版三参调用的第 2 参是 request、第 3 参是 signal，因此天然透传）：`list` / `stat` / `read` / `readBytes` / `search` 非 `ssh://` 原样调用捕获的原方法（`this` 与实参原封不动）；`changes` 非 `ssh://` 用 `yield*` 透传原生成器。
+- 嵌套 `ssh://` 解包（`unwrapNestedRemoteSpelling`）：浏览器侧树组件的 `resolveWorkspacePath(cwd, entry.path)` 只认本机 `/` 或盘符绝对路径，当 `cwd` 与 `entry.path` 都是 `ssh://...` 时会把 `entry.path` 再拼到 `cwd` 后（得到 `ssh://alias/a/ssh://alias/a/f`）。归一化后的远端路径段不含 `ssh://`，所以桥从第二个 `ssh://` 起截取内层拼写（支持多层嵌套），让「点树里的文件节点打开右侧预览」正常工作。
+- 围栏 fail-closed：目标 `alias` 必须匹配会话 `workspaceFileScope.roots` 里同主机的远端 `rootDir`（或 roots 为空时回退会话 cwd），`remotePath` 必须是某个匹配根的本身或 `/` 分隔子孙（拒绝字符串前缀陷阱如 `/srv/app-evil`）；`location.hostId` 非空时报 `host-not-authorized`。所有字节与文本经已接管的 `ctx.fs` 走 SFTP。
+- 返回值严格对齐宿主 `typert` zod 输出 schema：`list` 的 `type` 只出 `'file' | 'directory' | 'other'`（`symlink` 解析目标类型，解析不到给 `'other'`）；`absolutePath` 统一规范 `ssh://` 拼写、`version` 为字符串，`changes` 帧与 `stat` 用同一 `absolutePath`；错误用 `RemoteError`（含结构化 `isDSHRemoteError` 回退，跨 Gateway 保留 `code`/`details`），watch 建链或传输失败抛 `workspace-file/watch-unsupported`，侧栏据此静默退化为手动刷新而不把目录标红。
+- `search` 用 `ctx.fs.listDir` 做有界广度遍历（不用 `ctx.subprocess` 起 `rg`：既不要求远端装有 ripgrep，也不依赖远端 `subprocess` 的流式 stdout），并按上游规则裁剪：大小写不敏感子串，无 `/` 匹配条目名（含由命中文件推断的祖先目录名），有 `/` 匹配相对 `location.path` 的 `/` 分隔路径；结果按深度再按路径字典序排序，受 `search.maxResults`（默认 512）、`search.maxEntries`（默认 100,000）与 `search.timeoutMs`（默认 30 s）约束并正确给出 `truncated` / `incomplete`。支持 `includeHidden`、`excludedPaths`（不含 `/` 按名称、含 `/` 按相对子树排除）与 `respectGitignore`（读取根及嵌套 `.gitignore` 与 `.git/info/exclude` 的常见规则：`*`/`**`/`?`、尾部 `/` 仅目录、含 `/` 锚定、`!` 反选；全局 git exclude 与 `git config` 特殊规则不在此展开；符号链接与 `.git` 等 VCS 元数据目录不进入结果，与上游 `rg --files` 一致）。超时抛 `workspace-file/search-failed`，调用方取消保留原始拒绝原因。
+
 ## 工作区登记
 
 `WorkspaceRegistry.create()` 内部用 `fs.realpath` 规范化路径，`ssh://` 永远过不了。插件改用
 同一份持久化路径的 `createCanonical()`：保留完整持久化与顺序写入，只跳过 realpath 断言。被
 服务的根在内存里、登记是持久的，所以重启后 `ctx.inject(['fs', 'workspaceRegistry'])` 会把
 所有 `ssh://` 项重新 `addRoot`——否则会出现"UI 里有、文件却打不开"。
+
+**附加远端目录（环境 `resources`）**：一个工作区的环境 `resources` 里除主根外的 `ssh://` 目录
+同样要挂载才可达。启动恢复与对账收尾按未 detached 的工作区枚举环境全部 `ssh://` `resources`，
+当前挂载根里没有自身或祖先覆盖时补 `addRoot`；已停用（detach）工作区的附加目录不复活，停用主机
+（`disabledHosts`）的目录跳过。在「编辑工作区」中添加目录时先以 `register: false` 挂进内存并登记
+30 分钟 TTL 的租约；租约 token 由与外层编辑弹窗同生命周期的 slot 包装组件（`EditProjectFlowSlot`）统一
+持有并在外层弹窗关闭时释放一次（目录选择子流程每次关闭弹层会被卸载，不在此时释放，避免选完尚未保存就
+提前撤挂）。对账（`POST /api/dsh-ssh-workspace/extra-dir-leases/reconcile`、外层弹窗关闭释放租约、打开弹层、
+服务端 `domain/changed`（仅 `domain === 'workspace'`）在 `resources` 落盘后立即补挂、周期清理、启动与页面
+卸载 beacon）只调用 `router.removeRoot` 摘掉未保存且无有效租约的挂载根，
+不写停用标记、不调用 `disableRoot` / `disableWorkspace`，也不触碰登记主根与其它入口挂载的根。
 
 ## 远端技能发现（src/surface/remote-skills.js）
 
@@ -284,6 +325,22 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 在 `list()` 的 `try` 之外且会 `throw`，一个非法候选会让整个会话的技能目录读取失败（所以返回
 前就滤掉）。读取围栏是自己的：`readText` 只判停用，所以 `get()` 加载正文前先
 `assertFencedRealpath`。
+
+两个后续行为落在这里：
+
+- **写后即时失效**：`noteWrite(alias, remotePath)` 由路由层经依赖注入调用（路由不
+  import 本模块，组合点在 `src/routes/routes.js`，`src/index.js` 桥到 provider 实例）。
+  覆盖创建 / 重命名 / 删除、编辑器保存（`write-text` / `edit-text`）与上传落盘（单文件
+  上传、分片上传的最终发布分支）。只有写真正落盘才调用；provider 把路径（支持 `ssh://`
+  拼写与裸远端路径）与该主机当前配置的技能根（缓存中已有 cwd 的工作区根 ∪ 已开启的用户
+  根）做词法匹配，命中才 `invalidate()`（清缓存 + 通知宿主 registration），普通工作区
+  写与失败写零成本穿过。
+- **可选 HOME 根**：`remoteUserSkillDirs`（默认空，仅白名单主机生效）把
+  `<HOME>/<相对目录>` 追加为发现根。HOME 用 `printf '%s' "$HOME"` 一次只读探测取得并按
+  别名缓存（跨失效保留——HOME 不因写技能而变；探测失败不入缓存，下次重试）。探测失败只
+  跳过用户根并记 `degraded` 诊断，`complete` 保持 `true`：宿主对 `complete: false` 会
+  保留旧目录，若如实降级会让新工作区技能被冻住。`get()` 的围栏根 = 工作区根 ∪ 各
+  `<HOME>/<dir>` 本身，不含 HOME。
 
 ## 引擎与连接模型
 
@@ -296,6 +353,11 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 `replay: 'safe'` / `outcome: 'unknown'` 分支接管。握手做主机密钥校验：首连未确认的键拒绝并返回
 `hostKeyUnpinned`（用户确认后才 pin），已记录指纹不一致拒绝并返回 `hostKeyMismatch`；ssh2 失败映射为
 稳定 `FsError` 错误码（先按错误 `code` 查表，消息正则仅末级回退），消费方只按码分支。
+
+连接记录上另有惰性打开的传输专用 SFTP 会话 `transferSftp`（`withSftp` 传 `{ lane: 'transfer' }` 时使用），
+供单文件上传/下载的字节流读写，与默认 `control` 通道隔离；它单飞打开并复用，打开失败发 `degraded` 诊断并
+抛错，**不回退到控制通道**。控制或传输任一通道异常关闭时连接记录标 broken 并统一清理两条会话，下次使用
+重连后重建。
 
 ### 后台重连（src/engine/reconnect.js）
 
@@ -339,6 +401,14 @@ Invalid input"。插件把已注册单元的 schema 换成惰性判定，只放�
 当历史总数。终端捕获用状态机把击键重建成行，明确**不是**行编辑器模拟器；
 馈入点在通道接受**之后**，被闸门拒绝的字节没到远端。
 
+`ssh_workspace_exec` 的 `timeoutMs` 是**调用方的等待预算**而不是远端进程寿命：有任务注册表与会话归属时，命令一开始就作为后台 job 登记（job 内 `engine.exec` 以 `timeoutMs: 0` 运行，审计只记一条 `channel: 'background'` 记录）；预算内完成则把原内联结果交还调用方，超预算只结束本次等待、返回 `jobId` 与 `promoted: true`，远端命令继续运行，由 `job_output` 取输出、`job_kill` 停止。没有 jobs、缺归属或非正预算时回退为原内联执行与超时终止；断线 `outcome: 'unknown'` 语义不变。
+
+### 编译诊断解析与路径归属（src/core/compiler-diagnostics.js）
+
+`ssh_workspace_exec` 内联完成时把合并的 `stdout`/`stderr` 交给纯词法解析器 `parseCompilerDiagnostics`：模块零 `import`、不执行命令、不读远端或本机文件、不发网络请求，因此解析失败只返回空数组，绝不会让命令调用本身失败。支持 GCC/Clang 冒号式与 tsc 两种常见格式，默认上限 200 条诊断、单条消息 240 字。消息字段做凭证脱敏（`password=`、`token:`、`Authorization: Bearer ...` 等形状替换为 `<redacted>`），但**刻意不调用通用路径 `maskText`**：诊断路径是模型定位代码的核心信息，把 `/home/alice/project` 遮掉会让结果不可用。`diagnostics` 在 output schema 中是非必填数组，因为模式拒绝、确认拒绝与后台 job 返回不经过这条解析路径；不变量由测试钉住——`openable: true` 必有字符串 `target`，`openable: false` 绝无 `target`。
+
+路径归属规则刻意收窄（`mapExecDiagnosticPath` 纯函数，同步返回）：远端绝对路径与显式 `ssh://` 必须属于命令目标 `alias` 且落在当前挂载根（`router.listRoots()`）之内；相对路径按 `exec` 的 `cwd` 再按会话 `workingDirectory` / `header.cwd` 拼成远端绝对路径后核挂载根；`local:` 或盘符路径必须经 `router.passthrough.matches` 确认属于本机直通。任何一条不满足都返回 `{ path: 原路径, openable: false }`，不猜别的挂载别名、不跨主机映射。`execTool` 的 `render` 仍输出纯文本诊断列表（最多 50 行），因为宿主 Markdown 链接点击链路没有 `file:line` 解析入口，伪造链接只会误导模型；需要跳行时走 `openFilePreview(sessionId, path, { line, col })` 定位层（见 `docs/ui.md`「按行定位」）。
+
 ## peer 解析（src/core/peers.js）
 
 宿主包（`ssh2` 之外的 `@deepseek-ai/*`）不写进本插件依赖，运行时按序解析并记忆化：本包自己的
@@ -350,7 +420,11 @@ profile 名 → 部署自带树（`app.asar/dsh/node_modules` 等，由 `process
 ## 本机 ↔ 远端传输
 
 单文件双向 256 KiB 分块。上传**先写同级暂存名、成功后 rename 发布**，所以任何时刻目标要么是
-旧内容、要么是完整新内容；下载读至 EOF 而不依赖 stat 时的长度。目录传输三级快路，
+旧内容、要么是完整新内容；下载读至 EOF 而不依赖 stat 时的长度。字节流读写走传输专用 lane，围栏、
+mkdirp、暂存发布与 digest 探测走控制 lane。分片并发由 `transferConcurrency` 控制：默认 `1` 走原串行
+分支，配 `2`–`4` 时最多同时发出对应数量的偏移不重叠分片，进度与续传只按连续完成前缀推进（并发上传
+在 sidecar 记 `contiguousBytes`），失败或取消停止派发新分片并把暂存收缩到连续前缀（收缩失败则删除暂存），
+写分片失败不自动重放。目录传输三级快路，
 `transferTree` 是前门，结果里的 `mode` 说明实际走了哪条：
 
 | 模式 | 条件 | 做法 |
@@ -361,6 +435,12 @@ profile 名 → 部署自带树（`app.asar/dsh/node_modules` 等，由 `process
 
 `incremental` 的形状不是预期就返回 `per-file` 而**不是猜**——`-printf` 是 GNU 专有。上限
 （单文件 1 GiB、成员数、解包字节）在**运行中**也守：循环累计实际字节，越过就中止。
+
+浏览器打包下载用的手写 ZIP writer 对每个文件条目流式写 data descriptor（本地头 bit 3 置位、
+本地头 CRC/大小为 0，描述符带可选签名 `0x08074b50` 并跟随 CRC 与压缩/原始大小；ZIP64 时大小字段为
+8 字节），中央目录是权威长度来源。`archive-smoke` 除字节级断言外还用 Python `zipfile` 与系统
+`unzip -t` 做独立读取校验；本机缺 `unzip` 时明确 SKIP（partial），CI 显式安装 `unzip` 且缺失即失败，
+`scripts/reverse/reverse-verify-archive.mjs` 变异的是测试实际读取的 `src/` 源码锚点。
 
 **下载与预览是同一条路由**：`GET /download` 直接写字节（base64 会放大三分之一、且受 4 MiB
 请求体上限约束），`inline=1` 时支持单区间 `Range`，图片、音视频与 PDF 能直接喂给

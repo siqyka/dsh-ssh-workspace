@@ -31,6 +31,7 @@ export const SUITE_GROUPS = Object.freeze({
     'operation-journal',
     'operation-controller',
     'mode-gate',
+    'multi-root-write',
   ],
   engine: [
     'reconnect',
@@ -53,6 +54,7 @@ export const SUITE_GROUPS = Object.freeze({
     'hostkey-recovery',
     'host-listing',
     'ssh-config',
+    'ssh-config-golden',
     'store-secrets',
     'jump-tunnels',
     'host-disable',
@@ -77,6 +79,7 @@ export const SUITE_GROUPS = Object.freeze({
     'projection-real',
     'status-provenance',
     'capabilities',
+    'extra-dir-lease',
   ],
   client: [
     'client-chunk',
@@ -105,6 +108,8 @@ export const SUITE_GROUPS = Object.freeze({
     'tree-transfer',
     'transfer-queue',
     'forwarding',
+    'edit-workspace-flow',
+    'edit-workspace-icons',
   ],
   surface: [
     'workspace-ownership',
@@ -126,6 +131,7 @@ export const SUITE_GROUPS = Object.freeze({
   ],
   fs: [
     'remote-fs',
+    'workspace-files-bridge',
     'local-passthrough',
     'capture-bridge',
     'path-preview',

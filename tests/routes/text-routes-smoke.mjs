@@ -201,7 +201,11 @@ if (!coreRoot) {
         sandboxPolicy: { resolve: ({ session }) => ({ mode: session?.mode ?? 'workspace-write', workspaceRoot: session?.header?.cwd ?? '/fallback' }) },
       },
     }).ctx
-    const routes = makeRoutes({ engine, router, ctx, allowLan: false, allowedHosts: [] })
+    const writes = []
+    const routes = makeRoutes({
+      engine, router, ctx, allowLan: false, allowedHosts: [],
+      noteWrite: (alias, remotePath) => writes.push(`${alias ?? '-'} ${remotePath}`),
+    })
     const notes = 'ssh://box/srv/app/notes.md'
 
     // ---- read
@@ -442,6 +446,8 @@ if (!coreRoot) {
         /^[0-9a-f]{64}$/u.test(save.json?.revision ?? ''), save.body)
     check('a save never echoes the file back', save.json?.text === undefined, save.body)
     check('a save reports the byte count it wrote', save.json?.bytes === 11, save.body)
+    check('...and the landed write is reported to noteWrite with the host alias',
+      writes.length === 1 && writes[0] === 'box ssh://box/srv/app/notes.md', JSON.stringify(writes))
 
     const noExpected = await post(routes, ROUTES.writeText, { sessionId: 's-rw', path: notes, text: 'x' })
     check('a save without expected is a 400', noExpected.status === 400, noExpected.body)
@@ -449,6 +455,7 @@ if (!coreRoot) {
       sessionId: 's-rw', path: notes, text: 'x', expected: { version: save.json.version },
     })
     check('a save with only half the tokens is a 400', halfExpected.status === 400, halfExpected.body)
+    check('...and neither refused save reported a write', writes.length === 1, String(writes.length))
 
     // The load-bearing one: the version still matches, the content does not.
     // This is the same-second, same-size rewrite that `ino:size:mtime` cannot
@@ -617,6 +624,7 @@ if (!coreRoot) {
       String(seeded.tree.bytes('/srv/app/over-cap.txt').length))
 
     // ---- edit-text
+    const notesBeforeEdit = writes.length
     const editRead = await get(routes, `${ROUTES.readText}?${q({ sessionId: 's-rw', path: 'ssh://box/srv/app/notes.md' })}`)
     const edited = await post(routes, ROUTES.editText, {
       sessionId: 's-rw',
@@ -625,6 +633,7 @@ if (!coreRoot) {
       expected: { version: editRead.json.version, revision: editRead.json.revision },
     })
     check('a literal edit lands', edited.status === 200 && seeded.tree.read('/srv/app/notes.md') === 'alpha\nDELTA\n', edited.body)
+    check('...and the landed edit is reported to noteWrite', writes.length === notesBeforeEdit + 1, String(writes.length))
     const editMissing = await post(routes, ROUTES.editText, {
       sessionId: 's-rw',
       path: notes,
@@ -641,6 +650,7 @@ if (!coreRoot) {
     })
     check('an ambiguous edit is a 400 rather than a guess',
       editAmbiguous.status === 400 && /matched/u.test(editAmbiguous.body), editAmbiguous.body)
+    check('...and the refused edits did not report a write', writes.length === notesBeforeEdit + 1, String(writes.length))
 
     // ---- audit
     const written = engine.notes.filter(note => note.kind === 'write')

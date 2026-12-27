@@ -17,6 +17,7 @@ import {
 import {
   filePreviewDecision,
   fileView,
+  installChatSshLinkBridge,
   savedViewPreferences,
 } from './preview.js'
 import {
@@ -451,7 +452,7 @@ let composerBridgesInstalled = false
 function installComposerBridges (ctx) {
   if (composerBridgesInstalled) return () => {}
   composerBridgesInstalled = true
-  const disposers = [installTreeDragBridge(ctx), installTreeMenuBridge(ctx), installTreeSelectionBridge(ctx)]
+  const disposers = [installTreeDragBridge(ctx), installTreeMenuBridge(ctx), installTreeSelectionBridge(ctx), installChatSshLinkBridge(ctx)]
   return () => {
     for (const dispose of disposers) {
       try { dispose() } catch { /* detach is best-effort */ }

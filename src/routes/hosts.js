@@ -176,6 +176,8 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             // a cached count would let the dialog promise to close something
             // already gone.
             resources,
+            // The normalized chain for the editor to prefill; never credentials.
+            proxyJump: Array.isArray(entry.proxyJump) ? entry.proxyJump : [],
           }
         })
         const terms = query.toLowerCase().split(/[\s,，]+/u).filter(Boolean)
@@ -229,6 +231,9 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           // omits it must keep the saved directory instead of clearing it on
           // every unrelated edit. The store rejects a non-absolute path (400).
           ...(body?.defaultDir === undefined ? {} : { defaultDir: body.defaultDir }),
+          // Absent keeps the stored chain; [] clears it, ['none'] clears it,
+          // and any non-array is rejected with 400 by the store's normalization.
+          ...(body?.proxyJump === undefined ? {} : { proxyJump: body.proxyJump }),
         }
         const store = engine.store.entryStore
         try {
@@ -449,6 +454,10 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
           // it behind the user's back. Clear first; a write failure fails the
           // request rather than leaving a lying "off" button.
           try { engine.store.entryStore.setAutoConnect?.(alias, false) } catch { /* bookkeeping */ }
+          // No pooled socket does not mean "nothing is dialing": an in-flight
+          // acquire or a boot-queue slot still reports `connecting`. forget()
+          // aborts that dial, clears the queue slot and cancels any retry loop.
+          engine.forget?.(alias)
           writeJson(res, 200, { ok: true, disconnected: false })
           return
         }
@@ -565,6 +574,10 @@ export function hostRoutes ({ engine, forwards, savedForwards, guard, disabler }
             return
           }
           const autoConnect = engine.store.entryStore.setAutoConnect(alias, enabled)
+          // An unchecked boot auto-connect entry still waiting behind an
+          // earlier host in the serial restore loop must stop reporting
+          // "connecting" now; already-live sockets are left alone.
+          if (!enabled) engine.autoConnectPending?.delete?.(alias)
           writeJson(res, 200, { ok: true, alias, enabled, autoConnect })
         } catch (error) {
           writeJson(res, statusForActionError(error, 500), { ok: false, error: error instanceof Error ? error.message : String(error) })

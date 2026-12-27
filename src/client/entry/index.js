@@ -114,6 +114,7 @@ export {
   HostEditor,
   HostPowerDialog,
   HostKeyTrustDialog,
+  ConnectionFailureDialog,
   ReportDialog,
   usePathDraftPreview,
   flowMenuPosition,

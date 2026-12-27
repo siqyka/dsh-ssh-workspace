@@ -143,6 +143,12 @@ export function substituteWorkspaceRoot () {
  * copy would still work, but identity is what lets the caller (and the test)
  * see that a local command's policy was not touched at all.
  *
+ * Only what the LOCAL provider receives is filtered here: `ssh://` grants are
+ * removed from the copy handed to `ctx.sandbox.confine`. The authorization
+ * semantics stay in the object `policy.resolve()` returned — the plugin's own
+ * write fence reads the `ssh://` entries from there (`extraRemoteRootsOf` in
+ * `core/mode-gate.js`), so this filter must not be mistaken for a revocation.
+ *
  */
 export function localizePolicy (policy) {
   if (policy === null || typeof policy !== 'object') return policy

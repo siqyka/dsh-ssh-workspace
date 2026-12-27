@@ -124,6 +124,9 @@ DSH 的所有文件操作都走 `ctx.fs`（`@deepseek-ai/dsh-fs`）这一个服�
 「添加工作区 → 新建远程工作区」选主机、浏览远端目录并挂载
         │
         ▼
+（可选）在「编辑工作区」里给远端工作区添加多个远端目录，可跨主机
+        │
+        ▼
 在该工作区里新建会话 —— 文件读写、shell、搜索、变更追踪自动落到远端
 ```
 
@@ -175,6 +178,9 @@ npm ci          # ssh2 是直接依赖，不随 clone 到位
 | `engine.reconnect.maxDelayMs` | `60000` | 单次等待的上限（毫秒） |
 | `engine.reconnect.maxAttempts` | `0` | 最多尝试次数；`0` 表示不限次数 |
 | `engine.reconnect.jitter` | `0.2` | 向下抖动的比例，用来避免多主机同时重连；不会超过上限 |
+| `transferConcurrency` | `1` | 单文件上传/下载的并发分片数，整数 `1`–`4`（超过 `4` 夹到 `4`，非数值回落 `1`；也可写在 `engine.transferConcurrency`）。默认 `1` 为原串行路径；字节流走传输专用 SFTP 会话，控制操作留在控制会话 |
+| `remoteSkills` | 关闭 | 远端技能发现（默认关闭、按主机白名单开启）；各字段见 [docs/features.md 的配置表](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#配置) |
+| `remoteUserSkillDirs` | `[]` | 追加的远端技能目录，每项相对登录用户 HOME（如 `.dsh/skills`）。仅在 `remoteSkills` 已开启且该主机在白名单内时生效。每项须为非空相对目录：绝对路径（`/`、盘符、`~`）、`..` 段、通配符与控制字符被忽略并记警告。HOME 经一次只读探测取得并按主机缓存；探测失败只跳过用户根（记诊断），工作区根照常发现。技能写后即时失效同样覆盖这些目录；读取围栏只扩到这些目录本身，不含整个 HOME |
 
 > `engine` 下各项均为可选（非法值回落默认），通常无需配置。
 
@@ -232,7 +238,7 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
 - **原子写入**：同目录暂存再替换，优先 `posix-rename@openssh.com`，不支持时退化为先删后改名
 - **换行符保真**：编辑 CRLF 文件不会改成 LF
 - **二进制与编码**：文本读取拒绝 NUL / 非法 UTF-8；`readBytes` 原样返回字节
-- **写入围栏**：写入仅限已挂载远端工作区内（外加该主机 `/tmp`）；「仅可查看」同样挡写。**读面窄一档**：`ctx.fs` 的读取只问工作区是否停用，模型可以读未挂载但 SSH 账号看得见的目录；面板自己的读取路由才要求落在已挂载根内
+- **写入围栏**：`workspace-write` 会话的模型写入限会话工作区根、会话附加目录（环境 `resources` 中当前已挂载的 `ssh://` 目录，自动剔除主目录子树、冗余子目录与根路径 `/`，跨主机目录须显式在集合中；同时兼容宿主 `sandboxPolicy` 的 `additionalWritableRoots`）与该主机 `/tmp`；挂载根围栏仍要求目标在已挂载根或该主机 `/tmp` 内，否则 `FS_OUTSIDE_WORKSPACE`。在「编辑工作区」添加的远端目录保存并挂载后立即可写（不依赖会话下一轮刷新，也不改写宿主 `policy.resolve()` 的返回值）；会话上下文会按原生同款 `Other directories of this session:` 提示列出这些附加目录，但会话 cwd 不变，访问附加目录须写完整 `ssh://` 路径（裸相对路径只相对 cwd 解析）；「仅可查看」同样挡写。**读面窄一档**：`ctx.fs` 的读取只问工作区是否停用，模型可以读未挂载但 SSH 账号看得见的目录；面板自己的读取路由才要求落在已挂载根内
 - **大文件流式读取**：预览与 `read` 按 256 KiB 分块，不整文件进内存
 - **本机路径直通**：聊天附件等本机绝对路径在 `ssh://` 会话仍按本机解析，其余按远端解释、不探测存在性
 - **远端变更自动刷新**：优先 inotifywait 推送，未装则约 2 秒轮询并空闲退避
@@ -259,6 +265,7 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
 - **拖拽 / 右键把文件加入任务**：文件树行可拖到输入框或右键加入，等同 `@` 补全
 - **系统文件拖入远端文件树**：落点决定目标目录，文件夹与本地树被拒绝
 - **「添加工作区」远程入口**：本地 / 远程两步菜单，远程选主机 → 浏览目录 → 挂载
+- **编辑工作区添加多个远端目录**：远端工作区的「+ 添加文件夹」直接打开远程文件夹弹层，可跨 SSH 主机添加多个远端目录；添加在重启 / 重新打开后持久保留，保存并挂载后即进入会话 `Other directories` 提示并允许 `workspace-write` 写入；本地工作区保持宿主原生流程
 - **「变更请求」tab 的最近提交历史**：官方面板下半追加只读历史条，点标题折叠，状态跨重开保留
 - **远程工作区专用标记**：侧栏、选择器与会话按钮显示远端标记
 - **主机管理面板**：增删改主机、测试连接（7 秒 toast）、状态内联、断开连带拆转发
@@ -318,7 +325,8 @@ DNS-rebinding 的围栏，不是故障。显式 `allowLan: false` 即使在绑�
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **上游补丁的退役模式**：可复用的方法——七件套、三种对照、状态集、信号通道、反模式与本仓库现状 |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | 排查与常见问题：12 类症状各自的判据与处置 |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **手动验收清单**：15 组条目全保留（前置环境 / 主机 / 工作区生命周期 / 文件读写围栏 / 编辑器 / 文件树 / 传输 / 执行与终端 / 转发 / 路径直通 / 远端技能 / 诊断 / 表现层 / issue #11 / 会话窗查看文件），表格为 `# / 操作 / 判定 / 手测` 四列 |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做清单**：已排期待实施的任务书 21，触发条件未到的 Future 项（FF/22 阶段 3），以及 2026-12-21 对照得到的候选功能（未立项） |
+| [FF/README.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/README.md) | **FF 工作流索引**：21 待实施任务书；27–39 候选功能任务书（已完成的加 O 前缀保留，其余未排期）；已完成工作流与判定不做 |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **未做清单**：已排期待实施的任务书 21，触发条件未到的 Future 项（FF/22 阶段 3），以及 2026-12-21 对照得到的候选功能（其中 6 项已实现并保留 O 前缀任务书，其余候选任务书未排期） |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | 参与开发：环境、三种测试、代码约定、改完之后 |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | 安全策略：凭据如何存储、主机密钥校验、已知边界、漏洞报告 |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | 更新日志：各版本的新增、修复与变更 |

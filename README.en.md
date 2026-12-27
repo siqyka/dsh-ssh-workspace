@@ -132,6 +132,9 @@ Confirm your hosts in the "Remote Workspaces" panel (add one if needed)
 "Add workspace → New remote workspace": pick a host, browse the remote directory, mount
         │
         ▼
+(optional) In "Edit workspace", add several remote directories to a remote workspace, across hosts
+        │
+        ▼
 Create a session in that workspace — file I/O, shell, search and change tracking
 all land on the remote host automatically
 ```
@@ -190,6 +193,9 @@ become inaccessible since the host no longer exists.
 | `engine.reconnect.maxDelayMs` | `60000` | Ceiling for a single wait (ms) |
 | `engine.reconnect.maxAttempts` | `0` | Attempt limit; `0` means unlimited |
 | `engine.reconnect.jitter` | `0.2` | Downward-only jitter ratio, so several hosts do not reconnect in lockstep; never exceeds the ceiling |
+| `transferConcurrency` | `1` | Parallel 256 KiB chunks for single-file upload/download, integer 1–4 (clamped above 4, non-numeric falls back to 1; also accepted as `engine.transferConcurrency`). Default `1` is the serial path; byte streams use a dedicated transfer SFTP channel separate from the control channel |
+| `remoteSkills` | off | Remote skill discovery (off by default, enabled per host through its allow-list); the fields are documented in the [docs/features.md configuration table](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/features.md#配置) |
+| `remoteUserSkillDirs` | `[]` | Extra remote skill directories, each relative to the host user's HOME (e.g. `.dsh/skills`). Only effective when `remoteSkills` is enabled and the host passes its allow-list. Each entry must be a non-empty relative directory: absolute paths (`/`, drive letters, `~`), `..` segments, wildcards and control characters are dropped with a warning. HOME is probed once read-only per host and cached; a failed probe skips the user roots (diagnosed) while the workspace roots keep working. Writes into these directories invalidate the skill cache immediately; the read fence widens only to the configured directories themselves, never to all of HOME |
 
 > All `engine` entries are optional (invalid values fall back to the defaults) and rarely need tuning.
 
@@ -254,7 +260,7 @@ See [features.md → File reads and writes](https://github.com/siqyka/dsh-ssh-wo
 - **Atomic writes** — A staging file in the same directory is replaced in place; `posix-rename@openssh.com` is preferred, degrading to delete-then-rename where unsupported
 - **Line-ending fidelity** — Editing a CRLF file won't rewrite it to LF
 - **Binary and encoding** — Text reads reject NUL / invalid UTF-8; `readBytes` returns raw bytes
-- **Write fence** — Writes may only land inside a mounted remote workspace (plus that host's `/tmp`); read-only sessions block writes too. **Reads are fenced one step less**: `ctx.fs` reads only ask whether the workspace is detached, so the model can read a directory that is not mounted but the SSH account can see; the panel's own read routes are the ones that require a mounted root
+- **Write fence** — In a `workspace-write` session, model writes may land under the session workspace root, the session's other directories (currently mounted `ssh://` entries of the environment's `resources`, excluding the main root's subtree, redundant nested entries and `/`, plus any `ssh://` entries in `sandboxPolicy`'s `additionalWritableRoots`; cross-host directories must be explicitly listed) and that host's `/tmp`; the mount-root fence still requires the target to sit under a mounted root or that host's `/tmp`, otherwise `FS_OUTSIDE_WORKSPACE`. A remote directory saved in the "Edit workspace" dialog is writable as soon as it is saved and mounted (no next-turn authorization refresh needed, and the host `policy.resolve()` result is never mutated); session context lists them with the native `Other directories of this session:` line, while the session cwd stays put so bare relative paths still resolve under cwd and absolute `ssh://` spellings reach other directories; read-only sessions block writes too. **Reads are fenced one step less**: `ctx.fs` reads only ask whether the workspace is detached, so the model can read a directory that is not mounted but the SSH account can see; the panel's own read routes are the ones that require a mounted root
 - **Large files stream** — Previews and `read` stream in 256 KiB chunks instead of loading the whole file
 - **Host-path passthrough** — Host-absolute paths such as chat attachments keep their local meaning in an `ssh://` session; other absolute paths stay remote and existence is never probed
 - **Remote changes auto-refresh** — inotifywait push events are preferred; without it polling runs about every 2 s and backs off while idle
@@ -281,6 +287,7 @@ See [features.md → Panel and UI](https://github.com/siqyka/dsh-ssh-workspace/b
 - **Drag or right-click a file onto the task** — Tree rows can be dragged onto the chat input or added via right-click, equivalent to an `@` selection
 - **Drop system files onto the tree** — The drop point decides the target directory; folders and local trees are refused
 - **"Add workspace" gets a remote entry** — A two-step local/remote menu; the remote branch picks a host, browses directories, and mounts
+- **Multiple remote directories from "Edit workspace"** — For a remote workspace, "+ Add folder" opens the remote-folder picker directly and can add several remote directories across SSH hosts; additions persist across restarts / reopens, and once saved and mounted they appear in the session's `Other directories` prompt context and become writable under `workspace-write`; local workspaces keep the host's native flow
 - **Recent commit history under the change-request tab** — A read-only history strip is appended to the official panel's lower half, collapsible by clicking the title with the state remembered
 - **Remote workspaces wear a dedicated mark** — Sidebar rows, the picker, and the session's workspace button show the remote mark
 - **Host management panel** — Add / edit / delete hosts, test connection with a 7-second toast, inline connection state, and forwards torn down on disconnect
@@ -341,7 +348,8 @@ The six core paths in one line each; the full mechanics are in [docs/architectur
 | [upstream-workaround-pattern.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/upstream-workaround-pattern.md) | **The upstream-patch retirement pattern**: the reusable method — seven-piece set, three comparisons, the state set, signal channels, anti-patterns, and this repository status |
 | [troubleshooting.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/troubleshooting.md) | Troubleshooting: criteria and handling for the 12 symptom classes |
 | [manual-test-checklist.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/manual-test-checklist.md) | **Manual acceptance checklist**: all 15 groups kept, compressed to `# / action / verdict / manual` columns |
-| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog**: task book 21 awaiting work, trigger-gated Future items (FF/22 phase 3), and candidate features (not scheduled) from the 2026-12-21 comparison |
+| [FF/README.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/README.md) | **FF workflow index**: task book 21 awaiting work; candidate task books 27–39 (completed ones keep their file with an `O` prefix, the rest unscheduled); completed workflows and won't-do list |
+| [FF/24-open-items.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/docs/FF/24-open-items.md) | **Open backlog**: task book 21 awaiting work, trigger-gated Future items (FF/22 phase 3), and candidate features (6 of the task books (O28, O29, O34, O35, O36, O39) are now implemented and kept with an O prefix; the remaining task books are not scheduled) from the 2026-12-21 comparison |
 | [CONTRIBUTING.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CONTRIBUTING.md) | Contributing: environment, the three test tiers, code conventions, before you ship |
 | [SECURITY.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/SECURITY.md) | Security policy: how credentials are stored, host-key verification, known boundaries, reporting |
 | [CHANGELOG.md](https://github.com/siqyka/dsh-ssh-workspace/blob/main/CHANGELOG.md) | Changelog: additions, fixes and changes per version |

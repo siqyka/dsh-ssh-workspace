@@ -90,7 +90,7 @@ function scenario ({ policy = 'ask', probe = { ok: true, existing: [] }, answer 
     translate: (key, args) => `${key}${args ? `:${JSON.stringify(args)}` : ''}`,
     notifyUser: (text, kind) => calls.notices.push({ text, kind }),
     enqueueUploads: (alias, dir, files, note, onConflict, renameTo) => {
-      const split = { accepted: files.map(file => file.name), rejected: [] }
+      const split = { accepted: files.map(entry => entry.file?.name ?? entry.name), rejected: [] }
       calls.enqueues.push({ alias, dir, names: split.accepted, note, onConflict, renameTo })
       return split
     },
@@ -260,7 +260,7 @@ console.log('\n[upload answers]')
   const { api, calls } = scenario({ probe: { ok: true, existing: ['a.txt'] }, answer: 'skip' })
   const split = await api.queueTreeUploads('a', '/srv', files('a.txt', 'b.txt'), ['dropdir'])
   check('a skipped file and a refused OS folder share one opening note',
-    split.accepted.length === 1 && calls.enqueues[0]?.note === 'osdrop.foldersSkipped:{"names":"dropdir"} · transfer.conflictSkippedNote:{"count":1}',
+    split.accepted.length === 1 && calls.enqueues[0]?.note === 'osdrop.foldersSkipped:{"names":"dropdir","reason":"osdrop.unreadable"} · transfer.conflictSkippedNote:{"count":1}',
     JSON.stringify(calls.enqueues[0]))
 }
 

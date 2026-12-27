@@ -1346,6 +1346,334 @@ console.log('\n[size]')
     /\.sshwsp-docmode \{[^}]*font-size: var\(--sshwsp-font-2xs\)/u.test(styles))
 }
 
+// ---------------------------------------------------------------------------
+// [client ssh:// links] minimal click takeover into the host right preview
+// ---------------------------------------------------------------------------
+console.log('\n[client ssh:// links]')
+{
+  const bundleText = clientPartSource(pluginRoot, 'client.js')
+  const start = bundleText.indexOf('    function parseChatSshLinkHref')
+  const end = bundleText.indexOf('    export {', start)
+  if (start < 0 || end < 0) {
+    check('the chat ssh:// link bridge block is present in client.js', false, 'markers not found')
+  } else {
+    const region = bundleText.slice(start, end)
+    check('the bridge never rewrites anchor DOM or adds styles',
+      !/\b(?:replaceWith|innerHTML|outerHTML|insertAdjacentHTML|classList\.add)\b/u.test(region), 'DOM rewrite found in bridge block')
+
+    const loadBridge = (fileViewFake, documentFake, consoleFake = { warn: () => {} }) =>
+      new Function('fileView', 'document', 'console',
+        `${region}\nreturn { parseChatSshLinkHref, chatLinkFileAddress, chatLinkSessionId, openChatSshLink, installChatSshLinkBridge }`)(fileViewFake, documentFake, consoleFake)
+
+    const docWithQuery = (id) => ({
+      querySelector: () => (id === null ? null : { getAttribute: () => id }),
+    })
+    const b = loadBridge(undefined, docWithQuery('sidebar-sess'))
+    const p = b.parseChatSshLinkHref
+    check('a plain ssh:// href parses to its canonical remote path',
+      JSON.stringify(p('ssh://test/home/qiyk/test/test.333')) === JSON.stringify({ path: 'ssh://test/home/qiyk/test/test.333' }))
+    check('non-ssh and malformed hrefs are left alone',
+      ['https://example.com/a', 'test.333', 'ssh://nohost', 'ssh:///noalias', 'ssh://bad alias/a', 'ssh://user@host/a', '', null]
+        .every(href => p(href) === null))
+    check('malformed percent escapes or control characters are rejected',
+      p('ssh://box/%E0%A4%A') === null && p('ssh://box/a%00b') === null)
+    check('percent-encoded non-ASCII and spaces decode back to real path characters',
+      p('ssh://box/home/%E6%96%87%20a.md')?.path === 'ssh://box/home/文 a.md')
+    check(':line and #Lline suffixes parse as jump targets and #L wins',
+      p('ssh://box/src/a.ts:12')?.line === 12 && p('ssh://box/src/a.ts:12')?.path === 'ssh://box/src/a.ts' &&
+      p('ssh://box/src/a.ts#L25')?.line === 25 && p('ssh://box/src/a.ts:12#L25')?.line === 25 &&
+      !Object.hasOwn(p('ssh://box/src/a.ts:0') ?? {}, 'line'))
+
+    const addr = b.chatLinkFileAddress('sess-1', 'ssh://qiyk/home/qiyk/sw/test.333')
+    check('file address matches the host sessionFileAddress spelling',
+      addr === 'dsh-resource://file/session/sess-1/ssh://qiyk/home/qiyk/sw/test.333', addr)
+    const round = (address) => {
+      const [scope, ...rest] = address.slice('dsh-resource://file/'.length).split('/')
+      return { scope, sessionId: decodeURIComponent(rest[0]), path: rest.slice(1).map(decodeURIComponent).join('/') }
+    }
+    const special = b.chatLinkFileAddress('s/a b', 'ssh://qiyk/home/文 a.md')
+    check('host parseFileAddress round-trips special session ids and encoded paths',
+      JSON.stringify(round(special)) === JSON.stringify({ scope: 'session', sessionId: 's/a b', path: 'ssh://qiyk/home/文 a.md' }),
+      JSON.stringify(round(special)))
+
+    check('session id prefers the active uiSession and falls back to the sidebar owner',
+      b.chatLinkSessionId({ get: () => ({ adapter: { current: { getSnapshot: () => ({ key: 'ui-sess' }) } } }) }) === 'ui-sess' &&
+      b.chatLinkSessionId({ get: () => { throw new Error('absent') } }) === 'sidebar-sess')
+
+    const makeCtx = (openResourceCalls, openResourceImpl) => ({
+      get: (name) => {
+        if (name === 'uiSession') return { adapter: { current: { getSnapshot: () => ({ key: 'sess-a' }) } } }
+        if (name === 'sidebarRight' && openResourceImpl !== null) {
+          return { openResource: (args0, args1) => {
+            openResourceCalls.push(args1 === undefined ? [args0] : [args0, args1])
+            if (openResourceImpl) return openResourceImpl(args0, args1)
+          } }
+        }
+        return undefined
+      },
+    })
+    const fakeEvent = (href, extra = {}) => {
+      const counts = { prevented: 0, stopped: 0 }
+      const anchor = href === null ? null : { getAttribute: (k) => (k === 'href' ? href : null) }
+      return {
+        event: {
+          defaultPrevented: false,
+          button: 0,
+          ctrlKey: false,
+          metaKey: false,
+          shiftKey: false,
+          altKey: false,
+          target: { closest: () => anchor },
+          preventDefault() { counts.prevented += 1 },
+          stopPropagation() { counts.stopped += 1 },
+          ...extra,
+        },
+        counts,
+      }
+    }
+
+    const adds = []
+    const removes = []
+    const fakeDoc = {
+      querySelector: () => ({ getAttribute: () => 'sidebar-sess' }),
+      addEventListener: (...a) => adds.push(a),
+      removeEventListener: (...a) => removes.push(a),
+    }
+    const opened = []
+    const bLive = loadBridge(undefined, fakeDoc)
+    const dispose = bLive.installChatSshLinkBridge(makeCtx(opened))
+    check('bridge registers one capture click listener and removes that exact listener on dispose',
+      adds.length === 1 && adds[0][0] === 'click' && adds[0][2] === true &&
+      removes.length === 0 && typeof dispose === 'function')
+    const clickFn = adds[0]?.[1]
+    const mainClick = fakeEvent('ssh://qiyk/home/qiyk/sw/test.333')
+    clickFn(mainClick.event)
+    check('a left click on a cross-alias ssh:// link opens THAT alias path via host openResource',
+      opened.length === 1 && opened[0].length === 1 &&
+      opened[0][0] === 'dsh-resource://file/session/sess-a/ssh://qiyk/home/qiyk/sw/test.333' &&
+      mainClick.counts.prevented === 1 && mainClick.counts.stopped === 1,
+      JSON.stringify(opened))
+
+    const lineClick = fakeEvent('ssh://qiyk/src/a.ts#L7')
+    clickFn(lineClick.event)
+    check('a line-suffixed link forwards { params: { line } } to openResource',
+      opened[1]?.[1]?.params?.line === 7)
+
+    const fallbackOpened = []
+    const bFallback = loadBridge({ open: (...args) => { fallbackOpened.push(args); return true } }, docWithQuery('sess-a'))
+    const noHostCtx = { get: (name) => (name === 'uiSession' ? { adapter: { current: { getSnapshot: () => ({ key: 'sess-a' }) } } } : undefined) }
+    bFallback.openChatSshLink(noHostCtx, { path: 'ssh://qiyk/src/a.ts', line: 7 }, 'sess-a')
+    bFallback.openChatSshLink(noHostCtx, { path: 'ssh://qiyk/src/a.ts' }, 'sess-a')
+    check('the plugin tab fallback passes line only when the link carries one',
+      fallbackOpened.length === 2 && fallbackOpened[0][2]?.line === 7 &&
+        fallbackOpened[0][0] === 'sess-a' && fallbackOpened[0][1] === 'ssh://qiyk/src/a.ts' &&
+        fallbackOpened[1][2] === undefined, JSON.stringify(fallbackOpened))
+
+    const beforeIgnores = opened.length
+    const ignores = [
+      fakeEvent('https://example.com/a').event,
+      { ...fakeEvent('ssh://qiyk/a').event, target: { closest: () => null } },
+      { ...fakeEvent('ssh://qiyk/a').event, ctrlKey: true },
+      { ...fakeEvent('ssh://qiyk/a').event, metaKey: true },
+      { ...fakeEvent('ssh://qiyk/a').event, shiftKey: true },
+      { ...fakeEvent('ssh://qiyk/a').event, button: 2 },
+      { ...fakeEvent('ssh://qiyk/a').event, defaultPrevented: true },
+    ]
+    let ignoredPrevented = 0
+    for (const ev of ignores) {
+      ev.preventDefault = () => { ignoredPrevented += 1 }
+      clickFn(ev)
+    }
+    check('non-ssh links, non-anchor targets and modified/middle clicks pass straight through',
+      opened.length === beforeIgnores && ignoredPrevented === 0)
+
+    const fallbackTabs = []
+    const warns = []
+    const throwAdds = []
+    const throwDoc = { querySelector: fakeDoc.querySelector, addEventListener: (...a) => throwAdds.push(a), removeEventListener: () => {} }
+    const bThrowDoc = loadBridge({ open: (sid, path) => { fallbackTabs.push([sid, path]); return true } }, throwDoc, { warn: (...a) => warns.push(a) })
+    bThrowDoc.installChatSshLinkBridge(makeCtx([], () => { throw new Error('sidebar closed') }))
+    const throwClick = fakeEvent('ssh://qiyk/home/a.md')
+    throwAdds[0][1](throwClick.event)
+    check('a throwing right preview falls back to the plugin file tab without losing the click',
+      fallbackTabs.length === 1 && fallbackTabs[0][1] === 'ssh://qiyk/home/a.md' && throwClick.counts.prevented === 1 && warns.length === 1)
+
+    const noneWarns = []
+    const noneAdds = []
+    const noneDoc = { querySelector: fakeDoc.querySelector, addEventListener: (...a) => noneAdds.push(a), removeEventListener: () => {} }
+    const bNone = loadBridge({ open: () => false }, noneDoc, { warn: (...a) => noneWarns.push(a) })
+    bNone.installChatSshLinkBridge({ get: () => undefined })
+    const noneClick = fakeEvent('ssh://qiyk/home/a.md')
+    noneAdds[0][1](noneClick.event)
+    check('when neither preview surface can open the file, a diagnostic warning is emitted',
+      noneWarns.length === 1 && noneClick.counts.prevented === 1)
+    const noSessionAdds = []
+    const noSessionDoc = { querySelector: () => null, addEventListener: (...a) => noSessionAdds.push(a), removeEventListener: () => {} }
+    const bNoSession = loadBridge(undefined, noSessionDoc, { warn: (...a) => noneWarns.push(a) })
+    bNoSession.installChatSshLinkBridge({ get: () => undefined })
+    const noSessionClick = fakeEvent('ssh://qiyk/home/a.md')
+    noSessionAdds[0][1](noSessionClick.event)
+    check('a link in a non-session view with no session id is not hijacked',
+      noSessionClick.counts.prevented === 0 && noSessionClick.counts.stopped === 0)
+    dispose()
+    check('dispose detaches the exact bridge listener',
+      removes.length === 1 && removes[0][1] === clickFn && removes[0][2] === true)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// [file line] FF/30: openFilePreview(..., { line, col }) target ledger
+// ---------------------------------------------------------------------------
+console.log('\n[file line]')
+{
+  const chunk = clientPartSource(pluginRoot, 'client.fileview.js')
+  const start = chunk.indexOf('const fileLocations = new Map()')
+  const end = chunk.indexOf('function installFileView (host)')
+  if (start < 0 || end < 0 || end <= start) {
+    check('the file-location block is present ahead of installFileView', false, `${start} / ${end}`)
+  } else {
+    const buildLedger = (warns = []) => new Function('Date', 'console',
+      `${chunk.slice(start, end)}
+      return {
+        normalizeLocationOptions, fileLocationOf, setFileLocation, subscribeFileLocation,
+        recordFileLocationDiagnostic, fileLocations, fileLocationListeners,
+        fileLocationDiagnostics, FILE_LOCATION_DIAGNOSTIC_MAX,
+      }`,
+    )(Date, { warn: (...args) => warns.push(args) })
+    const ledger = buildLedger()
+    const normalize = ledger.normalizeLocationOptions
+    const json = value => JSON.stringify(value)
+
+    check('no options means no target, and is not an error',
+      json(normalize(undefined)) === '{"ok":true,"location":null,"reason":null}' &&
+        json(normalize(null)) === '{"ok":true,"location":null,"reason":null}')
+    check('a non-object or array options value is refused',
+      ['x', 42, true, []].every(value => {
+        const result = normalize(value)
+        return result.ok === false && result.location === null && result.reason === 'invalid-options'
+      }))
+    check('a missing, zero, negative, fractional or string line is refused',
+      [{}, { line: 0 }, { line: -2 }, { line: 1.5 }, { line: '3' }, { line: null }]
+        .every(options => {
+          const result = normalize(options)
+          return result.ok === false && result.location === null && result.reason === 'invalid-line'
+        }))
+    check('a valid line alone is a clean target',
+      json(normalize({ line: 42 })) === '{"ok":true,"location":{"line":42},"reason":null}')
+    check('a valid line and column are both kept',
+      json(normalize({ line: 42, col: 5 })) === '{"ok":true,"location":{"line":42,"col":5},"reason":null}')
+    check('a bad column drops only the column and keeps the line',
+      [{ line: 42, col: 0 }, { line: 42, col: -1 }, { line: 42, col: 2.5 }, { line: 42, col: '5' }, { line: 42, col: null }]
+        .every(options => json(normalize(options)) === '{"ok":true,"location":{"line":42},"reason":"invalid-col"}'))
+    check('caller extras are not carried forward and reasons are fixed codes',
+      json(normalize({ line: 5, col: 2, path: '/secret', token: 'abc' })) ===
+        '{"ok":true,"location":{"line":5,"col":2},"reason":null}' &&
+        normalize({ line: 5, token: 'secret-token' }).reason === null)
+
+    const first = ledger.setFileLocation('/p/a.ts', { line: 3 })
+    check('a write stamps a record with a revision and fileLocationOf reads it back',
+      first.line === 3 && Number.isInteger(first.revision) &&
+        ledger.fileLocationOf('/p/a.ts').revision === first.revision)
+    const seen = []
+    const off = ledger.subscribeFileLocation('/p/a.ts', (next) => seen.push(next))
+    const offBoom = ledger.subscribeFileLocation('/p/a.ts', () => { throw new Error('boom') })
+    const survivors = []
+    const offSecond = ledger.subscribeFileLocation('/p/a.ts', (next) => survivors.push(next))
+    const second = ledger.setFileLocation('/p/a.ts', { line: 9, col: 2 })
+    check('a new target gets a fresh revision and every subscriber receives it',
+      second.revision === first.revision + 1 && second.line === 9 && second.col === 2 &&
+        seen.length === 1 && seen[0].revision === second.revision)
+    check('one throwing subscriber cannot block the others',
+      survivors.length === 1 && survivors[0].line === 9)
+
+    off()
+    ledger.setFileLocation('/p/a.ts', { line: 11 })
+    check('unsubscribing stops delivery to that listener',
+      seen.length === 1 && survivors.length === 2 && survivors[1].line === 11)
+
+    ledger.setFileLocation('/p/a.ts', null)
+    check('clearing removes the record and tells subscribers null',
+      ledger.fileLocationOf('/p/a.ts') === undefined && survivors[survivors.length - 1] === null)
+    offBoom()
+    offSecond()
+    check('the last unsubscribe drops the path from the listener map',
+      ledger.fileLocationListeners.has('/p/a.ts') === false)
+    const noop = ledger.subscribeFileLocation('/p/never.ts', null)
+    noop()
+    check('a non-function listener is a harmless no-op that registers nothing',
+      ledger.fileLocationListeners.has('/p/never.ts') === false)
+
+    const warns = []
+    const diagnosticLedger = buildLedger(warns)
+    diagnosticLedger.recordFileLocationDiagnostic('/p/a.ts', 'invalid-line')
+    const entry = diagnosticLedger.fileLocationDiagnostics[0]
+    check('a diagnostic carries only { at, path, reason } and warns once',
+      json(Object.keys(entry)) === '["at","path","reason"]' &&
+        typeof entry.at === 'number' && entry.path === '/p/a.ts' && entry.reason === 'invalid-line' &&
+        warns.length === 1 && String(warns[0][0]).includes('invalid-line') &&
+        !String(warns[0][0]).includes('secret'),
+      json(entry))
+    for (let index = 0; index < 25; index += 1) {
+      diagnosticLedger.recordFileLocationDiagnostic('/p/a.ts', 'invalid-col')
+    }
+    check('the diagnostic ledger keeps only the most recent 20 entries',
+      diagnosticLedger.FILE_LOCATION_DIAGNOSTIC_MAX === 20 &&
+        diagnosticLedger.fileLocationDiagnostics.length === 20)
+  }
+
+  // ---- integration points, asserted at the source level
+  const openAt = chunk.indexOf('function openFilePreview (sessionId, path, options)')
+  const openEnd = chunk.indexOf("Close one file's tab", openAt)
+  const openBody = openAt < 0 ? '' : chunk.slice(openAt, openEnd)
+  check('openFilePreview takes a third options argument and validates it',
+    openAt >= 0 && openBody.includes('normalizeLocationOptions(options)') &&
+      openBody.includes('setFileLocation(path, target.location)') &&
+      openBody.includes('recordFileLocationDiagnostic(path, target.reason)'))
+  check('...a valid target is recorded before activation, so the first render has it',
+    openAt >= 0 &&
+      openBody.indexOf('setFileLocation(path, target.location)') < openBody.indexOf('activateFileTab(path)'))
+  check('...an invalid target is recorded and warned, then the file still opens',
+    openBody.includes('if (target.reason !== null) recordFileLocationDiagnostic(path, target.reason)') &&
+      !/if \(target\.reason !== null\)[^\n]*return false/u.test(openBody) &&
+      /return true\n    \}/u.test(openBody))
+
+  const closeAt = chunk.indexOf('function closeFilePreview (path, sessionId)')
+  const closeBody = closeAt < 0 ? '' : chunk.slice(closeAt, chunk.indexOf('function pathOfTabLabel', closeAt))
+  check('closing one file drops its target and listeners',
+    closeBody.includes('fileLocations.delete(path)') && closeBody.includes('fileLocationListeners.delete(path)'))
+  const allAt = chunk.indexOf('function closeEveryFileTab ()')
+  const allBody = allAt < 0 ? '' : chunk.slice(allAt, chunk.indexOf('function releaseFileView', allAt))
+  check('closing every tab or releasing the view clears the whole location ledger',
+    allBody.includes('fileLocations.clear()') && allBody.includes('fileLocationListeners.clear()'))
+
+  check('the probe exposes locations and recent invalid requests as copies',
+    chunk.includes('locations: Object.fromEntries([...fileLocations].map(([path, value]) => [path, { ...value }]))') &&
+      chunk.includes('locationDiagnostics: fileLocationDiagnostics.map(entry => ({ ...entry }))'))
+
+  check('the fileview chunk exports the location helpers',
+    /export \{\n {6}CHUNK,\n {6}fontTokensOf,\n {6}installFileView,\n {6}normalizeLocationOptions,\n {6}subscribeFileLocation,\n {4}\}/u.test(chunk))
+
+  const hookAt = chunk.indexOf('function useFileLocation (filePath)')
+  const hookBody = hookAt < 0 ? '' : chunk.slice(hookAt, chunk.indexOf('function installFileView', hookAt))
+  check('useFileLocation seeds from the ledger and re-subscribes when the path changes',
+    hookBody.includes('React.useState(() => fileLocationOf(filePath) ?? null)') &&
+      hookBody.includes('return subscribeFileLocation(filePath, (next) => setLocation(next ?? null))') &&
+      /React\.useEffect\(\(\) => \{[\s\S]*?\}, \[filePath\]\)/u.test(hookBody))
+
+  check('ConversationFileView reads the location through the hook, not a one-shot prop',
+    chunk.includes('const location = useFileLocation(filePath)') &&
+      chunk.includes('const Editor = (props) => {') &&
+      chunk.includes('jsx(Component, props)'))
+  check('the pane marks the target line on its root for probing',
+    chunk.includes("'data-sshwsp-target-line': location?.line !== undefined ? String(location.line) : undefined"))
+  check('the source editor receives the location tag',
+    /onDirtyChange,\n\s+location,\n\s+\}\),/u.test(chunk))
+  check('Markdown preview keeps its old props and never pretends to scroll',
+    chunk.includes('jsx(DocumentPreview, { path: filePath, sessionId, t })') &&
+      chunk.includes('Markdown preview keeps the recorded target but neither scrolls nor') &&
+      !/DocumentPreview, \{[^}]*location/u.test(chunk))
+}
+
 console.log(`\n=== file preview smoke: ${passed} passed, ${failures.length} failed ===\n`)
 if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`)

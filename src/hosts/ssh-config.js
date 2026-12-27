@@ -285,3 +285,186 @@ export function matchSelects (tokens, alias) {
   }
   return { selects: true }
 }
+
+// ---------------------------------------------------------------------------
+// Jump chains: parsing `ProxyJump` into hops this engine can build
+// ---------------------------------------------------------------------------
+
+/** OpenSSH accepts at most this many hops (`-J a,b,c`); we match it. */
+export const MAX_JUMPS = 8
+
+/**
+ * One hop in a parsed chain.
+ *
+ * @typedef {object} JumpHop
+ * @property {string} [user] - explicit `user@`, absent when inherited.
+ * @property {string} host - the host or alias to resolve.
+ * @property {number} [port] - explicit `:port`, absent when inherited.
+ *
+ * An absent field comes from the RESOLVED host entry, never from a default:
+ * `ProxyJump bastion` names a host whose port lives in the store or in
+ * `~/.ssh/config`, and inventing 22 dials a port the user never mentioned. That
+ * is not a cosmetic default — it is the difference between a working chain and
+ * `ECONNREFUSED` against a machine nobody configured.
+ */
+
+/**
+ * Parse one hop token (`[user@]host[:port]`).
+ *
+ * OpenSSH writes an IPv6 literal in brackets (`[::1]:22`); the brackets are
+ * part of the SYNTAX, not of the address, so they are stripped here rather than
+ * left for the resolver to misread as a hostname.
+ *
+ * @param {string} token - one comma-separated element.
+ * @returns {JumpHop | undefined} the hop, or undefined when the token is empty.
+ * @throws {Error} when the port or the shape is not parseable.
+ */
+export function parseHop (token) {
+  const text = String(token).trim()
+  if (text === '') return undefined
+  let user
+  let rest = text
+  const at = rest.lastIndexOf('@')
+  if (at >= 0) {
+    user = rest.slice(0, at)
+    rest = rest.slice(at + 1)
+    if (user === '') throw new Error(`invalid jump hop ${JSON.stringify(text)}: the user part is empty`)
+  }
+  let host = rest
+  /** @type {number | undefined} */
+  let port
+  // An IPv6 literal keeps its colons inside brackets; split on the LAST colon
+  // only when it is not inside them.
+  const bracket = /^\[([^\]]+)\](?::(\d+))?$/u.exec(rest)
+  if (bracket !== null) {
+    host = bracket[1]
+    if (bracket[2] !== undefined) port = Number.parseInt(bracket[2], 10)
+  } else {
+    const colon = rest.lastIndexOf(':')
+    if (colon >= 0) {
+      host = rest.slice(0, colon)
+      const portText = rest.slice(colon + 1)
+      if (!/^\d+$/u.test(portText)) {
+        throw new Error(`invalid jump hop ${JSON.stringify(text)}: ${JSON.stringify(portText)} is not a port number`)
+      }
+      port = Number.parseInt(portText, 10)
+    }
+  }
+  if (host === '') throw new Error(`invalid jump hop ${JSON.stringify(text)}: the host part is empty`)
+  if (port !== undefined && (port < 1 || port > 65535)) {
+    throw new Error(`invalid jump hop ${JSON.stringify(text)}: port ${port} is out of range`)
+  }
+  return { host, ...(port === undefined ? {} : { port }), ...(user === undefined ? {} : { user }) }
+}
+
+/**
+ * Parse a `ProxyJump` value into the chain this engine should build.
+ *
+ * The three shapes OpenSSH accepts all mean the same thing:
+ *
+ *   - `ProxyJump none` (any case) - no proxy, connect directly. This is an
+ *     explicit instruction, and the common idiom is a `Host *` jump host
+ *     cancelled per host, so treating it as "no value" would connect through
+ *     the bastion the user just turned off.
+ *   - `ProxyJump a` - one hop.
+ *   - `ProxyJump a,b` - several, applied in order.
+ *
+ * @throws {Error} when the value is malformed, too long, or self-referential.
+ */
+export function parseJumpChain (value) {
+  if (value === undefined || value === null) return { kind: 'direct' }
+  // A store entry keeps an ARRAY; ssh-config keeps the raw STRING. Accepting
+  // only one of the two is exactly how a jump host once got read as "none".
+  const tokens = Array.isArray(value)
+    ? value.flatMap(item => String(item).split(','))
+    : String(value).split(',')
+  const trimmed = tokens.map(token => token.trim()).filter(token => token !== '')
+  if (trimmed.length === 0) return { kind: 'direct' }
+  if (trimmed.length === 1 && trimmed[0].toLowerCase() === 'none') return { kind: 'direct' }
+  if (trimmed.length > MAX_JUMPS) {
+    throw new Error(`ProxyJump lists ${trimmed.length} hops, more than the ${MAX_JUMPS} this plugin supports`)
+  }
+  /** @type {JumpHop[]} */
+  const hops = []
+  for (const token of trimmed) {
+    // `none` mixed into a chain is not a hop, and silently skipping it would
+    // change the route without saying so.
+    if (token.toLowerCase() === 'none') {
+      throw new Error('ProxyJump mixes `none` into a list of hops; `none` must be the whole value')
+    }
+    const hop = parseHop(token)
+    if (hop !== undefined) hops.push(hop)
+  }
+  if (hops.length === 0) return { kind: 'direct' }
+  return { kind: 'chain', hops }
+}
+
+/**
+ * Check a parsed chain against the alias it is being used for.
+ *
+ * Two refusals, both for the same reason — a chain that repeats itself cannot
+ * terminate, and one that names its own target is a configuration mistake whose
+ * only honest report is an error:
+ *
+ *   - a self-reference (`web` jumping through `web`);
+ *   - a duplicate hop (`a,a`), which would authenticate twice for one link.
+ *
+ * The last hop being the target itself is NOT a duplicate of the target check:
+ * `ssh -J bastion bastion` is legitimate and is how a user reaches a host they
+ * can only enter through itself in another role.
+ *
+ */
+export function checkJumpChain (chain, alias) {
+  if (chain?.kind !== 'chain') return { ok: true }
+  const target = String(alias).toLowerCase()
+  const seen = new Set()
+  for (const hop of chain.hops) {
+    // Keyed on the HOST alone: `a` and `a:22` name the same machine, and a
+    // check that let both through would authenticate twice for one link.
+    const key = hop.host.toLowerCase()
+    if (hop.host.toLowerCase() === target) {
+      return { ok: false, error: `host ${JSON.stringify(alias)} lists itself as a ProxyJump hop, which cannot terminate` }
+    }
+    if (seen.has(key)) {
+      return { ok: false, error: `host ${JSON.stringify(alias)} lists ${JSON.stringify(hop.host)} twice in its ProxyJump chain` }
+    }
+    seen.add(key)
+  }
+  return { ok: true }
+}
+
+/**
+ * A one-line description of a chain, for diagnostics and the panel.
+ *
+ */
+export function describeChain (chain) {
+  if (chain?.kind !== 'chain' || chain.hops === undefined || chain.hops.length === 0) return 'direct connection'
+  const hops = chain.hops.map(hop => `${hop.user === undefined ? '' : `${hop.user}@`}${hop.host}${hop.port === undefined ? '' : `:${hop.port}`}`)
+  return `via ${hops.join(' → ')}`
+}
+
+/**
+ * Normalize a save payload's `proxyJump` into the canonical string array.
+ *
+ * Only arrays of strings are accepted from the panel: a bare string from
+ * `~/.ssh/config` is read by `parseJumpChain`, but writing one back from a
+ * form would hide an accidental `"bastion,none"` behind a chain the editor
+ * never showed. Tokens are trimmed, blanks dropped and commas split so each
+ * stored element is one `parseHop` input, then parsed and checked with the
+ * same rules the engine uses.
+ *
+ * @param {unknown} value - the posted `proxyJump` value.
+ * @param {string} alias - the alias whose chain this is.
+ * @returns {string[]} the canonical hops, or `[]` for a direct connection.
+ * @throws {Error} when the shape or any hop is invalid.
+ */
+export function normalizeJumpChain (value, alias) {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    throw new Error('proxyJump must be an array of strings')
+  }
+  const tokens = value.flatMap(item => item.split(',')).map(item => item.trim()).filter(item => item !== '')
+  const chain = parseJumpChain(tokens)
+  const verdict = checkJumpChain(chain, alias)
+  if (verdict.ok !== true) throw new Error(verdict.error)
+  return chain.kind === 'chain' ? tokens : []
+}

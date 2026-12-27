@@ -8,6 +8,7 @@ import {
   HostKeyFirstTrustCard,
   HostPowerDialog,
   HostKeyTrustDialog,
+  ConnectionFailureDialog,
   RemoteMarkIcon,
   ReportDialog,
   applyPreferences,
@@ -47,6 +48,7 @@ import {
   findingLevelOf,
   findingTitleOf,
   missingHostOf,
+  nextConnectionFailureNotices,
   panelTabIdOf,
   selfCheckSummary,
   selfCheckRowsOf,
@@ -63,7 +65,20 @@ export {
 
 /** The selected tab, remembered across remounts. */
 let panelTabChoice = 'hosts'
+let connectionFailureToastMap = null
+let latestPanelTranslate = (key) => key
+
+/** Toast a newly-appeared connection failure once; the card itself stays terse. */
+function notifyConnectionFailures (data) {
+  const next = nextConnectionFailureNotices(connectionFailureToastMap, data)
+  connectionFailureToastMap = next.map
+  for (const item of next.added) {
+    notifyUser(toastError(latestPanelTranslate('connections.failed'), item.error, 'SSHWSP-E-HOST-CONNECT'), 'err')
+  }
+}
+
 function RemoteWorkspacePanel ({ t, ctx }) {
+  latestPanelTranslate = t
   // Host locale switches (and dictionary re-registrations) must repaint the
   // panel: `t` reads the active locale at call time, but React needs a
   // reason to call it again when only the host language changed.
@@ -226,6 +241,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
   // One notice implementation shared with tree/transfer code; a string
   // keeps the old shape, an object adds a code/detail and retry action.
   const reportToast = (input, kind) => notifyUser(input, kind)
+  const [failureDetailModal, setFailureDetailModal] = React.useState(null)
 
   const refresh = React.useCallback(async () => {
     setLoading(true)
@@ -238,6 +254,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       setListingGaps({ skipped: hostsData.skipped ?? [], storeError: hostsData.storeError })
       setHostListingLoaded(true)
       setStatus(statusData)
+      notifyConnectionFailures(statusData)
       // The click bridge decides synchronously; a poll is also how changes
       // made in another tab reach this page without reloading.
       applyPreferences(statusData?.preferences)
@@ -253,10 +270,11 @@ function RemoteWorkspacePanel ({ t, ctx }) {
 
   // Re-read `/status` after an action changed runtime state. Best-effort: a
   // failed refresh must not turn the action's own outcome into a failure.
-  const refreshStatus = async () => {
+  const refreshStatus = async (options = {}) => {
     try {
       const data = await fetchJson(API.status)
       setStatus(data)
+      if (options?.notifyFailures !== false) notifyConnectionFailures(data)
       // Keep the sidebar's dim marks in step with the panel's own rows:
       // forgetting or confirming a host key changes which workspaces are
       // usable, and that must show at once, not on the next 10 s poll.
@@ -309,6 +327,23 @@ function RemoteWorkspacePanel ({ t, ctx }) {
    * fall back to selecting the text; permission/context failures return
    * false rather than throwing.
    */
+  const copyFailureDetail = async () => {
+    const detail = failureDetailModal?.detail
+    if (typeof detail !== 'string' || detail === '') return false
+    if (navigator.clipboard?.writeText === undefined) {
+      reportToast(toastError(t('support.noClipboard'), 'navigator.clipboard.writeText is unavailable', 'SSHWSP-E-CLIPBOARD'))
+      return false
+    }
+    try {
+      await navigator.clipboard.writeText(detail)
+      reportToast({ kind: 'ok', text: t('support.copied') })
+      return true
+    } catch (err) {
+      reportToast(toastError(t('support.noClipboard'), err, 'SSHWSP-E-CLIPBOARD'))
+      return false
+    }
+  }
+
   const copyOpenReport = async () => {
     if (reportText === null) return false
     if (navigator.clipboard?.writeText === undefined) {
@@ -571,6 +606,10 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         return null
       }
       if (!result.ok) {
+        // Refresh before reporting so the card drops its in-flight badge at
+        // once instead of showing "connecting" until the next status poll.
+        // Skip failure-diff toasts here: this branch returns its own toast.
+        await refreshStatus({ notifyFailures: false })
         return toastError(t('connections.retryFail'), result.error, 'SSHWSP-E-HOST-RECONNECT', () => reconnectAction(alias))
       }
       await refreshStatus()
@@ -1441,6 +1480,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
               onMismatchConfirm: handleMismatchConfirm,
               onUnpinnedConfirm: handleUnpinnedConfirm,
               onShowTrust: showTrustDialog,
+              onShowFailure: (alias, detail) => setFailureDetailModal({ alias, detail }),
               deleteError: deleteErrors[host.alias],
               deleting: deletingAlias === host.alias,
             })),
@@ -1490,6 +1530,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
         handleForwardDelete,
         handleUnforward,
         onShowTrust: showTrustDialog,
+        onShowFailure: (alias, detail) => setFailureDetailModal({ alias, detail }),
         CappedList,
       }) }),
       forwardUnpinned != null && jsx(HostKeyFirstTrustCard, {
@@ -1938,6 +1979,16 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       error: reportError,
     }),
 
+    // ---- Connection failure detail dialog
+    failureDetailModal !== null && jsx(DialogSlot, {
+      component: ConnectionFailureDialog,
+      alias: failureDetailModal.alias,
+      detail: failureDetailModal.detail,
+      onClose: () => setFailureDetailModal(null),
+      onCopy: copyFailureDetail,
+      t,
+    }),
+
     // ---- Browser dialog
     browserAlias !== null && jsx(DialogSlot, {
       component: DirectoryBrowser,
@@ -1952,6 +2003,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
     editorHost !== undefined && jsx(DialogSlot, {
       component: HostEditor,
       host: editorHost,
+      aliases: hosts.map(host => host.alias),
       t,
       onClose: () => setEditorHost(undefined),
       onSaved: () => { setEditorHost(undefined); refresh() },

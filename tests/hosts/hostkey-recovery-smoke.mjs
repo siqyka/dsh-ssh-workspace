@@ -1351,10 +1351,10 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /setCreateMismatch\(mismatchFrom\(err\)\)/u.test(addWorkspace) &&
       /loadMismatch != null && jsx\(HostKeyMismatchCard/u.test(addWorkspace) &&
       /createMismatch != null && jsx\(HostKeyMismatchCard/u.test(addWorkspace))
-  check('...forgets the alias, then replays loadDir or handleCreate',
+  check('...forgets the alias, then replays loadDir or mountRemote',
     /await forgetHostKeyFor\(forgetAlias\)/u.test(addWorkspace) &&
       /await loadDir\(last\.target, \{ preview: last\.preview \}\)/u.test(addWorkspace) &&
-      /await handleCreate\(\)/u.test(addWorkspace))
+      /await mountRemote\(\)/u.test(addWorkspace))
 
   check('DirectoryBrowser recognizes listing and mount mismatches',
     /setLoadMismatch\(mismatchFrom\(err\)\)/u.test(dialogs) &&
@@ -1413,10 +1413,10 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
       /setCreateUnpinned\(unpinnedFrom\(err\)\)/u.test(addWorkspace) &&
       /loadUnpinned != null && jsx\(HostKeyFirstTrustCard/u.test(addWorkspace) &&
       /createUnpinned != null && jsx\(HostKeyFirstTrustCard/u.test(addWorkspace))
-  check('...trusts the alias then replays loadDir or handleCreate',
+  check('...trusts the alias then replays loadDir or mountRemote',
     /await trustHostKeyFor\(trustAlias, current\?\.presented\)/u.test(addWorkspace) &&
       /await loadDir\(last\.target, \{ preview: last\.preview \}\)/u.test(addWorkspace) &&
-      /await handleCreate\(\)/u.test(addWorkspace))
+      /await mountRemote\(\)/u.test(addWorkspace))
 
   check('DirectoryBrowser recognizes listing and mount first-connection refusals',
     /setLoadUnpinned\(unpinnedFrom\(err\)\)/u.test(dialogs) &&
@@ -1449,7 +1449,7 @@ console.log('\n[6] every wired recovery surface forgets after confirmation, then
     /const awaitingTrust = !live && conn\?\.hostKeyUnpinned === true/u.test(panel) &&
       /awaitingTrust\s*\n\s*\? t\('connections\.awaitingTrust'\)/u.test(panel) &&
       /awaitingTrust\s*\n\s*\? 'sshwsp-dot sshwsp-dot-warn'/u.test(panel) &&
-      /retry !== undefined && retry\.lastError !== '' && !awaitingTrust/u.test(panel))
+      /const failureDetail = awaitingTrust\s*\n\s*\? undefined/u.test(panel))
   check('panel status merge marks unpinned hosts and keeps their failure hidden',
     /unpinnedSet\.has\(alias\)\) continue/u.test(panel) &&
       /conn\.hostKeyUnpinned = true/u.test(panel))

@@ -994,6 +994,118 @@ const { sessionModeOf, specModeOf, assertRemoteCommandAllowed, remoteReadOnlyMes
 }
 
 // ---------------------------------------------------------------------------
+// PTC nested calls inherit an execution-scoped escalation via `exec.parent.token`
+// ---------------------------------------------------------------------------
+{
+  const { sessionPolicyOf } = gate
+  const { createFakeSftp, fakeSftpEngine } = await import('../support/fake-sftp.mjs')
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+
+  const upgrades = new Map()
+  const requests = []
+  const policyService = {
+    resolve: (request = {}) => {
+      requests.push(request)
+      const parentMode = request.parent === undefined ? undefined : upgrades.get(request.parent)
+      return { mode: parentMode ?? 'read-only', workspaceRoot: '/local' }
+    },
+  }
+  const ctx = createHost({ services: { sandboxPolicy: policyService } }).ctx
+  const token = Symbol('ptc-parent-escalation')
+  const unregistered = Symbol('ptc-unregistered-token')
+  upgrades.set(token, 'danger-full-access')
+
+  {
+    requests.length = 0
+    const direct = sessionPolicyOf(ctx, { id: 's1' })
+    check('sessionPolicyOf without a parent token resolves only the session standing policy',
+      direct?.mode === 'read-only' && requests.length === 1 &&
+        Object.keys(requests[0]).length === 1 && requests[0].session?.id === 's1',
+      JSON.stringify(requests))
+
+    const nested = sessionPolicyOf(ctx, { id: 's1' }, token)
+    check('sessionPolicyOf forwards a symbol parent token to policy.resolve and inherits its escalation',
+      nested?.mode === 'danger-full-access' && requests[1]?.parent === token && requests[1]?.session?.id === 's1',
+      JSON.stringify({ mode: nested?.mode, hasParent: requests[1]?.parent === token }))
+
+    requests.length = 0
+    sessionPolicyOf(ctx, { id: 's1' }, 'not-a-symbol')
+    check('sessionPolicyOf ignores a non-symbol parent instead of passing junk to the resolver',
+      requests.length === 1 && !('parent' in requests[0]), JSON.stringify(requests))
+
+    const agentless = sessionPolicyOf(ctx, undefined, token)
+    check('sessionPolicyOf resolves a parent escalation even when no session is passed',
+      agentless?.mode === 'danger-full-access' && requests.at(-1)?.parent === token &&
+        !('session' in requests.at(-1)), JSON.stringify(requests.at(-1)))
+  }
+
+  const scratch = mkdtempSync(path.join(tmpdir(), 'dsh-ws-ptc-parent-'))
+  try {
+    const sourceFile = path.join(scratch, 'up.txt')
+    writeFileSync(sourceFile, 'ptc parent upload\n')
+    const { sftp } = createFakeSftp({ dirs: ['/srv'] })
+    const baseEngine = fakeSftpEngine(sftp)
+    let execCount = 0
+    baseEngine.exec = async () => { execCount += 1; return { success: true, exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, truncated: false, durationMs: 1 } }
+    baseEngine.assertNotDisabled = () => {}
+    let shellCount = 0
+    const shells = {
+      run: async () => { shellCount += 1; return { output: 'ok', exitCode: 0, reused: false } },
+      close: () => 1,
+      list: () => [],
+    }
+    const tools = workspaceTools(ctx, baseEngine, undefined, { list: () => [] }, shells)
+    const execTool = tools.find(entry => entry.name === 'ssh_workspace_exec')
+    const shellTool = tools.find(entry => entry.name === 'ssh_workspace_shell')
+    const transferTool = tools.find(entry => entry.name === 'ssh_workspace_transfer')
+    const execCall = (exec) => execTool.execute({ alias: 'dev', command: 'touch /srv/ptc-marker' }, exec)
+
+    const direct = await execCall({ agent: { session: { id: 's1' } } })
+    check('a direct (non-PTC) ssh_workspace_exec stays bound to the read-only session',
+      direct.success === false && execCount === 0, JSON.stringify(direct))
+
+    const nested = await execCall({ agent: { session: { id: 's1' } }, parent: { token, host: 'local' } })
+    check('a PTC-nested ssh_workspace_exec inherits the approved parent escalation',
+      nested.success === true && execCount === 1, JSON.stringify(nested))
+
+    const unapproved = await execCall({ agent: { session: { id: 's1' } }, parent: { token: unregistered, host: 'local' } })
+    check('a PTC-nested call with an unregistered parent token still falls back to read-only',
+      unapproved.success === false && execCount === 1, JSON.stringify(unapproved))
+
+    const nestedShell = await shellTool.execute(
+      { alias: 'dev', command: 'uname -a' },
+      { agent: { session: { id: 's1' } }, parent: { token, host: 'local' } },
+    )
+    check('a PTC-nested ssh_workspace_shell inherits the approved parent escalation',
+      nestedShell.ok === true && shellCount === 1, JSON.stringify(nestedShell))
+
+    const uploadArgs = { alias: 'dev', direction: 'upload', localPath: sourceFile, remotePath: '/srv/ptc-up.txt' }
+    const directUpload = await transferTool.execute(uploadArgs, { agent: { session: { id: 's1' } } })
+    const nestedUpload = await transferTool.execute(uploadArgs, {
+      agent: { session: { id: 's1' } },
+      parent: { token, host: 'local' },
+    })
+    check('a PTC-nested ssh_workspace_transfer upload inherits the approved parent escalation',
+      directUpload.ok === false && /read-only/u.test(directUpload.error ?? '') && nestedUpload.ok === true,
+      JSON.stringify({ direct: directUpload.ok, nested: nestedUpload }))
+
+    const downloadPath = path.join(scratch, 'dl.txt')
+    const downloadArgs = { alias: 'dev', direction: 'download', localPath: downloadPath, remotePath: '/srv/ptc-up.txt' }
+    const directDownload = await transferTool.execute(downloadArgs, { agent: { session: { id: 's1' } } })
+    const nestedDownload = await transferTool.execute(downloadArgs, {
+      agent: { session: { id: 's1' } },
+      parent: { token, host: 'local' },
+    })
+    check('a PTC-nested ssh_workspace_transfer download inherits the approved parent escalation',
+      directDownload.ok === false && /read-only/u.test(directDownload.error ?? '') && nestedDownload.ok === true,
+      JSON.stringify({ direct: directDownload.ok, nested: nestedDownload }))
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The model-facing announcement must not contradict the code
 // ---------------------------------------------------------------------------
 //

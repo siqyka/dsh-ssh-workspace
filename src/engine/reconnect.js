@@ -228,6 +228,9 @@ export class ReconnectScheduler {
     if (previous !== undefined) {
       if (previous.timer !== undefined) this.clearTimer(previous.timer)
       this.entries.delete(target)
+      // A previous attempt already in flight must stop dialing too; its
+      // handlers are identity-guarded so its late result cannot overwrite us.
+      try { previous.controller?.abort() } catch { /* already aborted */ }
     }
     const entry = {
       alias: target,
@@ -240,18 +243,21 @@ export class ReconnectScheduler {
       timer: undefined,
     }
     const controller = new AbortController()
+    entry.controller = controller
+    this.entries.set(target, entry)
     this.inflight.add(controller)
     try {
       await this.attempt(target, controller.signal)
       if (!this.disposed) {
         try { this.onRestored?.(target) } catch { /* see #fire */ }
       }
+      // Identity-guarded: a cancel or a newer manual retry owns the slot now.
+      if (this.entries.get(target) === entry) this.entries.delete(target)
       return { ok: true }
     } catch (error) {
       entry.lastError = error instanceof Error ? error.message : String(error)
-      entry.phase = this.#wanted(target) ? 'waiting' : 'gave-up'
-      if (!this.disposed) {
-        this.entries.set(target, entry)
+      if (!this.disposed && this.entries.get(target) === entry) {
+        entry.phase = this.#wanted(target) ? 'waiting' : 'gave-up'
         if (entry.phase === 'waiting') this.#arm(entry)
       }
       // Background loops keep their non-throwing contract, but a manual retry
@@ -267,6 +273,7 @@ export class ReconnectScheduler {
       }
     } finally {
       this.inflight.delete(controller)
+      if (entry.controller === controller) entry.controller = undefined
     }
   }
 
@@ -290,7 +297,10 @@ export class ReconnectScheduler {
     const entry = this.entries.get(target)
     if (entry === undefined) return false
     if (entry.timer !== undefined) this.clearTimer(entry.timer)
+    // Delete from the map BEFORE aborting so the in-flight attempt's handlers
+    // (which re-check identity) do not re-arm or overwrite the cancelled slot.
     this.entries.delete(target)
+    try { entry.controller?.abort() } catch { /* already aborted */ }
     this.diagnostics?.record(KINDS.disconnect, `background reconnect cancelled (${reason})`, { alias: target })
     return true
   }

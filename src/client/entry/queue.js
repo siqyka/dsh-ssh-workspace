@@ -15,6 +15,7 @@ import {
   formatBytes,
   identity,
   joinLocalPath,
+  joinRemoteDir,
   pollUntil,
   postFileInChunks,
   postUploadChunk,
@@ -22,6 +23,7 @@ import {
   randomHexId,
   readResponseBlob,
   refreshFilesPanel,
+  relativeDirOf,
   responseErrorText,
   saveViaAnchor,
   splitOversizeFiles,
@@ -52,6 +54,7 @@ export {
   setTransferActionsSlotState,
   transferActionsSlotState,
   transferVerificationNote,
+  uploadEntryOf,
   useTransferActionsSlot,
   useTransferQueue,
 }
@@ -386,14 +389,32 @@ function clearFinishedTransfers () {
 // ---- uploads
 
 /**
+ * Normalize one upload item: a picked File, or a dropped-tree `{ file, relPath }`
+ * entry whose relative path keeps the folder's shape on the remote side.
+ */
+function uploadEntryOf (item) {
+  if (item !== null && typeof item === 'object' && item.file !== null && item.file !== undefined) {
+    const file = item.file
+    const relPath = typeof item.relPath === 'string' && item.relPath !== ''
+      ? item.relPath
+      : (typeof file?.name === 'string' ? file.name : '')
+    return { file, relPath }
+  }
+  return { file: item, relPath: typeof item?.name === 'string' ? item.name : '' }
+}
+
+/**
  * Queue local files into one remote directory. Returns the split so callers
  * can render oversize refusals inline or via notifyUser without duplicating
  * the split rules.
  */
 function enqueueUploads (alias, dir, files, note, onConflict, renameTo) {
-  const split = splitOversizeFiles(files)
-  if (split.accepted.length === 0) return split
-  enqueueTransferItems(split.accepted.map(file => {
+  const entries = (Array.isArray(files) ? files : []).map(uploadEntryOf)
+  const split = splitOversizeFiles(entries.map(entry => entry.file))
+  const accepted = entries.filter(entry => split.accepted.includes(entry.file))
+  if (accepted.length === 0) return split
+  enqueueTransferItems(accepted.map(entry => {
+    const { file, relPath } = entry
     // One id for the whole item, not one per attempt: the staged part is
     // named after it, so a pause and a retry can find the bytes already
     // sent. The identity is the source's own signature (size + mtime); the
@@ -401,23 +422,28 @@ function enqueueUploads (alias, dir, files, note, onConflict, renameTo) {
     const uploadId = randomHexId(32)
     const identity = `${Number(file.size) || 0}:${Math.trunc(Number(file.lastModified) || 0)}`
     // A rename the user typed in the conflict dialog is the destination
-    // name for every chunk of this item. Files without an entry keep their
-    // own name and let the engine's conflict rule pick one.
-    const chosen = renameTo instanceof Map ? renameTo.get(file.name) : undefined
+    // name for every chunk of this item, keyed by the entry's relative path
+    // (two folders may hold the same base name). Files without an entry keep
+    // their own name and let the engine's conflict rule pick one.
+    const chosen = renameTo instanceof Map ? renameTo.get(relPath) : undefined
     const targetName = typeof chosen === 'string' && chosen !== '' ? chosen : undefined
     const destName = targetName ?? file.name
+    // A dropped folder's relative path becomes the chunk's parent directory;
+    // `name` stays a single segment, which is what the upload route checks.
+    const parent = joinRemoteDir(dir, relativeDirOf(relPath))
     return {
       direction: 'upload',
       alias,
-      remotePath: dir === '/' ? `/${destName}` : `${dir}/${destName}`,
+      remotePath: joinRemoteDir(parent, destName),
       name: file.name,
-      dir,
+      relPath,
+      dir: parent,
       uploadId,
       identity,
       bytesTotal: typeof file.size === 'number' ? file.size : null,
       isDir: false,
       file,
-      run: (ctx) => runUploadJob({ alias, dir, file, ctx, uploadId, identity, onConflict, targetName }),
+      run: (ctx) => runUploadJob({ alias, dir: parent, file, ctx, uploadId, identity, onConflict, targetName }),
     }
   }), undefined, note)
   return split

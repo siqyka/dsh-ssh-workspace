@@ -304,7 +304,7 @@ async function waitFor (predicate, timeout = 2_000) {
  * The ssh config path points at a file that does not exist, so a `Host` block
  * in the developer's own `~/.ssh/config` can never leak into the fixture.
  */
-function engineWith (entries) {
+function engineWith (entries, extra = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-jump-'))
   track(() => rmSync(dir, { recursive: true, force: true }))
   const storeFile = path.join(dir, 'hosts.json')
@@ -316,6 +316,7 @@ function engineWith (entries) {
     // background loop redialing a deliberately-refused host would race them.
     reconnect: false,
     sweepIntervalMs: 3_600_000,
+    ...extra,
   })
   track(() => engine.dispose())
   return engine
@@ -528,6 +529,45 @@ try {
     check('the target key record was not disturbed',
       engine.store.knownHostKey('inner') !== undefined)
   }
+  // ==================================== [3b] a changed TARGET key also refuses
+  console.log('\n[3b] a changed target key refuses the chain even when the bastion key is fine')
+  {
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+    ])
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+    await engine.acquire('inner')
+
+    const { freshHostKey } = await import(pathToFileURL(path.join(supportDir, 'fake-ssh-server.mjs')).href)
+    const replacement = freshHostKey(pluginRoot)
+    await target.setHostKey(replacement.private, replacement.public)
+    engine.forget('inner')
+    let error
+    try {
+      await engine.acquire('inner')
+    } catch (failure) {
+      error = failure
+    }
+    check('a changed target key refuses the chain', error !== undefined,
+      error === undefined ? 'connected anyway' : '')
+    check('and the refusal is about the target',
+      /inner/u.test(String(error?.message ?? '')), String(error?.message))
+    check('the bastion key record was not disturbed',
+      engine.store.knownHostKey('bastion') !== undefined)
+  }
   // ==================================== [4] two hops, each one used in turn
   console.log('\n[4] a two-hop chain visits both bastions in order')
   {
@@ -585,6 +625,330 @@ try {
     check('and closes BOTH bastions, not just the near one',
       near.liveConnections === 0 && far.liveConnections === 0,
       `near=${near.liveConnections} far=${far.liveConnections}`)
+  }
+
+  // ============================ [5] unregistered custom hop: agent auth only
+  console.log('\n[5] an unregistered user@host:port hop uses agent auth with the token user and port')
+  {
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true })
+    track(() => bastion.close())
+    const hopToken = `tester@127.0.0.1:${bastion.port}`
+    const hopAlias = `127.0.0.1:${bastion.port}`
+    const engine = engineWith([
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: [hopToken],
+      },
+    ])
+    pinServer(engine, hopAlias, bastion)
+    pinServer(engine, 'inner', target)
+    const descriptors = []
+    const realConnectConfig = engine.connectConfig.bind(engine)
+    engine.connectConfig = async (resolved) => {
+      descriptors.push(resolved)
+      const config = await realConnectConfig(resolved)
+      if (resolved.auth?.kind === 'agent') {
+        // No ssh-agent in the test environment: answer the fake server with
+        // its password so the real tunnel is still exercised.
+        config.agent = undefined
+        config.password = 'bastionpw'
+      }
+      return config
+    }
+    const record = await engine.acquire('inner')
+    const hopDescriptor = descriptors.find(entry => entry.alias === hopAlias)
+    check('the custom hop descriptor uses agent auth with the token user and port',
+      hopDescriptor?.auth?.kind === 'agent' && hopDescriptor?.user === 'tester' &&
+        hopDescriptor?.port === bastion.port && hopDescriptor?.host === '127.0.0.1',
+      JSON.stringify(hopDescriptor))
+    check('the chain really tunneled through the unregistered hop',
+      bastion.forwardedChannels === 1 && target.peerPorts.includes(bastion.forwardSourcePorts[0]),
+      JSON.stringify({ forwards: bastion.forwardRequests, tunnelPort: bastion.forwardSourcePorts[0], peerPorts: target.peerPorts }))
+    check('the chain records the custom hop alias',
+      record.jumpChain?.hops?.map(hop => hop.alias).join(',') === hopAlias,
+      JSON.stringify(record.jumpChain?.hops))
+  }
+
+  // ===================== [5b] custom hop without port defaults to 22
+  {
+    const engine = engineWith([
+      {
+        alias: "inner",
+        host: "127.0.0.1",
+        port: 22,
+        user: "tester",
+        auth: { kind: "password", password: "targetpw" },
+        proxyJump: ["tester@127.0.0.1"],
+      },
+    ])
+    const seen = []
+    const realConnectConfig = engine.connectConfig.bind(engine)
+    engine.connectConfig = async (resolved) => {
+      seen.push(resolved)
+      if (resolved.auth?.kind === "agent") throw new Error("STOP_BEFORE_DIAL")
+      return realConnectConfig(resolved)
+    }
+    let caught
+    try { await engine.acquire("inner") } catch (err) { caught = err }
+    check("a custom user@host hop without a port resolves to agent on port 22 before dialing",
+      String(caught?.message).includes("STOP_BEFORE_DIAL") &&
+        seen.some(e => e.port === 22 && e.user === "tester" && e.host === "127.0.0.1" &&
+          e.alias === "127.0.0.1:22" && e.auth?.kind === "agent"),
+      JSON.stringify({ msg: caught?.message, seen }))
+  }
+
+  // ============================ [6] unregistered hop without explicit user
+  console.log('\n[6] an unregistered hop without an explicit user is refused, not guessed')
+  {
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: 22,
+        user: 'tester',
+        auth: { kind: 'agent' },
+        proxyJump: [`127.0.0.1:${bastion.port}`],
+      },
+    ])
+    let error
+    try {
+      await engine.acquire('inner')
+    } catch (failure) {
+      error = failure
+    }
+    check('the refusal names the agent-auth requirement and user@host:port shape',
+      error !== undefined && /agent/iu.test(String(error.message)) &&
+        /user@host:port/u.test(String(error.message)),
+      String(error?.message))
+    check('...and no dial happened', bastion.connections === 0,
+      `connections=${bastion.connections}`)
+  }
+
+  // ======================= [7] a stalled or dropped jump tunnel must NOT strand "connecting"
+  console.log('\n[7] a stalled or dropped jump tunnel settles instead of stranding connecting')
+  {
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true, holdTcpip: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+    ], { connectTimeoutMs: 400 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+
+    const started = Date.now()
+    let timeoutError
+    try { await engine.acquire('inner') } catch (error) { timeoutError = error }
+    const elapsed = Date.now() - started
+    check('an unanswered forwardOut rejects at its deadline rather than hanging forever',
+      timeoutError !== undefined && /timed out after 400 ms/u.test(String(timeoutError.message)),
+      String(timeoutError?.message))
+    check('...naming the hop and the unreachable tunnel target',
+      /bastion/u.test(String(timeoutError?.message)) && new RegExp(`:${target.port}`, 'u').test(String(timeoutError?.message)),
+      String(timeoutError?.message))
+    check('...in bounded time', elapsed < 4_000, `${elapsed} ms`)
+    check('...and the engine drops the in-flight acquire slot (/status connecting goes empty)',
+      engine.acquiring.size === 0, `acquiring=${engine.acquiring.size}`)
+    check('...and records the failure so the card can say 连接失败',
+      typeof engine.failures.get('inner') === 'string' && engine.failures.get('inner') !== '',
+      JSON.stringify(engine.failures.get('inner')))
+    check('...and never pools a half-connected target', engine.pool.has('inner') === false)
+    check('...and closes the authenticated bastion session',
+      await waitFor(() => bastion.liveConnections === 0), `live=${bastion.liveConnections}`)
+  }
+  {
+    // Hop drops WHILE `forwardOut` is pending (well before the 10s timeout):
+    // the pending tunnel promise must reject on the hop's close, not wait out
+    // its own deadline with the card reading "connecting".
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true, holdTcpip: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+    ], { connectTimeoutMs: 10_000 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+
+    const started = Date.now()
+    const pending = engine.acquire('inner').then(() => undefined, error => error)
+    const sawRequest = await waitFor(() => bastion.forwardRequests.length > 0)
+    check('the tunnel request reached the bastion', sawRequest === true)
+    bastion.dropAll()
+    const dropError = await pending
+    const elapsed = Date.now() - started
+    check('a hop dropping mid-tunnel-open rejects the acquire instead of hanging',
+      dropError instanceof Error && /could not open a channel/u.test(dropError.message) && /closed/u.test(dropError.message),
+      String(dropError?.message))
+    check('...promptly, long before the 10s tunnel timeout', elapsed < 3_000, `${elapsed} ms`)
+    check('...and leaves no in-flight slot behind', engine.acquiring.size === 0, `acquiring=${engine.acquiring.size}`)
+  }
+  {
+    // Aborting the caller's signal while `forwardOut` is pending must cancel it.
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true, holdTcpip: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+    ], { connectTimeoutMs: 15_000 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+
+    const controller = new AbortController()
+    const pending = engine.acquire('inner', { signal: controller.signal }).then(() => undefined, error => error)
+    const sawRequest = await waitFor(() => bastion.forwardRequests.length > 0)
+    check('the abort test saw its tunnel request', sawRequest === true)
+    controller.abort()
+    const abortError = await pending
+    check('aborting during forwardOut rejects with AbortError instead of hanging to 15s',
+      abortError?.name === 'AbortError', `${abortError?.name}: ${abortError?.message}`)
+    check('...and clears the acquiring slot', await waitFor(() => engine.acquiring.size === 0))
+    check('...and a deliberate abort does NOT record a failure on the card',
+      engine.failures.has('inner') === false, JSON.stringify(engine.failures.get('inner')))
+  }
+  {
+    // A dial started under an old descriptor (e.g. before the user removed a
+    // dead ProxyJump and clicked Test, which then succeeded in 24ms) must be
+    // cancelled by forget() rather than keeping `connecting` forever.
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true, holdTcpip: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+      { alias: 'direct', host: '127.0.0.1', port: target.port, user: 'tester', auth: { kind: 'password', password: 'targetpw' } },
+    ], { connectTimeoutMs: 15_000 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+    pinServer(engine, 'direct', target)
+
+    engine.autoConnectPending.add('inner')
+    const oldAttempt = engine.acquire('inner').then(() => undefined, error => error)
+    check('the old-config dial reached the bastion tunnel request',
+      await waitFor(() => bastion.forwardRequests.length > 0 && engine.acquiring.size === 1))
+    engine.forget('inner')
+    check('forget() frees the acquiring and acquiringControls slots and boot queue SYNCHRONOUSLY',
+      engine.acquiring.size === 0 && engine.acquiringControls.size === 0 && !engine.autoConnectPending.has('inner'),
+      `acquiring=${engine.acquiring.size} controls=${engine.acquiringControls.size}`)
+    const oldResult = await oldAttempt
+    check('the superseded dial settles with AbortError instead of lingering',
+      oldResult?.name === 'AbortError', `${oldResult?.name}: ${oldResult?.message}`)
+    check('...and a deliberate cancel records NO failure row on the card',
+      engine.failures.has('inner') === false, String(engine.failures.get('inner')))
+    check('...and closes the bastion hop connection without leaking it',
+      await waitFor(() => bastion.liveConnections === 0), `live=${bastion.liveConnections}`)
+    const freshRecord = await engine.acquire('direct')
+    check('after cancelling the stale dial a fresh acquire connects cleanly',
+      freshRecord?.broken === false && engine.pool.has('direct') === true)
+  }
+  {
+    // Two callers share one in-flight acquire: aborting the JOINER's signal
+    // releases the joiner at once without killing the shared dial underneath;
+    // abortAcquire() then cancels the underlying dial itself.
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true, holdTcpip: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'targetpw' },
+        proxyJump: ['bastion'],
+      },
+    ], { connectTimeoutMs: 15_000 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+
+    const mainAttempt = engine.acquire('inner').then(() => 'connected', error => error)
+    check('the shared main dial reached forwardOut',
+      await waitFor(() => bastion.forwardRequests.length > 0))
+    const joinController = new AbortController()
+    const joinedAttempt = engine.acquire('inner', { signal: joinController.signal }).then(() => 'connected', error => error)
+    joinController.abort()
+    const joinResult = await joinedAttempt
+    check('aborting a JOINING caller rejects that caller with AbortError promptly',
+      joinResult?.name === 'AbortError', `${joinResult?.name}: ${joinResult?.message}`)
+    check('...while the shared underlying dial keeps running (slot still occupied)',
+      engine.acquiring.size === 1)
+    check('abortAcquire removes the slot synchronously and reports it removed',
+      engine.abortAcquire('inner') === true && engine.acquiring.size === 0 && engine.acquiringControls.size === 0)
+    const mainResult = await mainAttempt
+    check('...and the underlying dial then aborts cleanly with no failure row',
+      mainResult?.name === 'AbortError' && engine.failures.size === 0, `${mainResult?.name} failures=${engine.failures.size}`)
+  }
+  {
+    // The tunnel through the bastion opened fine, but the TARGET refused auth:
+    // the bastion session must not leak as an orphaned connection.
+    const target = await startFakeSshServer({ pluginRoot, password: 'targetpw' })
+    track(() => target.close())
+    const bastion = await startFakeSshServer({ pluginRoot, password: 'bastionpw', allowForwarding: true })
+    track(() => bastion.close())
+    const engine = engineWith([
+      { alias: 'bastion', host: '127.0.0.1', port: bastion.port, user: 'tester', auth: { kind: 'password', password: 'bastionpw' } },
+      {
+        alias: 'inner',
+        host: '127.0.0.1',
+        port: target.port,
+        user: 'tester',
+        auth: { kind: 'password', password: 'wrong-target-pw' },
+        proxyJump: ['bastion'],
+      },
+    ], { connectTimeoutMs: 5_000 })
+    pinServer(engine, 'bastion', bastion)
+    pinServer(engine, 'inner', target)
+
+    let authError
+    try { await engine.acquire('inner') } catch (error) { authError = error }
+    check('a failed target handshake through the tunnel still rejects acquire', authError !== undefined)
+    check('...and closes the bastion connections opened for that attempt',
+      await waitFor(() => bastion.liveConnections === 0), `live=${bastion.liveConnections}`)
+    check('...leaving no acquiring slot behind', engine.acquiring.size === 0, `acquiring=${engine.acquiring.size}`)
   }
 
 } finally {
