@@ -712,7 +712,9 @@ try {
         host: '127.0.0.1',
         port: 22,
         user: 'tester',
-        auth: { kind: 'agent' },
+        // Pin a placeholder agent path so hosts without SSH_AUTH_SOCK reach
+        // the hop validation instead of refusing on missing agent first.
+        auth: { kind: 'agent', agentPath: 'unused-agent-in-this-test' },
         proxyJump: [`127.0.0.1:${bastion.port}`],
       },
     ])
