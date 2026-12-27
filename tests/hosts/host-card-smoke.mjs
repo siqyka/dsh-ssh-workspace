@@ -809,11 +809,19 @@ console.log('\n[host editor: wide layout, auth segments, inline test line and ke
   check('choosing SSH Agent shows the agent endpoint field',
     rowLabelsOf(page.tree()).includes('editor.agentPath'), JSON.stringify(rowLabelsOf(page.tree())))
   await page.act(() => findAll(page.tree(), el => el.props?.role === 'radio')[0].props.onClick())
+  const note = findAll(page.tree(), el => el.type === 'textarea' && el.props.placeholder === 'editor.descriptionHint')[0]
   check('input hints are shown as placeholders inside the fields, with no hint lines underneath',
     findAll(page.tree(), el => el.type === 'input' && el.props['aria-label'] === 'editor.keyPath')[0]?.props.placeholder === 'editor.keyPathHint' &&
-      findAll(page.tree(), el => el.type === 'input' && el.props.placeholder === 'editor.descriptionHint' && el.props.maxLength === 70).length === 1 &&
+      note !== undefined && note.props.maxLength === 70 &&
       findAll(page.tree(), el => el.type === 'input' && el.props.placeholder === 'editor.tagsHint').length === 1 &&
       findAll(page.tree(), el => el.props.className === 'sshwsp-field-hint').length === 0)
+  check('the note is a vertically resizable textarea that accepts multi-line input',
+    note !== undefined && note.props.rows === 3 && note.props.className.includes('sshwsp-host-note'))
+  check('the shipped styles allow vertical resizing only',
+    /\.sshwsp-host-note \{ resize: vertical;[^}]*\}/u.test(clientPartSource(pluginRoot, 'client.styles.js')))
+  await page.act(() => note.props.onChange({ target: { value: '第一行\n第二行' } }))
+  check('typing into the note updates its value, newline included',
+    findAll(page.tree(), el => el.type === 'textarea' && el.props.placeholder === 'editor.descriptionHint')[0]?.props.value === '第一行\n第二行')
   await page.act(() => advancedToggleOf(page.tree()).props.onClick())
   const tipTexts = findAll(page.tree(), el => el.props.className === 'sshwsp-tip' && el.props.role === 'tooltip').map(textOf)
   check('the two switch descriptions sit inside ? tooltips next to their switch titles',
@@ -1068,7 +1076,7 @@ console.log('\n[workspace rows for a host that is gone]')
     onTestResult: () => {},
   })
   const tagInput = findAll(tree, element => element.type === 'input' && element.props.value === 'prod, test888')[0]
-  const noteInput = findAll(tree, element => element.type === 'input' && element.props.maxLength !== undefined)[0]
+  const noteInput = findAll(tree, element => element.type === 'textarea' && element.props.maxLength !== undefined)[0]
   check('the editor caps the note input at 70 characters', noteInput?.props?.maxLength === 70,
     String(noteInput?.props?.maxLength))
   check('the tag field renders the stored tags joined for editing', tagInput !== undefined)

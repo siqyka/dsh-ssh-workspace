@@ -494,7 +494,15 @@ function HostEditor ({ host, aliases, t, onClose, onSaved }) {
         authKind === 'key' && row(t('editor.passphrase'), input(passphrase, setPassphrase, { type: 'password', placeholder: keepPassphrase ? t('editor.secretKeep') : t('editor.passphraseHint') })),
         authKind === 'password' && row(t('editor.password'), input(password, setPassword, { type: 'password', ...(keepPassword ? { placeholder: t('editor.secretKeep') } : {}) }), { required: true }),
         authKind === 'agent' && row(t('editor.agentPath'), input(agentPath, setAgentPath, { placeholder: t('editor.agentPathHint') })),
-        row(t('editor.description'), input(description, setDescription, { maxLength: 70, placeholder: t('editor.descriptionHint') })),
+        row(t('editor.description'), jsx('textarea', {
+          className: 'sshwsp-input sshwsp-host-note',
+          value: description,
+          rows: 3,
+          maxLength: 70,
+          spellCheck: false,
+          placeholder: t('editor.descriptionHint'),
+          onChange: (event) => setDescription(event.target.value),
+        })),
         row(t('editor.tags'), input(tags, setTags, { placeholder: t('editor.tagsHint') })),
         jsxs('div', { className: 'sshwsp-host-adv', children: [
           jsxs('button', {

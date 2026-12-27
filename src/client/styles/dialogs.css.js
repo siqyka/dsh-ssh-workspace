@@ -123,6 +123,9 @@ export default `/* The dialog's fixed head. It never scrolls and never shrinks: 
 .sshwsp-input { background: var(--sshwsp-surface); border: 1px solid var(--sshwsp-border-strong); border-radius: var(--sshwsp-radius-sm); color: var(--sshwsp-text); padding: 6px 10px; font-size: var(--sshwsp-font-sm); font-family: inherit; width: 100%; box-sizing: border-box; }
 .sshwsp-input:focus { outline: none; border-color: var(--sshwsp-accent); }
 .sshwsp-input:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--sshwsp-accent) 30%, transparent); }
+/* The note is a real textarea so the bottom edge drags up and down; the width
+   stays bound to the form column and the scroll wrapper handles a tall note. */
+.sshwsp-host-note { resize: vertical; min-height: 60px; max-height: 240px; line-height: 1.45; }
 /* Every dropdown wears the Host's own two shapes, because the browser's native
    chrome is the one control the plugin cannot theme.
 
