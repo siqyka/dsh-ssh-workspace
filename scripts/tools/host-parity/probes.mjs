@@ -27,6 +27,7 @@ import {
   otherRemoteDirectoriesOf,
   workspaceWriteScopeRefusal,
 } from '../../../src/core/mode-gate.js'
+import { SEAM_CONTRACT_ENTRIES } from './seam-contracts.mjs'
 
 /** Groups shown in the report, in order. */
 export const PROBE_GROUPS = [
@@ -40,6 +41,7 @@ export const PROBE_GROUPS = [
   { id: 'ui-surface', title: '文件树、@ 引用、改动摘要与 LSP' },
   { id: 'terminal-subagent', title: '集成终端与子代理/fork 继承' },
   { id: 'consumers', title: '宿主附加目录相关消费方扫描' },
+  { id: 'seam-contracts', title: '接缝形状契约（HOST_SHAPES）' },
 ]
 
 /** Host packages tracked in baseline metadata. */
@@ -958,6 +960,7 @@ const PROBE_TABLE = [
   { id: 'ui-surface.tree-mentions-changes', group: 'ui-surface', title: '文件树、@ 引用、改动摘要与 LSP', probe: probeUiSurface },
   { id: 'terminal-subagent.terminals-and-subagents', group: 'terminal-subagent', title: '集成终端与子代理/fork 继承', probe: probeTerminalAndSubagent },
   { id: 'consumers.additional-roots', group: 'consumers', title: '宿主附加目录相关消费方扫描', probe: probeConsumers },
+  ...SEAM_CONTRACT_ENTRIES,
 ]
 
 /**

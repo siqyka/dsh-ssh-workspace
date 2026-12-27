@@ -29,6 +29,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { installPeerStubs, stubMethods } from '../peer-stubs.mjs'
+import { conformingServices } from '../support/peer-mode.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginRoot = path.resolve(here, '../..')
@@ -200,32 +201,7 @@ check('a defaulted parameter stays unknowable through the proxy',
 console.log('\n[3] every shape key passes against a matching service')
 
 /** Services that satisfy every key in the table, one method each. */
-const conforming = {
-  fs: {
-    writeText (target, content, expected, signal, sandboxPolicy) {},
-    editText (target, edit, expected, signal, sandboxPolicy) {},
-    writeBytes (target, data, expected, signal, sandboxPolicy) {},
-    patchText (target, hunks, expected, signal, sandboxPolicy) {},
-    deleteFile (target, expected, signal, sandboxPolicy) {},
-    moveFile (source, destination, options, signal, sandboxPolicy) {},
-    resolve (path, options) {},
-    lstat (path, options) {},
-  },
-  sandbox: { confine (argv, policy, signal) {} },
-  workspaceFiles: {
-    list (scope, location, signal) {},
-    stat (scope, location, signal) {},
-    read (scope, location, range, signal) {},
-    readBytes (scope, location, options, signal) {},
-    changes (scope, location, signal) {},
-    search (scope, location, request, signal) {},
-  },
-  shell: { execute (spec) {} },
-  subprocess: { spawn (spec) {}, spawnTerminal (spec) {} },
-  ptcRuntime: { resolve (request) {} },
-  terminalController: { shells (agent, signal) {} },
-  sessionProjections: { registrations: new Map(), viewCells: new Map() },
-}
+const conforming = conformingServices()
 const conformingResolver = (service) => conforming[service]
 
 const unexpected = EXPECTED_SHAPE_KEYS

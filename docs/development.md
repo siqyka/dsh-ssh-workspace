@@ -17,7 +17,7 @@
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
 | modules under `src/` | 124 | recursive listing |
-| test suites | 112 | `tests/run.mjs` |
+| test suites | 113 | `tests/run.mjs` |
 | passing assertions (sampled) | 9994 | measured 2026-12-27 |
 
 <!-- doc-numbers:end -->
@@ -135,6 +135,14 @@ node scripts/tools/probe-host-parity.mjs --host "<安装根>" --electron "<安�
 基线工作流：先用 `--write-baseline temp/parity-base.json` 保存各组 parity 与 signals 快照，
 宿主升级后再跑 `--baseline temp/parity-base.json` 对比新增/消失的 finding、parity 变化与
 signal 路径旧值到新值；加 `--fail-on-drift` 时发现漂移以 exit 1 退出，适合放进升级检查。
+
+`--only seam-contracts` 只跑 9 个接缝（`PATCH-fs`、`PATCH-sandbox`、`PATCH-workspace-files`、
+`PATCH-shell`、`PATCH-subprocess`、`PATCH-terminal`、`PATCH-ptc`、`PATCH-shell-discovery`、
+`UPSTREAM-1`）各一项的形状契约：逐键在宿主源码中定位方法声明并核对参数个数（与
+`src/core/host-shapes.js` 的 `expect` 同口径），读不到源码的键如实记 `unverified`；
+`UPSTREAM-1` 按 `viewCells` / `registrations` 代次规则判定。宿主升级后用
+`--only seam-contracts --baseline temp/seam-base.json --fail-on-drift` 可以直接看出哪个接缝、
+哪条 key 变形。
 
 ### 编辑器引擎 chunk
 
@@ -257,6 +265,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `doc-numbers-smoke` | 无 | 46 | 数字由源码生成而非手写、陈旧文档会被检出；**计数器不许把「找不到」答成 0**；生成器自己声明哪些页面归它管，套件按那份声明逐页校验，不硬编码文件名 |
 | `upstream-contract-smoke` | 无 | 49 | 每个补丁声明它碰的宿主符号，双向校验；上游改名而补丁照常安装，就是「命令静默地跑在本机」 |
 | `host-shapes-smoke` | 无 | 50 | 「装上了」不等于「装对了」：形状成表，安装**之前**逐条探测，**证伪才拒绝**——读不到只是 `unprobeable`，照装并标注；代次表（0.3.0 `viewCells` / 0.2.x `registrations`）与探测入口单钉——缺 key 不等于旧代，两表皆无报 `unprobeable`，**不做负向推断** |
+| `seam-contracts-smoke` | 无（`DSH_CORE_ROOT` 时 +6） | 79 | 三种植入（最小宿主 / 生成 stub / 真实 Cordis 装配）驱动 `assertHostShapes`：逐 seam 汇总 ok / mismatch / unprobeable，未验证项单独列出且不计 PASS；22 个键逐个单点变异必须报出该 seam；stub 模式恰好 14 个非 fs 键未验证；真实装配在插件 `apply()` 之前探测，装后所有接缝无 `failed` |
 
 **补丁与接缝**
 

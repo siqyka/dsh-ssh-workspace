@@ -57,6 +57,7 @@ const SUITES = [
   'doc-numbers',
   'upstream-contract',
   'host-shapes',
+  'seam-contracts',
   'patch-sandbox',
   'remote-fs',
   'workspace-files-bridge',

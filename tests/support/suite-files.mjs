@@ -21,6 +21,7 @@ export const SUITE_GROUPS = Object.freeze({
     'diagnosis',
     'redaction-report',
     'host-shapes',
+    'seam-contracts',
     'upstream-contract',
     'repo-checks',
     'doc-numbers',

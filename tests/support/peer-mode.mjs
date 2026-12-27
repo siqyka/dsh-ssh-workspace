@@ -186,6 +186,45 @@ export function peerMode () {
 }
 
 /**
+ * Services that satisfy every key in `HOST_SHAPES`, one object per service.
+ *
+ * Returns a FRESH object with fresh `Map`s on every call so a caller that
+ * mutates one service for a negative case cannot leak into the next assertion.
+ * Shared by `host-shapes-smoke` and `seam-contracts-smoke`: a second
+ * hand-written copy would drift from the table it claims to satisfy.
+ *
+ * @returns {Record<string, object>} service name → conforming stand-in.
+ */
+export function conformingServices () {
+  return {
+    fs: {
+      writeText (target, content, expected, signal, sandboxPolicy) {},
+      editText (target, edit, expected, signal, sandboxPolicy) {},
+      writeBytes (target, data, expected, signal, sandboxPolicy) {},
+      patchText (target, hunks, expected, signal, sandboxPolicy) {},
+      deleteFile (target, expected, signal, sandboxPolicy) {},
+      moveFile (source, destination, options, signal, sandboxPolicy) {},
+      resolve (path, options) {},
+      lstat (path, options) {},
+    },
+    sandbox: { confine (argv, policy, signal) {} },
+    workspaceFiles: {
+      list (scope, location, signal) {},
+      stat (scope, location, signal) {},
+      read (scope, location, range, signal) {},
+      readBytes (scope, location, options, signal) {},
+      changes (scope, location, signal) {},
+      search (scope, location, request, signal) {},
+    },
+    shell: { execute (spec) {} },
+    subprocess: { spawn (spec) {}, spawnTerminal (spec) {} },
+    ptcRuntime: { resolve (request) {} },
+    terminalController: { shells (agent, signal) {} },
+    sessionProjections: { registrations: new Map(), viewCells: new Map() },
+  }
+}
+
+/**
  * Proceed only when every package this suite needs is the host's own.
  *
  * Outcomes:
@@ -240,32 +279,58 @@ export function skipWithoutRealPeers (suiteName, needs, options = {}) {
  * the table describes, and after that every probe reads our own `function
  * (...args)` wrapper and can no longer see the Host's shape.
  *
- * A suite passes its own `check` so the verdicts land in its pass/fail counts;
- * without one the results are printed and returned for the caller to judge.
+ * ## Verdict semantics
+ *
+ * - `ok` passes and is reported to `options.check` as a passing assertion.
+ * - `mismatch` always fails (`check(false, detail)`): the shape is provably
+ *   different, and the detail names the key and the seam.
+ * - `unprobeable` fails by default (`allowUnprobeable: false`), preserving the
+ *   original "unreadable is not success" rule. With `allowUnprobeable: true` it
+ *   is NOT passed to `check` — an unverified shape must never be counted as a
+ *   passing assertion — and is returned in `unverified` and printed as
+ *   `UNVERIFIED host shape <key> [<seam>]` so the reader sees exactly what was
+ *   not checked.
+ *
+ * `ok` is `mismatch === 0 && (allowUnprobeable || unprobeable === 0)`.
  *
  * @param {string} suiteName - for the printed header.
  * @param {(service: string) => any} resolve - the composition's `ctx.get`.
- * @param {{shapes?: string[], check?: (label: string, ok: boolean, detail?: string) => void, quiet?: boolean}} [options]
- * @returns {{ok: boolean, verdicts: Array<object>}}
+ * @param {{shapes?: string[], check?: (label: string, ok: boolean, detail?: string) => void, quiet?: boolean, allowUnprobeable?: boolean}} [options]
+ * @returns {{ok: boolean, verdicts: Array<object>, bySeam: Record<string, {total: number, ok: number, mismatch: number, unprobeable: number}>, unverified: Array<object>}}
  */
 export function assertHostShapes (suiteName, resolve, options = {}) {
   const shapes = options.shapes ?? SHAPE_KEYS
+  const allowUnprobeable = options.allowUnprobeable === true
   const verdicts = shapes.map(key => probeShape(key, resolve))
-  const broken = verdicts.filter(verdict => verdict.state !== 'ok')
+  const bySeam = {}
+  for (const verdict of verdicts) {
+    const bucket = bySeam[verdict.seam] ?? (bySeam[verdict.seam] = { total: 0, ok: 0, mismatch: 0, unprobeable: 0 })
+    bucket.total += 1
+    if (verdict.state === 'ok') bucket.ok += 1
+    else if (verdict.state === 'mismatch') bucket.mismatch += 1
+    else bucket.unprobeable += 1
+  }
+  const unverified = verdicts.filter(verdict => verdict.state === 'unprobeable')
   if (typeof options.check === 'function') {
     for (const verdict of verdicts) {
-      options.check(
-        `host shape ${verdict.key} is what the seam was written against`,
-        verdict.state === 'ok',
-        verdict.state === 'ok' ? undefined : verdict.detail,
-      )
+      const label = `host shape ${verdict.key} [${verdict.seam}] is what the seam was written against`
+      if (verdict.state === 'ok') options.check(label, true)
+      else if (verdict.state === 'mismatch' || !allowUnprobeable) options.check(label, false, verdict.detail)
+    }
+    if (options.quiet !== true) {
+      for (const verdict of unverified) {
+        console.log(`  UNVERIFIED host shape ${verdict.key} [${verdict.seam}] — ${verdict.state}: ${verdict.detail}`)
+      }
     }
   } else if (options.quiet !== true) {
     console.log(`\n=== ${suiteName} ===\n`)
     for (const verdict of verdicts) {
-      console.log(`  ${verdict.state === 'ok' ? 'PASS' : 'FAIL'}  host shape ${verdict.key} — ${verdict.state}`)
+      const tag = verdict.state === 'ok' ? 'PASS' : verdict.state === 'mismatch' ? 'FAIL' : 'UNVERIFIED'
+      console.log(`  ${tag}  host shape ${verdict.key} [${verdict.seam}] — ${verdict.state}`)
       if (verdict.state !== 'ok') console.log(`        ${verdict.detail}`)
     }
   }
-  return { ok: broken.length === 0, verdicts }
+  const mismatch = verdicts.filter(verdict => verdict.state === 'mismatch').length
+  const ok = mismatch === 0 && (allowUnprobeable || unverified.length === 0)
+  return { ok, verdicts, bySeam, unverified }
 }

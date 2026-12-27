@@ -2,6 +2,13 @@
 
 本文件记录 dsh-ssh-workspace 0.4.0 及之后的版本变更；更早的版本见 [docs/CHANGELOG_OLD.md](./docs/CHANGELOG_OLD.md)。
 
+## [未发布]
+
+### 测试
+
+- **新增 `seam-contracts` 套件**：以最小宿主、生成的 peer stub、真实 Cordis 装配三种植入驱动接缝形状契约，逐 seam 汇总 ok / mismatch / unprobeable 并逐个键做单点变异自检；未验证项单独列出、不计为通过，缺真实宿主树时该段以 `SKIP` 收尾（套件记为 partial），损坏的宿主树判失败。真实装配需要 `DSH_CORE_ROOT` 指向真实 DSH 包树。
+- **宿主一致性探查新增 `seam-contracts` 分组**：9 个接缝各一项，在宿主源码中定位 `HOST_SHAPES` 声明的方法并核对参数个数（与表内 `expect` 同口径），定位不到的键如实记 `unverified`；`UPSTREAM-1` 按 `viewCells` / `registrations` 代次判定。可用 `--only seam-contracts` 单独运行，并接入 `--baseline` / `--fail-on-drift` 做宿主升级漂移检测。
+
 ## [0.4.9] - 2026-12-27
 
 ### 新增

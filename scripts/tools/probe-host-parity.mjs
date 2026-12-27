@@ -35,6 +35,7 @@ const HELP = `用法：node scripts/tools/probe-host-parity.mjs [选项]
   --baseline <file>          与已保存的 baseline 对比漂移
   --fail-on-drift            发现漂移时以 exit 1 退出
   --only <g1,g2>             只跑指定探查分组（逗号分隔）
+                             （含 seam-contracts：9 个接缝各一项，核对 HOST_SHAPES 的宿主源码形状）
   --help                     显示本帮助
 
 示例（把 <安装根> 换成实际安装目录）：
@@ -42,6 +43,8 @@ const HELP = `用法：node scripts/tools/probe-host-parity.mjs [选项]
   node scripts/tools/probe-host-parity.mjs --host "<安装根>" --electron "<安装根>\\DeepSeek Harness.exe" --only shell,prompt --json
   node scripts/tools/probe-host-parity.mjs --host "<安装根>\\resources\\app.asar\\dsh" --write-baseline temp/parity-base.json
   node scripts/tools/probe-host-parity.mjs --host "<安装根>\\resources\\app.asar\\dsh" --baseline temp/parity-base.json --fail-on-drift
+  node scripts/tools/probe-host-parity.mjs --host "<安装根>\\resources\\app.asar\\dsh" --electron "<安装根>\\DeepSeek Harness.exe" --only seam-contracts --json
+  node scripts/tools/probe-host-parity.mjs --host "<安装根>\\resources\\app.asar\\dsh" --electron "<安装根>\\DeepSeek Harness.exe" --only seam-contracts --baseline temp/seam-base.json --fail-on-drift
 
 说明：普通 Node 无法读取 app.asar 内部文件，脚本会自动寻找同安装目录的 Electron，
 并以 ELECTRON_RUN_AS_NODE=1 重启自身读取宿主源码；找不到时请传 --electron。`
