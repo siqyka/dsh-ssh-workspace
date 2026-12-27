@@ -652,14 +652,12 @@ try {
     const realConnectConfig = engine.connectConfig.bind(engine)
     engine.connectConfig = async (resolved) => {
       descriptors.push(resolved)
-      const config = await realConnectConfig(resolved)
       if (resolved.auth?.kind === 'agent') {
         // No ssh-agent in the test environment: answer the fake server with
         // its password so the real tunnel is still exercised.
-        config.agent = undefined
-        config.password = 'bastionpw'
+        return realConnectConfig({ ...resolved, auth: { kind: 'password', password: 'bastionpw' } })
       }
-      return config
+      return realConnectConfig(resolved)
     }
     const record = await engine.acquire('inner')
     const hopDescriptor = descriptors.find(entry => entry.alias === hopAlias)

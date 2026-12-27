@@ -1117,6 +1117,23 @@ print(json.dumps(result))
       check('unzip -t exits with status 0', result.status === 0,
         `status=${String(result.status)}${result.error === undefined ? '' : ` error=${result.error.message}`} ${output.split('\n').slice(0, 4).join(' | ')}`)
     }
+
+    console.log('\n[empty entry uses store, not an invalid empty deflate stream]')
+    {
+      const methods = new Map()
+      let offset = 0
+      while ((offset = archive.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), offset)) !== -1) {
+        const nameLength = archive.readUInt16LE(offset + 28)
+        const extraLength = archive.readUInt16LE(offset + 30)
+        const commentLength = archive.readUInt16LE(offset + 32)
+        methods.set(archive.subarray(offset + 46, offset + 46 + nameLength).toString('utf8'), archive.readUInt16LE(offset + 10))
+        offset += 46 + nameLength + extraLength + commentLength
+      }
+      check('empty file is stored (method 0), readable by strict zip tools', methods.get('project/empty.txt') === 0,
+        JSON.stringify([...methods]))
+      check('non-empty files still use deflate (method 8)', methods.get('project/readme.txt') === 8 &&
+        methods.get('project/repeat.txt') === 8, JSON.stringify([...methods]))
+    }
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true })

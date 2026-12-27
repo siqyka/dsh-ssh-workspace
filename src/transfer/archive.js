@@ -339,6 +339,7 @@ export function zip64Extra (values) {
  * @param {boolean} options.directory - whether this is a directory entry.
  * @param {boolean} options.descriptor - whether CRC/sizes follow the data.
  * @param {boolean} options.zip64 - whether the entry declares zip64 capability.
+ * @param {boolean} options.stored - store without deflating (empty payloads).
  * @param {number} options.mtime - epoch seconds.
  */
 export function localHeader (options) {
@@ -347,7 +348,7 @@ export function localHeader (options) {
   header.writeUInt32LE(LOCAL_SIG, 0)
   header.writeUInt16LE(options.zip64 === true ? VERSION_ZIP64 : VERSION_DEFAULT, 4)
   header.writeUInt16LE(FLAG_UTF8 | (options.descriptor === true ? FLAG_DESCRIPTOR : 0), 6)
-  header.writeUInt16LE(options.directory === true ? METHOD_STORE : METHOD_DEFLATE, 8)
+  header.writeUInt16LE(options.directory === true || options.stored === true ? METHOD_STORE : METHOD_DEFLATE, 8)
   header.writeUInt16LE(time, 10)
   header.writeUInt16LE(date, 12)
   // CRC and both sizes stay zero: bit 3 says the truth arrives later. Writing
@@ -398,6 +399,7 @@ export function dataDescriptor (crc, compressed, uncompressed, zip64) {
  * @param {number} entry.compressed - compressed byte count.
  * @param {number} entry.uncompressed - uncompressed byte count.
  * @param {boolean} entry.directory - whether this is a directory.
+ * @param {boolean} entry.stored - stored without deflating (empty payloads).
  * @param {boolean} entry.zip64 - whether any fixed field overflowed.
  * @returns {Buffer} the record, including the name and the extra field.
  */
@@ -422,7 +424,7 @@ export function centralHeader (entry) {
   header.writeUInt16LE((3 << 8) | VERSION_ZIP64, 4)
   header.writeUInt16LE(entry.zip64 === true ? VERSION_ZIP64 : VERSION_DEFAULT, 6)
   header.writeUInt16LE(FLAG_UTF8 | (entry.directory === true ? 0 : FLAG_DESCRIPTOR), 8)
-  header.writeUInt16LE(entry.directory === true ? METHOD_STORE : METHOD_DEFLATE, 10)
+  header.writeUInt16LE(entry.directory === true || entry.stored === true ? METHOD_STORE : METHOD_DEFLATE, 10)
   const { time, date } = dosDateTime(entry.mtime)
   header.writeUInt16LE(time, 12)
   header.writeUInt16LE(date, 14)
@@ -532,10 +534,14 @@ export async function * zipStream (entries) {
     }
 
     const declared = typeof entry.size === 'number' && entry.size > 0 ? entry.size : 0
+    // A zero-byte deflate stream is not a valid raw DEFLATE member: strict
+    // readers (Info-ZIP unzip, 7-Zip) reject it. Storing an empty entry makes
+    // its zero-length compressed payload valid for every reader.
+    const stored = declared === 0
     // A single file past 4 GiB needs zip64 in BOTH the local header (so the
     // reader knows to expect the 8-byte descriptor) and the central record.
     const zip64 = declared >= U32_MAX
-    yield * emit(localHeader({ name, directory: false, descriptor: true, zip64, mtime }))
+    yield * emit(localHeader({ name, directory: false, descriptor: true, zip64, stored, mtime }))
     yield * emit(name)
 
     let crc = 0
@@ -561,7 +567,7 @@ export async function * zipStream (entries) {
     }
     // The descriptor states the CRC and sizes the central directory repeats.
     yield * emit(dataDescriptor(crc, compressed, declared, zip64))
-    central.push({ name, crc, compressed, uncompressed: declared, offset, directory: false, zip64, mtime })
+    central.push({ name, crc, compressed, uncompressed: declared, offset, directory: false, zip64, stored, mtime })
   }
 
   // ---- central directory
