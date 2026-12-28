@@ -8,6 +8,12 @@
 
 - **主机「备注」输入框改为可上下拖动调整高度的多行文本框**：保留 70 字上限提示与占位说明，输入内容原样保存（含换行），宽度仍随表单列自适应、最大高度 240px。
 
+### 修复
+
+- **诊断分级改为后端统一产出 ERROR / WARN / UNKNOWN**：`DIAGNOSIS_VERSION` 升为 2，`diagnose()` 增 `error` 计数与 `error > warn > unknown > ok` 聚合；`ssh2` / 必需 DSH peer 缺失、接缝接管失败、主机存储不可读归 ERROR，待确认指纹、端口转发失败与 fatal / exhausted 重连停止归 WARN，尚不能判断的保持 UNKNOWN；自检 `notes` 仍不进 verdict。面板删除按 finding id 猜测级别的逻辑，圆点改按服务端 verdict 着红 / 黄 / 灰 / 绿，问题列表与报告筛选支持错误 / 警告 / 未知三档。
+- **重连 `gave-up` 区分停因**：`ReconnectScheduler` 公开 `stopReason`（`fatal` / `exhausted` / `unwanted`），`/status`、状态工具与诊断共用；主机停用或卸载工作区后的正常收尾不再产生过期重连告警。
+- **依赖加载失败不再让诊断失效**：激活期探测 `ssh2` 与必需 DSH peer，失败时仍能注册并返回状态工具、`/status` 与支持包中的 `dependency:ssh2` / `peer:*` ERROR；`host-key` 与 `NOT PINNED` 文案改为指向远程工作区面板的「待确认指纹」。
+
 ### 性能
 
 - **远端目录与文件打开减少重复 SFTP 往返**：非符号链接的 `stat`/`lstat` 读路径共享同一份短 TTL 元数据，目录冷展开与文件定位不再重复查询，`streamText` 复用缓存并去掉已知大小文件末尾的空读；写冲突基线读取不受影响，写删、watch 变化与挂载变更仍立即失效。

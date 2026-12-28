@@ -16,8 +16,8 @@
 | HTTP routes | 48 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 126 | recursive listing |
-| test suites | 114 | `tests/run.mjs` |
+| modules under `src/` | 127 | recursive listing |
+| test suites | 115 | `tests/run.mjs` |
 | passing assertions (sampled) | 9994 | measured 2026-12-27 |
 
 <!-- doc-numbers:end -->
@@ -325,7 +325,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `reconnect-smoke` | 无 | 90 | 断线后的后台重连（纯逻辑、注入时钟）：退避 1s → 60s 封顶、**抖动只向下**因此上限是真上限、只对「还有人要」的主机启动、消费者全没了就报 `gave-up`、`cancel` 之后**永不拨号**（「断开」是终态）、`isWanted` 抛错不得被当成「要」；手动 `retryNow` 在途时状态暴露 `phase: 'connecting'` 且完成后清除，`cancel` 能中止在途手动重连且不写回条目，新 `retryNow` 顶掉上一轮在途重试并中止其信号且不删新条目 |
+| `reconnect-smoke` | 无 | 93 | 断线后的后台重连（纯逻辑、注入时钟）：退避 1s → 60s 封顶、**抖动只向下**因此上限是真上限、只对「还有人要」的主机启动、消费者全没了就报 `gave-up`、`cancel` 之后**永不拨号**（「断开」是终态）、`isWanted` 抛错不得被当成「要」；`stopReason` 区分 `fatal` / `exhausted` / `unwanted`；手动 `retryNow` 在途时状态暴露 `phase: 'connecting'` 且完成后清除，`cancel` 能中止在途手动重连且不写回条目，新 `retryNow` 顶掉上一轮在途重试并中止其信号且不删新条目 |
 | `fake-transport-smoke` | 真实 `ssh2` | 60 | **触发，而不是分支**。前三个套件只证明「代码知道连接死了之后做什么」，没有一个证明「连接会被报告为死了」。这个对着真实 TCP 的假服务器跑引擎：硬断 → 后台循环自行启动 → 自动连回；`forget` 与空闲回收**不**触发；换密钥 → 阶梯终止于 `gave-up`；**命令通道的参数袋**——ssh2 只在第二个参数是函数时才替换成 `{}`，传别的会让每条命令都 reject 而能力探测吞掉后报全 unknown；首连未确认指纹不自动 pin |
 | `connect-errors-smoke` | 真实 `ssh2` | 35 | 连接失败分类与富化：各 errno / 消息形态映射、未知兜底、主机密钥优先、超时带等待秒数、原始错误留 `cause`；真实引擎拨关闭的回环端口，诊断环留一条 `connect-failed` |
 | `replay-smoke` | 无 | 34 | 写类 SFTP 操作失败后**不重放**（第一次可能已在服务器落地，重放就是执行两次），改标 `outcome: 'unknown'` 并保留原始报错；远端命令走显式 `replay: 'safe'` 才重试 |
@@ -393,7 +393,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `client-shape-smoke` | 无 | 480 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯三态不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有；上传冲突改名弹窗与 `targetName` 贯穿分片发送的连线；菜单按实测宽高翻转/夹回视口 |
+| `client-shape-smoke` | 无 | 486 | package 元数据、bundle 装载约定、删除流程（两段列表共用一个 `DiscardChoices`）、状态灯四态（error / warn / unknown / ok）与三档筛选不折叠、自检分区（标题与展开卡片必须是活代码而非注释）、提示窗口 7 秒只由一套 DOM 控制器拥有；上传冲突改名弹窗与 `targetName` 贯穿分片发送的连线；菜单按实测宽高翻转/夹回视口 |
 | `presentation-tokens-smoke` | 无 | 88 | 样式表切三段断言：令牌块之外**不得有游离色字面量**；根列表由源码反推；死规则（`-busy` 必须在样式表**之外**找到生产者）；`@media` 不加特异性，位置写错就等于没写 |
 | `client-deps-smoke` | 无 | 198 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回；面板挂载渲染含审计日志路径说明 |
 | `client-chunk-smoke` | 真实 `dsh-client-modules` | ※ | 宿主模块系统能装上、bundle 能 materialize、chunk 能按名取回；真跑一次 `apply`，断言启动集由声明决定 |
@@ -417,7 +417,8 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 
 | 套件 | 前置 | 项数 | 钉住什么 |
 | --- | --- | --- | --- |
-| `diagnosis-smoke` | 无 | 89 | 判定三段：**正常启动必须绿**、**真问题必须红且说清是哪一条**、**`unknown` 既不是绿也不是红**；自检是提示不是判定（只进 `notes` 不改 `state`）；命令问题按**条数**断言而非 grep 文案 |
+| `diagnosis-smoke` | 无 | 113 | 判定三段：**正常启动必须绿**、**真问题必须红且说清是哪一条**、**`unknown` 既不是绿也不是红**；16 类 finding family 的 ERROR / WARN / UNKNOWN 映射表、`state` 优先级与计数、文本 verdict、`unwanted` 不报、`host-key` + `seam` 组合；自检是提示不是判定（只进 `notes` 不改 `state`）；命令问题按**条数**断言而非 grep 文案 |
+| `dependency-failure-smoke` | 无 | 8 | 临时无 node_modules 源码树中激活插件：缺 `ssh2` 与全部必需 DSH peer 时仍注册状态工具、`/status` 路由返回诊断，五项依赖均以 ERROR 列出并写日志；不依赖真实宿主安装 |
 | `redaction-report-smoke` | 无 | 90 | 单一脱敏实现（诊断 / 支持包 / 审计共用）与诊断报告：用户名与内网主机名必须消失而 `host:port` 与路径保留、幂等、三处口径一致 |
 | `status-provenance-smoke` | 无 | 24 | 三种 kind 且第四种会抛、「从未探测」不当成 stale（那会让人去找一场没发生的失败）、**缓存探测可以是 cached 或 stale 但绝不 live**、没有任何一节是未标注的 |
 | `capabilities-smoke` | 无 | 86 | 三态探测：一个缺失工具不得污染其余、拿不准的答案保持 `undefined` 而不是假阴性、缺席带安装提示而不确定不带 |
@@ -436,7 +437,7 @@ remote-host 段仍跳过）。再设 `DSH_WS_TEST_ALIAS` 才有全部零 SKIP �
 
 守卫测试只对着正确的代码跑过，等于什么都没证明。
 
-`scripts/reverse/reverse-verify-*.mjs`（36 个）逐个施加「把这次做的事删掉」的变异，要求对应套件
+`scripts/reverse/reverse-verify-*.mjs`（37 个）逐个施加「把这次做的事删掉」的变异，要求对应套件
 **变红**。留在绿上的变异就是漏洞，脚本以非零退出。
 
 它们**不进 CI**：会改写源文件再还原，并行跑或中途被杀会留下半改的文件。这是评审动作，
