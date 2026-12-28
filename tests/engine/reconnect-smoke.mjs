@@ -241,6 +241,7 @@ console.log('\n[starts only while wanted]')
   await clock.advance(2000)
   const state = scheduler.stateOf('box')
   check('losing the last consumer stops the loop', state?.phase === 'gave-up', JSON.stringify(state))
+  check('...and records unwanted as the stop reason', state?.stopReason === 'unwanted', JSON.stringify(state))
   check('and says so in the diagnostics ring', diagnostics.list().some(e => e.kind === KINDS.degraded && e.message.includes('needs the connection')), JSON.stringify(diagnostics.list().slice(-2)))
   const before = calls.length
   await clock.advance(60_000)
@@ -328,6 +329,7 @@ console.log('\n[bounded ladders and fatal errors]')
   await clock.advance(1000 + 2000 + 4000 + 60_000)
   check('a bounded ladder stops after maxAttempts', calls.length === 3, JSON.stringify(calls))
   check('the entry reports gave-up', scheduler.stateOf('box')?.phase === 'gave-up', JSON.stringify(scheduler.stateOf('box')))
+  check('...with exhausted as the stop reason', scheduler.stateOf('box')?.stopReason === 'exhausted', JSON.stringify(scheduler.stateOf('box')))
   scheduler.dispose()
 }
 
@@ -340,6 +342,7 @@ console.log('\n[bounded ladders and fatal errors]')
   await clock.advance(1000 + 2000 + 4000 + 60_000)
   check('a fatal failure stops after the first attempt', calls.length === 1, JSON.stringify(calls))
   check('the entry reports gave-up', scheduler.stateOf('box')?.phase === 'gave-up', JSON.stringify(scheduler.stateOf('box')))
+  check('...with fatal as the stop reason', scheduler.stateOf('box')?.stopReason === 'fatal', JSON.stringify(scheduler.stateOf('box')))
   check('the reason is the descriptor error', scheduler.stateOf('box')?.lastError.includes('private key'), String(scheduler.stateOf('box')?.lastError))
   scheduler.dispose()
 }

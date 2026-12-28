@@ -496,6 +496,7 @@ export function makeRoutes (deps) {
       hosts: listing.rows ?? [],
       hostsSkipped: listing.skipped ?? [],
       ...(listing.storeError === undefined ? {} : { storeError: listing.storeError }),
+      dependencyFailures: engine.dependencyFailures ?? [],
       mounted: router.listRoots(),
       disabled: router.listDisabled(),
       connections: [...(engine.pool?.entries?.() ?? [])].map(([alias, record]) => ({

@@ -25,7 +25,14 @@ import { projectValue } from '../core/tool-schema.js'
 import { classifyTransferVerification, transferVerificationFields } from '../core/transfer-verification.js'
 import { oldestProbe, renderStatus, STATUS_OUTPUT_SCHEMA, statusProvenance, text } from './status.js'
 
-const hostDefineTool = requirePeer('@deepseek-ai/dsh-tools').defineTool
+/** Resolve the Host's defineTool lazily; a missing peer is reported by the activation probe. */
+function hostDefineTool (definition) {
+  try {
+    return requirePeer('@deepseek-ai/dsh-tools').defineTool(definition)
+  } catch {
+    return definition
+  }
+}
 
 // Every ssh_workspace_* tool operates on the plugin's SSH hosts and forwards;
 // none of them runs against the Host execution target. Omitting `host`
@@ -688,6 +695,7 @@ function statusBundleInput (engine, router, forwards, remoteSkills) {
     hosts: listing.rows ?? [],
     hostsSkipped: listing.skipped ?? [],
     ...(listing.storeError === undefined ? {} : { storeError: listing.storeError }),
+    dependencyFailures: engine.dependencyFailures ?? [],
     mounted: router.listRoots(),
     disabled: router.listDisabled(),
     connections: [...(engine.pool?.entries?.() ?? [])].map(([alias, record]) => ({
@@ -752,6 +760,7 @@ function statusTool (engine, router, forwards, shells, reverseForwards, remoteSk
             nextAt: entry.nextAt,
             lastError: entry.lastError,
             reason: entry.reason,
+            ...(entry.stopReason === undefined ? {} : { stopReason: entry.stopReason }),
           })),
         }),
         // Same three facts as the panel's /status: switched on, in flight, failed.
@@ -824,6 +833,7 @@ function statusTool (engine, router, forwards, shells, reverseForwards, remoteSk
           return {
             version: DIAGNOSIS_VERSION,
             state: report.state,
+            error: report.error,
             warn: report.warn,
             unknown: report.unknown,
             findings: report.findings,

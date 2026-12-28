@@ -1188,10 +1188,7 @@ function reportLineTone (line) {
   // An unconfirmed first-connection key is a warning awaiting confirmation,
   // not a broken thing.
   if (/\bNOT PINNED\b/u.test(line)) return 'warn'
-  // Broken first, and deliberately BEFORE the WARN branch: a WARN line
-  // whose detail names a failed seam is the same fact the panel paints red
-  // on its badge, and the two surfaces must not disagree.
-  if (/\bfailed\b|^store error:|^skipped:/u.test(line)) return 'bad'
+  if (/^ERROR\b/u.test(line) || /^verdict: broken\b/u.test(line) || /^store error:|^skipped:/u.test(line)) return 'bad'
   if (/^WARN\b/u.test(line) || /^verdict: needs attention\b/u.test(line)) return 'warn'
   if (/^UNKNOWN\b/u.test(line) || /^NOTE\b/u.test(line) || /^verdict: could not judge\b/u.test(line)) return 'unknown'
   if (/^verdict: ok\b/u.test(line)) return 'ok'
@@ -1324,13 +1321,25 @@ function HostKeyTrustDialog ({ alias, unpinned, t, onClose, onConfirmed }) {
   ]}))
 }
 
-/** Pure ordering/counting for the issue list; `levelOf` comes from panel/helpers.js so both cards agree. */
-function orderDiagnosisFindings (findings, levelOf, filter) {
-  const rank = (item) => (levelOf(item) === 'error' ? 0 : 1)
-  const sorted = (Array.isArray(findings) ? [...findings] : []).sort((a, b) => rank(a) - rank(b))
-  const errorCount = sorted.filter(item => rank(item) === 0).length
-  const visible = filter === 'all' ? sorted : sorted.filter(item => levelOf(item) === (filter === 'error' ? 'error' : 'warn'))
-  return { sorted, errorCount, warnCount: sorted.length - errorCount, visible }
+/** The server's finding.state is the only severity source; legacy rows fall back to warn. */
+function findingSeverity (finding) {
+  const state = finding?.state
+  return state === 'error' || state === 'warn' || state === 'unknown' ? state : 'warn'
+}
+
+/** Pure ordering/counting for the issue list: ERROR → WARN → UNKNOWN. */
+function orderDiagnosisFindings (findings, filter) {
+  const rankOf = (item) => {
+    const severity = findingSeverity(item)
+    return severity === 'error' ? 0 : severity === 'warn' ? 1 : 2
+  }
+  const sorted = (Array.isArray(findings) ? [...findings] : []).sort((a, b) => rankOf(a) - rankOf(b))
+  const errorCount = sorted.filter(item => findingSeverity(item) === 'error').length
+  const warnCount = sorted.filter(item => findingSeverity(item) === 'warn').length
+  const unknownCount = sorted.filter(item => findingSeverity(item) === 'unknown').length
+  const active = filter === 'error' || filter === 'warn' || filter === 'unknown' ? filter : 'all'
+  const visible = active === 'all' ? sorted : sorted.filter(item => findingSeverity(item) === active)
+  return { sorted, errorCount, warnCount, unknownCount, visible }
 }
 
 function DiagnosisTabsBar ({ activeTab, total, onTabChange, t }) {
@@ -1348,21 +1357,24 @@ function DiagnosisTabsBar ({ activeTab, total, onTabChange, t }) {
   ] })
 }
 
-function DiagnosisFilterBar ({ filter, total, errorCount, warnCount, onFilter, t }) {
+function DiagnosisFilterBar ({ filter, total, errorCount, warnCount, unknownCount, onFilter, t }) {
   return jsx('div', { className: 'sshwsp-diag-filterbar', children: jsxs('div', {
     className: 'sshwsp-seg', role: 'radiogroup', 'aria-label': t('diagnosis.filterLabel'),
     children: [
       jsx('button', { type: 'button', role: 'radio', 'aria-checked': filter === 'all', className: filter === 'all' ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn', onClick: () => onFilter('all'), children: t('diagnosis.filterAll', { n: total }) }),
       jsx('button', { type: 'button', role: 'radio', 'aria-checked': filter === 'error', className: filter === 'error' ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn', onClick: () => onFilter('error'), children: t('diagnosis.filterError', { n: errorCount }) }),
       jsx('button', { type: 'button', role: 'radio', 'aria-checked': filter === 'warn', className: filter === 'warn' ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn', onClick: () => onFilter('warn'), children: t('diagnosis.filterWarn', { n: warnCount }) }),
+      jsx('button', { type: 'button', role: 'radio', 'aria-checked': filter === 'unknown', className: filter === 'unknown' ? 'sshwsp-seg-btn sshwsp-seg-btn-on' : 'sshwsp-seg-btn', onClick: () => onFilter('unknown'), children: t('diagnosis.filterUnknown', { n: unknownCount }) }),
     ],
   }) })
 }
 
 function DiagnosisIssueRow ({ finding, level, titleOf, onConfirmKey, t }) {
+  const statusClass = level === 'error' ? 'sshwsp-status-err' : level === 'warn' ? 'sshwsp-status-warn' : 'sshwsp-status-off'
+  const badge = level === 'error' ? t('diagnosis.errorBadge') : level === 'warn' ? t('diagnosis.warnBadge') : t('diagnosis.unknownBadge')
   return jsxs('div', { className: `sshwsp-diag-issue sshwsp-diag-issue-${level}`, children: [
     jsxs('div', { className: 'sshwsp-diag-issue-head', children: [
-      jsx('span', { className: `sshwsp-status ${level === 'error' ? 'sshwsp-status-err' : 'sshwsp-status-warn'}`, children: level === 'error' ? t('diagnosis.errorBadge') : t('diagnosis.warnBadge') }),
+      jsx('span', { className: `sshwsp-status ${statusClass}`, children: badge }),
       jsx('span', { className: 'sshwsp-diag-issue-title', children: titleOf(finding) }),
       jsx('span', { className: 'sshwsp-diag-issue-alias', children: typeof finding.alias === 'string' && finding.alias !== '' ? finding.alias : t('diagnosis.globalScope') }),
       finding.id === 'host-key' && typeof finding.alias === 'string' && jsx('button', {
@@ -1420,13 +1432,12 @@ function ReportTextPane ({ text, loading, error, onReload, t }) {
  * Both tabs share one footer copy action. Text is NOT selected on open; only a
  * failed clipboard write selects the rendered body so Ctrl/Cmd+C still works.
  */
-function ReportDialog ({ text, onClose, onCopy, t, findings = [], notes = [], tab = 'text', onTabChange, onConfirmKey, onReload, levelOf, titleOf, loading = false, error = false }) {
+function ReportDialog ({ text, onClose, onCopy, t, findings = [], notes = [], tab = 'text', onTabChange, onConfirmKey, onReload, titleOf, loading = false, error = false }) {
   const dialog = useDialogA11y({ onClose, label: t('diagnosis.detailTitle') })
   const bodyRef = React.useRef(null)
   const [filter, setFilter] = React.useState('all')
   const activeTab = tab === 'list' ? 'list' : 'text'
-  const levelFor = typeof levelOf === 'function' ? levelOf : () => 'warn'
-  const { errorCount, warnCount, visible } = orderDiagnosisFindings(findings, levelFor, filter)
+  const { errorCount, warnCount, unknownCount, visible } = orderDiagnosisFindings(findings, filter)
   const items = Array.isArray(findings) ? findings : []
   const handleCopy = async () => {
     if ((await onCopy()) === true) return
@@ -1448,12 +1459,12 @@ function ReportDialog ({ text, onClose, onCopy, t, findings = [], notes = [], ta
       jsxs('div', { className: 'sshwsp-dialog-body', ref: bodyRef, children: [
         activeTab === 'list'
           ? jsxs(Fragment, { children: [
-              jsx(DiagnosisFilterBar, { filter, total: items.length, errorCount, warnCount, onFilter: setFilter, t }),
+              jsx(DiagnosisFilterBar, { filter, total: items.length, errorCount, warnCount, unknownCount, onFilter: setFilter, t }),
               jsxs('div', { className: 'sshwsp-dialog-scroll sshwsp-diag-scroll', children: [
                 visible.length === 0 && jsx('div', { className: 'sshwsp-diag-empty', children: t('diagnosis.filterEmpty') }),
                 ...visible.map(finding => jsx(DiagnosisIssueRow, {
                   key: `${finding.id}:${finding.alias ?? ''}:${finding.detail}`,
-                  finding, level: levelFor(finding), titleOf: (item) => titleOf(item, t), onConfirmKey, t,
+                  finding, level: findingSeverity(finding), titleOf: (item) => titleOf(item, t), onConfirmKey, t,
                 })),
                 jsx(DiagnosisNotesBlock, { notes, t }),
               ] }),

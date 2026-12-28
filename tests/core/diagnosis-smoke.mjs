@@ -64,7 +64,7 @@ console.log('[a healthy startup is green]')
   })
   check('a normal startup is ok', report.state === STATE.ok, JSON.stringify(report.findings))
   check('...with no findings at all', report.findings.length === 0, JSON.stringify(report.findings))
-  check('...and a zero count', report.warn === 0 && report.unknown === 0, `${report.warn}/${report.unknown}`)
+  check('...and a zero count', report.error === 0 && report.warn === 0 && report.unknown === 0, `${report.error}/${report.warn}/${report.unknown}`)
   check('the text says so plainly', renderDiagnosis(report).startsWith('verdict: ok'), renderDiagnosis(report))
 }
 
@@ -100,9 +100,9 @@ console.log('\n[a real problem is red, and says which one]')
   check('...while the alias is available as a field', report.findings[0].alias === 'dev-server', report.findings[0].alias)
   check('...telling the user the first connection was refused and how to confirm',
     report.findings[0].detail.includes('the first connection was refused') &&
-      report.findings[0].detail.includes('open the remote-workspace panel') &&
-      report.findings[0].detail.includes('click the awaiting-trust link') &&
-      report.findings[0].detail.includes('confirm this fingerprint'),
+      report.findings[0].detail.includes('remote-workspace panel') &&
+      report.findings[0].detail.includes('「待确认指纹」') &&
+      report.findings[0].detail.includes('verify and confirm this fingerprint'),
     report.findings[0].detail)
   check('...without claiming the key was accepted',
     !/accepted/u.test(report.findings[0].detail), report.findings[0].detail)
@@ -113,7 +113,7 @@ console.log('\n[a real problem is red, and says which one]')
   check('a host that cannot be used is a finding', report.state === STATE.warn, JSON.stringify(report))
   check('...quoting the reason', report.findings[0].detail.includes('jump host'), report.findings[0].detail)
   const store = diagnose({ pluginVersion: '1', storeError: 'permission denied' })
-  check('an unreadable host store is a finding', store.state === STATE.warn && store.findings[0].id === 'host-store', JSON.stringify(store))
+  check('an unreadable host store is an error finding', store.state === STATE.error && store.findings[0].id === 'host-store' && store.error === 1, JSON.stringify(store))
 }
 
 {
@@ -122,7 +122,7 @@ console.log('\n[a real problem is red, and says which one]')
     connections: [{ alias: 'box', state: 'broken', inFlight: 0, generation: 3 }],
   })
   check('a broken connection nothing is retrying is a finding', report.state === STATE.warn, JSON.stringify(report))
-  const gaveUp = diagnose({ pluginVersion: '1', reconnecting: [{ alias: 'box', phase: 'gave-up', attempts: 40, lastError: 'auth failed' }] })
+  const gaveUp = diagnose({ pluginVersion: '1', reconnecting: [{ alias: 'box', phase: 'gave-up', stopReason: 'fatal', attempts: 40, lastError: 'auth failed' }] })
   check('a stopped retry loop is a finding', gaveUp.state === STATE.warn, JSON.stringify(gaveUp))
   check('...quoting the last error', gaveUp.findings[0].detail.includes('auth failed'), gaveUp.findings[0].detail)
 }
@@ -148,7 +148,7 @@ console.log('\n[a real problem is red, and says which one]')
   check('a missing tool does NOT change the verdict', report.state === STATE.ok, JSON.stringify({ state: report.state, findings: report.findings }))
   check('...it is reported as a note instead', report.notes.length > 0, JSON.stringify(report.notes))
   check('...naming the tool and its consequence', /rg/u.test(report.notes[0].detail) && /glob/u.test(report.notes[0].detail), report.notes[0].detail)
-  check('...and it is not counted in the tallies', report.warn === 0 && report.unknown === 0, `${report.warn}/${report.unknown}`)
+  check('...and it is not counted in the tallies', report.error === 0 && report.warn === 0 && report.unknown === 0, `${report.error}/${report.warn}/${report.unknown}`)
   check('...nor listed among the findings', report.findings.length === 0, JSON.stringify(report.findings))
 
   // A non-POSIX shell / a non-UTF-8 locale are consequences the user should
@@ -250,7 +250,7 @@ console.log('\n[unknown is neither green nor red]')
   // nothing about that host is known. That is a finding — it is a fact about
   // THIS session's ability to act on the host, unlike "the host lacks rg",
   // which is a property of the host. The two must not collapse into one list.
-  const report = diagnose({ pluginVersion: '1', connections: [], reconnecting: [{ alias: 'box', phase: 'gave-up', attempts: 2 }] })
+  const report = diagnose({ pluginVersion: '1', connections: [], reconnecting: [{ alias: 'box', phase: 'gave-up', stopReason: 'exhausted', attempts: 2 }] })
   check('a host that cannot be reached at all is a finding', report.state === STATE.warn, JSON.stringify(report))
 
   // The self-check's own "could not determine" rows stay advisory: an
@@ -360,8 +360,8 @@ console.log('\n[the report gained the facts it used to omit]')
   check('...saying NOT PINNED', bundle.includes('NOT PINNED'), bundle)
   check('...and telling the user to confirm the fingerprint',
     bundle.includes('awaits confirmation') &&
-      bundle.includes('open the remote-workspace panel') &&
-      bundle.includes('click the awaiting-trust link') &&
+      bundle.includes('remote-workspace panel') &&
+      bundle.includes('「待确认指纹」') &&
       bundle.includes('confirm the fingerprint'),
     bundle.split('\n').filter(line => line.includes('NOT PINNED')).join(' | '))
   check('a generation above 1 explains itself', /generation 3/u.test(bundle), bundle.split('\n').filter(line => line.includes('connected')).join(' | '))
@@ -383,6 +383,74 @@ console.log('\n[the verdict survives bad input]')
   const junk = diagnose({ capabilities: [{}], commands: [{}], connections: [{}] })
   check('a malformed probe reads as unknown, not absent', junk.state === STATE.unknown, JSON.stringify(junk))
   check('...and a malformed command is not invented as a failure', !junk.findings.some(f => f.id === 'command'), JSON.stringify(junk.findings.map(f => f.id)))
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n[one backend severity table for every finding family]')
+
+{
+  check('the diagnosis shape version is 2', DIAGNOSIS_VERSION === 2, String(DIAGNOSIS_VERSION))
+  const cases = [
+    ['dependency:ssh2', { dependencyFailures: [{ id: 'dependency:ssh2', detail: 'ssh2 missing' }] }, 'dependency:ssh2', STATE.error],
+    ['peer package', { dependencyFailures: [{ id: 'peer:@deepseek-ai/dsh-fs', detail: 'dsh-fs missing' }] }, 'peer:@deepseek-ai/dsh-fs', STATE.error],
+    ['failed seam', { seams: [{ id: 'fs', state: 'failed', detail: 'renamed' }] }, 'seam:fs', STATE.error],
+    ['host store', { storeError: 'permission denied' }, 'host-store', STATE.error],
+    ['connection', { connections: [{ alias: 'box', state: 'broken' }] }, 'connection', STATE.warn],
+    ['reconnect fatal', { reconnecting: [{ alias: 'box', phase: 'gave-up', stopReason: 'fatal', attempts: 1, lastError: 'bad key' }] }, 'reconnect', STATE.warn],
+    ['reconnect exhausted', { reconnecting: [{ alias: 'box', phase: 'gave-up', stopReason: 'exhausted', attempts: 3, lastError: 'timeout' }] }, 'reconnect', STATE.warn],
+    ['forward', { forwardRows: [{ alias: 'box', error: 'port in use' }] }, 'forward', STATE.warn],
+    ['host-key', { unpinnedHostKeys: [{ alias: 'box', keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' }] }, 'host-key', STATE.warn],
+    ['obsolete upstream patch', { upstreamWorkarounds: [{ id: 'U', probe: 'fixed', detail: '' }] }, 'upstream:U', STATE.warn],
+    ['workspace ownership', { ownership: { pending: 1, indexRebuilt: 'reindexed' } }, 'workspace-ownership', STATE.warn],
+    ['skipped host', { hostsSkipped: [{ alias: 'box', reason: 'unsupported' }] }, 'host-skipped', STATE.warn],
+    ['command', { commands: [{ alias: 'box', timedOut: true }] }, 'command', STATE.warn],
+    ['version', { pluginVersion: '' }, 'version', STATE.unknown],
+    ['unprobeable upstream patch', { upstreamWorkarounds: [{ id: 'U', probe: 'unprobeable', detail: '' }] }, 'upstream:U', STATE.unknown],
+  ]
+  for (const [label, input, id, state] of cases) {
+    const report = diagnose({ pluginVersion: '1', ...input })
+    const finding = report.findings.find(entry => entry.id === id)
+    check(`${label} → ${state}`, finding?.state === state, JSON.stringify(report))
+  }
+
+  const unwanted = diagnose({ pluginVersion: '1', reconnecting: [{ alias: 'box', phase: 'gave-up', stopReason: 'unwanted', attempts: 2, lastError: 'stopped' }] })
+  check('reconnect unwanted produces no finding', unwanted.findings.every(entry => entry.id !== 'reconnect'), JSON.stringify(unwanted))
+  const legacy = diagnose({ pluginVersion: '1', reconnecting: [{ alias: 'box', phase: 'gave-up', attempts: 2 }] })
+  check('reconnect gave-up without a stop reason produces no finding', legacy.findings.every(entry => entry.id !== 'reconnect'), JSON.stringify(legacy))
+
+  const advisory = diagnose({
+    pluginVersion: '1',
+    capabilities: [{ alias: 'box', tools: { rg: false }, environment: {} }],
+  })
+  check('missing optional tools stay advisory notes, never findings',
+    advisory.state === STATE.ok && advisory.findings.length === 0 &&
+      advisory.notes.length > 0 &&
+      advisory.notes.every(note => note.state === STATE.warn || note.state === STATE.unknown),
+    JSON.stringify(advisory))
+
+  const combined = diagnose({
+    pluginVersion: '1',
+    dependencyFailures: [{ id: 'dependency:ssh2', detail: 'ssh2 missing' }],
+    seams: [{ id: 'fs', state: 'failed', detail: 'renamed' }],
+    unpinnedHostKeys: [{ alias: 'box', keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' }],
+    upstreamWorkarounds: [{ id: 'U', probe: 'unprobeable', detail: '' }],
+  })
+  check('error wins over warn and unknown', combined.state === STATE.error && combined.error === 2 && combined.warn === 1 && combined.unknown === 1, JSON.stringify(combined))
+  const text = renderDiagnosis(combined)
+  check('the text verdict uses broken and all three counts',
+    text.includes('verdict: broken — 2 errors, 1 need attention, 1 could not be judged'), text)
+  check('the text prefixes each state distinctly',
+    /^ERROR dependency:ssh2/mu.test(text) && /^ERROR seam:fs/mu.test(text) &&
+      /^WARN host-key/mu.test(text) && /^UNKNOWN upstream:U/mu.test(text), text)
+  check('host-key plus failed seam leaves host-key WARN and seam ERROR',
+    combined.findings.find(entry => entry.id === 'host-key')?.state === STATE.warn &&
+      combined.findings.find(entry => entry.id === 'seam:fs')?.state === STATE.error,
+    JSON.stringify(combined.findings))
+  const bundleInput = { pluginVersion: '1', dependencyFailures: [{ id: 'dependency:ssh2', detail: 'ssh2 missing' }] }
+  const bundle = buildSupportBundle(bundleInput)
+  check('the bundle carries diagnosisVersion: 2 and dependency ERROR',
+    bundle.includes('diagnosisVersion: 2') && /^ERROR dependency:ssh2/mu.test(bundle) &&
+      bundle.includes('verdict: broken'), bundle.slice(0, 500))
 }
 
 console.log(`\n=== ${passed} passed, ${failures} failed ===`)

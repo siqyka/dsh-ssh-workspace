@@ -18,7 +18,7 @@ import {
   unfoldRemoteSpelling,
 } from '../core/protocol.js'
 
-import { requirePeer } from '../core/peers.js'
+import { FsError, FsTargetKey, FsVersion } from '../core/fs-peer.js'
 import { KINDS } from '../core/diagnostics.js'
 import { operationOutcomeFor } from '../engine/operation-journal.js'
 import { capturePathCount } from './capture-paths.js'
@@ -29,8 +29,6 @@ import { withSftpTimeout } from './sftp-timeout.js'
 import { applyPatchHunks } from './hunk-apply.js'
 import { clearAliasMetadataCache, dropMetadataCache, readCachedMetadata } from './metadata-cache.js'
 import { cachedRootRealpath, clearAliasReadFenceCaches } from './read-fence-cache.js'
-
-const { FsError, FsTargetKey, FsVersion } = requirePeer('@deepseek-ai/dsh-fs')
 
 /** Bytes sampled for the NUL-byte binary check, matching `fs-local`. */
 const BINARY_SAMPLE_BYTES = 8192

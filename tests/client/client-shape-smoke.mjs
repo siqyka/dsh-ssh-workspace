@@ -806,38 +806,34 @@ console.log('\n[a11y: the menu contract]')
     'notes wear a severity badge')
   check('the advisory block has its own style',
     /\.sshwsp-diagnosis-notes \{/u.test(source), 'no style for the advisory block')
-  // A badge takes the colour of its verdict: WARN is yellow, red is reserved for broken
-  // findings; previously every WARN wore the danger tone.
-  check('a finding badge is yellow for a warning and red for an error',
-    /function findingLevelOf \(finding\) \{/u.test(source) &&
-      /level === 'error' \? 'sshwsp-status-err' : 'sshwsp-status-warn'/u.test(source) &&
-      /level === 'error' \? t\('diagnosis\.errorBadge'\) : t\('diagnosis\.warnBadge'\)/u.test(source),
-    'an error badge is red and a warning badge is yellow, by level')
-  const levelStart = source.indexOf('function findingLevelOf (')
-  const levelEnd = source.indexOf('function findingTitleOf (', levelStart)
-  const findingLevelOf = new Function(source.slice(levelStart, levelEnd) + '\nreturn findingLevelOf')()
-  check('error level covers host-key, connection, host-store and failed seams only',
-    levelStart >= 0 && levelEnd > levelStart &&
-      ['host-key', 'connection', 'host-store', 'seam:fs'].every(id => findingLevelOf({ id }) === 'error') &&
-      ['reconnect', 'forward', 'upstream:x', 'workspace-ownership'].every(id => findingLevelOf({ id }) === 'warn'),
-    'severity bucketing drifted')
+  check('finding severity comes from finding.state, with no client id-guessing helper',
+    /function findingSeverityOf \(finding\) \{/u.test(source) &&
+      /state === 'error' \|\| state === 'warn' \|\| state === 'unknown' \? state : 'warn'/u.test(source) &&
+      !/function findingLevelOf \(/u.test(source),
+    'severity must be read from the server state, never guessed from an id')
+  const severityStart = source.indexOf('function findingSeverity (')
+  const severityOrderStart = source.indexOf('function orderDiagnosisFindings (', severityStart)
   const orderStart = source.indexOf('function orderDiagnosisFindings (')
   const orderEnd = source.indexOf('function DiagnosisTabsBar (', orderStart)
-  const orderDiagnosisFindings = new Function(source.slice(orderStart, orderEnd) + '\nreturn orderDiagnosisFindings')()
+  const findingSeverity = new Function(source.slice(severityStart, severityOrderStart) + '\nreturn findingSeverity')()
+  const orderDiagnosisFindings = new Function(source.slice(severityStart, orderEnd) + '\nreturn orderDiagnosisFindings')()
   const sample = [
-    { id: 'forward', detail: 'w1' },
-    { id: 'host-key', alias: 'a', detail: 'e1' },
-    { id: 'connection', alias: 'b', detail: 'e2' },
-    { id: 'reconnect', detail: 'w2' },
+    { id: 'forward', state: 'unknown', detail: 'u1' },
+    { id: 'host-key', state: 'warn', alias: 'a', detail: 'w1' },
+    { id: 'connection', state: 'error', alias: 'b', detail: 'e1' },
+    { id: 'reconnect', state: 'warn', detail: 'w2' },
   ]
   const counted = orderStart >= 0 && orderEnd > orderStart
-    ? orderDiagnosisFindings(sample, findingLevelOf, 'all')
+    ? orderDiagnosisFindings(sample, 'all')
     : null
-  check('the issue list sorts errors first and counts errors and warnings',
-    counted !== null && counted.errorCount === 2 && counted.warnCount === 2 &&
-      counted.sorted[0].id !== 'forward' && counted.sorted[3].id === 'reconnect' &&
-      orderDiagnosisFindings(sample, findingLevelOf, 'error').visible.length === 2 &&
-      orderDiagnosisFindings(sample, findingLevelOf, 'warn').visible.length === 2,
+  check('the issue list sorts ERROR → WARN → UNKNOWN and counts all three',
+    findingSeverity({}) === 'warn' && findingSeverity({ state: 'error' }) === 'error' &&
+      counted !== null && counted.errorCount === 1 && counted.warnCount === 2 && counted.unknownCount === 1 &&
+      counted.sorted[0].id === 'connection' && counted.sorted[3].id === 'forward' &&
+      orderDiagnosisFindings(sample, 'error').visible.length === 1 &&
+      orderDiagnosisFindings(sample, 'warn').visible.length === 2 &&
+      orderDiagnosisFindings(sample, 'unknown').visible.length === 1 &&
+      findingSeverity(sample.find(item => item.id === 'host-key')) === 'warn',
     'counting, ordering or severity filtering is wrong')
 }
 
@@ -1020,7 +1016,8 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('the panel mounts it while open, before report text has finished loading',
     /reportOpen && jsx\(DialogSlot, \{\s*component: ReportDialog,/u.test(client) &&
       /text: reportText,/u.test(client) &&
-      /levelOf: findingLevelOf/u.test(client) &&
+      /titleOf: findingTitleOf/u.test(client) &&
+      !/levelOf:/u.test(client) &&
       !/reportText !== null && jsx\(DialogSlot/u.test(client), 'dialog not mounted on reportOpen')
   check('the report text comes from a fetch of the route',
     /await fetch\(API\.supportBundle\)/u.test(client), 'no fetch of the report route')
@@ -1040,15 +1037,17 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   // derivation, not a hand-maintained list of lines.
   check('a line is toned by its own first word',
     /function reportLineTone \(line\) \{/u.test(client) &&
-      /\^WARN\\b/u.test(client) && /\^UNKNOWN\\b/u.test(client) && /\^NOTE\\b/u.test(client),
+      /\^ERROR\\b/u.test(client) && /\^WARN\\b/u.test(client) && /\^UNKNOWN\\b/u.test(client) && /\^NOTE\\b/u.test(client) &&
+      /\^verdict: broken\\b/u.test(client),
     'the tone must come from the text, never from a second source of truth')
-  check('a warning is yellow and a broken thing is red',
-    /\^WARN\\b[\s\S]{0,120}?return 'warn'/u.test(client) &&
+  check('an error is red and a warning is yellow',
+    /\^ERROR\\b[\s\S]{0,160}?return 'bad'/u.test(client) &&
+      /\^verdict: broken\\b[\s\S]{0,160}?return 'bad'/u.test(client) &&
+      /\^WARN\\b[\s\S]{0,120}?return 'warn'/u.test(client) &&
       /if \(\/\\bNOT PINNED\\b\/u\.test\(line\)\) return 'warn'/u.test(client) &&
-      /\\bfailed\\b\|\^store error:\|\^skipped:/u.test(client) &&
       /\.sshwsp-report-line-warn \{ color: var\(--sshwsp-warn\)/u.test(client) &&
       /\.sshwsp-report-line-bad \{ color: var\(--sshwsp-danger\)/u.test(client),
-    'the two tones a reader acts on must not be the same colour as the prose')
+    'ERROR / verdict broken lines must be red and warnings must be yellow, never both red')
 
   // Copying moved from the section's toolbar into the report window itself.
   check('the dialog carries its own copy control',
@@ -1258,14 +1257,16 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
   check('the report title carries a status dot',
     /className: 'sshwsp-report-title'/u.test(diagCard) && /sshwsp-dot sshwsp-dot-\$\{dotTone\}/u.test(diagCard),
     'the verdict needs a mark beside the title, not another sentence')
-  check('the dot distinguishes all three states from the server verdict',
-    /const dotTone = diagnosis\?\.state === 'ok' \? 'ok' : diagnosis\?\.state === 'warn' \? 'warn' : 'off'/u.test(diagCard) &&
+  check('the dot distinguishes all four states from the server verdict',
+    /const dotTone = diagnosis\?\.state === 'error' \? 'err' : diagnosis\?\.state === 'warn' \? 'warn' : diagnosis\?\.state === 'ok' \? 'ok' : 'off'/u.test(diagCard) &&
       !/const dotTone = [^\n]*errorCount/u.test(diagCard),
-    'ok / warn / unknown must follow the server verdict so the dot agrees with the pasted report')
-  check('...with amber for warn and a neutral grey for unknown',
-    /\.sshwsp-dot-off \{ background: var\(--sshwsp-muted\)/u.test(stylesText) &&
-      /\.sshwsp-dot-warn \{ background: var\(--sshwsp-warn\)/u.test(stylesText),
-    'a warning must not wear the danger colour and unknown needs its own neutral')
+    'error / warn / ok / unknown must follow the server verdict so the dot agrees with the pasted report')
+  check('...with red for error, amber for warn, green for ok and a neutral grey for unknown',
+    /\.sshwsp-dot-err \{ background: var\(--sshwsp-danger\)/u.test(stylesText) &&
+      /\.sshwsp-dot-warn \{ background: var\(--sshwsp-warn\)/u.test(stylesText) &&
+      /\.sshwsp-dot-ok \{ background: var\(--sshwsp-success\)/u.test(stylesText) &&
+      /\.sshwsp-dot-off \{ background: var\(--sshwsp-muted\)/u.test(stylesText),
+    'error must be red, warning amber, ok green and unknown neutral')
   check('the dot is not hardcoded to a single state',
     !/className: 'sshwsp-dot sshwsp-dot-ok'/u.test(diagCard),
     'a literal green dot asserts health nothing checked')
@@ -1281,9 +1282,11 @@ if (typeof clientRel === 'string' && existsSync(path.join(packageRoot, clientRel
     'the card summary should be non-interactive and the dialog keeps the issue rows')
   check('...and the card shows error and warning counts with a healthy fallback',
     /sshwsp-diag-pill-err/u.test(diagCard) && /sshwsp-diag-pill-warn/u.test(diagCard) &&
-      /sshwsp-diag-pill-ok/u.test(diagCard) &&
+      /sshwsp-diag-pill-unknown/u.test(diagCard) && /sshwsp-diag-pill-ok/u.test(diagCard) &&
+      /diagnosis\.unknownBadge/u.test(diagCard) &&
+      /diagnosisSummaryTitle.*unknownCount|diagnosis\.summaryTitle', \{ err: errorCount, warn: warnCount, unknown: unknownCount \}/u.test(diagCard) &&
       !/\.slice\(0, 0\)/u.test(diagCard),
-    'counts or healthy state are missing')
+    'three counts or healthy state are missing')
   check('...and a host-key finding offers the go-confirm action',
     /finding\.id === 'host-key' && typeof finding\.alias === 'string' && jsx\('button'/u.test(dialogs) &&
       /onConfirmKey\(finding\.alias\)/u.test(dialogs) &&

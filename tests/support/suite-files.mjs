@@ -19,6 +19,7 @@ export const SUITE_GROUPS = Object.freeze({
     'peer-mode',
     'diagnostics',
     'diagnosis',
+    'dependency-failure',
     'redaction-report',
     'host-shapes',
     'seam-contracts',

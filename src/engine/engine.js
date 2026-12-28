@@ -28,7 +28,22 @@ export { DEFAULTS as ENGINE_DEFAULTS, ftpCodeOf, agentIsReachable, isAgentForwar
 
 // `ssh2` is this plugin's own dependency, not a Host peer: a missing tree is a
 // dependency problem, not a Host problem (see ROLES in peers.js).
-const { Client } = requirePeer('ssh2', { kind: 'dependency' })
+let SshClient
+let ssh2LoadError
+try {
+  SshClient = requirePeer('ssh2', { kind: 'dependency' }).Client
+} catch (error) {
+  // Recorded by the activation probe; connecting reports the original failure.
+  ssh2LoadError = error
+}
+
+/** Construct one ssh2 client, or throw the real load failure. */
+function createSshClient () {
+  if (typeof SshClient !== 'function') {
+    throw ssh2LoadError ?? new Error('ssh-workspace: ssh2 is not available')
+  }
+  return new SshClient()
+}
 
 
 /**
@@ -1347,7 +1362,7 @@ export class SshWorkspaceEngine {
    */
   #dial (config, resolved, hostKey, signal, options = {}) {
     return new Promise((resolve, reject) => {
-      const candidate = new Client()
+      const candidate = createSshClient()
       let settled = false
       const handshakeOnly = options.handshakeOnly === true
       const detachAbort = () => signal?.removeEventListener?.('abort', onAbort)
@@ -1613,7 +1628,7 @@ export class SshWorkspaceEngine {
    */
   async #dialJumpHop (hop, hopConfig, hopKeyState, signal, probe) {
     return new Promise((resolve, reject) => {
-      const candidate = new Client()
+      const candidate = createSshClient()
       let settled = false
       const onAbort = () => {
         const error = new Error(`jump hop ${JSON.stringify(hop.alias)} connection aborted`)

@@ -153,6 +153,7 @@ export class ReconnectScheduler {
   #arm (entry) {
     entry.attempts += 1
     entry.phase = 'waiting'
+    entry.stopReason = undefined
     const delay = this.delayFor(entry.attempts)
     entry.nextAt = this.now() + delay
     entry.timer = this.setTimer(() => { this.#fire(entry) }, delay)
@@ -170,6 +171,7 @@ export class ReconnectScheduler {
     if (this.entries.get(entry.alias) !== entry) return
     entry.timer = undefined
     entry.phase = 'connecting'
+    entry.stopReason = undefined
     entry.nextAt = 0
     const controller = new AbortController()
     entry.controller = controller
@@ -198,6 +200,7 @@ export class ReconnectScheduler {
         }
         if (fatal || exhausted || !stillWanted) {
           entry.phase = 'gave-up'
+          entry.stopReason = fatal ? 'fatal' : exhausted ? 'exhausted' : 'unwanted'
           this.diagnostics?.record(KINDS.degraded, fatal
             ? `background reconnect stopped: ${entry.lastError}`
             : exhausted
@@ -241,6 +244,7 @@ export class ReconnectScheduler {
       reason: 'manual retry',
       since: this.now(),
       timer: undefined,
+      stopReason: undefined,
     }
     const controller = new AbortController()
     entry.controller = controller
@@ -257,7 +261,9 @@ export class ReconnectScheduler {
     } catch (error) {
       entry.lastError = error instanceof Error ? error.message : String(error)
       if (!this.disposed && this.entries.get(target) === entry) {
-        entry.phase = this.#wanted(target) ? 'waiting' : 'gave-up'
+        const wanted = this.#wanted(target)
+        entry.phase = wanted ? 'waiting' : 'gave-up'
+        entry.stopReason = wanted ? undefined : 'unwanted'
         if (entry.phase === 'waiting') this.#arm(entry)
       }
       // Background loops keep their non-throwing contract, but a manual retry
@@ -352,6 +358,7 @@ export class ReconnectScheduler {
       lastError: entry.lastError,
       reason: entry.reason,
       since: entry.since,
+      stopReason: entry.stopReason,
     }
   }
 }

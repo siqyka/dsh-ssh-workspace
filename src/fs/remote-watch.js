@@ -30,9 +30,7 @@ import { normalizeRemotePath } from '../core/protocol.js'
 import { shellQuote } from '../core/shared.js'
 import { KINDS } from '../core/diagnostics.js'
 import { watchFailureVerdict, watchRecoveryDelay } from '../engine/reconnect.js'
-import { requirePeer } from '../core/peers.js'
-
-const { FsError } = requirePeer('@deepseek-ai/dsh-fs')
+import { FsError } from '../core/fs-peer.js'
 
 /** Poll interval for remote change observation (SFTP has no notifications). */
 const WATCH_POLL_INTERVAL_MS = 2000

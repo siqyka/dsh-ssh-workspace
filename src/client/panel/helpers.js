@@ -19,7 +19,6 @@ export {
   TipMark,
   connectionRowsOf,
   filterHostsByQuery,
-  findingLevelOf,
   findingTitleOf,
   missingHostOf,
   nextConnectionFailureNotices,
@@ -749,21 +748,17 @@ const PANEL_TAB_KEYS = {
 /** The single element the tab buttons control. */
 const PANEL_TABPANEL_ID = 'sshwsp-panel-body'
 const panelTabIdOf = (id) => `sshwsp-tab-${id}`
-/**
- * Severity bucket for the settings summary card and the detail dialog.
- * Judged by the structured finding id rather than an English word inside the
- * prose: an unconfirmed host key, a dead connection, an unreadable host store
- * and a failed seam takeover are errors; everything else (including
- * `unknown`-state findings) groups under warnings so there are two counts.
- */
-function findingLevelOf (finding) {
-  const id = String(finding?.id ?? '')
-  return id === 'host-key' || id === 'connection' || id === 'host-store' || id.startsWith('seam:') ? 'error' : 'warn'
+/** Severity comes from the server's finding.state; legacy rows without one are warnings. */
+function findingSeverityOf (finding) {
+  const state = finding?.state
+  return state === 'error' || state === 'warn' || state === 'unknown' ? state : 'warn'
 }
 
 /** Short localized title per finding family; the full prose stays in `detail`. */
 function findingTitleOf (finding, t) {
   const id = String(finding?.id ?? '')
+  if (id.startsWith('dependency:')) return t('diagnosis.item.dependency')
+  if (id.startsWith('peer:')) return t('diagnosis.item.peer')
   if (id.startsWith('seam:')) return t('diagnosis.item.seam')
   if (id.startsWith('upstream:')) return t('diagnosis.item.upstream')
   switch (id) {
@@ -788,10 +783,11 @@ function diagnosisSummaryLine (items, t) {
   return items.length > 1 ? `${head} · ${t('diagnosis.moreItems', { n: items.length - 1 })}` : head
 }
 
-/** Pure ordering shared by the card summary and the dialog list: errors before warnings. */
+/** Pure ordering shared by the card summary and the dialog list. */
 function sortFindingsForDisplay (findings) {
   const list = Array.isArray(findings) ? [...findings] : []
-  return list.sort((a, b) => (findingLevelOf(a) === 'error' ? 0 : 1) - (findingLevelOf(b) === 'error' ? 0 : 1))
+  const rank = finding => (findingSeverityOf(finding) === 'error' ? 0 : findingSeverityOf(finding) === 'warn' ? 1 : 2)
+  return list.sort((a, b) => rank(a) - rank(b))
 }
 
 /**
@@ -800,10 +796,11 @@ function sortFindingsForDisplay (findings) {
  */
 function DiagnosisSummary ({ t, diagnosis, supportBusy, slotMissing, onOpenReport }) {
   const sorted = sortFindingsForDisplay(diagnosis?.findings)
-  const errorCount = sorted.filter(item => findingLevelOf(item) === 'error').length
-  const warnCount = sorted.length - errorCount
-  const dotTone = diagnosis?.state === 'ok' ? 'ok' : diagnosis?.state === 'warn' ? 'warn' : 'off'
-  const dotLabel = sorted.length > 0 ? t('diagnosis.summaryTitle', { err: errorCount, warn: warnCount }) : t('diagnosis.ok')
+  const errorCount = sorted.filter(item => findingSeverityOf(item) === 'error').length
+  const warnCount = sorted.filter(item => findingSeverityOf(item) === 'warn').length
+  const unknownCount = sorted.filter(item => findingSeverityOf(item) === 'unknown').length
+  const dotTone = diagnosis?.state === 'error' ? 'err' : diagnosis?.state === 'warn' ? 'warn' : diagnosis?.state === 'ok' ? 'ok' : 'off'
+  const dotLabel = sorted.length > 0 ? t('diagnosis.summaryTitle', { err: errorCount, warn: warnCount, unknown: unknownCount }) : t('diagnosis.ok')
   return jsxs(Fragment, { children: [
     jsxs('div', { className: 'sshwsp-section-head', children: [
       jsxs('h3', { className: 'sshwsp-report-title', children: [
@@ -827,6 +824,9 @@ function DiagnosisSummary ({ t, diagnosis, supportBusy, slotMissing, onOpenRepor
         ] }),
         warnCount > 0 && jsxs('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-warn', children: [
           jsx('b', { children: warnCount }), t('diagnosis.warnBadge'),
+        ] }),
+        unknownCount > 0 && jsxs('span', { className: 'sshwsp-diag-pill sshwsp-diag-pill-unknown', children: [
+          jsx('b', { children: unknownCount }), t('diagnosis.unknownBadge'),
         ] }),
       ] }),
       jsx('div', { className: 'sshwsp-diag-summary-sub', children: diagnosisSummaryLine(sorted, t) }),

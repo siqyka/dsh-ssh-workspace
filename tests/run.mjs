@@ -43,6 +43,7 @@ const SUITES = [
   'peers',
   'peer-mode',
   'diagnostics',
+  'dependency-failure',
   'reconnect',
   'fake-transport',
   'connect-errors',

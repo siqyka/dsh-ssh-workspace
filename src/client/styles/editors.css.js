@@ -431,6 +431,7 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-diag-pill b { font-size: var(--sshwsp-font-md); font-weight: 700; font-variant-numeric: tabular-nums; }
 .sshwsp-diag-pill-err { color: var(--sshwsp-danger-text); background: var(--sshwsp-danger-soft); }
 .sshwsp-diag-pill-warn { color: var(--sshwsp-warn-text); background: var(--sshwsp-warn-soft); }
+.sshwsp-diag-pill-unknown { color: var(--sshwsp-muted); background: var(--sshwsp-surface-2); }
 .sshwsp-diag-pill-ok { color: var(--sshwsp-success); background: var(--sshwsp-success-soft); }
 .sshwsp-diag-summary-sub { margin-top: 8px; color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Two-tab diagnostic dialog: structured issue list + full report text. */
@@ -445,6 +446,7 @@ export default `/* ---- file editor --------------------------------------------
 .sshwsp-diag-issue { margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--sshwsp-border); border-left-width: 3px; border-radius: var(--sshwsp-radius-sm); background: var(--sshwsp-surface); }
 .sshwsp-diag-issue-err { border-left-color: var(--sshwsp-danger); }
 .sshwsp-diag-issue-warn { border-left-color: var(--sshwsp-warn); }
+.sshwsp-diag-issue-unknown { border-left-color: var(--sshwsp-muted); }
 .sshwsp-diag-issue-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .sshwsp-diag-issue-title { font-size: var(--sshwsp-font-xs); font-weight: 600; color: var(--sshwsp-text); }
 .sshwsp-diag-issue-alias { padding: 1px 7px; border-radius: var(--sshwsp-radius-xs); background: var(--sshwsp-surface-2); color: var(--sshwsp-muted); font-size: var(--sshwsp-font-2xs); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

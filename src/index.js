@@ -49,6 +49,7 @@ import { makeWorkspaceDomainLeaseReconciler, reconcileExtraDirLeases, syncEnviro
 import { KINDS } from './core/diagnostics.js'
 import { DEFAULT_LOCAL_TOOL_GROUPS, localToolEnabled } from './core/tool-groups.js'
 import { resolveAllowLan } from './routes/kit.js'
+import { requirePeer } from './core/peers.js'
 
 /** Stable Cordis plugin name. */
 export const name = 'ssh-workspace'
@@ -61,6 +62,34 @@ export const name = 'ssh-workspace'
  * `webServer` are optional, so the plugin works headless and in the Web GUI.
  */
 export const inject = ['tools']
+
+/** Packages whose absence removes a capability the diagnostic must name. */
+const REQUIRED_PACKAGES = Object.freeze([
+  { id: 'dependency:ssh2', specifier: 'ssh2', kind: 'dependency' },
+  { id: 'peer:@deepseek-ai/dsh-fs', specifier: '@deepseek-ai/dsh-fs', kind: 'peer' },
+  { id: 'peer:@deepseek-ai/dsh-tools', specifier: '@deepseek-ai/dsh-tools', kind: 'peer' },
+  { id: 'peer:@deepseek-ai/cordis', specifier: '@deepseek-ai/cordis', kind: 'peer' },
+  { id: 'peer:@deepseek-ai/dsh', specifier: '@deepseek-ai/dsh', kind: 'peer' },
+])
+
+/**
+ * Probe required packages at activation so a missing peer becomes an ERROR
+ * finding instead of a module-load crash with no report to read.
+ */
+function probeDependencyFailures () {
+  const failures = []
+  for (const entry of REQUIRED_PACKAGES) {
+    try {
+      requirePeer(entry.specifier, { kind: entry.kind })
+    } catch (error) {
+      failures.push({
+        id: entry.id,
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  return failures
+}
 
 /** Relative order of the announcement section inside the tool-guidance band. */
 const SECTION_ORDER = 155
@@ -334,6 +363,7 @@ export async function probeEnvironmentBridge ({ router, environments, realpath }
  */
 export function apply (ctx, config = {}) {
   if (config.enabled === false) return
+  const dependencyFailures = probeDependencyFailures()
 
   // Built once per plugin activation and passed to every installed seam below;
   // a reload updates the live matcher instead of keeping stale prefixes.
@@ -353,6 +383,8 @@ export function apply (ctx, config = {}) {
     ...(config.engine ?? {}),
     ...(config.transferConcurrency === undefined ? {} : { transferConcurrency: config.transferConcurrency }),
   })
+  engine.dependencyFailures = dependencyFailures
+  for (const failure of dependencyFailures) ctx.logger?.warn?.(`ssh-workspace: ${failure.detail}`)
   let fsCleanupInstalled = false
 
   // The command audit outlives a restart. The ring is seeded from the retention

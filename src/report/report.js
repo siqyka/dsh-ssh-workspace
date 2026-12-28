@@ -6,9 +6,10 @@
  * comes from an existing surface (`ssh_workspace_status`, status route,
  * diagnostics ring, host config audit), so it cannot report what the status tool
  * would not. `diagnose` JUDGES, reading only fields the report prints — no
- * probing, no files. Its three states (`ok`/`warn`/`unknown`) stay distinct:
- * "I could not tell" is not "it is fine", and a certain bad beats an uncertain
- * one when aggregating. The config audit says what was READ from `~/.ssh/config`,
+ * probing, no files. Its four states (`ok`/`warn`/`unknown`/`error`) stay
+ * distinct: "I could not tell" is not "it is fine", a certain bad beats an
+ * uncertain one when aggregating, and `error` is reserved for a capability that
+ * is currently unusable. The config audit says what was READ from `~/.ssh/config`,
  * what is unsupported, and whether a keyword was `ignored` / `lost` / `refused`
  * — three, not merged, because they demand different user actions.
  *
@@ -273,14 +274,15 @@ export function summarizeAudit (entries) {
 // ---------------------------------------------------------------------------
 
 /** The version of the findings' shape, for the tool schema and the report. */
-export const DIAGNOSIS_VERSION = 1
+export const DIAGNOSIS_VERSION = 2
 
 /**
- * The three states a finding — and the whole verdict — can be in.
+ * The four states a finding — and the whole verdict — can be in.
  *
- * @type {Readonly<Record<string, 'ok'|'warn'|'unknown'>>}
+ * @type {Readonly<Record<string, 'ok'|'warn'|'unknown'|'error'>>}
  */
 export const STATE = Object.freeze({
+  error: 'error',
   ok: 'ok',
   warn: 'warn',
   unknown: 'unknown',
@@ -305,7 +307,7 @@ export const COMMAND_FINDING_WINDOW_MS = 60 * 60 * 1000
 /**
  * @typedef {object} Finding
  * @property {string} id - stable identity (`upstream:<patch>`, `host-key`, …).
- * @property {'warn'|'unknown'} state - never `ok`: only problems are listed.
+ * @property {'error'|'warn'|'unknown'} state - never `ok`: only problems are listed.
  * @property {string} [alias] - the host, kept separate so the report can mask it.
  * @property {string} detail - alias-free prose.
  */
@@ -324,7 +326,8 @@ export const COMMAND_FINDING_WINDOW_MS = 60 * 60 * 1000
 
 /**
  * @typedef {object} Diagnosis
- * @property {'ok'|'warn'|'unknown'} state - the aggregate verdict, from `findings` only.
+ * @property {'ok'|'error'|'warn'|'unknown'} state - the aggregate verdict, from `findings` only.
+ * @property {number} error - how many findings make a capability unusable.
  * @property {number} warn - how many findings need action.
  * @property {number} unknown - how many findings could not be judged.
  * @property {Finding[]} findings - in a fixed order: security, then action, then state.
@@ -354,6 +357,15 @@ export function diagnose (input) {
   }
   const add = (id, state, detail, alias) => push(findings, id, state, detail, alias)
   const note = (id, state, detail, alias) => push(notes, id, state, detail, alias)
+
+  // ---- required packages: a missing one means the capability it backs cannot run
+  for (const failure of arrayOf(source.dependencyFailures)) {
+    const id = typeof failure.id === 'string' && failure.id !== '' ? failure.id : 'dependency:unknown'
+    const detail = typeof failure.detail === 'string' && failure.detail !== ''
+      ? failure.detail
+      : `required package for ${id} could not be loaded`
+    add(id, STATE.error, detail)
+  }
 
   // ---- identity: the single most common cause of "it does not reproduce"
   const pluginVersion = String(source.pluginVersion ?? '')
@@ -386,7 +398,7 @@ export function diagnose (input) {
   // red on a perfectly correct deployment.
   for (const entry of arrayOf(source.seams)) {
     if (entry.state === 'failed') {
-      add(`seam:${entry.id}`, STATE.warn,
+      add(`seam:${entry.id}`, STATE.error,
         `this Host seam could not be taken over, so the feature it backs is disabled: ${String(entry.detail ?? 'no reason given')}`)
     }
   }
@@ -420,13 +432,13 @@ export function diagnose (input) {
   // ---- host keys: the security fact the report used to omit entirely
   for (const entry of arrayOf(source.unpinnedHostKeys)) {
     add('host-key', STATE.warn,
-      `the first connection was refused: host key ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} has not been confirmed yet — open the remote-workspace panel and click the awaiting-trust link to confirm this fingerprint`,
+      `the first connection was refused: host key ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} has not been confirmed yet — click the 「待确认指纹」 link in the remote-workspace panel to verify and confirm this fingerprint`,
       entry.alias)
   }
 
   // ---- hosts that exist in a config file but cannot be used
   if (typeof source.storeError === 'string' && source.storeError !== '') {
-    add('host-store', STATE.warn, `the host store could not be read: ${source.storeError}`)
+    add('host-store', STATE.error, `the host store could not be read: ${source.storeError}`)
   }
   for (const entry of arrayOf(source.hostsSkipped)) {
     add('host-skipped', STATE.warn,
@@ -447,9 +459,13 @@ export function diagnose (input) {
     }
   }
   for (const entry of arrayOf(source.reconnecting)) {
-    if (entry.phase === 'gave-up') {
+    if (entry.phase === 'gave-up' && (entry.stopReason === 'fatal' || entry.stopReason === 'exhausted')) {
+      const lastError = typeof entry.lastError === 'string' && entry.lastError !== '' ? `: ${entry.lastError}` : ''
+      const detail = entry.stopReason === 'fatal'
+        ? `background reconnect stopped by a fatal error after ${String(entry.attempts ?? '?')} attempt(s)${lastError}`
+        : `background reconnect reached the attempt limit after ${String(entry.attempts ?? '?')} attempt(s)${lastError}`
       add('reconnect', STATE.warn,
-        `background reconnect stopped after ${String(entry.attempts ?? '?')} attempt(s)${typeof entry.lastError === 'string' && entry.lastError !== '' ? `: ${entry.lastError}` : ''}`,
+        detail,
         entry.alias)
     }
   }
@@ -541,10 +557,11 @@ export function diagnose (input) {
   // The verdict counts FINDINGS ONLY. Notes are carried alongside so the panel
   // and the report can still say what the self-check saw; they never move the
   // dot, which is the whole point of separating them.
+  const error = findings.filter(finding => finding.state === STATE.error).length
   const warn = findings.filter(finding => finding.state === STATE.warn).length
   const unknown = findings.filter(finding => finding.state === STATE.unknown).length
-  const state = warn > 0 ? STATE.warn : unknown > 0 ? STATE.unknown : STATE.ok
-  return { state, warn, unknown, findings, notes }
+  const state = error > 0 ? STATE.error : warn > 0 ? STATE.warn : unknown > 0 ? STATE.unknown : STATE.ok
+  return { state, error, warn, unknown, findings, notes }
 }
 
 /**
@@ -564,12 +581,23 @@ export function renderDiagnosis (report, mask = alias => String(alias ?? '?')) {
     lines.push('verdict: ok — nothing needs attention')
   } else {
     const parts = []
+    if (report.error > 0) parts.push(`${report.error} error${report.error === 1 ? '' : 's'}`)
     if (report.warn > 0) parts.push(`${report.warn} need attention`)
     if (report.unknown > 0) parts.push(`${report.unknown} could not be judged`)
-    lines.push(`verdict: ${report.state === STATE.warn ? 'needs attention' : 'could not judge'} — ${parts.join(', ')}`)
+    const verdict = report.state === STATE.error
+      ? 'broken'
+      : report.state === STATE.warn
+        ? 'needs attention'
+        : 'could not judge'
+    lines.push(`verdict: ${verdict} — ${parts.join(', ')}`)
     for (const finding of report.findings) {
       const where = finding.alias === undefined ? '' : ` [${mask(finding.alias)}]`
-      lines.push(`${finding.state === STATE.warn ? 'WARN' : 'UNKNOWN'} ${finding.id}${where}: ${finding.detail}`)
+      const tag = finding.state === STATE.error
+        ? 'ERROR'
+        : finding.state === STATE.warn
+          ? 'WARN'
+          : 'UNKNOWN'
+      lines.push(`${tag} ${finding.id}${where}: ${finding.detail}`)
     }
   }
   // Notes are printed under their own heading and marked as advisory, so a
@@ -651,6 +679,7 @@ export function maskPath (path) {
  * @property {Array<{alias: string, keyType: string, fingerprint: string}>} [unpinnedHostKeys] - keys presented on a first connection and awaiting confirmation.
  * @property {Array<{alias?: string, reason: string}>} [hostsSkipped] - config entries that cannot be used.
  * @property {string} [storeError] - why the host store could not be read.
+ * @property {Array<{id: string, detail?: string}>} [dependencyFailures] - required packages that failed to load.
  * @property {number} [generation] - the highest connection generation seen, for the continuity note.
  */
 
@@ -737,7 +766,7 @@ export function buildSupportBundle (input) {
     lines.push('every key seen this session is pinned')
   } else {
     for (const entry of unpinned) {
-      lines.push(`${maskAlias(entry.alias)}: NOT PINNED — ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} was presented on a first connection and awaits confirmation; test the host in the remote-workspace panel and confirm the fingerprint`)
+      lines.push(`${maskAlias(entry.alias)}: NOT PINNED — ${String(entry.keyType ?? '?')} ${String(entry.fingerprint ?? '?')} was presented on a first connection and awaits confirmation; in the remote-workspace panel, click the 「待确认指纹」 link to verify and confirm the fingerprint`)
     }
   }
   lines.push('')

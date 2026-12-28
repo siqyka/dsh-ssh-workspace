@@ -13,7 +13,13 @@ import { positive } from '../core/shared.js'
 
 // `ssh2` is this plugin's own dependency, not a Host peer: a missing tree is a
 // dependency problem, not a Host problem (see ROLES in peers.js).
-const { createAgent } = requirePeer('ssh2', { kind: 'dependency' })
+let createAgentImpl
+let ssh2LoadError
+try {
+  createAgentImpl = requirePeer('ssh2', { kind: 'dependency' }).createAgent
+} catch (error) {
+  ssh2LoadError = error
+}
 
 /** Engine defaults; every entry is overridable through the constructor. */
 const DEFAULTS = {
@@ -384,7 +390,8 @@ function resolveAgentPath (configured) {
 async function agentIsReachable (agentPath) {
   let agent
   try {
-    agent = createAgent(agentPath)
+    if (typeof createAgentImpl !== 'function') throw ssh2LoadError ?? new Error('ssh-workspace: ssh2 is not available')
+    agent = createAgentImpl(agentPath)
   } catch {
     // An unusable endpoint (a path that is not a socket) throws here.
     return false

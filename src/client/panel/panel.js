@@ -45,7 +45,6 @@ import {
   DiagnosisSummary,
   connectionRowsOf,
   filterHostsByQuery,
-  findingLevelOf,
   findingTitleOf,
   missingHostOf,
   nextConnectionFailureNotices,
@@ -1407,7 +1406,7 @@ function RemoteWorkspacePanel ({ t, ctx }) {
 
   // Server-computed diagnosis verdict (same fields as `/support-bundle`)
   // so the dot and the pasted report cannot disagree.
-  const diagnosis = status.diagnosis ?? { version: 0, state: 'unknown', warn: 0, unknown: 0, findings: [] }
+  const diagnosis = status.diagnosis ?? { version: 0, state: 'unknown', error: 0, warn: 0, unknown: 0, findings: [] }
 
   // Self-check rows come from `/status` overlaid by local reports; empty while
   // the section is gated off.
@@ -1973,7 +1972,6 @@ function RemoteWorkspacePanel ({ t, ctx }) {
       onTabChange: setReportTab,
       onConfirmKey: confirmFindingKey,
       onReload: () => { void loadSupportText(false) },
-      levelOf: findingLevelOf,
       titleOf: findingTitleOf,
       loading: supportBusy,
       error: reportError,

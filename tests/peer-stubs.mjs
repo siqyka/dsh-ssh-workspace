@@ -162,6 +162,19 @@ module.exports = {
 }
 `)
 
+  // --- @deepseek-ai/dsh ------------------------------------------------
+  //
+  // The umbrella Host package is not imported by the plugin source, but the
+  // activation probe reports it when absent. A shape-only stand-in keeps the
+  // generated root complete; any real use still refuses loudly.
+  const dshDir = path.join(root, '@deepseek-ai', 'dsh')
+  writePackage(dshDir, '@deepseek-ai/dsh')
+  writeCjs(path.join(dshDir, 'index.cjs'), `
+module.exports = {
+  __dshStub: true
+}
+`)
+
   // --- ssh2 ---------------------------------------------------------------
   //
   // Only `Client` is imported at module load. Its constructor is never called by

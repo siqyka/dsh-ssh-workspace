@@ -268,8 +268,8 @@ console.log('\n[a seam that did not install is reported, an absent one is not]')
     /no spawnTerminal\(\)/u.test(engine.diagnostics.list().find(entry => entry.kind === 'seam')?.message ?? ''))
 
   const report = diagnose({ pluginVersion: '1', seams: engine.seams })
-  check('the diagnosis turns a failed seam into a finding',
-    report.findings.some(finding => finding.id === 'seam:PATCH-terminal' && finding.state === 'warn'),
+  check('the diagnosis turns a failed seam into an ERROR finding',
+    report.findings.some(finding => finding.id === 'seam:PATCH-terminal' && finding.state === 'error'),
     JSON.stringify(report.findings))
   check('...and does not count `absent` or `installed` as problems',
     report.findings.filter(finding => String(finding.id).startsWith('seam:')).length === 1,
