@@ -27,6 +27,8 @@ import { RemoteWatchRegistry } from './remote-watch.js'
 import { readHandle } from './read-window.js'
 import { withSftpTimeout } from './sftp-timeout.js'
 import { applyPatchHunks } from './hunk-apply.js'
+import { clearAliasMetadataCache, dropMetadataCache, readCachedMetadata } from './metadata-cache.js'
+import { cachedRootRealpath, clearAliasReadFenceCaches } from './read-fence-cache.js'
 
 const { FsError, FsTargetKey, FsVersion } = requirePeer('@deepseek-ai/dsh-fs')
 
@@ -35,12 +37,6 @@ const BINARY_SAMPLE_BYTES = 8192
 
 /** Read/write chunk for SFTP transfers. */
 const CHUNK_BYTES = 256 * 1024
-
-/** TTL of the read-path metadata cache; below the watch poll interval so a cached snapshot is never mistaken for fresh. */
-const CACHE_TTL_MS = 1500
-
-/** Cap on cached metadata entries; the oldest entry is evicted beyond it. */
-const CACHE_MAX_ENTRIES = 1024
 
 /** Cap on the ancestor walk performed when creating a parent directory chain. */
 const MAX_MKDIR_DEPTH = 64
@@ -185,6 +181,9 @@ export class RemoteFileSystem {
      * @type {Map<string, {at: number, value: unknown}>}
      */
     this.cache = new Map()
+    /** Short-lived read-fence proof and resolved-root caches, cleared on writes/mounts. */
+    this.readFenceCache = new Map()
+    this.readFenceRootCache = new Map()
     /**
      * Live change watchers, one per remote target, keyed `<alias>\0<normalized
      * path>`. A registry because a target can be watched twice (file tree and
@@ -304,6 +303,7 @@ export class RemoteFileSystem {
   invalidateRemote (alias, remotePath) {
     const normalized = normalizeRemotePath(remotePath)
     this.#dropCached(alias, normalized)
+    clearAliasReadFenceCaches(this.readFenceCache, this.readFenceRootCache, alias)
     const parent = remoteDirname(normalized)
     if (parent !== normalized) this.#dropCached(alias, parent)
   }
@@ -620,7 +620,7 @@ export class RemoteFileSystem {
       throw this.#missError(parts)
     }
     if (typeOf(stats) !== 'file') throw new FsError(`cannot read "${display}": not a regular file`, 'FS_NOT_REGULAR_FILE')
-    const raw = await this.#readWhole(parts)
+    const raw = await this.#readWhole(parts, stats.size)
     throwIfAborted(signal, 'read')
     if (raw.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) throw new FsError(`cannot read "${display}": binary file`, 'FS_NOT_TEXT')
     return decodeUtf8(raw, 'read', display)
@@ -654,7 +654,7 @@ export class RemoteFileSystem {
       let handle
       let absent = false
       try {
-        const stats = await statOrNull(sftp, parts.remotePath)
+        const stats = await router.#statCached(parts)
         throwIfAborted(signal, 'read')
         if (stats === null) {
           absent = true
@@ -663,11 +663,14 @@ export class RemoteFileSystem {
         } else {
           handle = await openHandle(sftp, parts.remotePath, 'r', display)
           const decoder = new TextDecoder('utf-8', { fatal: true })
+          const knownSize = Number.isFinite(stats.size) ? stats.size : undefined
           let position = 0
           let sampled = 0
           while (true) {
             throwIfAborted(signal, 'read')
-            const chunk = await readChunk(sftp, handle, position, CHUNK_BYTES, display)
+            if (knownSize !== undefined && position >= knownSize) break
+            const want = knownSize === undefined ? CHUNK_BYTES : Math.min(CHUNK_BYTES, knownSize - position)
+            const chunk = await readChunk(sftp, handle, position, want, display)
             if (chunk.length === 0) break
             position += chunk.length
             if (sampled < BINARY_SAMPLE_BYTES) {
@@ -676,6 +679,7 @@ export class RemoteFileSystem {
               sampled += sample.length
             }
             yield decodeUtf8Stream(decoder, chunk, 'read', display)
+            if (chunk.length < want) break
           }
           yield decodeUtf8Stream(decoder, undefined, 'read', display)
         }
@@ -722,7 +726,7 @@ export class RemoteFileSystem {
     if (typeof maxBytes === 'number' && stats.size > maxBytes) {
       throw new FsError(`cannot read "${display}": ${stats.size} bytes exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE')
     }
-    return await this.#readWhole(parts)
+    return await this.#readWhole(parts, stats.size)
   }
 
   /** @inheritdoc */
@@ -1153,69 +1157,41 @@ export class RemoteFileSystem {
 
   /** Stat through the metadata cache (read paths only). */
   async #statCached (parts) {
-    return await this.#cached(parts.alias, 'stat', parts.remotePath, async () => await this.#statOrNull(parts))
+    return await readCachedMetadata(this.cache, parts.alias, 'stat', parts.remotePath, async () => await this.#statOrNull(parts))
   }
 
   /** lstat through the metadata cache (read paths only). */
   async #lstatCached (parts) {
-    return await this.#cached(parts.alias, 'lstat', parts.remotePath, async () => await this.#lstatOrNull(parts))
+    return await readCachedMetadata(this.cache, parts.alias, 'lstat', parts.remotePath, async () => await this.#lstatOrNull(parts))
   }
 
   /** Readdir through the metadata cache (read paths only). */
   async #readdirCached (parts) {
-    return await this.#cached(parts.alias, 'readdir', parts.remotePath, async () =>
+    return await readCachedMetadata(this.cache, parts.alias, 'readdir', parts.remotePath, async () =>
       await this.engine.withSftp(parts.alias, async (sftp) => await readdir(sftp, parts.remotePath, parts.displayPath)))
-  }
-
-  /**
-   * Serve one metadata read through the short-TTL cache; only read paths use it
-   * and failures are never cached.
-   * @template T
-   */
-  async #cached (alias, kind, remotePath, load) {
-    const key = `${alias}\u0000${kind}\u0000${normalizeRemotePath(remotePath)}`
-    const entry = this.cache.get(key)
-    if (entry !== undefined && Date.now() - entry.at < CACHE_TTL_MS) return await entry.value
-    if (entry !== undefined) this.cache.delete(key)
-    // Cache the in-flight PROMISE so concurrent callers (panel + file tree)
-    // share one SFTP round trip instead of both missing.
-    const value = load()
-    this.cache.set(key, { at: Date.now(), value })
-    if (this.cache.size > CACHE_MAX_ENTRIES) {
-      // Map preserves insertion order; drop the oldest inserted key.
-      const oldest = this.cache.keys().next()
-      if (oldest.done !== true) this.cache.delete(oldest.value)
-    }
-    try {
-      return await value
-    } catch (error) {
-      // Never cache a rejection: later readers must retry the live path.
-      if (this.cache.get(key)?.value === value) this.cache.delete(key)
-      throw error
-    }
   }
 
   /** Drop every cached kind for one path. */
   #dropCached (alias, remotePath) {
-    for (const kind of ['stat', 'lstat', 'readdir']) {
-      this.cache.delete(`${alias}\u0000${kind}\u0000${remotePath}`)
-    }
+    dropMetadataCache(this.cache, alias, remotePath)
   }
 
   /** Drop every cached entry of one host (mount/unmount). */
   #clearAliasCache (alias) {
-    const prefix = `${alias}\u0000`
-    for (const key of [...this.cache.keys()]) {
-      if (key.startsWith(prefix)) this.cache.delete(key)
-    }
+    clearAliasMetadataCache(this.cache, alias)
+    clearAliasReadFenceCaches(this.readFenceCache, this.readFenceRootCache, alias)
   }
 
-  /** Read a whole remote file as bytes. */
-  async #readWhole (parts) {
+  /**
+   * Read a whole remote file as bytes, optionally capped to a size snapshot
+   * already obtained by a pure read (`readText` / `readBytes`). Write baselines
+   * must keep the uncapped form so a concurrent append is never truncated.
+   */
+  async #readWhole (parts, knownSize) {
     return await this.engine.withSftp(parts.alias, async (sftp) => {
       const handle = await openHandle(sftp, parts.remotePath, 'r', parts.displayPath)
       try {
-        return await readHandle(sftp, handle, 0, undefined, parts.displayPath, readError)
+        return await readHandle(sftp, handle, 0, knownSize, parts.displayPath, readError)
       } finally {
         await closeHandle(sftp, handle)
       }
@@ -1508,9 +1484,31 @@ export async function assertFencedRealpath (sftp, alias, remotePath, roots, opti
     throw denied('outside every mounted remote workspace (mount it first with ssh_workspace_mount)')
   }
   const resolvedRoots = []
-  for (const candidate of candidates) resolvedRoots.push(await realpathOrNull(sftp, candidate) ?? candidate)
+  for (const candidate of candidates) {
+    const resolved = options.rootCache instanceof Map
+      ? await cachedRootRealpath(options.rootCache, alias, candidate, () => realpathOrNull(sftp, candidate))
+      : await realpathOrNull(sftp, candidate)
+    resolvedRoots.push(resolved ?? candidate)
+  }
   const insideResolvedRoots = (resolved) => resolvedRoots.some(root => resolved === root || resolved.startsWith(root === '/' ? '/' : `${root}/`))
   const start = options.includeLeaf === false ? remoteDirname(remotePath) : normalizeRemotePath(remotePath)
+  if (verb === 'read' && options.includeLeaf !== false) {
+    // Existing read targets resolve in one realpath round trip; the ancestor
+    // walk below remains the fallback for a target that does not exist yet.
+    let resolved
+    try {
+      resolved = await realpathStrict(sftp, start)
+    } catch (error) {
+      if (fsCodeOf(error) !== 'FS_NOT_FOUND') {
+        throw new FsError(`cannot ${verb} "${displayPath}": not found`, 'FS_NOT_FOUND', { cause: error })
+      }
+      resolved = null
+    }
+    if (resolved !== null) {
+      if (!insideResolvedRoots(resolved)) throw denied('a symbolic link resolves outside every mounted remote workspace')
+      return
+    }
+  }
   const anchor = await deepestExistingAncestor(sftp, start)
   if (anchor === null) {
     // Nothing exists along the path. A delete is a no-op; a write will create

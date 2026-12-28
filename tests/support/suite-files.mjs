@@ -137,6 +137,7 @@ export const SUITE_GROUPS = Object.freeze({
     'capture-bridge',
     'path-preview',
     'read-window',
+    'open-latency',
     'local-changes-remote',
   ],
   patch: [

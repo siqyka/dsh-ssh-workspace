@@ -37,6 +37,7 @@ import {
   restoreLineEndings,
   writeFenceRoots,
 } from '../fs/remote-fs.js'
+import { cachedReadFence, readFenceKey } from '../fs/read-fence-cache.js'
 import {
   PAGE_BYTES,
   SAMPLE_BYTES,
@@ -155,9 +156,14 @@ async function assertRemoteReadRealpath (router, parts) {
   if (engine === undefined || typeof engine.withSftp !== 'function') {
     throw codedError('cannot reach a remote path: the filesystem router is not mounted', 'FS_PERMISSION_DENIED')
   }
-  await engine.withSftp(parts.alias, async (sftp) => {
-    await assertFencedRealpath(sftp, parts.alias, parts.remotePath, router.roots, { verb: 'read' })
-  }, { kind: 'read' })
+  const cache = router.readFenceCache ?? (router.readFenceCache = new Map())
+  const rootCache = router.readFenceRootCache ?? (router.readFenceRootCache = new Map())
+  const key = readFenceKey(parts.alias, parts.remotePath, router.roots)
+  await cachedReadFence(cache, key, async () => {
+    await engine.withSftp(parts.alias, async (sftp) => {
+      await assertFencedRealpath(sftp, parts.alias, parts.remotePath, router.roots, { verb: 'read', rootCache })
+    }, { kind: 'read' })
+  })
 }
 
 /**

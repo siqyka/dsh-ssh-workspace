@@ -62,6 +62,7 @@ const SUITES = [
   'remote-fs',
   'workspace-files-bridge',
   'read-window',
+  'open-latency',
   'patch-ptc',
   'audit',
   'shell-audit',

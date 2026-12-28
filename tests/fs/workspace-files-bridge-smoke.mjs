@@ -331,12 +331,12 @@ console.log('\n[4] stat/read/readBytes: errors, paging, byte windows and baseFil
     (await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/nul.txt' }, {}), 'workspace-file/not-text')).ok)
   const origStreamText = fakeFs.streamText
   fakeFs.streamText = () => Promise.reject(Object.assign(new Error('missing'), { code: 'FS_NOT_FOUND' }))
-  const callReject = await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/a.txt' }, {}), 'workspace-file/not-found')
+  const callReject = await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/a.txt' }, { offset: 2, limit: 1 }), 'workspace-file/not-found')
   fakeFs.streamText = (target) => Promise.resolve((async function * () {
     yield 'partial'
     throw Object.assign(new Error('binary'), { code: 'FS_NOT_TEXT' })
   })())
-  const midStreamReject = await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/a.txt' }, {}), 'workspace-file/not-text')
+  const midStreamReject = await rejectsCode(() => service.read(scope, { path: 'ssh://box/srv/app/a.txt' }, { offset: 2, limit: 1 }), 'workspace-file/not-text')
   fakeFs.streamText = origStreamText
   check('streamText Promise rejections at call time map to not-found and mid-stream FS_NOT_TEXT maps to not-text',
     callReject.ok && midStreamReject.ok, `${JSON.stringify(callReject)} ${JSON.stringify(midStreamReject)}`)

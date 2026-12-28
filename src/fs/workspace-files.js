@@ -255,16 +255,17 @@ function resolveWindow (service, range, path) {
 }
 
 /**
- * Cut 1-based lines `offset`..`offset + limit - 1` from string chunks (matches upstream `cutPage`).
- * `ctx.fs.streamText` returns a Promise of an async generator (it turns detach refusals
- * into rejections rather than synchronous throws), so await it before iterating.
+ * Shared line cutter for the paged read. Both the streaming path and the
+ * page-one byte-range fast path feed decoded text through this one state
+ * machine, so the two cannot drift on line counting, limits or the byte cap.
  */
-async function cutPage (chunks, offset, limit, maxBytes, path) {
+function createPageCutter (offset, limit, maxBytes, path) {
   const last = offset + limit - 1
   const lines = []
   let current = ''
   let bytes = 0
   let lineNumber = 1
+  let stopped = false
   const admit = (size) => {
     bytes += size
     if (bytes > maxBytes) throw workspaceError('workspace-file/too-large', `lines ${offset}-${last} of "${path}" exceed the ${maxBytes} byte cap`, { path, limit: maxBytes })
@@ -274,24 +275,43 @@ async function cutPage (chunks, offset, limit, maxBytes, path) {
     lines.push(current)
     current = ''
   }
-  for await (const chunk of await chunks) {
-    let position = 0
-    while (position < chunk.length) {
-      if (lineNumber > last) return { text: lines.join('\n'), lines: lines.length, eof: false }
-      const newline = chunk.indexOf('\n', position)
-      const segment = newline === -1 ? chunk.slice(position) : chunk.slice(position, newline)
-      if (lineNumber >= offset) {
-        admit(Buffer.byteLength(segment, 'utf8'))
-        current += segment
+  return {
+    get stopped () { return stopped },
+    consume (chunk) {
+      let position = 0
+      while (position < chunk.length) {
+        if (lineNumber > last) { stopped = true; return }
+        const newline = chunk.indexOf('\n', position)
+        const segment = newline === -1 ? chunk.slice(position) : chunk.slice(position, newline)
+        if (lineNumber >= offset) {
+          admit(Buffer.byteLength(segment, 'utf8'))
+          current += segment
+        }
+        if (newline === -1) break
+        if (lineNumber >= offset) complete()
+        lineNumber += 1
+        position = newline + 1
       }
-      if (newline === -1) break
-      if (lineNumber >= offset) complete()
-      lineNumber += 1
-      position = newline + 1
+    },
+    finish () {
+      if (!stopped && current.length > 0) complete()
+      return { text: lines.join('\n'), lines: lines.length, eof: !stopped }
     }
   }
-  if (current.length > 0) complete()
-  return { text: lines.join('\n'), lines: lines.length, eof: true }
+}
+
+/**
+ * Cut 1-based lines `offset`..`offset + limit - 1` from string chunks (matches upstream `cutPage`).
+ * `ctx.fs.streamText` returns a Promise of an async generator (it turns detach refusals
+ * into rejections rather than synchronous throws), so await it before iterating.
+ */
+async function cutPage (chunks, offset, limit, maxBytes, path) {
+  const cutter = createPageCutter(offset, limit, maxBytes, path)
+  for await (const chunk of await chunks) {
+    cutter.consume(chunk)
+    if (cutter.stopped) break
+  }
+  return cutter.finish()
 }
 
 function statFields (sshPath, info) {
@@ -367,8 +387,26 @@ function makeReadMethod (ctx, service, getFs, originalFn) {
     const auth = authorizeRemoteWorkspacePath(ctx, scope, location)
     const page = resolvePage(service, range)
     const { target, info } = await locateRemoteFile(getFs(), auth, signal)
-    const cut = await guardedFs(auth.sshPath, capOf(service, 'maxBytes'), async () =>
-      cutPage(getFs().streamText(target, signal), page.offset, page.limit, capOf(service, 'maxBytes'), auth.sshPath))
+    const maxBytes = capOf(service, 'maxBytes')
+    let cut
+    if (page.offset === 1 && typeof info.size === 'number' && info.size <= maxBytes) {
+      cut = await guardedFs(auth.sshPath, maxBytes, async () => {
+        const data = await getFs().readByteRange(target, { offset: 0, length: info.size }, signal)
+        let text
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(data)
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error
+          throw workspaceError('workspace-file/not-text', `"${auth.sshPath}" is not a text file`, { path: auth.sshPath }, { cause: error })
+        }
+        const cutter = createPageCutter(page.offset, page.limit, maxBytes, auth.sshPath)
+        cutter.consume(text)
+        return cutter.finish()
+      })
+    } else {
+      cut = await guardedFs(auth.sshPath, maxBytes, async () =>
+        cutPage(getFs().streamText(target, signal), page.offset, page.limit, maxBytes, auth.sshPath))
+    }
     if (cut.text.includes('\0')) throw workspaceError('workspace-file/not-text', `"${auth.sshPath}" contains NUL bytes`, { path: auth.sshPath })
     return { offset: page.offset, ...cut, ...statFields(auth.sshPath, info) }
   }
