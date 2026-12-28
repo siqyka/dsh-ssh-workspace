@@ -13,14 +13,18 @@
 > **10 已实施**（2026-12-23）：review-v0.4.6 唯一 High（客户端手写巨型 bundle）已按任务书完成 esbuild 真模块化、入口 18 section 拆分与 panel/editor/styles 领域化；任务书已删除，取舍与验证见 [implemented-notes.md](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)。
 > **11 已作废并并入 FX/12**（2026-12-23）：手写源码行数上限放宽到 2000 行，原 ≤800 / 1000 与十文件拆分地图作废；仅剩的两个超标文件并入 FX/12，任务书已删除。
 > **12 已完成**（2026-12-23）：P44——全量手写源码迁入 `src/`、统一构建产出 `lib/`；行数上限 2000，语义化文件名 + `@source-order` 显式顺序。任务书已按约定删除，取舍与验证见 [implemented-notes.md](./implemented-notes.md#fx12-全量源码迁移到-src2026-12-23)。
+> **13 阶段一已实施**（2026-12-28）：P45–P48——远端打开目录与文件慢（串行 SFTP 往返多、`stat`/`lstat` 缓存隔离、读围栏逐请求重算、≤64 KiB `preload` 双下与 watch `ready` 闸门）。阶段一（纯服务端：元数据缓存互通、窗口读、读围栏单飞短缓存）已完成并验收；阶段二（客户端 probe 合并 + watch/TTL）待用户确认，任务书保留阶段二部分；见 [13-remote-open-latency-prompt.md](./13-remote-open-latency-prompt.md) 与 [implemented-notes.md](./implemented-notes.md#fx13-远端打开延迟优化阶段一2026-12-28)。
+> **14 已立项**（2026-12-28，待实施）：P49——诊断分级三档化（`ERROR` / `WARN` / `UNKNOWN`）与状态点配色（红 / 黄 / 灰 / 绿）；后端 `diagnose()` 产出权威等级、消除前端按 id 猜级别与 `gave-up` 正常停用误报、补 `ssh2`/peer 加载失败兜底。见 [14-diagnosis-severity-levels-prompt.md](./14-diagnosis-severity-levels-prompt.md)。
 > **v0.4.6 审查报告已处理完毕并删除**（2026-12-24）：High / Medium / Low 与第 3–5、7–8 节均已修复、已补测、已回答或经用户决定不做（第 5.2 项不做；两项 Medium 为记录在案的设计限制）；第 6 节 Future Roadmap 6 项已移入 [docs/FF/24-open-items.md](../FF/24-open-items.md) 候选功能 C10–C15（未立项）。
 
 ## 文档索引
 
 | 文件 | 内容 | 状态 |
 | --- | --- | --- |
-| [README.md](./README.md) | 本页：问题总表 P1–P44、分组理由、依赖关系 | 完成 |
+| [README.md](./README.md) | 本页：问题总表 P1–P48、分组理由、依赖关系 | 完成 |
 | [implemented-notes.md](./implemented-notes.md) | 已完成任务书的实现记录（01–10、P32–P33、P39–P41、FX/12、review-v0.4.6 补充）：取舍、反向验证、未验证清单 | 完成 |
+| [13-remote-open-latency-prompt.md](./13-remote-open-latency-prompt.md) | FX/13 任务书：远端目录与文件打开延迟优化（P45–P48，阶段一服务端去重与窗口读已完成 + 阶段二 probe 合并与 watch/TTL 待实施） | 阶段一完成 |
+| [14-diagnosis-severity-levels-prompt.md](./14-diagnosis-severity-levels-prompt.md) | FX/14 任务书：诊断分级三档化（P49，ERROR/WARN/UNKNOWN 口径、状态点红黄灰绿、`gave-up` 停因与 peer 兜底） | 待实施 |
 
 ## 问题总表
 
@@ -70,8 +74,13 @@
 | P42 | 客户端是手写巨型 bundle：`client.js` 5116 行 / 225KB（单 factory、18 个 section、约 200 个 `let X = undefined` 发布桩）、`client.editor.js` 120KB、`client.panel.js` 113KB、`client.styles.js` 146KB；chunk 边界与加载序靠脚本校验和注释地图维护而非依赖图，历史上三次 `republishBootNames` 静默 no-op 事故都源于此 | 文件行数与体积；`src/client/entry/index.js` 的 `republishBootNames()` 及其上方注释；`scripts/check/client-map.mjs` 头注释 | 已完成（FX/10，2026-12-23） | `client-src/`（entry 18 section、panel/editor/styles 领域模块）、`scripts/build/build-client.mjs` / `scripts/build/client-src.mjs`、`lib/client/**` 构建产物、`npm run check:client` 与 CI；见 [implemented-notes.md](./implemented-notes.md) |
 | P43 | 按 800 行目标实测，FX/10 迁移后十个 `client-src/` 文件超标（kernel/index.js 2590、panel/02-panel 1851、fileview 1603、locale 1443、entry/13-selection 1277、editor/04-editor-panel 1084 等），可读性目标未达 | 2026-12-23 行数实测 | 已完成（FX/12，2026-12-23；行数上限放宽到 2000） | 内核拆出 `src/client/kernel/selectors.js` 与 `src/client/kernel/os-drop.js`；见 [implemented-notes.md](./implemented-notes.md#fx12-全量源码迁移到-src2026-12-23) |
 | P44 | 手写源码分散在 `lib/`、`client-src/`、`editor-engine/` 三处，`lib/` 中手写与生成产物混放，测试 / lint / 文档共 256 行脚本 + 94 个测试文件 + 20 个 md 直接引用 `lib/` | FX/10 后的目录布局与引用统计（2026-12-23） | 已完成（FX/12，2026-12-23；任务书已删除） | `src/` 统一手写源码、`lib/` 统一构建产物、`scripts/build/build-lib.mjs`、`@source-order` 双向校验；见 [implemented-notes.md](./implemented-notes.md#fx12-全量源码迁移到-src2026-12-23) |
+| P45 | 元数据 `stat`/`lstat` 缓存 key 隔离且定位链重复查询：目录 `lstat` 后 `listDir` 又 `stat`（冷展开 3 RTT）；`locateRemoteFile` 先 `lstat` 再 `stat`；watch 初始快照与 `streamText` 绕过缓存直接 `statOrNull`；TTL 仅 1.5 s | `src/fs/remote-fs.js:40,753-756,1155-1178`；`src/fs/workspace-files.js:228-238,318-337`；`src/fs/remote-fs.js:657,1127` | 已完成（FX/13 阶段一，2026-12-28；watch 回填可选项未做） | [implemented-notes.md](./implemented-notes.md#fx13-远端打开延迟优化阶段一2026-12-28)（非链接原始 `attrs` 互通缓存、`streamText` 走缓存） |
+| P46 | 正文读取串行且窗口过发：`workspaceFiles.read` 经 `streamText` 按 256 KiB 逐块串行读并多读一次末尾 0 字节 EOF；`#readWhole` 未传已知 `size` 导致小文件首窗也发 4 个 READ；读取全部挤在 `control` SFTP lane | `src/fs/remote-fs.js:670-671,1214-1219`；`src/fs/read-window.js:32,38,102-137`；`src/fs/workspace-files.js:240-246,363-374` | 已完成（FX/13 阶段一，2026-12-28；`transfer` lane 可选未采用） | [implemented-notes.md](./implemented-notes.md#fx13-远端打开延迟优化阶段一2026-12-28)（首页走 `readByteRange` 窗口并发并复用共享行切/UTF-8/NUL 规则；`#readWhole` 快照读传 `knownSize`） |
+| P47 | `read-text` 每次请求（`sniff`/`probe`/正文/分页）各跑 3 次未缓存串行 realpath 围栏；`probe=1` 与正文并发各拉一遍，≤64 KiB 文件 `preload` 使正文双下；`preloadedBodies` 无 TTL | `src/routes/text.js:74-79,153-161,344-360,597`；`src/fs/remote-fs.js:1511-1523,1754-1761`；`src/client/editor/core.js:76-97,547-581`；`src/client/editor/editor-panel.js:346-367` | 阶段一完成（FX/13，2026-12-28）：读围栏快路径 + 单飞短缓存；阶段二插件自绘预览内 probe/正文共享待实施 | [implemented-notes.md](./implemented-notes.md#fx13-远端打开延迟优化阶段一2026-12-28)（读路径单次 `realpath` + root 短缓存 + 围栏单飞并挂 `invalidateRemote`；阶段二 `loadSharedText` 与正文 `edit` 判定） |
+| P48 | 宿主打开文件先 `await notices.ready` 再 `stat`，而桥接 `changes` 等 `fs.watch` 完全建好才发 `ready`：首次 push watch 含 `isDirectory` stat + `openChannel` + 固定 150 ms sleep（失败回落轮询首快照），阻塞首次 `stat`/`read` | `src/fs/workspace-files.js:434-452`；`src/fs/remote-watch.js:328-350,496,512,553,597`；上游 `dsh-api-workspace-files` 的 `createFileResourceProvider` | 已立项（FX/13，阶段二待实施；不重开 P7，不提前伪造 `ready`） | [13-remote-open-latency-prompt.md](./13-remote-open-latency-prompt.md)（`isDirectory` 走缓存、缩短启动本身、元数据 TTL 1.5 s → 4–5 s 且保持写/watcher 主动失效） |
+| P49 | 诊断只有 `warn`/`unknown` 两档、前端按 finding id 猜「错误」（还把待确认指纹算 error）；结构性损坏（宿主接缝失败、`ssh2`/peer 缺失、存储不可读）与配置提示同色，`gave-up` 把正常停用也报成告警，状态点无红色 | `src/report/report.js:275,281-286,341-548`；`src/client/panel/helpers.js:759-762,805`；`src/surface/status.js:293-330`；`src/engine/reconnect.js:192-205,345-356`；`src/engine/engine.js:32` | 已立项（FX/14，待实施；ERROR = 结构性损坏，WARN = 可配置/手动解决，UNKNOWN 保持原样；状态点红/黄/灰/绿） | [14-diagnosis-severity-levels-prompt.md](./14-diagnosis-severity-levels-prompt.md) |
 
-P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不实施；P39–P41 是同日修复、随未发布批次落地的三项（取舍与验证见 [implemented-notes.md](./implemented-notes.md)）；P42 对应 review-v0.4.6 唯一 High，已按 FX/10 完成（任务书已删除）；P43 随行数上限放宽并入 FX/12，FX/11 任务书已删除。
+P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不实施；P39–P41 是同日修复、随未发布批次落地的三项（取舍与验证见 [implemented-notes.md](./implemented-notes.md)）；P42 对应 review-v0.4.6 唯一 High，已按 FX/10 完成（任务书已删除）；P43 随行数上限放宽并入 FX/12，FX/11 任务书已删除；P45–P48 于 2026-12-28 立项为 FX/13，阶段一（P45、P46 与 P47 服务端部分）已实施并验收，阶段二（P47 客户端与 P48）待用户确认。
 
 ## 为什么这样分组
 
@@ -81,6 +90,8 @@ P34–P36、P38 已实施（FX/09，2026-12-22；任务书已删除）；P37 不
 - **P1 / P6 / P8 已随 FF/13、FF/15、FF/20 落地**（方案在对应 FF 里，这里只留问题与落点）；**P7 / P11 判定不做**（FF/18、FF/16 已于 2026-12-07 废弃），问题描述保留为已知边界，不再有方案指针。
 - **P12–P31 按修复主题分组**：FX/04 管访问边界，FX/05 管传输完整性，FX/06 管存储与生命周期，FX/07 管客户端状态。每份任务书可独立实施，但都是 FF/22 的阶段 0 门槛。
 - **FX/10–FX/12 是同一条工程主线**：FX/10 建立客户端 esbuild 管线（记录见 [implemented-notes.md](./implemented-notes.md#fx10-客户端构建链路正规化2026-12-23)）；FX/11 原定按 800/1000 行继续拆客户端，后被 2000 行上限取代并删除；FX/12 承接 P43 的两处超标拆分并把全量手写源码收进 `src/`、统一构建产出 `lib/`，已完成。
+- **P45–P48 合并进一份 FX/13**：四条问题对应同一个体感症状（远端打开目录/文件慢），机制上分别是同一链路里的元数据缓存隔离、正文串行窗口、读围栏逐请求重算与 watch 就绪串行闸门；拆开会让 `remote-fs.js` 的缓存与读路径被反复改四遍。为控制风险，任务书内再分「阶段一纯服务端」与「阶段二客户端/状态机」两个独立提交与验收阶段。
+- **P49 独立成 FX/14**：等级口径由用户逐条确认，横跨后端 `diagnose()`、schema、`reconnect` 停因、启动期 peer 兜底与前端着色/筛选；与 FX/13 同日立项但链路无关，单独验收以免性能改动与诊断改动互相掩盖。
 
 ## 依赖关系
 
@@ -100,6 +111,8 @@ FX/08  升级审查修复                 （已实施 2026-12-13；无前置）
 FX/10  客户端构建链路正规化           （已完成 2026-12-23；任务书已删除，见 implemented-notes.md；继承 FX/02 的 chunk 体系与 FF/04 的宿主事实）
 FX/11  客户端代码拆分到行数最优        （已被 FX/12 取代 2026-12-23；任务书已删除）
 FX/12  全量源码入 src + 统一构建        （已完成 2026-12-23；任务书已删除，见 implemented-notes.md；行数上限取代 FX/11）
+FX/13  远端目录与文件打开延迟优化      （阶段一已完成 2026-12-28，阶段二待实施；无前置；不重开 P7，不放宽 P13/P14 realpath 读围栏）
+FX/14  诊断三档分级与状态点配色         （已立项 2026-12-28，待实施；无前置；ERROR 仅结构性损坏，UNKNOWN 保持原语义，notes 不进 verdict）
 ```
 
 ## 完成后的约定

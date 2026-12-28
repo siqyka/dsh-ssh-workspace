@@ -105,7 +105,10 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
   一个指向外部的符号链接就能越界。
 - **读面窄一档**：`ctx.fs` 的读只有「停用」一道围栏，不问挂载根，因此不做 `realpath` 裁决；
   面板自己的读取路由（`read-text`、下载、字节直传）才要求目标在已挂载根内并解析符号链接。
-  围栏裁决本身从不吃元数据缓存。
+  读围栏有独立的 `realpath` 快路径（已存在目标单次解析，不存在才回落祖先遍历）、单飞 Promise
+  与 1.5 秒成功缓存（`src/fs/read-fence-cache.js`），root `realpath` 成功结果缓存 30 秒；
+  失败与越界拒绝不缓存，写路径、`invalidateRemote`、mount/unmount 会同步清理。写入围栏与
+  读围栏**从不复用元数据缓存**，读围栏缓存也不放宽任何裁决。
 - **命令约束不了**：限制进程需要内核边界，它跨不过 SSH。
 
 写围栏用**原始挂载根 + 该主机 `/tmp`**（与本地把 `/tmp` 列为可写根一致）；放宽只在写围栏
@@ -128,13 +131,20 @@ dsh-ops——它把会话 cwd 原样交给本机 worker，而远端桥只放行 
   （文件一次 `stat`、目录一次 `readdir` 快照）。基础间隔 2 秒，连续 15 轮无变更退避到 5 s、
   30 轮到 10 s，**任一变更立即回到 2 s**。推送的两条降级：建立期失败静默回落轮询；运行期
   断掉通过 `onError` 上报——失效的通知通道要降级，不能静默沉默。
-- **元数据短 TTL**：`stat` / `lstat` / `readdir` 读路径缓存 1.5 秒（略小于最小轮询间隔），
-  失败不缓存；写删、watch 检测到变更、mount/unmount 主动失效。写前版本校验、围栏裁决与
-  watch 轮询**永不吃缓存**。
+- **元数据短 TTL**：`stat` / `lstat` / `readdir` 读路径缓存 1.5 秒（略小于最小轮询间隔，
+  `src/fs/metadata-cache.js`），同 key 的在飞 Promise 共享、失败不缓存；写删、watch 检测到
+  变更、mount/unmount 主动失效。非符号链接的 `lstat` 成功结果只向 `stat` 回填同一个原始
+  `attrs`，`stat` 不反向回填 `lstat`，符号链接三种样本（目录/文件/坏链接）保持各自 key，
+  避免 `stat` 跟随链接与 `lstat` 不跟随的语义互相污染。写前版本校验、围栏裁决与 watch 轮询
+  **永不吃元数据缓存**。
 - **`listDir` 直接消费 readdir 的条目属性**：响应本就为每条带回 `attrs`，N 条目目录由 1 + N
   次串行往返降为 1 次。
-- **`streamText`**：逐 256 KiB 读取、增量严格 UTF-8 解码、首 8 KiB 做 NUL 抽样；消费方提前
+- **`streamText`**：复用元数据缓存确认类型与大小，按已知大小封顶并在短读时结束，消除末尾
+  0 字节 EOF 读；仍逐 256 KiB 读取、增量严格 UTF-8 解码、首 8 KiB 做 NUL 抽样；消费方提前
   `.return()` 即关句柄，`inFlight` 全程钉住连接。
+- **`workspaceFiles.read` 首页**：`offset === 1` 且 `size <= maxBytes` 时改走
+  `readByteRange`（256 KiB × 4 窗口并发）一次取全，再与分页流共用同一套行切、严格 UTF-8
+  与 NUL 规则；其余分页继续走 `streamText`。写冲突基线仍读取全量字节，不按缓存大小截断。
 
 ## 接管 ctx.sandbox.confine
 

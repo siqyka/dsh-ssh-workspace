@@ -16,8 +16,8 @@
 | HTTP routes | 48 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 124 | recursive listing |
-| test suites | 113 | `tests/run.mjs` |
+| modules under `src/` | 126 | recursive listing |
+| test suites | 114 | `tests/run.mjs` |
 | passing assertions (sampled) | 9994 | measured 2026-12-27 |
 
 <!-- doc-numbers:end -->
@@ -288,6 +288,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `remote-fs-smoke` | 无（内存 SFTP） | 105 | 成功路径：原子发布（暂存 → `0644` 独占 → 恢复 mode → posix-rename）、无扩展时的先删再 rename 回退、版本冲突与未观察、写一半断线后目标不动、三种拒绝各自的码与话术、软链逃逸；`fsCodeOf` 表驱动：SFTP 状态码 2/3 与 errno 优先，中文消息配数字码仍按 code 分类，消息正则只作末级回退 |
 | `workspace-files-bridge-smoke` | 无 | 69 | `workspaceFiles` 的 `ssh://` 桥：非远端与旧版三参 `search` 透传、卸载还原、远端根围栏与跨机/前缀拒绝、list 类型映射（无 `symlink` 出参）、分页与字节窗、`changes` 帧与 watch-unsupported 退化、嵌套 `ssh://` 解包、SFTP `search` 匹配/祖先推断/上限/超时/`.gitignore` 规则 |
 | `read-window-smoke` | 无 | 22 | 慢链路窗口读，两条快链路上看不见的性质：**短读不是 EOF**（旧实现一次部分 READ 就把正文截成半行）、**窗口真的重叠**（并发 ≤4、每块 ≤256 KiB） |
+| `open-latency-smoke` | `DSH_CORE_ROOT` | 34 | 远端打开延迟预算：目录 list 冷展开 ≤2 次元数据/列目录请求且 TTL 内重展开 0 次 `stat`/`lstat`、`locateRemoteFile` ≤1 次且紧随的 `streamText` 0 次额外元数据与无末尾空读、10 KiB `readBytes` 仅 1 个 READ、2 MiB 首页 READ 批次 ≤3 轮；并发 probe/正文共享读围栏、越界符号链接拒绝、符号链接三种样本 stat/lstat 缓存隔离、写基线不截断、首页与流式分页语义等价及 UTF-8/NUL/too-large 回归 |
 | `local-passthrough-smoke` | 无 | 232 | 本机直通全部规则：默认 / 展开 / 关闭、边界与 `..` 归一化、大小写按平台、`@` 引用提取与上限、显式 scheme（≥3 字符、保留名、`file` 专项）、未授权前缀抛 `FS_PERMISSION_DENIED`、远端 miss 回退的三道闸门 |
 | `detach-smoke` | 无 | 99 | 停用清单与脏数据退化、`ctx.fs` 十个方法逐个被拒、重新启用两条路径（**启用不创建**工作区记录）、沙箱模式围栏、三个错误码的可分性 |
 | `probe-smoke` | 无 | 20 | 内建桥三条身份探针**无活连接时不拨号**、根外必须 ENOENT、有连接时取真实属性 |

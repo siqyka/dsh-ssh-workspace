@@ -8,10 +8,17 @@
 
 - **主机「备注」输入框改为可上下拖动调整高度的多行文本框**：保留 70 字上限提示与占位说明，输入内容原样保存（含换行），宽度仍随表单列自适应、最大高度 240px。
 
+### 性能
+
+- **远端目录与文件打开减少重复 SFTP 往返**：非符号链接的 `stat`/`lstat` 读路径共享同一份短 TTL 元数据，目录冷展开与文件定位不再重复查询，`streamText` 复用缓存并去掉已知大小文件末尾的空读；写冲突基线读取不受影响，写删、watch 变化与挂载变更仍立即失效。
+- **远端文本首页改走窗口并发读**：`workspaceFiles.read` 首页且文件不超过字节上限时一次取全并在本地按原行切、严格 UTF-8 与 NUL 规则处理，2 MiB 文件正文 READ 批次不超过 3 轮；分页与写路径行为不变。
+- **读围栏共享短缓存**：`read-text` 的 `probe=1` 与正文并发请求共用同一次已挂载根内 `realpath` 校验；越界符号链接仍拒绝，拒绝结果不缓存，写入、挂载变化与 `invalidateRemote` 会清理围栏缓存。
+
 ### 测试
 
 - **新增 `seam-contracts` 套件**：以最小宿主、生成的 peer stub、真实 Cordis 装配三种植入驱动接缝形状契约，逐 seam 汇总 ok / mismatch / unprobeable 并逐个键做单点变异自检；未验证项单独列出、不计为通过，缺真实宿主树时该段以 `SKIP` 收尾（套件记为 partial），损坏的宿主树判失败。真实装配需要 `DSH_CORE_ROOT` 指向真实 DSH 包树。
 - **宿主一致性探查新增 `seam-contracts` 分组**：9 个接缝各一项，在宿主源码中定位 `HOST_SHAPES` 声明的方法并核对参数个数（与表内 `expect` 同口径），定位不到的键如实记 `unverified`；`UPSTREAM-1` 按 `viewCells` / `registrations` 代次判定。可用 `--only seam-contracts` 单独运行，并接入 `--baseline` / `--fail-on-drift` 做宿主升级漂移检测。
+- **新增 `open-latency` 套件与读围栏反向验证**：以计数 SFTP 替身钉住目录 list、文件定位、10 KiB `readBytes`、2 MiB 首页窗口读与并发 probe/正文围栏的往返预算，并覆盖符号链接缓存隔离、写基线、分页/NUL/编码回归；三条围栏/缓存变异均使测试变红并自动还原。
 
 ## [0.4.9] - 2026-12-27
 

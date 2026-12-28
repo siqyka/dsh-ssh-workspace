@@ -226,3 +226,19 @@ P21、P23 与 P30 这三组都不是照抄实现写的：补断言的过程中�
 - **文档**：原 `docs/FX/review-v0.4.6.md`（已处理完毕并删除）第 7 节各条标注状态与落点、第 8 节写入 2026-12-24 用户答复（场景权重：分发给不可信网络用户；宿主版本策略：不变）；`CHANGELOG.md` `[未发布]` 测试节补一条。
 
 验证：6 个受影响套件单独通过（`protocol` 76、`ssh-config` 202、`reconnect` 76、`connection-lifecycle` 51、`exec-stream` 36、`store-secrets` 81）；`npm run check` 全绿：lint（294 模块）、`check:lib`（97 产物）、`check:docs`、`check:client-map`、`npm test`（106 套件：96 passed / 3 partial / 7 skipped / 0 failed）、`npm pack --dry-run`（107 个文件）。
+
+---
+
+## FX/13 远端打开延迟优化（阶段一，2026-12-28）
+
+按 `docs/FX/13-remote-open-latency-prompt.md` 仅实施阶段一；阶段二（传输 lane、缩略图、连接参数表、指纹拆细等）待用户确认后独立实施。
+
+- **元数据短 TTL 与共享**：新增 `src/fs/metadata-cache.js`（TTL 1.5 秒、上限 1024 条、同 key 在飞 Promise 共享、失败不缓存、`drop`/`clear` 显式失效）。`src/fs/remote-fs.js` 的 `stat` / `lstat` / `readdir` 读路径统一经它缓存；非符号链接的 `lstat` 成功结果只向 `stat` 回填同一份原始 `attrs`，`stat` 不反向回填 `lstat`，符号链接（目录 / 文件 / 坏链接）保持各自 key，避免跟随与不跟随语义互相污染。写删、watch 变化、mount/unmount 均主动失效；写前版本校验、围栏裁决与 watch 轮询仍不吃元数据缓存。
+- **`streamText` 与纯快照读取**：`streamText` 复用元数据缓存确认类型与大小，按已知大小封顶并在短读时结束，消除已知大小文件末尾的 0 字节 EOF 读；仍逐 256 KiB 读取、增量严格 UTF-8 解码、首 8 KiB 做 NUL 抽样。新增可选 `knownSize` 参数的 `#readWhole(parts, knownSize)`，`readText` / `readBytes` 传入 `stats.size` 避免多读一块；写冲突基线 `#readTextOrNull` / `#readTextForEdit` 继续全量读取，不按缓存大小截断。`src/fs/remote-fs.js` 2042 → 2040 行（净不增长）。
+- **首页窗口并发读**：`src/fs/workspace-files.js` 抽出 `createPageCutter`，`service.read` 在 `offset === 1` 且 `size <= maxBytes` 时改走 `readByteRange`（256 KiB × 4 窗口并发）一次取全，再与分页流共用同一套行切、严格 UTF-8 解码与 NUL 规则；其余分页继续走 `streamText`。CRLF、LF、末行无换行、空文件、单行 too-large、非 UTF-8 与 NUL 的语义保持。
+- **读围栏独立快路径**：新增 `src/fs/read-fence-cache.js`（读围栏 1.5 秒成功缓存、单飞 Promise、root `realpath` 30 秒成功缓存、拒绝与失败不缓存、容量上限 256，按 alias 清理）。`src/fs/remote-fs.js` 的 `assertFencedRealpath` 对读路径先做已存在目标的单次 `realpath`（含根校验），不存在才回落祖先遍历；写路径、`invalidateRemote`、mount/unmount 会清理读围栏与 root 缓存。`src/routes/text.js` 的 `probe=1` 与正文读取经 `cachedReadFence` 共用一次裁决，不引入 engine 模块依赖。
+- **未采用**：向 `transfer` lane 借 SFTP 通道作为读 lane（会与传输任务共享限额，且无真机对比，保留为未来控制项）；watch 轮询回填元数据缓存（存在覆盖新值的顺序风险，未做）；阶段二全部内容。
+- **测试**：新增 `tests/fs/open-latency-smoke.mjs`（34 项，已登记 `tests/run.mjs` 与 `tests/support/suite-files.mjs`，需 `DSH_CORE_ROOT`）：目录 list 冷展开 ≤2 次元数据/列目录请求且 TTL 内重展开 0 次 `stat`/`lstat`/`readdir`、`locateRemoteFile` ≤1 次且紧随 `streamText` 0 次额外元数据与无末尾空读、10 KiB `readBytes` 仅 1 个 READ、2 MiB 首页 READ 批次 ≤3 轮（实际 2）、并发 probe/正文共享读围栏、越界符号链接拒绝、符号链接三样本 stat/lstat 缓存隔离、写基线不截断、首页与流式分页语义等价及 UTF-8/NUL/too-large 回归。调整 `tests/fs/workspace-files-bridge-smoke.mjs` 的两处旧测试参数（`{ offset: 2, limit: 1 }`）以继续走流式路径。
+- **反向验证**：新增 `scripts/reverse/reverse-verify-read-fence.mjs`，三条变异（删越界拒绝、符号链接污染 stat 缓存、`invalidateRemote` 不再清读围栏）分别使 `open-latency` 变红（2 / 3 / 1 项失败），还原后 34 项全绿；脚本输出 `restored: suite green again`。
+- **验证**：`npm run build` 成功（83 host module(s)、2 raw client script(s)、18 client part(s) 与编辑器引擎）；`npm run check` 全绿：lint（322 模块）、`check:lib`（104 产物）、`check:docs`（doc-numbers 114 suites / 48 routes）、`check:client-map`、`npm test`（114 套件：101 passed / 6 partial / 7 skipped / 0 failed，partial 均为环境依赖段）、`npm pack --dry-run`（114 个文件）。Windows 上系统 `ssh -G` 的 golden 套件需要把 `TEMP`/`TMP` 指到仅当前用户与系统可写的临时目录，否则默认 Temp 继承的多账户写 ACL 会被 OpenSSH 拒绝；这是环境前置，与本次改动无关。
+- **未验证**：真实高延迟 SSH 主机上的端到端打开耗时与真机对比（本机只有假 SFTP 计数替身与单测）；Windows 本机 `local-passthrough-smoke` 的环境子进程接口探测失败（3 项，status=null，与本次改动无关，基线未涉及）；阶段二传输 lane 与缩略图需另案确认。
