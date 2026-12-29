@@ -12,7 +12,7 @@
 
 - **诊断分级改为后端统一产出 ERROR / WARN / UNKNOWN**：`DIAGNOSIS_VERSION` 升为 2，`diagnose()` 增 `error` 计数与 `error > warn > unknown > ok` 聚合；`ssh2` / 必需 DSH peer 缺失、接缝接管失败、主机存储不可读归 ERROR，待确认指纹、端口转发失败与 fatal / exhausted 重连停止归 WARN，尚不能判断的保持 UNKNOWN；自检 `notes` 仍不进 verdict。面板删除按 finding id 猜测级别的逻辑，圆点改按服务端 verdict 着红 / 黄 / 灰 / 绿，问题列表与报告筛选支持错误 / 警告 / 未知三档。
 - **重连 `gave-up` 区分停因**：`ReconnectScheduler` 公开 `stopReason`（`fatal` / `exhausted` / `unwanted`），`/status`、状态工具与诊断共用；主机停用或卸载工作区后的正常收尾不再产生过期重连告警。
-- **依赖加载失败不再让诊断失效**：激活期探测 `ssh2` 与必需 DSH peer，失败时仍能注册并返回状态工具、`/status` 与支持包中的 `dependency:ssh2` / `peer:*` ERROR；`host-key` 与 `NOT PINNED` 文案改为指向远程工作区面板的「待确认指纹」。
+- **依赖加载失败不再让诊断失效**：激活期探测 `ssh2` 与必需 DSH peer，失败时仍能注册并返回状态工具、`/status` 与支持包中的 `dependency:ssh2` / `peer:*` ERROR；探测只确认包存在，`@deepseek-ai/dsh` 这类不导出根入口的包不再被误报；`host-key` 与 `NOT PINNED` 文案改为指向远程工作区面板的「待确认指纹」。
 
 ### 性能
 

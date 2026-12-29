@@ -254,7 +254,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `protocol-smoke` | 无 | 89 | `ssh://` 语法、规范化、前缀判定、basename / dirname、`file:` URI；停用根是否被仍在服务的根覆盖（父覆盖子 / 子覆盖父 / 跨主机不豁免）；`/../..`、`//`、尾部 `ssh://` 等边界 |
 | `shared-smoke` | 无 | 19 | `src/core/shared.js` 的叶子助手：`shellQuote` 经真实 `sh` 的 `printf '%s'` 往返回读（单引号、换行、`$()`、反引号），`escapeRegExp` 与 `positive` 的边界 |
-| `peers-smoke` | 无 | 19 | peer 声明本身：必须是 `peerDependencies` 且标 `optional`（否则 npm 7+ 装成私有宿主副本）、`ssh2` 留在 `dependencies`；失败文案按角色分流——缺宿主 peer 与缺本包依赖是两种不同的修复；已验证 DSH 版本同时按 `includePrerelease` true / false 求值，钉住宿主 loader 规则与 npm 默认规则的差异 |
+| `peers-smoke` | 无 | 22 | peer 声明本身：必须是 `peerDependencies` 且标 `optional`（否则 npm 7+ 装成私有宿主副本）、`ssh2` 留在 `dependencies`；失败文案按角色分流——缺宿主 peer 与缺本包依赖是两种不同的修复；已验证 DSH 版本同时按 `includePrerelease` true / false 求值，钉住宿主 loader 规则与 npm 默认规则的差异；`presence` 探测把「包存在但根入口未导出」视为存在，同时仍拒绝真正缺失的包 |
 | `peer-mode-smoke` | 无 | 24 | 四态检测器本身，所有 peer 套件的信任根：stub 必须整棵带标记、真包与替身并存报 `mixed`、解析到但加载抛错必须报 `broken` 并保留原因 |
 
 **仓库自检**

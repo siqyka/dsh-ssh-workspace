@@ -197,7 +197,7 @@
 | 状态点与筛选 | 诊断圆点按服务端 verdict 着红（ERROR）/ 黄（WARN）/ 灰（UNKNOWN）/ 绿（OK）；支持面板问题列表与报告对话框按错误 / 警告 / 未知筛选并显示三档计数，排序 ERROR → WARN → UNKNOWN |
 | 诊断口径一致 | 唯一分级源在后端 `diagnose()`；`/status`、`ssh_workspace_status` 文本、支持包 `## diagnosis` 与面板读取同一 `state`，不再由前端按 finding id 猜测 |
 | 重连停因 | 重连 `gave-up` 仅在 `stopReason` 为 `fatal` 或 `exhausted` 时产生 WARN；主机停用 / 卸载工作区导致的 `unwanted` 正常收尾不报 finding |
-| 启动期依赖兜底 | 激活时探测 `ssh2` 与 `@deepseek-ai/dsh-fs` / `dsh-tools` / `cordis` / `dsh`；失败不使插件激活崩溃，`/status`、状态工具与支持包仍返回 `dependency:ssh2` / `peer:*` ERROR；自检 `notes` 仍只作咨询项，不进 verdict |
+| 启动期依赖兜底 | 激活时探测 `ssh2` 与 `@deepseek-ai/dsh-fs` / `dsh-tools` / `cordis` / `dsh`；只确认包存在，包存在但根入口未在 `exports` 中（如 `@deepseek-ai/dsh` 仅导出子路径）不算失败；真正的缺失不使插件激活崩溃，`/status`、状态工具与支持包仍返回 `dependency:ssh2` / `peer:*` ERROR；自检 `notes` 仍只作咨询项，不进 verdict |
 
 ## 二、不做的
 
