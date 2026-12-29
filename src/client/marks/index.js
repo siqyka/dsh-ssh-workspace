@@ -13,6 +13,8 @@
  * through `require` at CALL time rather than destructured at factory time.
  */
 
+import { installGitStatusMarks, passGitStatusMarks, stopGitStatusMarks } from './git-status.js'
+
 /** @chunk client.marks.js */
 const CHUNK = Object.freeze({
   name: 'client.marks.js',
@@ -476,6 +478,7 @@ function passRemoteMarks () {
     const draggable = live.rowReferenceKind(row) !== null
     if (row.draggable !== draggable) row.draggable = draggable
   }
+  try { passGitStatusMarks() } catch { /* decoration must never break the app */ }
 }
 
 let markPassQueued = false
@@ -592,12 +595,14 @@ function installRemoteWorkspaceMarks (ctx) {
     characterDataOldValue: false,
   })
   marksObserver = observer
+  installGitStatusMarks(ctx)
   const stopWakeups = installMarkWakeups()
   return () => {
     if (marksObserver !== observer) return
     observer.disconnect()
     marksObserver = null
     stopWakeups()
+    stopGitStatusMarks()
     if (markPassTimer !== 0 && typeof window !== 'undefined') {
       window.clearTimeout(markPassTimer)
       markPassTimer = 0

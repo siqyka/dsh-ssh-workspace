@@ -44,6 +44,7 @@ const API = {
   ls: '/api/dsh-ssh-workspace/ls',
   localBrowse: '/api/dsh-ssh-workspace/local-browse',
   gitHistory: '/api/dsh-ssh-workspace/git-history',
+  gitStatus: '/api/dsh-ssh-workspace/git-status',
   status: '/api/dsh-ssh-workspace/status',
   mount: '/api/dsh-ssh-workspace/mount',
   unmount: '/api/dsh-ssh-workspace/unmount',

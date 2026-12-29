@@ -73,6 +73,16 @@ export const GIT_LOG_FORMAT = [
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
 
 /**
+ * Whether a request value is a Session id this plugin accepts.
+ *
+ * @param {unknown} value - candidate id.
+ * @returns {boolean} true for an ordinary opaque Session id.
+ */
+export function isValidSessionId (value) {
+  return typeof value === 'string' && SESSION_ID_PATTERN.test(value)
+}
+
+/**
  * The fixed argv for one history read. Never contains request text: `limit`
  * is a clamped integer, so the only variable part is `-n <count>`.
  *
@@ -191,7 +201,7 @@ function firstLine (text) {
  * than crashing the route.
  *
  */
-function collectedText (reader) {
+export function collectedText (reader) {
   if (reader === null || reader === undefined) return { text: '', lossy: false }
   try {
     if (typeof reader.readFrom === 'function') {
@@ -215,7 +225,7 @@ function collectedText (reader) {
  * a persisted Session that this Host process has not attached — after a
  * restart, for instance.
  *
- * @returns {Promise<{cwd: string}|{error: {code: string, message: string}}>} the directory or a structured refusal.
+ * @returns {Promise<{cwd: string, session?: object}|{error: {code: string, message: string}}>} the directory and the Host record it came from, or a structured refusal.
  */
 export async function resolveSessionCwd (deps, sessionId) {
   const { sessions, workingDirectory, sessionQuery } = deps ?? {}
@@ -228,10 +238,10 @@ export async function resolveSessionCwd (deps, sessionId) {
   if (session !== undefined && session !== null) {
     try {
       const cwd = workingDirectory?.get?.(session)
-      if (typeof cwd === 'string' && cwd !== '') return { cwd }
+      if (typeof cwd === 'string' && cwd !== '') return { cwd, session }
     } catch { /* projection unavailable — fall through to the header */ }
     const headerCwd = session.header?.cwd
-    if (typeof headerCwd === 'string' && headerCwd !== '') return { cwd: headerCwd }
+    if (typeof headerCwd === 'string' && headerCwd !== '') return { cwd: headerCwd, session }
   }
   if (sessionQuery !== undefined && sessionQuery !== null && typeof sessionQuery.listSessions === 'function') {
     try {
@@ -239,7 +249,7 @@ export async function resolveSessionCwd (deps, sessionId) {
       for (const record of Array.isArray(records) ? records : []) {
         if (record?.header?.id !== sessionId) continue
         const headerCwd = record.header?.cwd
-        if (typeof headerCwd === 'string' && headerCwd !== '') return { cwd: headerCwd }
+        if (typeof headerCwd === 'string' && headerCwd !== '') return { cwd: headerCwd, session: record }
       }
     } catch { /* query unavailable — report the Session as unreadable below */ }
   }
@@ -287,7 +297,7 @@ function messageOf (error) {
 export async function readGitHistory (deps, request) {
   const { subprocess, sessions, workingDirectory, sessionQuery } = deps ?? {}
   const sessionId = typeof request?.sessionId === 'string' ? request.sessionId : ''
-  if (!SESSION_ID_PATTERN.test(sessionId)) {
+  if (!isValidSessionId(sessionId)) {
     return { ok: false, code: 'bad-session', message: 'session must be a Session id' }
   }
   const limit = normalizeGitHistoryLimit(request?.limit)

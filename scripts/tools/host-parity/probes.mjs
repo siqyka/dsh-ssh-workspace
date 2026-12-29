@@ -819,6 +819,8 @@ function probeContextLoaders (context) {
 
 function probeUiSurface (context) {
   const filesBody = readHost(context, '@deepseek-ai/dsh-client-ui-sidebar-files', ['src/client/FilesBody.tsx', 'lib/client/FilesBody.js'])
+  const fileTree = readHost(context, '@deepseek-ai/dsh-client-ui-sidebar-files', ['src/client/FileTree.tsx', 'lib/client/FileTree.js'])
+  const fileNavigator = readHost(context, '@deepseek-ai/dsh-client-ui-sidebar-files', ['src/client/FileNavigator.tsx', 'lib/client/FileNavigator.js'])
   const apiFiles = readHost(context, '@deepseek-ai/dsh-api-workspace-files', ['src/index.ts', 'lib/index.js'])
   const fileRef = readHost(context, '@deepseek-ai/dsh-file-reference-local', ['src/index.ts', 'lib/index.js'])
   const uiRef = readHost(context, '@deepseek-ai/dsh-client-ui-reference', ['src/client/index.ts', 'lib/client/index.js'])
@@ -828,6 +830,11 @@ function probeUiSurface (context) {
   const lspPackages = context.reader.listPackages().filter(name => /lsp/iu.test(name))
   const signals = {
     fileTreeSingleWorkingDirectory: has(filesBody?.text, /useProjection\('workingDirectory'\)/u) && !has(filesBody?.text, /additionalWritableRoots/u),
+    fileTreeRowsCarryEntryAndPath: has(fileTree?.text, /data-files-entry=[\s\S]{0,120}?data-files-path=/u),
+    fileTreeRowsHaveActionButton: has(fileTree?.text, /<button[^>]*className=\{clsx\(css\.action, hidden\)\}/u),
+    fileTreeAccessoryAfterAction: has(fileTree?.text, /<\/button>\s*<div className=\{css\.accessory\}>/u),
+    fileTreeAccessorySlotEmptyByDefault: has(fileTree?.text, /useFactorySlot\('accessory', EmptyAccessory\)/u)
+      && has(fileNavigator?.text, /renderFactorySlot\('sidebar\.files\.tree', \{ \.\.\.tree, entries, directories, current, currentRef \}\)/u),
     workspaceFilesApiUsesWorkspaceRoot: has(apiFiles?.text, /workspaceRoot: ctx\.sandboxPolicy\.resolve/u) || has(apiFiles?.text, /workspaceRoot: cached \?\? stored\.header\.cwd/u),
     fileReferenceUsesWorkingDirectory: has(fileRef?.text, /this\.ctx\.workingDirectory\.get\(agent\.session\)/u) || has(fileRef?.text, /new WorkspaceFileSearch\(cwd/u),
     uiReferenceInsertsAbsoluteMention: has(uiRef?.text, /function absoluteMention/u) && has(uiRef?.text, /absoluteMention\(value\.mention/u),
@@ -837,10 +844,13 @@ function probeUiSurface (context) {
     pluginMentionFunctionPresent: has(kernel, /function mentionToken \(absPath, root, isDir\)/u),
     pluginMentionTokenRelative: has(kernel, /function mentionToken[\s\S]{0,600}?value = value\.slice\(base\.length \+ 1\)/u),
   }
-  const critical = filesBody !== undefined && apiFiles !== undefined && fileRef !== undefined
+  const critical = filesBody !== undefined && fileTree !== undefined && fileNavigator !== undefined
+    && apiFiles !== undefined && fileRef !== undefined
     && uiRef !== undefined && changes !== undefined && kernel !== undefined
   const evidence = collectEvidence(context, [
     { host: '@deepseek-ai/dsh-client-ui-sidebar-files', rels: ['src/client/FilesBody.tsx', 'lib/client/FilesBody.js'], regex: /useProjection\('workingDirectory'\)/u, max: 1 },
+    { host: '@deepseek-ai/dsh-client-ui-sidebar-files', rels: ['src/client/FileTree.tsx', 'lib/client/FileTree.js'], regex: /data-files-entry|data-files-path|css\.accessory|useFactorySlot\('accessory'/u, max: 6 },
+    { host: '@deepseek-ai/dsh-client-ui-sidebar-files', rels: ['src/client/FileNavigator.tsx', 'lib/client/FileNavigator.js'], regex: /data-files-state="tree"|renderFactorySlot\('sidebar\.files\.tree'/u, max: 3 },
     { host: '@deepseek-ai/dsh-api-workspace-files', rels: ['src/index.ts', 'lib/index.js'], regex: /workspaceRoot: ctx\.sandboxPolicy\.resolve|workspaceRoot: cached \?\? stored\.header\.cwd/u, max: 2 },
     { host: '@deepseek-ai/dsh-file-reference-local', rels: ['src/index.ts', 'lib/index.js'], regex: /workingDirectory\.get\(agent\.session\)|new WorkspaceFileSearch\(cwd/u, max: 2 },
     { host: '@deepseek-ai/dsh-client-ui-reference', rels: ['src/client/index.ts', 'lib/client/index.js'], regex: /function absoluteMention|absoluteMention\(value\.mention/u, max: 2 },
@@ -849,12 +859,12 @@ function probeUiSurface (context) {
     { rel: 'src/client/kernel/index.js', regex: /function mentionToken|value = value\.slice\(base\.length \+ 1\)/u, max: 2 },
   ])
   const analysis = critical
-    ? `宿主文件树用单根 workingDirectory projection，workspace-files API 以 workspaceRoot 为 list/search/changes 边界；@ 引用本地搜索取 workingDirectory.get，ui-reference 发送时把相对 mention 转成 absoluteMention（绝对路径）；改动摘要按单 git 仓库（rev-parse --show-toplevel）记录；LSP 包列表=${JSON.stringify(lspPackages)}。插件右键 @ token 由 mentionToken 基于根做前缀裁剪得到相对 token，与原生 absoluteMention 的小差异仅拼写；两者最终都按会话 cwd 解析，对齐。`
+    ? `宿主文件树用单根 workingDirectory projection，树容器 data-files-state="tree"，文件行是 li[data-files-entry][data-files-path] > div.row > button.action + div.accessory，且 FileNavigator 调用 sidebar.files.tree 时未传 accessory slot（默认 EmptyAccessory）；workspace-files API 以 workspaceRoot 为 list/search/changes 边界；@ 引用本地搜索取 workingDirectory.get，ui-reference 发送时把相对 mention 转成 absoluteMention（绝对路径）；改动摘要按单 git 仓库（rev-parse --show-toplevel）记录；LSP 包列表=${JSON.stringify(lspPackages)}。插件文件树 Git 徽标依赖该行结构与 accessory 容器做 DOM 装饰（不修改 React 节点），右键 @ token 由 mentionToken 基于根做前缀裁剪得到相对 token，与原生 absoluteMention 的小差异仅拼写；两者最终都按会话 cwd 解析，对齐。`
     : '未完整读取浏览器半边/文件引用/改动摘要源码或插件 client kernel，无法确认；已记录缺失。'
   return {
     parity: critical ? 'aligned' : 'unverified',
-    hostSummary: '文件树单根 workingDirectory；workspace-files API 以 workspaceRoot 为边界；@ 引用本地单根搜索并插 absoluteMention；改动摘要绑定单个 git 根；LSP 包列表见 signals.lspPackages。',
-    pluginSummary: '本插件右键引用使用相对根的 mentionToken（裁剪根前缀），文件树仍挂宿主 workingDirectory 投影；不新增多根 UI 边界。',
+    hostSummary: '文件树单根 workingDirectory；树行 li[data-files-entry][data-files-path] 内 button.action 后跟 div.accessory（slot 默认空）；workspace-files API 以 workspaceRoot 为边界；@ 引用本地单根搜索并插 absoluteMention；改动摘要绑定单个 git 根；LSP 包列表见 signals.lspPackages。',
+    pluginSummary: '本插件右键引用使用相对根的 mentionToken（裁剪根前缀），文件树仍挂宿主 workingDirectory 投影；文件树 Git 状态徽标只读装饰到行内 accessory（缺失时行末），不修改宿主节点、不新增多根 UI 边界。',
     analysis,
     evidence,
     signals,

@@ -20,9 +20,13 @@ function parsePart (part) {
   const trimmed = part.trim()
   const tag = /^[a-zA-Z][\w-]*/u.exec(trimmed)?.[0]?.toLowerCase() ?? null
   const attrs = []
-  const attrRe = /\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'))?\]/gu
+  const attrRe = /\[([\w-]+)(?:(\^=|\$=|\*=|~=|=)(?:"([^"]*)"|'([^']*)'|([^\]]+)))?\]/gu
   for (const match of trimmed.matchAll(attrRe)) {
-    attrs.push({ name: match[1], value: match[2] ?? match[3] ?? null })
+    attrs.push({
+      name: match[1],
+      operator: match[2] ?? null,
+      value: match[3] ?? match[4] ?? match[5]?.trim() ?? null,
+    })
   }
   return { tag, attrs }
 }
@@ -38,7 +42,18 @@ function matchPart (el, part) {
   for (const attr of part.attrs) {
     const value = el.getAttribute(attr.name)
     if (value === null) return false
-    if (attr.value !== null && value !== attr.value) return false
+    if (attr.value === null) continue
+    if (attr.operator === null || attr.operator === '=') {
+      if (value !== attr.value) return false
+    } else if (attr.operator === '^=') {
+      if (!value.startsWith(attr.value)) return false
+    } else if (attr.operator === '$=') {
+      if (!value.endsWith(attr.value)) return false
+    } else if (attr.operator === '*=') {
+      if (!value.includes(attr.value)) return false
+    } else if (attr.operator === '~=') {
+      if (!value.split(/\s+/u).includes(attr.value)) return false
+    }
   }
   return true
 }

@@ -275,6 +275,9 @@ const FAMILIES = {
   // The collision dialog's three answers, spelled `transfer.conflict${Word}`
   // in openTransferConflictDialog: Overwrite|Skip|Rename.
   'transfer.conflict': ['Overwrite', 'Skip', 'Rename'],
+  // The file-tree Git badge tooltips, spelled `gitMark.${status}` in
+  // src/client/marks/git-status.js: M|A|D|R|U|!.
+  'gitMark.': ['M', 'A', 'D', 'R', 'U', '!'],
 }
 const declared = Object.keys(FAMILIES).sort()
 

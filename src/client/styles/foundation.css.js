@@ -37,7 +37,8 @@ export default `
 .sshwsp-inline-rename,
 .sshwsp-popbackdrop,
 .sshwsp-queuepanel,
-.sshwsp-toast {
+.sshwsp-toast,
+.sshwsp-git-mark {
   /* -- A: follows the Host ------------------------------------------------
  The fallback after each comma is the ONLY place a literal is allowed, and
  it exists so a Host that publishes none of these still draws a legible
@@ -185,7 +186,8 @@ body:not([data-ds-dark-theme]) .sshwsp-flowmenu,
 body:not([data-ds-dark-theme]) .sshwsp-inline-rename,
 body:not([data-ds-dark-theme]) .sshwsp-popbackdrop,
 body:not([data-ds-dark-theme]) .sshwsp-queuepanel,
-body:not([data-ds-dark-theme]) .sshwsp-toast {
+body:not([data-ds-dark-theme]) .sshwsp-toast,
+body:not([data-ds-dark-theme]) .sshwsp-git-mark {
   --sshwsp-text: var(--dsw-alias-label-primary, #1f2328);
   --sshwsp-muted: var(--dsw-alias-label-secondary, #59636e);
   --sshwsp-faint: var(--dsw-alias-label-tertiary, #6e7781);
@@ -920,5 +922,13 @@ body:not([data-ds-dark-theme]) .sshwsp-toast {
 .sshwsp-report-line-bad { color: var(--sshwsp-danger); font-weight: 500; }
 .sshwsp-report-line-unknown { color: var(--sshwsp-muted); }
 .sshwsp-report-line-ok { color: var(--sshwsp-success); }
+/* File-tree Git status badges. The host's row accessory has no slot, so the
+   mark is our own span inserted beside the row action. It never shrinks or
+   pushes the filename; colour stays on the existing semantic tokens. */
+.sshwsp-git-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 1.25em; margin-left: 4px; font-family: var(--sshwsp-mono); font-size: var(--sshwsp-font-2xs); font-weight: 600; line-height: 1; text-align: right; pointer-events: auto; user-select: none; }
+.sshwsp-git-mark-modified { color: var(--sshwsp-accent); }
+.sshwsp-git-mark-added, .sshwsp-git-mark-untracked { color: var(--sshwsp-success); }
+.sshwsp-git-mark-deleted, .sshwsp-git-mark-conflict { color: var(--sshwsp-danger); }
+.sshwsp-git-mark-renamed { color: var(--sshwsp-warn); }
 .sshwsp-dialog-footer { padding: 12px 20px; border-top: 1px solid var(--sshwsp-border-strong); display: flex; justify-content: flex-end; gap: 8px; }
 `

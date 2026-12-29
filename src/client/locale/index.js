@@ -859,6 +859,12 @@ const zh = {
   'edit.pageNext': '下一页',
   'edit.pageCounter': '第 {page} / {pages} 页',
   'edit.pageEnd': '已到最后一页',
+  'gitMark.M': '已修改',
+  'gitMark.A': '新增',
+  'gitMark.D': '已删除',
+  'gitMark.R': '已重命名',
+  'gitMark.U': '未跟踪',
+  'gitMark.!': '冲突',
   // ---- workspace file browser tab
 }
 const en = {
@@ -1633,6 +1639,12 @@ const en = {
   'edit.pageNext': 'Next page',
   'edit.pageCounter': 'Page {page} of {pages}',
   'edit.pageEnd': 'last page',
+  'gitMark.M': 'Modified',
+  'gitMark.A': 'Added',
+  'gitMark.D': 'Deleted',
+  'gitMark.R': 'Renamed',
+  'gitMark.U': 'Untracked',
+  'gitMark.!': 'Conflict',
   // ---- workspace file browser tab
 }
 
