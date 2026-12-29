@@ -485,6 +485,33 @@ exec 带 `audit: false`：界面读取和 `readdir` 同性质，记进去只会�
 - **行操作有身份**：`createOperationController` 持有局部 id 与 AbortSignal，`await` 之后必须
   重新 `isCurrent()` 才能改界面。
 
+### 文件树 Git 状态徽标（只读）
+
+链路：既有 `client.marks.js` chunk 内的 `src/client/marks/git-status.js` 扫文件树行 →
+`GET /api/dsh-ssh-workspace/git-status?session=<id>&root=<tree root>` → `src/engine/git-status.js`
+的 `readGitStatus()` → `ctx.subprocess.spawn`（`patch-subprocess.js` 按 cwd 本机 / SSH 分流）→
+`git --no-pager -c core.quotePath=false rev-parse --show-prefix` 与
+`git --no-pager status --porcelain=v1 -z --untracked-files=normal`。真实 Git 的 `status`
+不支持 `--relative`，所以先用只读 `rev-parse` 取树根在仓库内的前缀，再由纯解析器过滤树根
+之上的条目并去掉前缀；两条命令共享同一个 `AbortSignal.timeout` 与硬化环境
+（`GIT_CONFIG_COUNT=0`、`GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`、`LC_ALL=C`、`LANGUAGE=C`）。
+本地超时 3 秒、远端 10 秒；stdout 上限 1 MiB、条目上限 5000，超限返回 `truncated: true`。
+
+路由只接受该 Session 的 cwd 或其工作区根 / 附加目录内的 `root`（本地 normalize 后 Windows
+大小写不敏感，远端精确），越界或非法拼写直接 400 `ROOT_OUTSIDE_SESSION` / `BAD_ROOT`，
+不执行 git；缺省 `root` 取 Session cwd。响应只带树根相对 POSIX 路径，不带绝对路径或
+`ssh://` 前缀。服务端不缓存结果，只按 `world + root` 合并在飞请求。非仓库返回
+`available: false, notRepository: true`；未装 git / 超时 / 输出上限等失败返回
+`available: false` 并写入诊断环，不向浏览器弹错。
+
+客户端**复用现有 `client.marks.js` chunk**，不新建 chunk。它读
+`[data-files-state="tree"]`、`data-files-root`、`[data-sidebar-right-session]` 与
+`li[data-files-entry][data-files-path]`，路径先经 `unfoldRemoteSpelling` 归一，按根拼相对路径
+查表（Windows 本机整串小写、远端保留大小写），再把徽标放进宿主 `div.row > div.accessory`
+（缺失时追加到行末）；不删、不改、不移动宿主节点，找不到根 / 会话 / 行时静默不显示。
+宿主 `FileNavigator` 调用 `sidebar.files.tree` 时未传 accessory slot（默认 `EmptyAccessory`），
+所以这里只能做 DOM 装饰；`host-parity` 的 `ui-surface` 探针会核对宿主文件树行结构。
+
 ## 判据与边界
 
 **"没问到"不等于"没有"**——它决定了上面很多看起来啰嗦的形态：能力探测没有完成标记就是

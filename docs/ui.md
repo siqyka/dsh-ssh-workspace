@@ -835,7 +835,7 @@ F2 或行菜单把文件名**原位**变成输入框，不弹模态框。输入�
 
 **卡片的「升起」靠边框，不靠填充。** 浅色下 `--dsw-alias-bg-base` 与 `bg-layer-1/2/3` **全部是同一个白**，深色才逐层变亮——「卡片要不要换底色」没有统一答案。要修的是**静态感**：卡片（`.sshwsp-card` / `.sshwsp-mount`）悬停**只把边框提到 `border-strong`**、120ms（底色一跳就变成「选中了」）；按钮（`.sshwsp-btn`）用 `surface` 而不是透明（透明按钮在浅色里与背景同色，只剩一圈虚线似的框），悬停换 `surface-2`。空态（`.sshwsp-empty`）用**虚线框**：没有东西的区域需要说明「这里现在没有」，而不是「渲染失败留下的白」。
 
-**十一个根，而不是一份运行时样式。** 参照对象 dsh-opencode-go 用 `themeStyle(tokens)` 在每个根上挂 `style`，靠 WeakMap 缓存，再加 MutationObserver 跟主题。没有照抄：根分散在多个文件、多数是 portal，所以改成**一个选择器列表**（`.sshwsp` / `-filepane` / `-tokens` / `-backdrop` / `-editor-panel` / `-flowmenu` / `-tabtip` / `-inline-rename` / `-popbackdrop` / `-queuepanel` / `-toast`，共 11 个）。属性选择器天然随 `body[data-ds-dark-theme]` 重算。**新增 portal 根必须加进这个列表**：漏了不是语法错误，是那个面板静默丢掉全部令牌（`presentation-tokens-smoke` 从源码把根反推出来逐个比对）。
+**十二个根，而不是一份运行时样式。** 参照对象 dsh-opencode-go 用 `themeStyle(tokens)` 在每个根上挂 `style`，靠 WeakMap 缓存，再加 MutationObserver 跟主题。没有照抄：根分散在多个文件、多数是 portal，所以改成**一个选择器列表**（`.sshwsp` / `-filepane` / `-tokens` / `-backdrop` / `-editor-panel` / `-flowmenu` / `-tabtip` / `-inline-rename` / `-popbackdrop` / `-queuepanel` / `-toast` / `-git-mark`，共 12 个）。属性选择器天然随 `body[data-ds-dark-theme]` 重算。**新增 portal 根必须加进这个列表**：漏了不是语法错误，是那个面板静默丢掉全部令牌（`presentation-tokens-smoke` 从源码把根反推出来逐个比对）。
 
 **浅色层只覆盖六个令牌。** `body:not([data-ds-dark-theme])` 下只重声明 `text` / `muted` / `faint` / `border` / `border-strong` / `shadow`，其余继续跟随宿主——要修的是**原本就假的 token**，不是长出第二个主题。判定认 `data-ds-dark-theme`，不认 `prefers-color-scheme`：宿主已替我们判过一次，第二份判定迟早分叉。
 
@@ -844,6 +844,14 @@ F2 或行菜单把文件名**原位**变成输入框，不弹模态框。输入�
 **反向验证。** 守卫测试只对着正确的代码跑过，等于什么都没证明。`scripts/reverse/reverse-verify-presentation.mjs` 逐个施加「把这次做的事删掉」的变异，要求套件变红；留在绿上的变异就是漏洞。它抓到过三个：第一版交互态断言问的是「样式表里有没有焦点环」、第一版死规则检查在包含样式表的源码里搜索类名（命中规则自己），以及第三个——它没抓到东西，而是**证明自己缺了一整层**。它**不进 CI**，因为会改写源文件再还原。
 
 **样式表在模板字面量里，所以必须被真的执行。** 整个 sheet 是 `tag.textContent = \`…\`` 里的文本。注释里一个**未转义的反引号**会提前结束模板，剩下的部分变成**标签模板**（`` `…`.sshwsp`…` ``）——合法 JavaScript：`node --check` 通过，`indexOf` / `lastIndexOf` 照样切出完整样式表，文本级断言全绿，而 `injectStyles()` 一执行就抛 `TypeError: "…".sshwsp is not a function`，模块系统报成 chunk 加载失败、侧边栏一片空白（`acc6872` 修的）。当时一个套件都没抓到，因为 `injectStyles()` 第一行是 `if (typeof document === 'undefined') return`，而 `client-chunk-smoke` 的上下文是**故意**不提供 `document` 的。所以 `presentation-tokens-smoke` 现在把真 chunk 放进 `vm`，用桩 `document` 跑 factory、调 `injectStyles()`，并要求**它写出来的文本等于断言读的那份 sheet**；另两条断言直接点名：sheet 里不得出现裸反引号、转义序列只许有这一种。
+
+## 二十七、文件树 Git 状态徽标
+
+宿主文件树的每个文件行（`li[data-files-entry="file"][data-files-path]`）右侧 `div.accessory` 内显示一个只读单字母徽标；本地工作区与 `ssh://` 工作区共用同一套读取与装饰实现。字母表固定：`M` 已修改（蓝）、`A` 新增（绿）、`U` 未跟踪（绿）、`D` 已删除（红）、`R` 已重命名（琥珀）、`!` 冲突（红）；悬停 `title` 显示本地化提示（中文 / 英文）。目录行不显示徽标；忽略项、重命名后的旧路径、树根之外的文件不显示；未跟踪目录（`?? dir/`）不展开、不加徽标。
+
+**刷新节奏**：文件树或根首次出现、根或会话切换时立即请求；文件树行增删等结构变化去抖 1 秒；同一根两次请求至少间隔 2 秒；在飞时只保留一次尾随刷新；文件树可见且页面可见时每 10 秒轮询一次，窗口聚焦 / 回到可见也会刷新；页面或文件树隐藏时停止定时器。失败（非 Git 仓库、未装 `git`、超时、输出过大）静默清除该根旧徽标并退避 30 秒再试，不弹错、不影响文件树点击 / 展开 / 拖拽。
+
+**只读边界**：只读 `git status`，不提供暂存、提交、丢弃、切换分支、stash、push/pull 等任何写操作；不做目录聚合、不做暂存区与工作区双色区分。树根是仓库子目录时只返回相对树根的状态，树根之上的仓库条目被裁掉；子模块 / 嵌套仓库不在首期承诺内。徽标只插入宿主行内 `div.accessory`（缺失时追加到行末），不删除、不移动、不重排宿主 React 节点。
 
 ## 相关
 

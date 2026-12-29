@@ -354,3 +354,28 @@ M2+M3：新增 `tests/support/host-doubles.mjs`（`staticModuleRegistrations` / 
 - `npm run lint`、`npm run check:lib`、`npm run check:docs` 全部 exit 0；`npm run doc-numbers` 已更新为 113 套件。
 
 未覆盖边界：real-composition 只在 Electron 下以 asar 内真实宿主 `node_modules` 运行，未在完整 DSH profile（真实 `tools` / `workingDirectory` / `workspaceRegistry` 等宿主服务与 GUI）里跑过；该段挂载的是满足形状的本地服务替身，因此 `PATCH-terminal` 等依赖 `workingDirectory` 的接缝在真实装配里只到「安装后无 failed」层，未验证真实宿主服务交互；parity `seam-contracts` 是宿主源码静态核对，未覆盖运行时 Cordis 代理后的实际函数形状（那由套件的 real-composition 段负责）。
+
+## FF/41 文件树 Git 状态标记（2026-12-29）
+
+落点：
+
+- 服务端：新增 `src/engine/git-status.js`（固定只读 argv / env 硬化 / 3 秒本地与 10 秒远端超时 / stdout 1 MiB 与 5000 条目上限 / porcelain `-z` 解析 / Session 根归属校验 / 按 `world + root` 合并在飞请求、不缓存结果）。`src/routes/routes.js` 新增 `ROUTES.gitStatus`，`src/routes/entries.js` 在 git-history 旁接入 GET 路由，`src/client/kernel/index.js` 的 API 表同步新增 `gitStatus`。
+- 客户端：新增 `src/client/marks/git-status.js`（复用既有 `client.marks.js` chunk，不新建 chunk）：扫 `[data-files-state="tree"]` 的文件行，按根归一相对路径查表，将单字母徽标插入行内 `div.accessory`（缺失时行末）；幂等属性 `data-sshwsp-git-mark` / `data-sshwsp-git-status`；1 秒行变化去抖、同根 2 秒节流、在飞尾随合并、10 秒轮询、页面/树隐藏停止、失败清旧徽标并退避 30 秒。`src/client/marks/index.js` 在 `passRemoteMarks` 与安装/清理生命周期接入。样式加在 `src/client/styles/foundation.css.js`（令牌根列表加 `.sshwsp-git-mark`，共 12 个根），文案 `src/client/locale/index.js` 的 zh/en 各加 `gitMark.M/A/D/R/U/!`。
+- 宿主一致性：`scripts/tools/host-parity/probes.mjs` 的 `probeUiSurface` 增读宿主 `FileTree.tsx` / `FileNavigator.tsx`，信号核对 `data-files-entry` + `data-files-path`、`button.action` 后 `div.accessory`、`useFactorySlot('accessory', EmptyAccessory)` 与 `renderFactorySlot('sidebar.files.tree', ...)` 未传 accessory slot；未改 `seam-contracts.mjs` 既有分组。
+- 测试：新增 `tests/engine/git-status-smoke.mjs`（83 项）与 `tests/client/git-mark-smoke.mjs`（38 项），接入 `tests/run.mjs` 与 `tests/support/suite-files.mjs`；`tests/client/locale-register-smoke.mjs` 的插值键族登记 `gitMark.*`；`tests/support/tree-dom.mjs` 补 `^=` / `$=` / `*=` / `~=` 属性选择器支持（否则真实 marks pass 在 `[class*="_hoverPath"]` 处静默抛错，Git 徽标测试无法驱动）。
+- 文档：`docs/ui.md` 新增「文件树 Git 状态徽标」并更新令牌根为 12；`docs/architecture.md` 记录读取链路与 DOM 装饰原因；`docs/troubleshooting.md` 新增「文件树没有 Git 状态徽标」；`README.md` / `README.en.md` 能力清单各加一句；`CHANGELOG.md` `## [未发布]` 的 `### 新增` 记录结论与边界；`docs/development.md` 补套件行；任务书已删除并从 `docs/FF/README.md`、`docs/FF/24-open-items.md` 移出。
+
+有意偏差与取舍：
+
+1. **真实 Git 的 `status` 不支持 `--relative`**：任务书假设一条命令 `git status --porcelain=v1 -z --untracked-files=normal --relative` 即可。实测本机 Git 2.56.1.windows.2 报 `error: unknown option 'relative'`（该选项属于 diff）。实现改为两次只读 spawn：`git --no-pager -c core.quotePath=false rev-parse --show-prefix` 取树根前缀，`git --no-pager status --porcelain=v1 -z --untracked-files=normal` 取状态，纯函数过滤树根之上条目并去掉前缀；两命令共享同一 `AbortSignal.timeout(timeoutMs)` 与硬化环境，服务端仍只合并在飞请求、不缓存结果。树根是仓库根时前缀为空，子目录时按前缀精确匹配，重命名旧路径先消费再过滤。该偏差写入 `docs/architecture.md`。
+2. **宿主 accessory 槽默认空，只能 DOM 装饰**：宿主 `FileTree.tsx` 声明 Factory `sidebar.files.tree` 的 `accessory` 槽，但 `FileNavigator.tsx` 调用 `renderFactorySlot` 未传 `slots`，因此插件不注册 slot、不新建 chunk，只把徽标插入既有 `div.accessory`；找不到宿主节点时静默不显示，不抛错、不影响点击 / 展开 / 拖拽。宿主 DOM 结构漂移由 `host-parity` ui-surface 探针显式核对。
+3. **状态映射与边界**：未合并冲突优先 `!`；`??` 未跟踪文件 `U`、未跟踪目录 `?? dir/` 跳过；`C` / `T` 归一为 `A` / `M`；只返回树根相对 POSIX 路径，不含绝对路径与 `ssh://` 前缀；不做目录聚合、暂存区双色、任何 Git 写操作或子模块 / 嵌套仓库承诺。
+4. **客户端失败语义**：`available: false` 或 fetch 抛错时清除该根旧徽标并退避 30 秒，不弹错；服务端非仓库 `notRepository` 不记 degraded，未装 git / 超时 / 输出上限等真实失败写诊断环。首次状态创建不再重复触发第二次请求（避免初始 throttle 定时器误导行变化测试）。
+5. **locale 动态键族**：`git-status.js` 用 `` t(`gitMark.${status}`) `` 直接调用绑定翻译函数，使 `locale-register-smoke` 能按现有插值前缀规则识别 `gitMark.` 族，并在测试中登记 M/A/D/R/U/!。
+
+验证：
+
+- 定向：`git-status` 83 项、`git-mark` 38 项、`locale-register` 70 项、`remote-mark`、`client-shape`、`client-chunk`（裸检出 SKIP）、`client-deps`、`presentation-tokens`、`lifecycle`（裸检出 SKIP）、`commit-history` 均按预期通过 / SKIP；`node scripts/tools/probe-host-parity.mjs --host "D:/Software/DSH/resources/app.asar/dsh" --electron "D:/Software/DSH/DeepSeek Harness.exe" --only ui-surface --json` 得到 1 个 `aligned` finding，新增 5 个文件树结构信号全 true。
+- 全量：`npm run check` 全绿——`lint` 329 个模块通过；`check:lib` 106 个产物与源码一致；`check:docs` 28 个 Markdown 链接无死链且 `doc-numbers` 一致；`check:client-map` 通过；`tests/run.mjs` **104 passed / 6 partial / 7 skipped / 0 failed（117 套件）**（6 个 partial 为环境跳过的子段，7 个 skipped 为裸检出/本机缺装依赖）；`npm pack --dry-run` 通过。说明：本机 Windows OpenSSH 9.5p1 对 `Include` 配置文件做属主检查，若 `TEMP` 目录带有继承的多用户 ACL，会报 `Bad permissions ... UNKNOWN\\UNKNOWN`；本次将 `TEMP`/`TMP` 指向用 `icacls /inheritance:r` 收紧后的临时目录后运行全量，属于跑测环境约束，不是跳过测试。
+
+未验证项：未在真实 DSH 浏览器界面里对本地会话与真实 `ssh://` 主机各做一次截图级验收（本机可运行 DSH 但未由本会话操作 GUI）；SSH 真机缺位时远端刷新 / 大仓库与大输出场景仅由引擎与客户端替身覆盖；宿主文件树 DOM 若升级改结构，以 `host-parity` ui-surface 探针告警为准。

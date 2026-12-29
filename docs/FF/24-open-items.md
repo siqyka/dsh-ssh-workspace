@@ -6,11 +6,10 @@
 ## 一、已排期、尚未实施的功能任务书
 
 - **[FF/40](./40-host-capability-adapters-prompt.md)**：远端主机能力适配层（FF/22 阶段 3.1，POSIX / BusyBox / Windows OpenSSH）。2026-12-27 用户指定先写任务书，当前状态「已排期、待实施」；原 3.1 已从下方「二、触发条件未到的 Future 项」表移入本节（范围按任务书收敛为首期最小闭环，需真 Windows OpenSSH 真机验收）。
-- **[FF/41](./41-file-tree-git-status-marks-prompt.md)**：文件树 Git 状态标记（本机与 `ssh://` 工作区通用的只读单字母徽标 M/A/D/R/U/!，扩展既有 marks chunk 做 DOM 装饰，读取复用 `subprocess.spawn` 本机/SSH 分流）。2026-12-27 用户按截图要求并指定写方案放 FF，当前状态「已排期、待实施」；只读展示，不重开 FF/14 的 Git 写操作闭环。
 
-其余原已排期项（21、27、30、31、37）均已完成并随 0.4.9 发布，任务书已按约定删除（落点见 [README.md](./README.md) 与 [implemented-notes.md](./implemented-notes.md)）；原候选 33、38 两份任务书已于 2026-12-27 判定不做并删除（见下方「三、候选功能」）。
+其余原已排期项（21、27、30、31、37 与 41）均已完成并随 0.4.9 / 0.4.10 开发线落地，任务书已按约定删除（落点见 [README.md](./README.md) 与 [implemented-notes.md](./implemented-notes.md)）；原候选 33、38 两份任务书已于 2026-12-27 判定不做并删除（见下方「三、候选功能」）。
 
-路线图口径（[docs/FF/README.md](./README.md)）：**近期** 已排期待实施为 FF/40 与 FF/41（其余原近期项均已随 0.4.8 / 0.4.9 发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
+路线图口径（[docs/FF/README.md](./README.md)）：**近期** 已排期待实施只剩 FF/40（FF/41 文件树 Git 状态标记已于 2026-12-29 实施完成；其余原近期项均已随 0.4.8 / 0.4.9 发布）；**远期** 为 FF/22 阶段 3 的 Future 触发项。
 
 ## 二、触发条件未到的 Future 项（未立项）
 

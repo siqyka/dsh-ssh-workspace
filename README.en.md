@@ -282,6 +282,7 @@ See [features.md → Panel and UI](https://github.com/siqyka/dsh-ssh-workspace/b
 - **Automatic remount after restart** — Registered workspaces are restored from the persisted registry on next launch
 - **Sidebar groups repaired in place** — Disable → restart → enable needs no second restart to see the sessions
 - **The "Workspace Files" sidebar works** — The tree lists the remote directory directly and previews are read over SFTP
+- **Read-only Git status badges in the file tree** — Local and remote file rows show `M` / `A` / `D` / `R` / `U` / `!` with automatic refresh and no Git write actions
 - **Editing a file in the browser** — The preview header's pencil opens an in-place editor with two-token conflict protection, multiple tabs that keep drafts, and a 2 MiB cap
 - **`@` file references work remotely** — Completion candidates come from the remote tree and a selection inserts `@relative/path`
 - **Drag or right-click a file onto the task** — Tree rows can be dragged onto the chat input or added via right-click, equivalent to an `@` selection

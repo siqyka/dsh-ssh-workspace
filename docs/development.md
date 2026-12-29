@@ -13,11 +13,11 @@
 
 | figure | value | source |
 | --- | --- | --- |
-| HTTP routes | 48 | `src/routes/` |
+| HTTP routes | 49 | `src/routes/` |
 | model-facing tools | 11 | `src/surface/tools.js` |
 | upstream patch modules | 7 | `src/patch/patch-*.js` |
-| modules under `src/` | 127 | recursive listing |
-| test suites | 115 | `tests/run.mjs` |
+| modules under `src/` | 129 | recursive listing |
+| test suites | 117 | `tests/run.mjs` |
 | passing assertions (sampled) | 9994 | measured 2026-12-27 |
 
 <!-- doc-numbers:end -->
@@ -343,7 +343,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | --- | --- | --- | --- |
 | `diagnostics-smoke` | 无 | 117 | 面向用户的诊断环：条目字段与毫秒时间戳、**容量上限丢最旧留最新**（含「恰好等于容量」的边界）、`list()` 交出副本因而调用方改不动历史、**记录永不抛**（循环引用 / Symbol / 坏容量都不得让被观测的操作失败）；编译诊断解析（GCC/Clang、tsc 格式、ANSI 剥离、`code` 提取、上限与消息脱敏保留路径） |
 | `exec-stream-smoke` | 无 | 36 | 流式命令通道 `engine.execStream`：一个命令一个通道、stdout 是真正的 `Readable`（背压生效）、stderr 只留 16 KiB 尾窗、**非零退出是结果不是异常**、通道没报退出状态时必须 reject（半条流不是一条流） |
-| `locale-register-smoke` | 无 | 64 | 中英词典注册、按宿主当前语言选表与主面板语言订阅，以及**插值键族**：`hosts.auth.*` / `hosts.source.*` / `localtools.*` / `toast.*` 没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文 |
+| `locale-register-smoke` | 无 | 70 | 中英词典注册、按宿主当前语言选表与主面板语言订阅，以及**插值键族**：`hosts.auth.*` / `hosts.source.*` / `localtools.*` / `toast.*` / `gitMark.*` 没有字面调用点，只靠拼前缀取用——`f7e89a8` 按字面量扫「无引用键」时把前两族整族删掉，于是每张主机卡片都显示 `hosts.auth.key` 这样的原文 |
 
 **存储与审计**
 
@@ -369,6 +369,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `file-preview-smoke` | 无 / `DSH_CORE_ROOT` | 316 | 「点击文件在会话窗查看」的四个半边：偏好规则（含 `localToolGroups` 归一 / 校验 / 持久化 / 面板联动）、存储、路由、字号条；`conversation.view` 懒注册且 `order` 大于内置；**装饰不得自我唤醒**（否则写→回调→再写会占满微任务队列）；`/html` 响应头与 iframe 严格沙箱；聊天 `ssh://` 链接点击桥（路径与行号解析、地址与宿主格式互逆、跨别名原样传递、修饰键/非链接放行、回退传行号与拆卸）；`openFilePreview` 第三参定位归一、订阅通知与关闭清理 |
 | `file-editor-smoke` | 无 | 279 | 编辑器 chunk 的形状与纯函数。两处**「按钮根本不存在」的回归**：宿主槽位只有错误边界没有 `Suspense`，`React.lazy` 直接注册会永远渲染空白；会话取自槽位的 `sessionId` 而不是编辑器当前会话；`lineColTarget` 行/列夹取与 `revealLineLocation` 的 CodeMirror / textarea 滚动高亮 |
 | `commit-history-smoke` | 无 | 164 | 同 key 遮蔽官方 tab、渲染官方组件 + 提交条、**官方文案座位取自官方条目自己的命名空间**、折叠状态写 `localStorage` 且只认 `'1'` |
+| `git-status-smoke` | 无 | 83 | 文件树 Git 状态只读链路：固定只读 `status` argv（真实 Git 无 `--relative`，改用 `rev-parse --show-prefix` 两次共享超时 / 环境硬化的启动）、porcelain `-z` 解析（重命名 / 复制旧路径消费、冲突优先、未跟踪目录跳过、中文空格）、本地 / 远端根归属校验与超时 / 无 git / 非仓库 / 输出上限分支、在飞合并与无结果缓存、路由 200/400/403/405；真实临时仓库覆盖 M/A/D/R/U/! 与子目录相对路径 |
 | `markdown-smoke` | 无 | 75 | 断解析树而不是外观；链接白名单（`javascript:` 与相对路径只留文字）；解析上限：超 512 KiB 截成单段落、40 层引号停在 33 层；**读上限 400 KiB 小于解析上限**，否则提示语会对一份已被静默截断的文档说谎 |
 | `backdrop-dismiss-smoke` | 无 | 32 | 遮罩关闭判据：按下与松开都必须在遮罩上、主键-only、触屏 `button: -1` 仍可关；**文件编辑器不在名单里**（它已不是对话框） |
 | `directory-flow-compat-smoke` | 无 | 25 | 目录选择器在 DSH 0.3.0 组合下的兼容：`DirectoryFlowOutlet` 转发器识别（browse/native 不算；自有 FlowSlot 带 `sshwspFlowSlot` 标记被跳过，即使同名也跳过）、kernel 导出与 bundle 绑定、「本地」分支先渲染已安装 browse、再渲染 `directory.browser` 工厂（经 `renderFactorySlot`）、最后才回落 `pick()`；旧直连 browse 组件仍渲染、`onError` 透传 |
@@ -398,6 +399,7 @@ runner 尾行只报套件状态，不报断言数。这个口径是修出来的�
 | `client-deps-smoke` | 无 | 198 | 启动图是可检查的数据：`borrows` 与源码真实读到的名字**双向相等**、每个 borrow 都有提供者、boot 图必须可解且坏表真的会抛、懒加载项必须真的被 `require.async` 取回；面板挂载渲染含审计日志路径说明 |
 | `client-chunk-smoke` | 真实 `dsh-client-modules` | ※ | 宿主模块系统能装上、bundle 能 materialize、chunk 能按名取回；真跑一次 `apply`，断言启动集由声明决定 |
 | `remote-mark-smoke` | 无 | 30 | 侧栏标记的**借用时序**：曾经 factory 期解构 `REMOTE_MARK_VIEWBOX`，空字符串让 svg 失去 viewBox，侧栏只剩一小截斜线（用户报过两次）；内核镜像的 `unfoldRemoteSpelling` 与 Node 规则共用同一份向量表 |
+| `git-mark-smoke` | 无 | 38 | 文件树 Git 徽标客户端（vm 加载真实 `client.marks.js`）：accessory 插入与无 accessory 退化、路径归一 / 根匹配 / Windows 大小写、幂等节点与属性、10 秒轮询、行变化 1 秒去抖与 2 秒节流、在飞尾随合并、失败清徽标 30 秒退避、隐藏页 / 隐藏树不请求、根切换、locale 缺省中文提示与清理 |
 | `panel-ctx-smoke` | 无 | 27 | 缺一个绑定是 `ReferenceError` 不是 `undefined`；失败**不可见**（渲染期 ReferenceError 让宿主卸载整个 slot，页面只剩空白） |
 | `selection-smoke` | 无 | 113 | 同一个选择模型的两半：纯 reducer 的完整手势矩阵 + 宿主文件树桥接；`selectReduce` 只有一份实现 |
 | `tree-gestures-smoke` | 无 | 102 | 右键先选中再开菜单、原地重命名的名字规则、anchor 取宿主行本身而非宿主 class；空白手势归属最近的已展开目录；拖动到目录行的目标解析、仅高亮文件夹按钮、同树同会话约束、批量移动与跳过已在目标目录的项 |

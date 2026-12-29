@@ -1,8 +1,8 @@
 # docs/FF —— 已完成工作流的索引
 
-> 定位：**已完成工作流的索引**。这个目录原先放的是待实施的设计方案（`NN-<topic>.md`）与一次性任务书（`NN-<topic>-prompt.md`）；按约定，实施完成或判定不做的任务书均删除（此前以 O 前缀暂留的 11 份任务书及 FF/26 方案文件也已于 2026-12-27 一并删除），只留下表里的落点与 [implemented-notes.md](./implemented-notes.md) 的实施记录；当前已排期待实施任务书有两份：[40-host-capability-adapters-prompt.md](./40-host-capability-adapters-prompt.md)（FF/22 阶段 3.1）与 [41-file-tree-git-status-marks-prompt.md](./41-file-tree-git-status-marks-prompt.md)（文件树 Git 状态标记，2026-12-27 按用户方案要求新立）。配套的**问题**任务书在 [docs/FX](../FX/README.md)，两边依赖关系见 FX 索引「依赖关系」一节。
+> 定位：**已完成工作流的索引**。这个目录原先放的是待实施的设计方案（`NN-<topic>.md`）与一次性任务书（`NN-<topic>-prompt.md`）；按约定，实施完成或判定不做的任务书均删除（此前以 O 前缀暂留的 11 份任务书及 FF/26 方案文件也已于 2026-12-27 一并删除），只留下表里的落点与 [implemented-notes.md](./implemented-notes.md) 的实施记录；当前已排期待实施任务书只有一份：[40-host-capability-adapters-prompt.md](./40-host-capability-adapters-prompt.md)（FF/22 阶段 3.1）。FF/41 文件树 Git 状态标记已于 2026-12-29 实施完成并删除任务书，记录见 implemented-notes。配套的**问题**任务书在 [docs/FX](../FX/README.md)，两边依赖关系见 FX 索引「依赖关系」一节。
 >
-> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24 实施）→ 27–39 候选任务书（2026-12-25；11 份已实施后删除任务书，33、38 于 2026-12-27 判定不做删书）→ 0.4.8 发布（2026-12-26，含 O28/O29/O34/O35）→ 0.4.9 发布（2026-12-27，含 21、26/C16、O21/O27/O30/O31/O36/O37/O39 等原 ff-batch1 与 ff-26 分支内容）→ FF/22 阶段 3.5 插件契约测试实施（2026-12-27，无任务书，记录见 implemented-notes）→ FF/41 文件树 Git 状态标记任务书（2026-12-27 新立）；当前已排期待实施任务书为 FF/40 与 FF/41；32（C7 每主机经验备注）已于 2026-12-26 判定不做并删除任务书，33（C8 系统 OpenSSH 后端）与 38（C14 结构化可观测性 span）已于 2026-12-27 判定不做并删除任务书。
+> 时间线：01–12（2026-11-28 前，含 11/12 两份已删指针页）→ 13、15、20（2026-11-29）→ 16–18 废弃（2026-12-07）→ 22 阶段 0–2（2026-12-05，M3 留作 Future）→ 23（2026-12-13 至 12-16，含 Future F2–F5，F5 保持跟踪）→ 25（2026-12-19）→ 14、19 判定不做、24 未做清单（2026-12-21）→ 26（2026-12-24 实施）→ 27–39 候选任务书（2026-12-25；11 份已实施后删除任务书，33、38 于 2026-12-27 判定不做删书）→ 0.4.8 发布（2026-12-26，含 O28/O29/O34/O35）→ 0.4.9 发布（2026-12-27，含 21、26/C16、O21/O27/O30/O31/O36/O37/O39 等原 ff-batch1 与 ff-26 分支内容）→ FF/22 阶段 3.5 插件契约测试实施（2026-12-27，无任务书，记录见 implemented-notes）→ FF/41 文件树 Git 状态标记任务书新立（2026-12-27）与实施完成（2026-12-29）；当前已排期待实施任务书只有 FF/40；32（C7 每主机经验备注）已于 2026-12-26 判定不做并删除任务书，33（C8 系统 OpenSSH 后端）与 38（C14 结构化可观测性 span）已于 2026-12-27 判定不做并删除任务书。
 >
 > 行号会漂，按这里给出的文档与小节找，不要按旧任务书里的行号定位。
 
@@ -10,10 +10,9 @@
 
 | 文件 | 内容 | 状态 |
 | --- | --- | --- |
-| [README.md](./README.md) | 本页：已完成工作流落点表、待实施任务书（40、41）、宿主事实、判定不做 | 完成 |
+| [README.md](./README.md) | 本页：已完成工作流落点表、待实施任务书（40）、宿主事实、判定不做 | 完成 |
 | [implemented-notes.md](./implemented-notes.md) | 各工作流实施记录：取舍、反向验证、未验证清单 | 完成 |
 | [40-host-capability-adapters-prompt.md](./40-host-capability-adapters-prompt.md) | 远端主机能力适配层（FF/22 阶段 3.1）：POSIX / BusyBox / Windows OpenSSH 三维探测、双路径写法、按主机核验临时根与围栏适配、最小闭环 | 已排期、待实施 |
-| [41-file-tree-git-status-marks-prompt.md](./41-file-tree-git-status-marks-prompt.md) | 文件树 Git 状态标记：DSH 原生文件树文件行右侧单字母只读徽标（M/A/D/R/U/!），本机与 `ssh://` 工作区共用 subprocess 分流读取，DOM 装饰，无写操作 | 已排期、待实施 |
 | [24-open-items.md](./24-open-items.md) | 未做清单：FF/22 阶段 3 剩余 Future（3.4）、候选功能 | 清单页 |
 
 ## 已完成的工作流
@@ -50,14 +49,15 @@
 | 35 | **已完成并随 0.4.8 发布（2026-12-26）**：凭据主密钥可选迁入系统保险箱（Windows DPAPI / macOS Keychain / Linux libsecret）——文件锁内搬密钥并读回校验，`enc:v1:` 密文不变；OS 模式缺密钥 fail-closed；`GET/POST /vault` 与设置页「凭据保险箱」 | `src/hosts/secret-vault.js`、`src/hosts/store.js`、`src/routes/vault.js`、`src/routes/routes.js`、`src/routes/workspaces.js`、`src/client/panel/helpers.js` |
 | 36 | **已完成并随 0.4.9 发布（2026-12-27）**：单文件上传/下载字节流走惰性传输专用 SFTP 会话（不回退控制通道），可选 `transferConcurrency`（默认 1，范围 1–4）按连续完成前缀推进进度与续传 | `src/engine/engine.js`、`src/transfer/transfer.js`、`src/index.js`、`tests/engine/connection-lifecycle-smoke.mjs`、`tests/transfer/transfer-smoke.mjs` |
 | 39 | **已完成并随 0.4.9 发布（2026-12-27）**：传输完整性校验——ZIP data descriptor 字节级断言、ZIP64 8 字节形状与无签名描述符验证，Python `zipfile` 与系统 `unzip -t` 外部读者核验（CI 确保 `unzip` 存在、缺失即失败）；`reverse-verify-archive.mjs` 修正源码锚点并补 4 个描述符变异 | `tests/transfer/archive-smoke.mjs`、`scripts/reverse/reverse-verify-archive.mjs`、`.github/workflows/ci.yml` |
+| 41 | **已完成（2026-12-29）**：文件树 Git 状态标记——DSH 原生文件树文件行右侧单字母只读徽标（`M`/`A`/`D`/`R`/`U`/`!`），本地与 `ssh://` 工作区共用 `subprocess.spawn` 分流读取，复用现有 marks chunk 做 DOM 装饰，无 Git 写操作；新增 `git-status` 路由、`git-status-smoke` 与 `git-mark-smoke` 套件，扩展 host-parity ui-surface 探针 | `src/engine/git-status.js`、`src/routes/entries.js`、`src/routes/routes.js`、`src/client/marks/git-status.js`、`src/client/marks/index.js`、`tests/engine/git-status-smoke.mjs`、`tests/client/git-mark-smoke.mjs`、`scripts/tools/host-parity/probes.mjs`；取舍与未验证项见 [implemented-notes.md](./implemented-notes.md#ff41-文件树-git-状态标记2026-12-29) |
 
 ## 任务书处理与路线图口径
 
-当前有 2 份已排期待实施任务书：[FF/40](./40-host-capability-adapters-prompt.md)（FF/22 阶段 3.1 远端主机能力适配层，用户于 2026-12-27 指定先写任务书）与 [FF/41](./41-file-tree-git-status-marks-prompt.md)（文件树 Git 状态标记，只读展示，用户于 2026-12-27 指定写方案放本目录）；无未排期候选任务书。FF/22 阶段 3.5 插件契约测试已于 2026-12-27 实施完成（无任务书，落点与取舍见 [implemented-notes.md](./implemented-notes.md)）。此前已完成、已判定不做的任务书与修改计划均已按约定删除，落点见上方「已完成的工作流」表，取舍与未验证项见 [implemented-notes.md](./implemented-notes.md)。
+当前有 1 份已排期待实施任务书：[FF/40](./40-host-capability-adapters-prompt.md)（FF/22 阶段 3.1 远端主机能力适配层，用户于 2026-12-27 指定先写任务书）；无未排期候选任务书。FF/41 文件树 Git 状态标记已于 2026-12-29 实施完成并删除任务书（落点与取舍见 [implemented-notes.md](./implemented-notes.md)）。FF/22 阶段 3.5 插件契约测试已于 2026-12-27 实施完成（无任务书，落点与取舍见 [implemented-notes.md](./implemented-notes.md)）。此前已完成、已判定不做的任务书与修改计划均已按约定删除，落点见上方「已完成的工作流」表，取舍与未验证项见 [implemented-notes.md](./implemented-notes.md)。
 
 来自 [24-open-items.md](./24-open-items.md) 的候选 C1–C16 共 16 项，全部有结论：11 项已实施发布（C3/C4/C9/C10 随 0.4.8 发布；C1/C5/C6/C12/C13/C15/C16 随 0.4.9 发布），5 项已判定不做（C2、C11 于 2026-12-25 判定，C7 于 2026-12-26 判定，C8、C14 于 2026-12-27 判定）。原已排期的 21 与 FF/26 修改计划也均已随 0.4.9 发布并删档。
 
-路线图口径：**近期** 已排期待实施任务为 FF/40（FF/22 阶段 3.1 远端主机能力适配层）与 FF/41（文件树 Git 状态标记，只读；13、20、22、25 与 28、29、34、35 已随 0.4.8 发布，21、26 与 27、30、31、36、37、39 已随 0.4.9 发布；3.5 插件契约测试已于 2026-12-27 实施；问题侧 FX/12 已完成）；**候选** 无未排期候选，14、19 与 C2、C7、C8、C11、C14 均已判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项（只剩 3.4 可重复性能基线）。
+路线图口径：**近期** 已排期待实施任务只剩 FF/40（FF/22 阶段 3.1 远端主机能力适配层；FF/41 文件树 Git 状态标记已于 2026-12-29 完成；13、20、22、25 与 28、29、34、35 已随 0.4.8 发布，21、26 与 27、30、31、36、37、39 已随 0.4.9 发布；3.5 插件契约测试已于 2026-12-27 实施；问题侧 FX/12 已完成）；**候选** 无未排期候选，14、19 与 C2、C7、C8、C11、C14 均已判定不做；**远期** 见 [24-open-items.md](./24-open-items.md) 的 FF/22 阶段 3 Future 触发项（只剩 3.4 可重复性能基线）。
 
 ## 客户端 chunk 的宿主事实（04 的方案摘要）
 
