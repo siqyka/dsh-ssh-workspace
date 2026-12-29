@@ -80,7 +80,10 @@ function probeDependencyFailures () {
   const failures = []
   for (const entry of REQUIRED_PACKAGES) {
     try {
-      requirePeer(entry.specifier, { kind: entry.kind })
+      // Only ask whether the package exists: a Host package may publish no
+      // root export (e.g. @deepseek-ai/dsh exports subpaths only), and
+      // requirePeer reports that as present when `presence` is set.
+      requirePeer(entry.specifier, { kind: entry.kind, presence: true })
     } catch (error) {
       failures.push({
         id: entry.id,

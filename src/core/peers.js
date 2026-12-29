@@ -115,26 +115,36 @@ const ROLES = {
 /**
  * Require a DSH peer package or one of this plugin's own dependencies.
  *
+ * With `presence: true` the caller only asks whether the package exists, not
+ * whether its root can be imported. Some Host packages deliberately publish no
+ * `.` export (`@deepseek-ai/dsh` exports only subpaths and `package.json`), so a
+ * root `require()` throws `ERR_PACKAGE_PATH_NOT_EXPORTED` even though the
+ * package is installed and supplied by the Host.
+ *
  * @param {'peer' | 'dependency'} [options.kind] - who is responsible for the
  *   package: the Host (`'peer'`, the default) or this plugin's install
  *   (`'dependency'`). Only the failure message differs.
+ * @param {boolean} [options.presence] - treat an existing package whose root is
+ *   not exported as present instead of failing resolution.
  * @throws {Error} when neither this package nor any DSH profile supplies it.
  */
-export function requirePeer (specifier, { kind = 'peer' } = {}) {
-  if (cache.has(specifier)) return cache.get(specifier)
+export function requirePeer (specifier, { kind = 'peer', presence = false } = {}) {
+  if (!presence && cache.has(specifier)) return cache.get(specifier)
   try {
     const direct = localRequire(specifier)
-    cache.set(specifier, direct)
+    if (!presence) cache.set(specifier, direct)
     return direct
   } catch (directError) {
+    if (presence && directError?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return true
     const attempts = []
     for (const root of profileRoots()) {
       try {
         const requireFromRoot = createRequire(join(root, 'noop.cjs'))
         const loaded = requireFromRoot(specifier)
-        cache.set(specifier, loaded)
+        if (!presence) cache.set(specifier, loaded)
         return loaded
       } catch (error) {
+        if (presence && error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return true
         attempts.push(`${root}: ${error.code ?? error.message}`)
       }
     }

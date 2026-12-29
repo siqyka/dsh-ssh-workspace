@@ -28,7 +28,8 @@
  * Run: node tests/core/peers-smoke.mjs
  */
 
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -198,6 +199,38 @@ const missing = (() => {
   }
 })()
 check('a missing Host peer throws', missing instanceof Error)
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-peers-exports-'))
+  const mods = path.join(root, 'node_modules')
+  const pkgName = '@deepseek-ai/dsh-exports-only-test'
+  const pkgDir = path.join(mods, ...pkgName.split('/'))
+  mkdirSync(pkgDir, { recursive: true })
+  writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({
+    name: pkgName,
+    version: '0.0.0',
+    exports: { './package.json': './package.json' },
+  }), 'utf8')
+  const previous = process.env.DSH_PEER_ROOT
+  process.env.DSH_PEER_ROOT = mods
+  try {
+    const present = requirePeer(pkgName, { kind: 'peer', presence: true })
+    check('a package whose root is not exported still counts as present', present === true)
+    const refusal = (() => {
+      try { requirePeer(pkgName, { kind: 'peer' }); return null } catch (error) { return error }
+    })()
+    check('without presence the same package still reports the missing root export',
+      refusal !== null && /ERR_PACKAGE_PATH_NOT_EXPORTED|not exported|not defined by ".?exports/u.test(refusal.message),
+      refusal === null ? 'did not throw' : refusal.message)
+    const absent = (() => {
+      try { requirePeer('@deepseek-ai/definitely-missing-presence-test', { kind: 'peer', presence: true }); return null } catch (error) { return error }
+    })()
+    check('presence still rejects a genuinely missing package', absent !== null && /cannot resolve the DSH peer package/u.test(absent.message))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_PEER_ROOT
+    else process.env.DSH_PEER_ROOT = previous
+    rmSync(root, { recursive: true, force: true })
+  }
+}
 check(
   'the missing-peer message names the specifier and lists where it looked',
   missing !== null &&
